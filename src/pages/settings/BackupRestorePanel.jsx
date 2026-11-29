@@ -55,6 +55,8 @@ import { AppSelect } from "../../components/ui/select";
 let BACKUP_SUMMARY_CACHE = null;
 let AUTO_BACKUP_CACHE = null;
 let CLOUD_BACKUPS_CACHE = null;
+let DIAG_SOURCES_CACHE = null;
+let FB_USER_HINT_CACHE = null;
 
 try {
   const s = localStorage.getItem("circle_admin_backup_summary");
@@ -63,21 +65,52 @@ try {
   if (a) AUTO_BACKUP_CACHE = JSON.parse(a);
   const c = localStorage.getItem("circle_admin_cloud_backups");
   if (c) CLOUD_BACKUPS_CACHE = JSON.parse(c);
+  const d = localStorage.getItem("circle_admin_diag_sources");
+  if (d) DIAG_SOURCES_CACHE = JSON.parse(d);
+  const f = localStorage.getItem("circle_admin_fb_user_hint");
+  if (f) FB_USER_HINT_CACHE = JSON.parse(f);
 } catch {}
 
+let lastBackupPrefetchAt = 0;
+
 export async function prefetchBackupSummary() {
-  try {
-    const { data } = await api.get("/admin/backup/summary");
-    if (data?.summary) {
-      BACKUP_SUMMARY_CACHE = data.summary;
-      try { localStorage.setItem("circle_admin_backup_summary", JSON.stringify(data.summary)); } catch {}
-    }
-    if (data?.auto_backup) {
-      AUTO_BACKUP_CACHE = data.auto_backup;
-      try { localStorage.setItem("circle_admin_auto_backup", JSON.stringify(data.auto_backup)); } catch {}
-    }
-    return data?.summary || BACKUP_SUMMARY_CACHE;
-  } catch {}
+  const now = Date.now();
+  if (now - lastBackupPrefetchAt < 8000 && BACKUP_SUMMARY_CACHE && DIAG_SOURCES_CACHE) {
+    return BACKUP_SUMMARY_CACHE;
+  }
+  lastBackupPrefetchAt = now;
+  const tasks = [
+    api.get("/admin/backup/summary").then(({ data }) => {
+      if (data?.summary) {
+        BACKUP_SUMMARY_CACHE = data.summary;
+        try { localStorage.setItem("circle_admin_backup_summary", JSON.stringify(data.summary)); } catch {}
+      }
+      if (data?.auto_backup) {
+        AUTO_BACKUP_CACHE = data.auto_backup;
+        try { localStorage.setItem("circle_admin_auto_backup", JSON.stringify(data.auto_backup)); } catch {}
+      }
+    }),
+    inspectLocalMirrorSources().then((localInfo) => {
+      if (localInfo) {
+        DIAG_SOURCES_CACHE = localInfo;
+        try { localStorage.setItem("circle_admin_diag_sources", JSON.stringify(localInfo)); } catch {}
+      }
+    }),
+  ];
+  if (firebaseAuth.currentUser) {
+    const u = { uid: firebaseAuth.currentUser.uid, email: firebaseAuth.currentUser.email || "" };
+    FB_USER_HINT_CACHE = u;
+    try { localStorage.setItem("circle_admin_fb_user_hint", JSON.stringify(u)); } catch {}
+    tasks.push(
+      listFirestoreBackups().then((rows) => {
+        if (Array.isArray(rows)) {
+          CLOUD_BACKUPS_CACHE = rows;
+          try { localStorage.setItem("circle_admin_cloud_backups", JSON.stringify(rows)); } catch {}
+        }
+      })
+    );
+  }
+  await Promise.allSettled(tasks);
   return BACKUP_SUMMARY_CACHE;
 }
 
@@ -404,8 +437,8 @@ export default function BackupRestorePanel() {
   // File restore confirmation dialog
   const [pendingRestore, setPendingRestore] = useState(null); // { source: 'file' | 'cloud' | 'auto', label, payload, summary }
 
-  // Cloud Firestore state
-  const [fbUser, setFbUser] = useState(() => firebaseAuth.currentUser || null);
+  // Cloud Firestore state (hydrate instantly from currentUser or cached hint to prevent banner flicker)
+  const [fbUser, setFbUser] = useState(() => firebaseAuth.currentUser || FB_USER_HINT_CACHE || null);
   const [cloudLabel, setCloudLabel] = useState("");
   const [cloudBackups, setCloudBackups] = useState(() => (Array.isArray(CLOUD_BACKUPS_CACHE) ? CLOUD_BACKUPS_CACHE : []));
   const [loadingCloud, setLoadingCloud] = useState(false);
@@ -413,25 +446,29 @@ export default function BackupRestorePanel() {
   const [cloudError, setCloudError] = useState("");
   const [connectingGoogle, setConnectingGoogle] = useState(false);
 
-  // Emergency diagnostic & local/cloud recovery scanner
-  const [diagSources, setDiagSources] = useState(null);
+  // Emergency diagnostic & local/cloud recovery scanner (instant from cache, refreshed silently)
+  const [diagSources, setDiagSources] = useState(() => DIAG_SOURCES_CACHE);
   const [scanningDiag, setScanningDiag] = useState(false);
   const [recoveringDiag, setRecoveringDiag] = useState(false);
 
-  const scanRecoverySources = useCallback(async () => {
-    setScanningDiag(true);
+  const scanRecoverySources = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setScanningDiag(true);
     try {
       const localInfo = await inspectLocalMirrorSources();
-      setDiagSources(localInfo);
+      if (localInfo) {
+        DIAG_SOURCES_CACHE = localInfo;
+        try { localStorage.setItem("circle_admin_diag_sources", JSON.stringify(localInfo)); } catch {}
+        setDiagSources(localInfo);
+      }
     } catch {
-      toast.error("Gagal memindai cache lokal browser.");
+      if (!silent) toast.error("Gagal memindai cache lokal browser.");
     } finally {
       setScanningDiag(false);
     }
   }, []);
 
   useEffect(() => {
-    scanRecoverySources();
+    scanRecoverySources({ silent: Boolean(DIAG_SOURCES_CACHE) });
   }, [scanRecoverySources]);
 
   const handleForceRecoverFromAllSources = async () => {
@@ -526,8 +563,13 @@ export default function BackupRestorePanel() {
     const unsub = subscribeFirebaseAuth((user) => {
       setFbUser(user || null);
       if (user) {
+        const hint = { uid: user.uid, email: user.email || "" };
+        FB_USER_HINT_CACHE = hint;
+        try { localStorage.setItem("circle_admin_fb_user_hint", JSON.stringify(hint)); } catch {}
         fetchCloudSnapshots(user);
       } else {
+        FB_USER_HINT_CACHE = null;
+        try { localStorage.removeItem("circle_admin_fb_user_hint"); } catch {}
         setCloudBackups([]);
       }
     });
@@ -936,7 +978,7 @@ export default function BackupRestorePanel() {
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={scanRecoverySources}
+                  onClick={() => scanRecoverySources({ silent: false })}
                   disabled={scanningDiag || recoveringDiag}
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-50 cursor-pointer"
                 >

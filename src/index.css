@@ -110,9 +110,9 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, [contentedita
 }
 
 /* UNIFIED SHAPE SYSTEM: Apply --input-radius ONLY to boxed/bordered inputs & selects so borderless/transparent inline inputs never clip the caret or text on the left */
-input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.bg-transparent):not(.border-0):not(.border-none):not(.rounded-none),
-input.border.bg-transparent:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.rounded-none),
-select {
+input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.bg-transparent):not(.border-0):not(.border-none):not(.rounded-none):not(.rounded-xl):not(.rounded-lg),
+input.border.bg-transparent:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.rounded-none):not(.rounded-xl):not(.rounded-lg),
+select:not(.rounded-xl):not(.rounded-lg) {
   border-radius: var(--input-radius) !important;
 }
 

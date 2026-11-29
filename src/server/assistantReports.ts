@@ -45,6 +45,14 @@ export function extractTaskCheckpointInfo(t: any): {
   };
 }
 
+export interface AssistantStatCell {
+  label: string;
+  value: string;
+  sublabel?: string;
+  tone?: "default" | "strong" | "good" | "warn" | "danger";
+  filterKey?: string;
+}
+
 export interface AssistantReportItem {
   id: string;
   number_str: string;
@@ -73,8 +81,12 @@ export interface AssistantTaskReportPayload {
   kind: "task_report";
   title: string;
   subtitle?: string;
+  subject_user_id?: string | null;
+  subject_user_name?: string | null;
   load_status?: "optimal" | "stabil" | "pressure" | null;
   load_label?: string | null;
+  progress_label?: string;
+  stats?: AssistantStatCell[];
   summary: {
     total: number;
     done: number;
@@ -86,7 +98,10 @@ export interface AssistantTaskReportPayload {
   };
   items: AssistantReportItem[];
   total_items: number;
+  empty_note?: string;
   footer_note?: string;
+  cta_label?: string;
+  cta_href?: string;
 }
 
 export interface AssistantSummaryMetric {
@@ -97,6 +112,7 @@ export interface AssistantSummaryMetric {
 export interface AssistantSummaryRow {
   id?: string;
   code?: string;
+  section?: string;
   title: string;
   subtitle?: string;
   status_label?: string;
@@ -106,17 +122,31 @@ export interface AssistantSummaryRow {
   user_ids?: string[];
   user_names?: string[];
   href?: string;
+  filter_key?: string;
+}
+
+export interface AssistantAnalysisPoint {
+  title: string;
+  text: string;
+  tone?: "default" | "good" | "warn" | "danger";
 }
 
 export interface AssistantSummaryReportPayload {
   kind: "summary_report";
   title: string;
   subtitle?: string;
+  subject_user_id?: string | null;
+  subject_user_name?: string | null;
+  load_status?: "optimal" | "stabil" | "pressure" | null;
+  load_label?: string | null;
   progress_percent: number;
   progress_label: string;
   progress_tone?: "brand" | "good" | "warn" | "danger";
+  stats?: AssistantStatCell[];
   metrics: AssistantSummaryMetric[];
   rows: AssistantSummaryRow[];
+  executive_summary?: string;
+  analysis_points?: AssistantAnalysisPoint[];
   empty_note?: string;
   footer_note?: string;
   cta_label?: string;
@@ -162,15 +192,37 @@ export function toReportItem(t: any): AssistantReportItem {
 export function buildTaskReportPayload(params: {
   title: string;
   subtitle?: string;
+  subjectUserId?: string | null;
+  subjectUserName?: string | null;
   loadStatus?: "optimal" | "stabil" | "pressure" | null;
   loadLabel?: string | null;
+  progressLabel?: string;
+  stats?: AssistantStatCell[];
   tasks: any[];
   doneCount?: number;
   totalCount?: number;
   maxItems?: number;
+  emptyNote?: string;
   footerNote?: string;
+  ctaLabel?: string;
+  ctaHref?: string;
 }): AssistantTaskReportPayload {
-  const { title, subtitle, loadStatus = null, loadLabel = null, tasks, maxItems = 25, footerNote } = params;
+  const {
+    title,
+    subtitle,
+    subjectUserId = null,
+    subjectUserName = null,
+    loadStatus = null,
+    loadLabel = null,
+    progressLabel,
+    stats,
+    tasks,
+    maxItems = 25,
+    emptyNote,
+    footerNote,
+    ctaLabel,
+    ctaHref
+  } = params;
   const list = Array.isArray(tasks) ? tasks : [];
   const activeCount = list.filter((t) => !t.is_done).length;
   const overdueCount = list.filter((t) => t.is_overdue).length;
@@ -199,8 +251,12 @@ export function buildTaskReportPayload(params: {
     kind: "task_report",
     title,
     subtitle,
+    ...(subjectUserId ? { subject_user_id: subjectUserId } : {}),
+    ...(subjectUserName ? { subject_user_name: subjectUserName } : {}),
     load_status: loadStatus,
     load_label: loadLabel,
+    ...(progressLabel ? { progress_label: progressLabel } : {}),
+    ...(Array.isArray(stats) && stats.length > 0 ? { stats: stats.slice(0, 4) } : {}),
     summary: {
       total: totalCount,
       done: doneCount,
@@ -212,18 +268,28 @@ export function buildTaskReportPayload(params: {
     },
     items: list.slice(0, maxItems).map(toReportItem),
     total_items: list.length,
-    ...(footerNote ? { footer_note: footerNote } : {})
+    ...(emptyNote ? { empty_note: emptyNote } : {}),
+    ...(footerNote ? { footer_note: footerNote } : {}),
+    ...(ctaLabel ? { cta_label: ctaLabel } : {}),
+    ...(ctaHref ? { cta_href: ctaHref } : {})
   };
 }
 
 export function buildSummaryReportPayload(params: {
   title: string;
   subtitle?: string;
+  subjectUserId?: string | null;
+  subjectUserName?: string | null;
+  loadStatus?: "optimal" | "stabil" | "pressure" | null;
+  loadLabel?: string | null;
   progressPercent: number;
   progressLabel: string;
   progressTone?: "brand" | "good" | "warn" | "danger";
+  stats?: AssistantStatCell[];
   metrics: AssistantSummaryMetric[];
   rows: AssistantSummaryRow[];
+  executiveSummary?: string;
+  analysisPoints?: AssistantAnalysisPoint[];
   emptyNote?: string;
   footerNote?: string;
   ctaLabel?: string;
@@ -233,11 +299,18 @@ export function buildSummaryReportPayload(params: {
   const {
     title,
     subtitle,
+    subjectUserId = null,
+    subjectUserName = null,
+    loadStatus = null,
+    loadLabel = null,
     progressPercent,
     progressLabel,
     progressTone = "brand",
+    stats,
     metrics,
     rows,
+    executiveSummary,
+    analysisPoints,
     emptyNote,
     footerNote,
     ctaLabel,
@@ -248,11 +321,20 @@ export function buildSummaryReportPayload(params: {
     kind: "summary_report",
     title,
     subtitle,
+    ...(subjectUserId ? { subject_user_id: subjectUserId } : {}),
+    ...(subjectUserName ? { subject_user_name: subjectUserName } : {}),
+    ...(loadStatus ? { load_status: loadStatus } : {}),
+    ...(loadLabel ? { load_label: loadLabel } : {}),
     progress_percent: Math.min(100, Math.max(0, Math.round(Number(progressPercent) || 0))),
     progress_label: progressLabel,
     progress_tone: progressTone,
+    ...(Array.isArray(stats) && stats.length > 0 ? { stats: stats.slice(0, 4) } : {}),
     metrics: metrics.filter((m) => m && m.label),
     rows: (rows || []).slice(0, maxRows),
+    ...(executiveSummary ? { executive_summary: executiveSummary } : {}),
+    ...(Array.isArray(analysisPoints) && analysisPoints.length > 0
+      ? { analysis_points: analysisPoints }
+      : {}),
     ...(emptyNote ? { empty_note: emptyNote } : {}),
     ...(footerNote ? { footer_note: footerNote } : {}),
     ...(ctaLabel ? { cta_label: ctaLabel } : {}),

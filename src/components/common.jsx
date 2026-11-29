@@ -617,11 +617,13 @@ export function GhostButton({ children, className = "", ...p }) {
 
 export const ROLE_OPTIONS = [
   ["super_admin", "Super Admin"],
+  ["hr", "Human Resource (HR)"],
   ["employee", "Anggota"],
 ];
 
 export const ROLE_NAMES = {
   super_admin: "Super Admin",
+  hr: "Human Resource (HR)",
   workspace_admin: "Anggota",
   department_manager: "Anggota",
   project_manager: "Anggota",

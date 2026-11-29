@@ -85,7 +85,8 @@
     "vite": "^8.3.0",
     "vite-plugin-pwa": "^2.0.0",
     "web-push": "^4.0.0",
-    "ws": "^8.22.1"
+    "ws": "^8.22.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

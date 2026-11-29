@@ -1352,7 +1352,7 @@ export default function EmployeeArchives() {
         </div>
         <h1 className="text-xl font-extrabold text-ink">Akses Arsip Dokumen Terbatas</h1>
         <p className="mt-2 text-sm text-sub leading-relaxed">
-          Halaman <strong>Arsip Dokumen</strong> hanya tersedia untuk level <strong>Lead ke atas</strong> (Lead, Manager, Direktur, C-Level) serta pihak yang ditunjuk sebagai <strong>Approver</strong>.
+          Halaman <strong>Arsip Dokumen</strong> hanya tersedia untuk level <strong>Lead ke atas</strong> (Lead, Manager, Direktur, C-Level), role khusus <strong>Human Resource (HR)</strong>, serta pihak yang ditunjuk sebagai <strong>Approver</strong>.
         </p>
         <button
           type="button"

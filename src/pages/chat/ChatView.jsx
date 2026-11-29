@@ -151,8 +151,17 @@ function Panel({ conv, reload, onClose, onLeft }) {
   const navigate = useNavigate();
   const isOfficialOrDept = conv.group_type === "department" || String(conv.id || "").startsWith("group_official_");
   const isMyDeptManager = isOfficialOrDept && ["manager", "department_manager", "project_manager"].includes(me?.role) && me?.department && String(me.department).trim().toLowerCase() === String(conv.name || "").trim().toLowerCase();
-  const amAdmin = Boolean(conv.can_manage || isAdmin || (conv.created_by && conv.created_by === me?.user_id) || conv.admin_ids?.includes(me?.user_id) || isMyDeptManager);
-  const canDeleteOfficial = !isOfficialOrDept ? amAdmin : isAdmin;
+  const isMember = Boolean(conv.is_member);
+  const amAdmin = Boolean(
+    isMember && (
+      conv.can_manage ||
+      (conv.created_by && conv.created_by === me?.user_id) ||
+      conv.admin_ids?.includes(me?.user_id) ||
+      isMyDeptManager ||
+      (isOfficialOrDept && me?.role === "super_admin")
+    )
+  );
+  const canDeleteOfficial = !isOfficialOrDept ? amAdmin : Boolean(isMember && isAdmin);
   const muted = (prefs.muted_conversations || []).includes(conv.id);
   const run = (fn, msg, sfx) => async () => {
     if (busyAction) return;
@@ -631,7 +640,8 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       return;
     }
 
-    if (conv?.group_type === "private") {
+    if (conv?.group_type === "private" || conv?.group_type === "project") {
+      if (conv?.has_invitation) return acceptInvite();
       try {
         const { data } = await api.post(`/groups/${cid}/join`);
         if (data?.pending || data?.request_status === "pending") {
@@ -1234,8 +1244,8 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
                 <p className="text-sm font-semibold text-ink">
                   {isDeptLocked
                     ? tr("chat_dept_locked_title", "Grup Divisi Khusus Undangan")
-                    : activeConv.group_type === "private" && activeConv.is_member === false
-                    ? tr("chat_private_locked_title", "Grup Privat Terkunci")
+                    : (activeConv.group_type === "private" || activeConv.group_type === "project") && activeConv.is_member === false
+                    ? (activeConv.group_type === "project" ? tr("chat_project_locked_title", "Grup Proyek Memerlukan Izin") : tr("chat_private_locked_title", "Grup Privat Terkunci"))
                     : isCircleAssistantConv
                     ? tr("chat_circle_welcome_title", "Halo! Saya Asli, Asisten Analitik Workspace Anda.")
                     : `${tr("chat_start_greeting_prefix", "Mulai sapa")} ${title}.`}
@@ -1246,9 +1256,9 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
                       ? `Anda memiliki undangan resmi untuk bergabung ke grup divisi ${activeConv.name}. Klik Terima Undangan di bawah untuk masuk.`
                       : `Hanya anggota divisi ${activeConv.name} atau rekan tim yang menerima undangan resmi yang dapat mengakses obrolan di sini.`}
                   </p>
-                ) : activeConv.group_type === "private" && activeConv.is_member === false ? (
+                ) : (activeConv.group_type === "private" || activeConv.group_type === "project") && activeConv.is_member === false ? (
                   <p className="mt-1.5 text-xs text-sub leading-relaxed">
-                    {tr("groups_private_lock_desc", "Grup ini bersifat privat. Anda memerlukan approval dari Pembuat atau Co-Admin Grup untuk melihat dan mengirim pesan di sini.")}
+                    {tr("groups_private_lock_desc", "Grup ini memerlukan undangan atau approval dari Pembuat atau Co-Admin Grup untuk melihat dan mengirim pesan di sini.")}
                   </p>
                 ) : isCircleAssistantConv && (
                   <p className="mt-1.5 text-xs text-sub leading-relaxed">
@@ -1306,7 +1316,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
               </button>
             ) : (
               <button onClick={join} className="btn-accent h-11 px-6 font-semibold" data-testid="join-group-btn">
-                {activeConv.group_type === "private" ? `${tr("chat_request_join_prefix", "Minta Izin Gabung ke")} ${activeConv.name}` : `${tr("chat_join_group_prefix", "Gabung ke")} ${activeConv.name}`}
+                {(activeConv.group_type === "private" || activeConv.group_type === "project") ? `${tr("chat_request_join_prefix", "Minta Izin Gabung ke")} ${activeConv.name}` : `${tr("chat_join_group_prefix", "Gabung ke")} ${activeConv.name}`}
               </button>
             )}
           </div>

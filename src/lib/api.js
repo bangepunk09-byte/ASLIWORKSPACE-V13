@@ -46,11 +46,22 @@ const CACHEABLE_GET_PREFIXES = [
   "/marketplace/state",
   "/org/units",
   "/admin/stats",
+  "/admin/audit",
   "/admin/users",
+  "/admin/invitations",
+  "/admin/access-requests",
+  "/admin/room-invite-code",
+  "/admin/recovery-key",
+  "/admin/backup/summary",
+  "/profile-fields",
   "/billing/overview",
+  "/hr/overview",
+  "/sales/overview",
+  "/sales/reminder-settings",
+  "/employee-archives",
 ];
-const GET_CACHE_TTL_MS = 10000;
-const GET_CACHE_MAX_ENTRIES = 80;
+const GET_CACHE_TTL_MS = 15000;
+const GET_CACHE_MAX_ENTRIES = 120;
 const apiGetCache = new Map();
 const apiInflightGets = new Map();
 

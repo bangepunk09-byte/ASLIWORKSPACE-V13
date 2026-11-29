@@ -9,6 +9,10 @@ import {
   type AssistantReportItem,
   type AssistantReportPayload
 } from "./assistantReports";
+import {
+  getSalesPipelineSnapshotForAssistant,
+  answerSalesPipelineQuery
+} from "./salesPipeline";
 
 export { computeTaskProgressPercent, extractTaskCheckpointInfo };
 export type { AssistantReportItem, AssistantReportPayload };
@@ -134,43 +138,43 @@ export function computeWorkspaceWorkload(
     });
 
     let status: "optimal" | "stabil" | "pressure" = "optimal";
-    let status_reason = "Tidak ada tugas aktif";
+    let status_reason = "Belum ada pekerjaan aktif saat ini";
 
     if (activeCount === 0) {
       status = "optimal";
-      status_reason = "Kapasitas tersedia penuh (0 tugas aktif)";
+      status_reason = "Sedang luang dan siap menerima pekerjaan baru";
     } else if (overdueCount > 0) {
       status = "pressure";
-      status_reason = `${overdueCount} tugas melewati tenggat waktu`;
+      status_reason = `Ada ${overdueCount} pekerjaan yang sudah lewat batas waktu`;
     } else if (under6hCount > 0) {
       status = "pressure";
       const nearestH = minHoursLeft !== null ? Math.max(1, Math.ceil(minHoursLeft)) : 6;
-      status_reason = `${under6hCount} tugas deadline < 6 jam (~${nearestH} jam lagi)`;
+      status_reason = `Ada ${under6hCount} pekerjaan mendesak yang harus selesai sekitar ${nearestH} jam lagi`;
     } else if (dueByTomorrowCount >= 5) {
       status = "pressure";
-      status_reason = `${dueByTomorrowCount} tugas harus disubmit ≤ besok`;
+      status_reason = `Cukup padat, ada ${dueByTomorrowCount} pekerjaan yang harus selesai paling lambat besok`;
     } else if (activeCount >= 8) {
       status = "pressure";
-      status_reason = `Beban sangat tinggi (${activeCount} tugas aktif)`;
+      status_reason = `Sedang menangani cukup banyak pekerjaan (${activeCount} tugas berjalan)`;
     } else if (dueByTomorrowCount >= 3) {
       status = "stabil";
-      status_reason = `${dueByTomorrowCount} tugas deadline ≤ besok (perlu fokus)`;
+      status_reason = `Perlu fokus, ada ${dueByTomorrowCount} pekerjaan dengan batas waktu sampai besok`;
     } else if (todayRestCount > 0 || (minHoursLeft !== null && minHoursLeft < 18)) {
       status = "stabil";
-      status_reason = `Ada deadline hari ini / < 18 jam (≥ 6 jam)`;
+      status_reason = `Ada pekerjaan yang perlu diselesaikan hari ini`;
     } else if (activeCount >= 5) {
       status = "stabil";
-      status_reason = `${activeCount} tugas aktif dengan deadline ≥ 2 hari`;
+      status_reason = `Menangani ${activeCount} pekerjaan aktif dengan jadwal yang masih terkendali`;
     } else if (dueByTomorrowCount > 0) {
       status = "optimal";
-      status_reason = `${dueByTomorrowCount} tugas deadline 1 hari lagi (beban ringan)`;
+      status_reason = `Beban kerja ringan, ada ${dueByTomorrowCount} pekerjaan untuk besok`;
     } else if (minHoursLeft !== null) {
       const daysLeft = Math.max(2, Math.floor(minHoursLeft / 24));
       status = "optimal";
-      status_reason = `Deadline masih ${daysLeft}+ hari ke depan (${activeCount} tugas)`;
+      status_reason = `Jadwal masih longgar, batas waktu terdekat masih sekitar ${daysLeft} hari lagi`;
     } else {
       status = "optimal";
-      status_reason = `${activeCount} tugas aktif tanpa tenggat mendesak`;
+      status_reason = `Menangani ${activeCount} pekerjaan aktif tanpa batas waktu mendesak`;
     }
 
     const mappedTasks = userActiveTasks.map((t: any) => ({
@@ -344,27 +348,27 @@ export function buildWorkspaceIntelligence(db: Record<string, any>, senderUser?:
     const pressureMembers = memberWorkloads.filter((m) => m.status === "pressure").length;
 
     let loadStatus: "optimal" | "stabil" | "pressure" = "optimal";
-    let loadReason = "Semua anggota dalam kapasitas optimal";
+    let loadReason = " Seluruh anggota tim dalam kondisi kerja yang nyaman dan terkendali";
     if (pressureMembers > 0 || divOverdue.length > 0 || divUnder6h.length > 0) {
       loadStatus = "pressure";
       const reasons: string[] = [];
-      if (divOverdue.length > 0) reasons.push(`${divOverdue.length} tugas telat/overdue`);
-      if (divUnder6h.length > 0) reasons.push(`${divUnder6h.length} tugas deadline < 6 jam`);
-      if (pressureMembers > 0) reasons.push(`${pressureMembers} anggota berstatus Under Pressure`);
+      if (divOverdue.length > 0) reasons.push(`${divOverdue.length} pekerjaan lewat batas waktu`);
+      if (divUnder6h.length > 0) reasons.push(`${divUnder6h.length} pekerjaan harus selesai dalam beberapa jam`);
+      if (pressureMembers > 0) reasons.push(`${pressureMembers} anggota sedang cukup padat`);
       loadReason = reasons.join(", ");
     } else if (stabilMembers > 0 || divDueTomorrow.length >= 3 || divActive.length >= Math.max(5, members.length * 4)) {
       loadStatus = "stabil";
       const reasons: string[] = [];
-      if (stabilMembers > 0) reasons.push(`${stabilMembers} anggota berstatus Stabil`);
-      if (divDueTomorrow.length >= 3) reasons.push(`${divDueTomorrow.length} tugas deadline ≤ besok`);
-      if (!reasons.length) reasons.push(`${divActive.length} tugas aktif berjalan`);
+      if (stabilMembers > 0) reasons.push(`${stabilMembers} anggota memiliki jadwal aktif yang stabil`);
+      if (divDueTomorrow.length >= 3) reasons.push(`${divDueTomorrow.length} pekerjaan dijadwalkan selesai besok`);
+      if (!reasons.length) reasons.push(`${divActive.length} pekerjaan sedang berjalan lancar`);
       loadReason = reasons.join(", ");
     } else if (divActive.length === 0) {
       loadStatus = "optimal";
-      loadReason = "Belum ada tugas aktif (kapasitas tersedia penuh)";
+      loadReason = "Tim sedang luang dan siap menerima pekerjaan baru";
     } else {
       loadStatus = "optimal";
-      loadReason = `${divActive.length} tugas aktif, tanpa deadline mendesak/terlambat`;
+      loadReason = `${divActive.length} pekerjaan berjalan lancar tanpa antrean mendesak`;
     }
 
     const shareOfWorkspaceActive = activeTasks.length > 0
@@ -613,7 +617,8 @@ export function buildWorkspaceIntelligence(db: Record<string, any>, senderUser?:
       })),
       pending_invitations_count: pendingInvites.length
     },
-    activity_recent: allActivity.slice(0, 6).map((a: any) => a.text || a.title || a.action || "").filter(Boolean)
+    activity_recent: allActivity.slice(0, 6).map((a: any) => a.text || a.title || a.action || "").filter(Boolean),
+    sales_pipeline: getSalesPipelineSnapshotForAssistant(db)
   };
 }
 
@@ -692,23 +697,24 @@ function formatTaskListLines(tasks: any[], limit = 8): string {
 function buildCapabilityHelpMessage(intel: ReturnType<typeof buildWorkspaceIntelligence>): string {
   const divNames = intel.divisions.map((d) => d.name).join(", ") || "Marketing, Sales, IT, Finance, Legal, HRGA, Management";
   return [
-    `Halo! Saya **Asli**, asisten analitik & otomasi workspace **${intel.workspace_name}** dengan **${CIRCLE_FEATURE_CATALOG.length}+ fitur aktif**.`,
-    `Berikut hal-hal yang langsung bisa saya bantu:`,
+    `Halo! Saya **Asli**, asisten kerja harian Anda di **${intel.workspace_name}**.`,
+    `Ada yang bisa saya bantu hari ini? Anda cukup tanya dengan bahasa sehari-hari, misalnya:`,
     ``,
-    `⚡ **Eksekusi Tugas & Sprint**`,
-    `• \`/task [judul] @nama !urgent deadline besok\` · \`/subtask\` · \`/checkpoint\` · \`/done\` · \`/status\` · \`/priority\` · \`/assign\` · \`/deadline\` · \`/comment\` · \`/issue\` · \`/auto-archive\` · \`/sprint-plan\``,
+    `📌 **Cek Pekerjaan & Jadwal Tim**`,
+    `• _"Apa saja pekerjaan saya yang harus diselesaikan hari ini?"_`,
+    `• _"Bagaimana kondisi beban kerja tim Sales atau Marketing?"_`,
+    `• _"Apakah ada pekerjaan yang lewat batas waktu?"_`,
     ``,
-    `📊 **Analitik Tim, KPI & Bottleneck**`,
-    `• \`/morning-brief\` · \`/kpi\` · \`/sla\` · \`/leaderboard\` · \`/rebalance\` · \`/recommend\` · \`/blockers\` · \`/risk\` · \`/unassigned\` · \`/review-queue\` · \`/standup\``,
+    `💼 **Pantau Pipeline Sales, Legal & Tagihan**`,
+    `• _"Ada deal klien yang perlu di-follow up hari ini?"_`,
+    `• _"Dokumen NDA atau PKS mana yang masih ditunggu?"_`,
+    `• _"Cek tagihan invoice yang sudah jatuh tempo"_`,
     ``,
-    `📅 **Jadwal, Fokus & Catatan Kerja**`,
-    `• \`/meeting Judul | besok | 14:00\` · \`/schedule-today\` · \`/free-slot\` · \`/mom\` · \`/deadline-calendar\` · \`/remind\` · \`/focus\` · \`/note\``,
+    `⚡ **Pintasan Cepat**`,
+    `• Buat tugas baru: \`/task [judul] @nama deadline besok\``,
+    `• Ringkasan pagi: \`/morning-brief\` · Jadwal rapat: \`/meeting Judul | besok | 14:00\``,
     ``,
-    `💬 **Beranda, Konten, AI Bahasa & Pencarian**`,
-    `• \`/post\` · \`/poll\` · \`/announce\` · \`/trending\` · \`/project-health\` · \`/content-brief\` · \`/caption\` · \`/translate\` · \`/polish\` · \`/summarize\` · \`/calc\` · \`/search\` · \`/guide\``,
-    ``,
-    `💡 Ketik \`/help\` untuk katalog detail atau klik tombol **Fitur ASLI AI** di layar obrolan!`,
-    `_Divisi terpantau: ${divNames}_`
+    `_Divisi aktif yang terhubung: ${divNames}_`
   ].join("\n");
 }
 
@@ -750,6 +756,11 @@ export function answerWorkspaceQuestionDeterministically(
 
   if (!norm) {
     return buildCapabilityHelpMessage(intel);
+  }
+
+  const salesAns = answerSalesPipelineQuery(question, db, senderUser);
+  if (salesAns.handled) {
+    return salesAns.text;
   }
 
   const targetDiv = findMentionedDivision(norm, intel);
@@ -850,13 +861,14 @@ export function answerWorkspaceQuestionDeterministically(
     if (person) {
       const personTasks = intel.tasks.all_active.filter((t) => t.assignee_ids.includes(person.user_id));
       const personOverdue = intel.tasks.overdue_list.filter((t) => t.assignee_ids.includes(person.user_id));
+      const roleDivLabel = formatPersonRoleDivision(person);
 
       if (hasOverdueKw) {
         return `⏰ **Tugas Telat ${person.name}: ${personOverdue.length} tugas**\n` +
           (personOverdue.length > 0 ? formatTaskListLines(personOverdue, 8) : `Tidak ada tugas ${person.name} yang melewati tenggat waktu.`);
       }
       return [
-        `👤 **Profil & Beban Kerja: ${person.name}** (${person.department} · ${person.job_title})`,
+        `👤 **Profil & Beban Kerja: ${person.name}**${roleDivLabel ? ` (${roleDivLabel})` : ""}`,
         `• Status Load: **${person.status_label}** — ${person.status_reason}`,
         `• Tugas Aktif: **${person.active} tugas** (${person.share}% beban workspace) · Selesai: **${person.done}** · Telat: **${person.overdue}** · Deadline < 6 jam: **${person.under_6h}**`,
         ``,
@@ -1123,16 +1135,60 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function formatPersonRoleDivision(person: { job_title?: string; department?: string }): string {
+  const rawTitle = String(person?.job_title || "").trim();
+  const rawDept = String(person?.department || "").trim();
+  const isGenericTitle = !rawTitle || /^(anggota tim|employee|member|user|staff member)$/i.test(rawTitle);
+  const titlePart = isGenericTitle ? "" : rawTitle;
+  const deptPart = rawDept && rawDept.toLowerCase() !== "umum" ? rawDept : "";
+  if (titlePart && deptPart) {
+    if (titlePart.toLowerCase() === deptPart.toLowerCase()) return deptPart;
+    return `${titlePart} - ${deptPart}`;
+  }
+  return titlePart || deptPart || rawDept || "";
+}
+
+function buildFullOverviewReport(intel: ReturnType<typeof buildWorkspaceIntelligence>): AssistantReportPayload {
+  const completionPct = intel.tasks.total > 0 ? Math.round((intel.tasks.done / intel.tasks.total) * 100) : 100;
+  return buildSummaryReportPayload({
+    title: "Ringkasan Lengkap Workspace",
+    subtitle: `${intel.workspace_name} · ${intel.generated_at_wib}`,
+    progressPercent: completionPct,
+    progressLabel: "Penyelesaian tugas",
+    progressTone: intel.tasks.overdue_count === 0 ? "good" : "brand",
+    stats: [
+      { label: "Employee", value: String(intel.employees.active), sublabel: `${intel.employees.online} online`, tone: "strong" },
+      { label: "Tugas Aktif", value: String(intel.tasks.active), sublabel: `${intel.tasks.total} total`, tone: "strong" },
+      { label: "Selesai", value: String(intel.tasks.done), tone: intel.tasks.done > 0 ? "good" : "default" },
+      { label: "Terlambat", value: String(intel.tasks.overdue_count), tone: intel.tasks.overdue_count > 0 ? "danger" : "good" }
+    ],
+    metrics: [
+      { label: `${intel.workload_summary.optimal_count} optimal`, tone: "good" },
+      { label: `${intel.workload_summary.stabil_count} stabil`, tone: "warn" },
+      { label: `${intel.workload_summary.pressure_count} under pressure`, tone: intel.workload_summary.pressure_count > 0 ? "danger" : "good" },
+      { label: `${intel.projects.length} proyek · ${intel.boards.length} board` }
+    ],
+    rows: intel.divisions.map((d) => ({
+      id: d.key || d.name,
+      section: "Status Load per Divisi",
+      title: `Divisi ${d.name}`,
+      subtitle: `${d.member_count} anggota · ${d.done_tasks_count}/${d.total_tasks} selesai · ${d.active_tasks_count} aktif${d.overdue_tasks.length > 0 ? ` · ${d.overdue_tasks.length} telat` : ""}`,
+      status_label: d.load_status_label,
+      status_tone: d.load_status === "pressure" ? "danger" : d.load_status === "stabil" ? "warn" : "good",
+      progress: d.total_tasks > 0 ? Math.round((d.done_tasks_count / d.total_tasks) * 100) : 100,
+      href: "/tasks"
+    })),
+    ctaLabel: "Buka Tugas",
+    ctaHref: "/tasks"
+  });
+}
+
 function extractStructuredReport(
   question: string,
   intel: ReturnType<typeof buildWorkspaceIntelligence>
 ): AssistantReportPayload | null {
   const norm = normalizeText(question);
   if (!norm) return null;
-
-  // Do not turn general creative/copywriting/brainstorming prompts into report cards
-  const isCreativeOrFreeform = /(buatin|buatkan|bikin|tulis|caption|strategi|ide|brainstorm|sop|translate|terjemah|ringkas|rangkum|email|surat|coding|script|hitung|kalkulasi)/i.test(norm);
-  if (isCreativeOrFreeform) return null;
 
   const targetDiv = findMentionedDivision(norm, intel);
   const targetPerson = findMentionedPerson(norm, intel);
@@ -1142,85 +1198,134 @@ function extractStructuredReport(
 
   const hasOverdueKw = /(telat|terlambat|terlewat|overdue|molor|lewat batas|lewat deadline|lewat tenggat)/i.test(norm);
   const hasDeadlineKw = /(deadline|tenggat|jatuh tempo|6 jam|hari ini|besok|mendesak|urgent deadline)/i.test(norm);
-  const hasLoadKw = /(\bload\b|beban|kapasitas|workload|optimal|stabil|pressure|under pressure|sibuk|padat|luang|santai|kosong|overload|performa tim|kondisi tim)/i.test(norm);
+  const hasLoadKw = /(\bload\b|beban|kapasitas|workload|optimal|stabil|pressure|under pressure|sibuk|padat|luang|santai|kosong|overload|performa tim|kondisi tim|profil|kinerja)/i.test(norm);
   const hasEmployeeKw = /(employee|karyawan|pegawai|karyawati|staff|staf|\bmbr\b|member|anggota|orang|personil|sdm|headcount|siapa saja|siapa aja|online|hadir)/i.test(norm);
   const hasTaskKw = /(task|tugas|pekerjaan|kerjaan|todo|progress|progres|review|done|selesai|prioritas|urgent|high|medium|low|kanban)/i.test(norm);
   const hasOverviewKw = /(ringkasan|overview|summary|laporan|briefing|semua data|rekap|statistik|dashboard|apa kabar workspace|kondisi workspace)/i.test(norm);
+  const hasHelpKw = /^(halo|hai|hi|hello|pagi|siang|sore|malam|tes|test|p)\b|(\bbantuan\b|\bhelp\b|bisa apa|bisa tanya|fitur|perintah|panduan|menu)/i.test(norm);
   const hasProjectKw = /(proyek|project)/i.test(norm);
   const hasBoardKw = /(board|papan|divisi|departemen|struktur|organisasi|org)/i.test(norm);
   const hasAccessKw = /(akses|permintaan|request|approval|setuju|undangan|invite|pending)/i.test(norm);
+  const hasFeedKw = /(feed|beranda|postingan|post|trending|pengumuman|berita)/i.test(norm);
   const hasPollKw = /(poll|polling|voting|vote|suara|survey|survei)/i.test(norm);
+  const hasChatKw = /(grup|group|chat|percakapan|pesan|obrolan)/i.test(norm);
   const hasMeetingKw = /(meeting|rapat|jadwal|agenda|kalender|event)/i.test(norm);
+  const hasReminderKw = /(reminder|pengingat)/i.test(norm);
   const hasDriveKw = /(drive|dokumen|file|folder|shortcut)/i.test(norm);
+  const hasActivityKw = /(aktivitas|activity|riwayat|history|log)/i.test(norm);
+
+  const hasAnyWorkspaceSignal = Boolean(
+    targetDiv || targetPerson || targetLabel || targetProject ||
+    hasOverdueKw || hasDeadlineKw || hasLoadKw || hasEmployeeKw || hasTaskKw ||
+    hasOverviewKw || hasProjectKw || hasBoardKw || hasAccessKw || hasFeedKw ||
+    hasPollKw || hasChatKw || hasMeetingKw || hasReminderKw || hasDriveKw || hasActivityKw
+  );
+
+  // Do not turn pure creative/copywriting/brainstorming prompts into report cards
+  const isCreativeOrFreeform = /(buatin|buatkan|bikin|tulis|caption|strategi|ide|brainstorm|sop|translate|terjemah|email|surat|coding|script|hitung|kalkulasi)/i.test(norm);
+  if (isCreativeOrFreeform) return null;
+
+  // Pure greetings / help menu stay conversational
+  if (hasHelpKw && !hasAnyWorkspaceSignal) return null;
 
   // 0. Full Workspace Overview
-  if (hasOverviewKw && !targetDiv && !targetPerson && !hasOverdueKw && !hasLoadKw && !hasEmployeeKw && !hasTaskKw) {
-    const completionPct = intel.tasks.total > 0 ? Math.round((intel.tasks.done / intel.tasks.total) * 100) : 0;
-    return buildSummaryReportPayload({
-      title: `Ringkasan Lengkap Workspace`,
-      subtitle: `${intel.workspace_name} · ${intel.generated_at_wib}`,
-      progressPercent: completionPct,
-      progressLabel: "Penyelesaian tugas",
-      progressTone: intel.tasks.overdue_count === 0 ? "good" : "brand",
-      metrics: [
-        { label: `${intel.employees.online}/${intel.employees.active} online`, tone: "good" },
-        { label: `${intel.tasks.done}/${intel.tasks.total} selesai`, tone: "strong" },
-        ...(intel.tasks.overdue_count > 0 ? [{ label: `${intel.tasks.overdue_count} terlambat`, tone: "danger" as const }] : [{ label: "0 terlambat", tone: "good" as const }]),
-        { label: `${intel.projects.length} proyek` }
-      ],
-      rows: intel.divisions.map((d) => ({
-        id: d.key || d.name,
-        title: `Divisi ${d.name}`,
-        subtitle: `${d.member_count} anggota · ${d.done_tasks_count}/${d.total_tasks} selesai · ${d.active_tasks_count} aktif${d.overdue_tasks.length > 0 ? ` · ${d.overdue_tasks.length} telat` : ""}`,
-        status_label: d.load_status_label,
-        status_tone: d.load_status === "pressure" ? "danger" : d.load_status === "stabil" ? "warn" : "good",
-        progress: d.total_tasks > 0 ? Math.round((d.done_tasks_count / d.total_tasks) * 100) : 0,
-        href: "/tasks"
-      })),
-      ctaLabel: "Buka Tugas",
-      ctaHref: "/tasks"
-    });
+  if (hasOverviewKw && !targetDiv && !targetPerson && !hasOverdueKw && !hasLoadKw && !hasEmployeeKw && !hasTaskKw && !hasProjectKw && !hasFeedKw && !hasPollKw && !hasChatKw && !hasMeetingKw) {
+    return buildFullOverviewReport(intel);
   }
 
-  // 1. Specific Person (or "tugas saya")
-  if ((targetPerson || (asksAboutMe && intel.my_summary)) && (hasTaskKw || hasOverdueKw || hasDeadlineKw || hasLoadKw)) {
+  // 1. Specific Person (ANY query mentioning a person, or "tugas/load/profil saya")
+  if (targetPerson || (asksAboutMe && intel.my_summary && (hasTaskKw || hasOverdueKw || hasDeadlineKw || hasLoadKw || hasOverviewKw))) {
     const person = targetPerson || intel.my_summary?.workload;
     if (person) {
       const personTasks = intel.tasks.all_active.filter((t) => t.assignee_ids.includes(person.user_id));
       const personOverdue = intel.tasks.overdue_list.filter((t) => t.assignee_ids.includes(person.user_id));
+      const roleDiv = formatPersonRoleDivision(person);
+      const personStats = [
+        {
+          label: "Tugas Aktif",
+          value: String(person.active),
+          sublabel: `${person.share}% beban tim`,
+          tone: (person.active >= 8 ? "danger" : person.active >= 5 ? "warn" : "strong") as "danger" | "warn" | "strong"
+        },
+        {
+          label: "Selesai",
+          value: String(person.done),
+          tone: (person.done > 0 ? "good" : "default") as "good" | "default"
+        },
+        {
+          label: "Terlambat",
+          value: String(person.overdue),
+          tone: (person.overdue > 0 ? "danger" : "good") as "danger" | "good"
+        },
+        {
+          label: "Deadline < 6j",
+          value: String(person.under_6h),
+          tone: (person.under_6h > 0 ? "warn" : "default") as "warn" | "default"
+        }
+      ];
+
       if (hasOverdueKw) {
         return buildTaskReportPayload({
           title: `Tugas Terlambat · ${person.name}`,
-          subtitle: [person.department, person.job_title].filter(Boolean).join(" · "),
+          subtitle: roleDiv || undefined,
+          subjectUserId: person.user_id,
+          subjectUserName: person.name,
           loadStatus: person.status,
           loadLabel: person.status_label,
+          stats: personStats,
           tasks: personOverdue,
           doneCount: 0,
-          totalCount: personOverdue.length
+          totalCount: personOverdue.length,
+          emptyNote: `Tidak ada tugas ${person.name} yang melewati tenggat waktu.`,
+          ctaLabel: "Buka Profil",
+          ctaHref: `/people/${person.user_id}`
         });
       }
+
+      const isIdle = personTasks.length === 0 && person.done === 0;
       return buildTaskReportPayload({
-        title: `Tugas Aktif ${person.name}`,
-        subtitle: [person.department, person.job_title].filter(Boolean).join(" · "),
+        title: `Profil & Beban Kerja · ${person.name}`,
+        subtitle: [roleDiv, person.status_reason].filter(Boolean).join(" · "),
+        subjectUserId: person.user_id,
+        subjectUserName: person.name,
         loadStatus: person.status,
         loadLabel: person.status_label,
+        progressLabel: isIdle ? "Kapasitas siap" : undefined,
+        stats: personStats,
         tasks: personTasks,
         doneCount: person.done,
-        totalCount: person.done + personTasks.length
+        totalCount: person.done + personTasks.length,
+        emptyNote: personTasks.length === 0
+          ? (person.done > 0
+              ? `Semua ${person.done} tugas selesai — kapasitas tersedia penuh.`
+              : "Tidak ada tugas aktif saat ini — kapasitas tersedia penuh.")
+          : undefined,
+        ctaLabel: "Buka Profil",
+        ctaHref: `/people/${person.user_id}`
       });
     }
   }
 
   // 2. Specific Division queries (overdue, deadline, tasks, load, or members)
   if (targetDiv) {
+    const divStats = [
+      { label: "Anggota", value: String(targetDiv.member_count), sublabel: `${targetDiv.online_count} online`, tone: "strong" as const },
+      { label: "Tugas Aktif", value: String(targetDiv.active_tasks_count), sublabel: `${targetDiv.share_percent}% beban`, tone: "strong" as const },
+      { label: "Selesai", value: String(targetDiv.done_tasks_count), tone: (targetDiv.done_tasks_count > 0 ? "good" : "default") as "good" | "default" },
+      { label: "Terlambat", value: String(targetDiv.overdue_tasks.length), tone: (targetDiv.overdue_tasks.length > 0 ? "danger" : "good") as "danger" | "good" }
+    ];
+
     if (hasOverdueKw) {
       return buildTaskReportPayload({
         title: `Tugas Terlambat · Tim ${targetDiv.name}`,
+        subtitle: targetDiv.load_reason,
         loadStatus: targetDiv.load_status,
         loadLabel: targetDiv.load_status_label,
+        stats: divStats,
         tasks: targetDiv.overdue_tasks,
         doneCount: 0,
-        totalCount: targetDiv.overdue_tasks.length
+        totalCount: targetDiv.overdue_tasks.length,
+        emptyNote: `Semua tugas di tim ${targetDiv.name} berada dalam tenggat waktu.`
       });
     }
     if (hasDeadlineKw) {
@@ -1228,42 +1333,55 @@ function extractStructuredReport(
       const uniqueUrgent = Array.from(new Map(urgentDiv.map((t) => [t.id, t])).values());
       return buildTaskReportPayload({
         title: `Deadline Mendesak · Tim ${targetDiv.name}`,
+        subtitle: targetDiv.load_reason,
         loadStatus: targetDiv.load_status,
         loadLabel: targetDiv.load_status_label,
+        stats: [
+          { label: "Terlambat", value: String(targetDiv.overdue_tasks.length), tone: targetDiv.overdue_tasks.length > 0 ? "danger" : "good" },
+          { label: "< 6 Jam", value: String(targetDiv.under_6h_tasks.length), tone: targetDiv.under_6h_tasks.length > 0 ? "warn" : "default" },
+          { label: "Hari Ini", value: String(targetDiv.due_today_tasks.length), tone: "strong" },
+          { label: "Besok", value: String(targetDiv.due_tomorrow_tasks.length), tone: "default" }
+        ],
         tasks: uniqueUrgent,
         doneCount: 0,
-        totalCount: uniqueUrgent.length
+        totalCount: uniqueUrgent.length,
+        emptyNote: "Tidak ada tugas dengan deadline mendesak dalam 2 hari ke depan."
       });
     }
     if (hasTaskKw && !hasLoadKw && !hasEmployeeKw) {
       return buildTaskReportPayload({
         title: `Tugas Aktif · Tim ${targetDiv.name}`,
+        subtitle: targetDiv.load_reason,
         loadStatus: targetDiv.load_status,
         loadLabel: targetDiv.load_status_label,
+        stats: divStats,
         tasks: targetDiv.active_tasks,
         doneCount: targetDiv.done_tasks_count,
-        totalCount: targetDiv.total_tasks
+        totalCount: targetDiv.total_tasks,
+        emptyNote: "Tidak ada tugas aktif di tim ini saat ini."
       });
     }
     const divPct = targetDiv.total_tasks > 0 ? Math.round((targetDiv.done_tasks_count / targetDiv.total_tasks) * 100) : 100;
     return buildSummaryReportPayload({
       title: `Beban Kerja & Anggota · Tim ${targetDiv.name}`,
-      subtitle: `${targetDiv.member_count} anggota · Load ${targetDiv.load_status_label}`,
+      subtitle: targetDiv.load_reason,
+      loadStatus: targetDiv.load_status,
+      loadLabel: targetDiv.load_status_label,
       progressPercent: divPct,
-      progressLabel: "Penyelesaian tim",
+      progressLabel: targetDiv.total_tasks > 0 ? "Penyelesaian tim" : "Kapasitas siap",
       progressTone: targetDiv.load_status === "pressure" ? "danger" : targetDiv.load_status === "stabil" ? "warn" : "good",
+      stats: divStats,
       metrics: [
-        { label: `${targetDiv.done_tasks_count}/${targetDiv.total_tasks} selesai`, tone: "strong" },
-        { label: `${targetDiv.active_tasks_count} aktif` },
-        ...(targetDiv.overdue_tasks.length > 0 ? [{ label: `${targetDiv.overdue_tasks.length} terlambat`, tone: "danger" as const }] : [{ label: "0 terlambat", tone: "good" as const }]),
-        { label: `${targetDiv.online_count} online`, tone: "good" }
+        { label: `${targetDiv.member_status_counts.optimal} optimal`, tone: "good" },
+        { label: `${targetDiv.member_status_counts.stabil} stabil`, tone: "warn" },
+        { label: `${targetDiv.member_status_counts.pressure} under pressure`, tone: targetDiv.member_status_counts.pressure > 0 ? "danger" : "good" }
       ],
       rows: targetDiv.members.map((m) => {
         const tot = m.done + m.active;
         return {
           id: m.user_id,
           title: m.name,
-          subtitle: `${m.job_title || "Member"} · ${m.active} aktif · ${m.done} selesai${m.overdue > 0 ? ` · ${m.overdue} telat` : ""}`,
+          subtitle: `${formatPersonRoleDivision(m) || "Anggota"} · ${m.active} aktif · ${m.done} selesai${m.overdue > 0 ? ` · ${m.overdue} telat` : ""}`,
           status_label: m.status_label,
           status_tone: m.status === "pressure" ? "danger" : m.status === "stabil" ? "warn" : "good",
           progress: tot > 0 ? Math.round((m.done / tot) * 100) : 100,
@@ -1284,9 +1402,18 @@ function extractStructuredReport(
     return buildTaskReportPayload({
       title: `Progres Proyek · ${targetProject.name}`,
       subtitle: `Status: ${targetProject.status}`,
+      stats: [
+        { label: "Total Tugas", value: String(targetProject.total_tasks), tone: "strong" },
+        { label: "Aktif", value: String(targetProject.active_tasks), tone: "strong" },
+        { label: "Selesai", value: String(targetProject.done_tasks), tone: targetProject.done_tasks > 0 ? "good" : "default" },
+        { label: "Terlambat", value: String(targetProject.overdue_tasks), tone: targetProject.overdue_tasks > 0 ? "danger" : "good" }
+      ],
       tasks: pTasks,
       doneCount: targetProject.done_tasks,
-      totalCount: targetProject.total_tasks
+      totalCount: targetProject.total_tasks,
+      emptyNote: "Tidak ada tugas aktif tersisa pada proyek ini.",
+      ctaLabel: "Buka Proyek",
+      ctaHref: "/projects"
     });
   }
 
@@ -1295,20 +1422,34 @@ function extractStructuredReport(
     const labelTasks = intel.tasks.all_active.filter((t) => t.label_names.includes(targetLabel.name));
     return buildTaskReportPayload({
       title: `Tugas Label · ${targetLabel.name}`,
+      stats: [
+        { label: "Total", value: String(targetLabel.total), tone: "strong" },
+        { label: "Aktif", value: String(targetLabel.active), tone: "strong" },
+        { label: "Selesai", value: String(targetLabel.done), tone: targetLabel.done > 0 ? "good" : "default" },
+        { label: "Terlambat", value: String(targetLabel.overdue), tone: targetLabel.overdue > 0 ? "danger" : "good" }
+      ],
       tasks: labelTasks,
       doneCount: targetLabel.done,
-      totalCount: targetLabel.total
+      totalCount: targetLabel.total,
+      emptyNote: `Tidak ada tugas aktif untuk label ${targetLabel.name}.`
     });
   }
 
   // 5. Workspace-wide overdue tasks
   if (hasOverdueKw && !hasEmployeeKw && !hasLoadKw) {
     return buildTaskReportPayload({
-      title: `Laporan Tugas Terlambat`,
+      title: "Laporan Tugas Terlambat",
       subtitle: intel.workspace_name,
+      stats: [
+        { label: "Terlambat", value: String(intel.tasks.overdue_count), tone: intel.tasks.overdue_count > 0 ? "danger" : "good" },
+        { label: "Deadline < 6j", value: String(intel.tasks.under_6h_count), tone: intel.tasks.under_6h_count > 0 ? "warn" : "default" },
+        { label: "Tugas Aktif", value: String(intel.tasks.active), tone: "strong" },
+        { label: "Selesai", value: String(intel.tasks.done), tone: "good" }
+      ],
       tasks: intel.tasks.overdue_list,
       doneCount: 0,
-      totalCount: intel.tasks.overdue_count
+      totalCount: intel.tasks.overdue_count,
+      emptyNote: `Semua ${intel.tasks.active} tugas aktif berada dalam tenggat waktu (0 terlambat).`
     });
   }
 
@@ -1317,11 +1458,18 @@ function extractStructuredReport(
     const urgentAll = [...intel.tasks.under_6h_list, ...intel.tasks.due_today_list, ...intel.tasks.due_tomorrow_list];
     const uniqueUrgent = Array.from(new Map(urgentAll.map((t) => [t.id, t])).values());
     return buildTaskReportPayload({
-      title: `Monitoring Deadline Terdekat`,
-      subtitle: intel.workspace_name,
+      title: "Monitoring Deadline Terdekat",
+      subtitle: `${intel.workspace_name} · ${intel.generated_at_wib}`,
+      stats: [
+        { label: "Terlambat", value: String(intel.tasks.overdue_count), tone: intel.tasks.overdue_count > 0 ? "danger" : "good" },
+        { label: "< 6 Jam", value: String(intel.tasks.under_6h_count), tone: intel.tasks.under_6h_count > 0 ? "warn" : "default" },
+        { label: "Hari Ini", value: String(intel.tasks.due_today_count), tone: "strong" },
+        { label: "Besok", value: String(intel.tasks.due_tomorrow_count), tone: "default" }
+      ],
       tasks: uniqueUrgent,
       doneCount: 0,
-      totalCount: uniqueUrgent.length
+      totalCount: uniqueUrgent.length,
+      emptyNote: "Tidak ada tugas dengan deadline mendesak dalam 48 jam ke depan."
     });
   }
 
@@ -1340,17 +1488,22 @@ function extractStructuredReport(
       progressPercent: balancePct,
       progressLabel: "Kapasitas sehat",
       progressTone: balancePct >= 75 ? "good" : balancePct >= 50 ? "warn" : "danger",
+      stats: [
+        { label: "Optimal", value: String(intel.workload_summary.optimal_count), tone: "good" },
+        { label: "Stabil", value: String(intel.workload_summary.stabil_count), tone: "warn" },
+        { label: "Under Pressure", value: String(intel.workload_summary.pressure_count), tone: intel.workload_summary.pressure_count > 0 ? "danger" : "good" },
+        { label: "Tugas Aktif", value: String(intel.workload_summary.total_active_tasks), tone: "strong" }
+      ],
       metrics: [
-        { label: `${intel.workload_summary.optimal_count} optimal`, tone: "good" },
-        { label: `${intel.workload_summary.stabil_count} stabil`, tone: "warn" },
-        { label: `${intel.workload_summary.pressure_count} under pressure`, tone: intel.workload_summary.pressure_count > 0 ? "danger" : "good" }
+        { label: `${intel.divisions.length} divisi dipantau` },
+        { label: `${intel.employees.active} employee aktif`, tone: "strong" }
       ],
       rows: sortedPeople.slice(0, 15).map((p) => {
         const tot = p.done + p.active;
         return {
           id: p.user_id,
           title: p.name,
-          subtitle: `${p.department || "Umum"} · ${p.active} aktif (${p.share}%)${p.overdue > 0 ? ` · ${p.overdue} terlambat` : ""}`,
+          subtitle: `${formatPersonRoleDivision(p) || "Umum"} · ${p.active} aktif (${p.share}%)${p.overdue > 0 ? ` · ${p.overdue} terlambat` : ""}`,
           status_label: p.status_label,
           status_tone: p.status === "pressure" ? "danger" : p.status === "stabil" ? "warn" : "good",
           progress: tot > 0 ? Math.round((p.done / tot) * 100) : 100,
@@ -1367,18 +1520,23 @@ function extractStructuredReport(
   // 8. Employees directory
   if (hasEmployeeKw) {
     const onlinePct = intel.employees.active > 0 ? Math.round((intel.employees.online / intel.employees.active) * 100) : 0;
+    const populatedDivs = intel.divisions.filter((d) => d.member_count > 0);
     return buildSummaryReportPayload({
       title: `Data Employee · ${intel.workspace_name}`,
-      subtitle: `${intel.employees.total} terdaftar · ${intel.employees.online} sedang online`,
+      subtitle: `${intel.employees.total} terdaftar · ${populatedDivs.length} divisi aktif`,
       progressPercent: onlinePct,
       progressLabel: "Sedang online",
       progressTone: "good",
-      metrics: [
-        { label: `${intel.employees.active} aktif`, tone: "strong" },
-        { label: `${intel.employees.online} online`, tone: "good" },
-        { label: `${intel.divisions.filter((d) => d.member_count > 0).length} divisi` }
+      stats: [
+        { label: "Total", value: String(intel.employees.total), tone: "strong" },
+        { label: "Aktif", value: String(intel.employees.active), tone: "strong" },
+        { label: "Online", value: String(intel.employees.online), tone: "good" },
+        { label: "Divisi", value: String(populatedDivs.length), tone: "default" }
       ],
-      rows: intel.divisions.filter((d) => d.member_count > 0).map((d) => ({
+      metrics: intel.access_requests.pending_count > 0
+        ? [{ label: `${intel.access_requests.pending_count} menunggu approval akses`, tone: "warn" }]
+        : [],
+      rows: populatedDivs.map((d) => ({
         id: d.key || d.name,
         title: d.name,
         subtitle: d.members.map((m) => m.name).join(", "),
@@ -1398,12 +1556,20 @@ function extractStructuredReport(
   if (hasProjectKw) {
     const prjs = intel.projects || [];
     const avgProj = prjs.length > 0 ? Math.round(prjs.reduce((a, p) => a + (p.progress_percent || 0), 0) / prjs.length) : 0;
+    const totalDoneProj = prjs.reduce((a, p) => a + (p.done_tasks || 0), 0);
+    const totalOverdueProj = prjs.reduce((a, p) => a + (p.overdue_tasks || 0), 0);
     return buildSummaryReportPayload({
       title: "Daftar Proyek Workspace",
       subtitle: `${prjs.length} proyek terdaftar`,
       progressPercent: avgProj,
       progressLabel: "Rata-rata progres",
-      metrics: [{ label: `${prjs.length} proyek`, tone: "strong" }],
+      stats: [
+        { label: "Proyek", value: String(prjs.length), tone: "strong" },
+        { label: "Rata-rata", value: `${avgProj}%`, tone: avgProj >= 75 ? "good" : "strong" },
+        { label: "Tugas Selesai", value: String(totalDoneProj), tone: "good" },
+        { label: "Terlambat", value: String(totalOverdueProj), tone: totalOverdueProj > 0 ? "danger" : "good" }
+      ],
+      metrics: [],
       rows: prjs.map((p) => ({
         id: p.id,
         title: p.name,
@@ -1421,11 +1587,18 @@ function extractStructuredReport(
   // 10. General task breakdown
   if (hasTaskKw) {
     return buildTaskReportPayload({
-      title: `Ringkasan Tugas Workspace`,
+      title: "Statistik Tugas Workspace",
       subtitle: intel.workspace_name,
+      stats: [
+        { label: "Total Tugas", value: String(intel.tasks.total), tone: "strong" },
+        { label: "Aktif", value: String(intel.tasks.active), sublabel: intel.tasks.unassigned_active > 0 ? `${intel.tasks.unassigned_active} tanpa PIC` : undefined, tone: "strong" },
+        { label: "Selesai", value: String(intel.tasks.done), tone: intel.tasks.done > 0 ? "good" : "default" },
+        { label: "Terlambat", value: String(intel.tasks.overdue_count), tone: intel.tasks.overdue_count > 0 ? "danger" : "good" }
+      ],
       tasks: intel.tasks.all_active,
       doneCount: intel.tasks.done,
-      totalCount: intel.tasks.total
+      totalCount: intel.tasks.total,
+      emptyNote: "Belum ada tugas aktif di workspace saat ini."
     });
   }
 
@@ -1438,10 +1611,13 @@ function extractStructuredReport(
       subtitle: `${intel.boards.length} board aktif`,
       progressPercent: totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0,
       progressLabel: "Penyelesaian",
-      metrics: [
-        { label: `${intel.boards.length} board`, tone: "strong" },
-        { label: `${intel.tasks.active} aktif` }
+      stats: [
+        { label: "Board", value: String(intel.boards.length), tone: "strong" },
+        { label: "Total Tugas", value: String(totalAll), tone: "strong" },
+        { label: "Aktif", value: String(intel.tasks.active), tone: "default" },
+        { label: "Terlambat", value: String(intel.tasks.overdue_count), tone: intel.tasks.overdue_count > 0 ? "danger" : "good" }
       ],
+      metrics: [],
       rows: intel.boards.map((b) => ({
         id: b.id,
         title: b.name,
@@ -1463,10 +1639,11 @@ function extractStructuredReport(
       progressPercent: reqs.length === 0 ? 100 : Math.max(20, 100 - reqs.length * 15),
       progressLabel: reqs.length === 0 ? "Semua diproses" : "Menunggu approval",
       progressTone: reqs.length === 0 ? "good" : "warn",
-      metrics: [
-        { label: `${intel.access_requests.pending_count} permintaan`, tone: intel.access_requests.pending_count > 0 ? "warn" : "good" },
-        { label: `${intel.access_requests.pending_invitations_count} undangan pending` }
+      stats: [
+        { label: "Permintaan Pending", value: String(intel.access_requests.pending_count), tone: intel.access_requests.pending_count > 0 ? "warn" : "good" },
+        { label: "Undangan Pending", value: String(intel.access_requests.pending_invitations_count), tone: "strong" }
       ],
+      metrics: [],
       rows: reqs.map((r, i) => ({
         id: `acc_${i}`,
         title: r.name,
@@ -1481,15 +1658,50 @@ function extractStructuredReport(
     });
   }
 
-  // 13. Polls / Meetings / Drive
+  // 13. Feed Beranda
+  if (hasFeedKw) {
+    const latest = intel.feed.latest_posts || [];
+    return buildSummaryReportPayload({
+      title: "Statistik Feed Beranda",
+      subtitle: intel.workspace_name,
+      progressPercent: intel.feed.posts_count > 0 ? 100 : 0,
+      progressLabel: "Aktivitas Feed",
+      progressTone: "brand",
+      stats: [
+        { label: "Postingan", value: String(intel.feed.posts_count), tone: "strong" },
+        { label: "Komentar", value: String(intel.feed.comments_count), tone: "strong" },
+        { label: "Top Likes", value: String(intel.feed.top_post?.likes || 0), tone: "good" }
+      ],
+      metrics: intel.feed.top_post ? [{ label: `Terpopuler: ${intel.feed.top_post.author} (${intel.feed.top_post.likes} suka)`, tone: "good" }] : [],
+      rows: latest.map((p, idx) => ({
+        id: `feed_${idx}`,
+        title: p.content || "(Lampiran / media)",
+        subtitle: `${p.author} · ${p.created_at}`,
+        right_value: `${p.likes} suka · ${p.comments} kmtr`,
+        user_names: [p.author],
+        href: "/beranda"
+      })),
+      emptyNote: "Belum ada postingan di Beranda.",
+      ctaLabel: "Buka Beranda",
+      ctaHref: "/beranda"
+    });
+  }
+
+  // 14. Polls
   if (hasPollKw) {
     const polls = intel.polls || [];
+    const totalVotes = polls.reduce((sum, pl) => sum + (pl.total_votes || 0), 0);
     return buildSummaryReportPayload({
       title: "Data Polling Workspace",
       subtitle: `${polls.length} polling`,
       progressPercent: polls.length > 0 ? 100 : 0,
       progressLabel: "Tercatat",
-      metrics: [{ label: `${polls.length} polling`, tone: "strong" }],
+      stats: [
+        { label: "Total Polling", value: String(polls.length), tone: "strong" },
+        { label: "Total Suara", value: String(totalVotes), tone: "strong" },
+        { label: "Aktif", value: String(polls.filter((pl) => !pl.closed).length), tone: "good" }
+      ],
+      metrics: [],
       rows: polls.map((pl, idx) => ({
         id: `pl_${idx}`,
         title: pl.question,
@@ -1504,6 +1716,34 @@ function extractStructuredReport(
     });
   }
 
+  // 15. Chat & Groups
+  if (hasChatKw) {
+    const groups = intel.chat.groups || [];
+    return buildSummaryReportPayload({
+      title: "Statistik Chatting & Grup",
+      subtitle: intel.workspace_name,
+      progressPercent: 100,
+      progressLabel: "Aktif",
+      progressTone: "good",
+      stats: [
+        { label: "Grup Chat", value: String(intel.chat.groups_count), tone: "strong" },
+        { label: "Percakapan DM", value: String(intel.chat.dm_count), tone: "strong" },
+        { label: "Total Pesan", value: String(intel.chat.messages_count), tone: "default" }
+      ],
+      metrics: [],
+      rows: groups.map((g, idx) => ({
+        id: `grp_${idx}`,
+        title: g.name,
+        right_value: `${g.members_count} anggota`,
+        href: "/messages"
+      })),
+      emptyNote: "Belum ada grup percakapan.",
+      ctaLabel: "Buka Pesan",
+      ctaHref: "/messages"
+    });
+  }
+
+  // 16. Meetings
   if (hasMeetingKw) {
     const upcoming = intel.meetings.upcoming || [];
     return buildSummaryReportPayload({
@@ -1511,7 +1751,11 @@ function extractStructuredReport(
       subtitle: `${intel.meetings.total} total meeting`,
       progressPercent: upcoming.length > 0 ? 100 : 0,
       progressLabel: "Terjadwal",
-      metrics: [{ label: `${upcoming.length} mendatang`, tone: "strong" }],
+      stats: [
+        { label: "Mendatang", value: String(upcoming.length), tone: "strong" },
+        { label: "Total Tercatat", value: String(intel.meetings.total), tone: "default" }
+      ],
+      metrics: [],
       rows: upcoming.map((m, idx) => ({
         id: `mt_${idx}`,
         title: m.title,
@@ -1525,6 +1769,38 @@ function extractStructuredReport(
     });
   }
 
+  // 17. Reminders
+  if (hasReminderKw) {
+    const pending = intel.reminders.pending || [];
+    const doneRem = Math.max(0, intel.reminders.total - pending.length);
+    const pct = intel.reminders.total > 0 ? Math.round((doneRem / intel.reminders.total) * 100) : 100;
+    return buildSummaryReportPayload({
+      title: "Pengingat Aktif Workspace",
+      subtitle: `${pending.length} belum selesai dari ${intel.reminders.total} total`,
+      progressPercent: pct,
+      progressLabel: "Selesai",
+      progressTone: pending.length === 0 ? "good" : "brand",
+      stats: [
+        { label: "Pending", value: String(pending.length), tone: pending.length > 0 ? "warn" : "good" },
+        { label: "Selesai", value: String(doneRem), tone: "good" },
+        { label: "Total", value: String(intel.reminders.total), tone: "strong" }
+      ],
+      metrics: [],
+      rows: pending.map((r, idx) => ({
+        id: `rem_${idx}`,
+        title: r.title,
+        subtitle: r.due ? `Jatuh tempo: ${r.due}` : "Tanpa waktu khusus",
+        status_label: "Aktif",
+        status_tone: "warn",
+        href: "/schedule"
+      })),
+      emptyNote: "Tidak ada pengingat yang belum selesai.",
+      ctaLabel: "Buka Jadwal",
+      ctaHref: "/schedule"
+    });
+  }
+
+  // 18. Drive
   if (hasDriveKw) {
     const items = intel.drive.items || [];
     return buildSummaryReportPayload({
@@ -1533,7 +1809,10 @@ function extractStructuredReport(
       progressPercent: items.length > 0 ? 100 : 0,
       progressLabel: "Tersedia",
       progressTone: "good",
-      metrics: [{ label: `${intel.drive.total} shortcut`, tone: "strong" }],
+      stats: [
+        { label: "Total Shortcut", value: String(intel.drive.total), tone: "strong" }
+      ],
+      metrics: [],
       rows: items.map((d, idx) => ({
         id: `dr_${idx}`,
         title: d.title,
@@ -1544,6 +1823,29 @@ function extractStructuredReport(
       emptyNote: "Belum ada shortcut Drive.",
       ctaLabel: "Buka Drive",
       ctaHref: "/drive"
+    });
+  }
+
+  // 19. Recent Activity
+  if (hasActivityKw) {
+    const acts = intel.activity_recent || [];
+    return buildSummaryReportPayload({
+      title: "Aktivitas Terbaru Workspace",
+      subtitle: intel.generated_at_wib,
+      progressPercent: acts.length > 0 ? 100 : 0,
+      progressLabel: "Tercatat",
+      stats: [
+        { label: "Aktivitas Terbaru", value: String(acts.length), tone: "strong" }
+      ],
+      metrics: [],
+      rows: acts.map((a, idx) => ({
+        id: `act_${idx}`,
+        title: a,
+        href: "/beranda"
+      })),
+      emptyNote: "Belum ada log aktivitas terbaru.",
+      ctaLabel: "Buka Beranda",
+      ctaHref: "/beranda"
     });
   }
 
@@ -1582,6 +1884,14 @@ export async function generateCircleBotReply(params: {
     };
   }
 
+  const salesResult = answerSalesPipelineQuery(trimmed, db, senderUser);
+  if (salesResult.handled) {
+    return {
+      text: salesResult.text,
+      report: salesResult.report ?? null
+    };
+  }
+
   const structuredReport = extractStructuredReport(trimmed, intel);
   const deterministicReply = answerWorkspaceQuestionDeterministically(trimmed, db, senderUser, now);
 
@@ -1593,7 +1903,11 @@ export async function generateCircleBotReply(params: {
 
   // If GEMINI_API_KEY is available, use gemini-4-hydrogen grounded strictly on real live snapshot
   if (!ai) {
-    return { text: deterministicReply };
+    const isHelpFallback = /^Halo!\s*Saya/i.test(deterministicReply);
+    return {
+      text: deterministicReply,
+      report: isHelpFallback ? null : buildFullOverviewReport(intel)
+    };
   }
 
   try {
@@ -1645,5 +1959,9 @@ export async function generateCircleBotReply(params: {
     console.warn("[CircleBot] Gemini fallback to deterministic intelligence:", (err as any)?.message || err);
   }
 
-  return { text: deterministicReply };
+  const isHelpFallback = /^Halo!\s*Saya/i.test(deterministicReply);
+  return {
+    text: deterministicReply,
+    report: isHelpFallback ? null : buildFullOverviewReport(intel)
+  };
 }

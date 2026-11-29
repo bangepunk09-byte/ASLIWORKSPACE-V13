@@ -3,13 +3,8 @@ import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Home,
   MessageCircle,
-  Hash,
-  Users,
-  Network,
   CheckSquare,
-  FolderKanban,
   Bell,
-  Settings,
   Search,
   Moon,
   Sun,
@@ -19,17 +14,14 @@ import {
   ChevronsRight,
   FlaskConical,
   Newspaper,
-  CalendarDays,
   Volume2,
   VolumeX,
-  HardDrive,
   ChevronRight,
   ChevronDown,
   Check,
   User as UserIcon,
-  ShoppingBag,
-  Archive,
-  ArrowLeftRight
+  ArrowLeftRight,
+  ArrowUpDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
@@ -42,27 +34,15 @@ import TopNotificationPopup from "./TopNotificationPopup";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
+import { DEFAULT_SIDEBAR_NAV, getOrderedSidebarNav } from "../lib/sidebarNav";
+import { SidebarOrderDialog } from "./SidebarOrderEditor";
 
 const warmNavTarget = (path) => {
   preloadRoute(path);
   prefetchRouteData(path);
 };
 
-const NAV = [
-  { to: "/", icon: Home, label: "Dashboard", id: "home", group: "main" },
-  { to: "/beranda", icon: Newspaper, label: "Beranda", id: "beranda", group: "main" },
-  { to: "/messages", icon: MessageCircle, label: "Pesan", id: "messages", group: "main" },
-  { to: "/schedule", icon: CalendarDays, label: "Jadwal", id: "schedule", group: "collab" },
-  { to: "/groups", icon: Hash, label: "Grup", id: "groups", group: "collab" },
-  { to: "/directory", icon: HardDrive, label: "Direktori Drive", id: "directory", group: "collab" },
-  { to: "/marketplace", icon: ShoppingBag, label: "Marketplace", id: "marketplace", group: "collab", requiresMarketplace: true },
-  { to: "/employee", icon: Users, label: "Employee", id: "employee", group: "org" },
-  { to: "/org", icon: Network, label: "Struktur Organisasi", id: "org", group: "org" },
-  { to: "/tasks", icon: CheckSquare, label: "Tugas", id: "tasks", group: "main" },
-  { to: "/projects", icon: FolderKanban, label: "Proyek", id: "projects", group: "org" },
-  { to: "/archives", icon: Archive, label: "Arsip Dokumen", id: "archives", group: "sys", requiresArchiveAccess: true },
-  { to: "/settings", icon: Settings, label: "Pengaturan", id: "settings", group: "sys" },
-];
+const NAV = DEFAULT_SIDEBAR_NAV;
 
 const MOBILE_TABS = [
   { to: "/", icon: Home, label: "Dashboard", id: "home" },
@@ -119,12 +99,15 @@ const NavItem = memo(function NavItem({ item, toPath, compact, unread, onClick }
 
 
 const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
-  const { me, ws, savePrefs, logout, unread, isDemo, t, updateAvailabilityStatus, canAccessArchives, currentRoomSlug } = useApp();
+  const { me, ws, savePrefs, logout, unread, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, currentRoomSlug } = useApp();
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
+  const [orderDialogOpen, setOrderDialogOpen] = useState(false);
   const { isInstalled } = usePWAInstall();
   const navigate = useNavigate();
   const dark = document.documentElement.classList.contains("dark");
+  const isSuperAdmin = me?.role === "super_admin";
+  const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
   const currentStatusMeta = getAvailabilityStatusMeta(me?.availability_status);
   const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
   const withRoom = (p) => (p === "/" ? roomPrefix : `${roomPrefix}${p}`);
@@ -202,10 +185,30 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         </button>
       </div>
       <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3 scroll-thin">
-        {NAV.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives)).map((n) => (
+        {orderedNav.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales)).map((n) => (
           <NavItem key={n.id} item={n} toPath={withRoom(n.to)} compact={compact} unread={unread} />
         ))}
       </nav>
+      {isSuperAdmin && (
+        <div className="px-3 pb-2 pt-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              playSound("click");
+              setOrderDialogOpen(true);
+            }}
+            title="Atur urutan menu sidebar"
+            data-testid="sidebar-reorder-btn"
+            className={`flex h-8 w-full items-center gap-2 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 px-2.5 text-xs font-semibold text-sub hover:border-brand/40 hover:bg-surface2 hover:text-ink transition-colors cursor-pointer ${
+              compact ? "justify-center px-0" : ""
+            }`}
+          >
+            <ArrowUpDown size={14} className="shrink-0 text-brand" />
+            {!compact && <span className="truncate">Atur Urutan Menu</span>}
+          </button>
+          <SidebarOrderDialog open={orderDialogOpen} onOpenChange={setOrderDialogOpen} />
+        </div>
+      )}
       <div className="border-t border-slate-200/70 dark:border-slate-800/70 px-2.5 py-2.5 space-y-1.5 relative">
         {statusMenuOpen && (
           <>
@@ -383,7 +386,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
 function MobileNav({ openSearch }) {
   const [more, setMore] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
-  const { unread, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, currentRoomSlug } = useApp();
+  const { unread, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, currentRoomSlug } = useApp();
   const loc = useLocation();
   const navigate = useNavigate();
   const dark = document.documentElement.classList.contains("dark");
@@ -406,15 +409,16 @@ function MobileNav({ openSearch }) {
     if (next) playSound("click");
   };
 
-  const currentNav = NAV.find((n) => (n.to === "/" ? strippedPath === "/" : strippedPath.startsWith(n.to)));
+  const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
+  const currentNav = orderedNav.find((n) => (n.to === "/" ? strippedPath === "/" : strippedPath.startsWith(n.to)));
   const activeTitle = currentNav ? t(`nav_${currentNav.id}`, currentNav.label) : (ws?.brand_name || "ASLI");
 
   const marketplaceOn = ws?.marketplace_enabled !== false;
-  const collabItems = NAV.filter(
+  const collabItems = orderedNav.filter(
     (n) => ["schedule", "directory", "groups", "marketplace"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
   );
-  const orgItems = NAV.filter((n) => ["employee", "org", "projects"].includes(n.id));
-  const sysItems = NAV.filter((n) => ["archives", "settings"].includes(n.id) && (!n.requiresArchiveAccess || canAccessArchives));
+  const orgItems = orderedNav.filter((n) => ["employee", "hr", "sales", "org", "projects"].includes(n.id) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales));
+  const sysItems = orderedNav.filter((n) => ["archives", "settings"].includes(n.id) && (!n.requiresArchiveAccess || canAccessArchives));
 
   return (
     <>

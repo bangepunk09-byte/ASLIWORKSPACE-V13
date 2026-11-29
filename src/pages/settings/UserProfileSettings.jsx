@@ -10,15 +10,13 @@ import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { Card } from "./AdminPanels";
 import { DEFAULT_ORG_LEVELS, inferUserOrgLevel } from "../../lib/orgLevels";
+import {
+  EMPLOYMENT_OPTIONS,
+  isContractOrProbation,
+  validateContractDatesClient,
+} from "../../lib/hrUtils";
 
 const DEFAULT_DEPARTMENTS = ["Management", "Marketing", "Sales", "IT", "Finance", "Legal", "HRGA"];
-const EMPLOYMENT_OPTIONS = [
-  ["Full-time", "Penuh Waktu"],
-  ["Part-time", "Paruh Waktu"],
-  ["Contract", "Kontrak"],
-  ["Intern", "Magang"],
-  ["On leave", "Sedang Cuti"],
-];
 
 export function UserProfileSettings() {
   const { me, ws, setSession, reloadUsers } = useApp();
@@ -30,6 +28,8 @@ export function UserProfileSettings() {
     phone: me?.phone || "",
     employee_id: me?.employee_id || "",
     employment_status: me?.employment_status || "",
+    contract_start: me?.contract_start || "",
+    contract_end: me?.contract_end || "",
     join_date: me?.join_date || "",
     bio: me?.bio || "",
     avatar: me?.avatar || me?.picture || PRESET_AVATARS[0],
@@ -62,6 +62,8 @@ export function UserProfileSettings() {
       phone: me.phone || "",
       employee_id: me.employee_id || "",
       employment_status: me.employment_status || "",
+      contract_start: me.contract_start || "",
+      contract_end: me.contract_end || "",
       join_date: me.join_date || "",
       bio: me.bio || "",
       avatar: me.avatar || me.picture || PRESET_AVATARS[0],
@@ -123,16 +125,24 @@ export function UserProfileSettings() {
     }
   };
 
+  const needsContractPeriod = isContractOrProbation(f.employment_status);
+
   const handleSave = async (e) => {
     if (e) e.preventDefault();
     if (!f.name.trim()) {
       return toast.error("Nama lengkap wajib diisi.");
+    }
+    const contractErr = validateContractDatesClient(f.employment_status, f.contract_start, f.contract_end);
+    if (contractErr) {
+      return toast.error(contractErr);
     }
     setBusy(true);
     try {
       const payload = {
         ...f,
         name: f.name.trim(),
+        contract_start: needsContractPeriod ? f.contract_start : null,
+        contract_end: needsContractPeriod ? f.contract_end : null,
         avatar: f.avatar || f.picture || "",
         picture: f.avatar || f.picture || "",
         custom: f.custom_fields || {},
@@ -380,6 +390,37 @@ export function UserProfileSettings() {
               ))}
             </AppSelect>
           </div>
+
+          {needsContractPeriod && (
+            <>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  Mulai {f.employment_status === "Probation" ? "Probation" : "Kontrak"} <span className="text-rose-500">*</span>
+                </label>
+                <DatePicker
+                  showQuickPresets={false}
+                  value={f.contract_start || ""}
+                  onChange={(val) => setF({ ...f, contract_start: val })}
+                  placeholder="Pilih tanggal mulai"
+                  className="h-10 w-full rounded-xl border bg-surface2 px-3 text-xs outline-none focus:border-brand"
+                  data-testid="profile-settings-contract-start-input"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  Akhir {f.employment_status === "Probation" ? "Probation" : "Kontrak"} <span className="text-rose-500">*</span>
+                </label>
+                <DatePicker
+                  showQuickPresets={false}
+                  value={f.contract_end || ""}
+                  onChange={(val) => setF({ ...f, contract_end: val })}
+                  placeholder="Pilih tanggal berakhir"
+                  className="h-10 w-full rounded-xl border bg-surface2 px-3 text-xs outline-none focus:border-brand"
+                  data-testid="profile-settings-contract-end-input"
+                />
+              </div>
+            </>
+          )}
 
           <div>
             <label className="mb-1 block text-xs font-semibold text-sub">Tanggal Bergabung</label>

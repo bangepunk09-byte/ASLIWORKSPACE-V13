@@ -23,16 +23,15 @@ import {
   formatLocationTimeAgo,
 } from "../lib/liveLocation";
 import { LiveLocationMapDialog } from "../components/LiveLocationMapDialog";
+import {
+  EMPLOYMENT_OPTIONS,
+  EMPLOYMENT_LABELS,
+  isContractOrProbation,
+  validateContractDatesClient,
+  formatShortDateId,
+} from "../lib/hrUtils";
 
 const MODES = ["Office", "Remote", "Hybrid", "On-site", "Kustom"];
-const EMPLOYMENT_OPTIONS = [
-  ["Full-time", "Penuh Waktu"],
-  ["Part-time", "Paruh Waktu"],
-  ["Contract", "Kontrak"],
-  ["Intern", "Magang"],
-  ["On leave", "Sedang Cuti"],
-];
-const EMPLOYMENT_LABELS = Object.fromEntries(EMPLOYMENT_OPTIONS);
 
 const DEFAULT_COVER_BG = "linear-gradient(120deg, var(--s-red), var(--s-purple), var(--s-blue))";
 const COVER_PRESETS = [
@@ -87,8 +86,14 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
   const liveCompletion = useMemo(() => getProfileCompletion(f), [f]);
 
   const [saving, setSaving] = useState(false);
+  const needsContractPeriod = isContractOrProbation(f.employment_status);
   const save = async () => {
     if (saving) return;
+    const contractErr = validateContractDatesClient(f.employment_status, f.contract_start, f.contract_end);
+    if (contractErr) {
+      toast.error(contractErr);
+      return;
+    }
     const keys = [
       "name",
       "picture",
@@ -99,6 +104,8 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       "phone",
       "employee_id",
       "employment_status",
+      "contract_start",
+      "contract_end",
       "join_date",
       "bio",
       "work_mode",
@@ -110,6 +117,10 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       ...(isAdmin ? ["job_title", "org_level", "department", "division", "team", "manager_id"] : []),
     ];
     const body = Object.fromEntries(keys.filter((k) => f[k] !== undefined).map((k) => [k, f[k]]));
+    if (!isContractOrProbation(body.employment_status)) {
+      body.contract_start = null;
+      body.contract_end = null;
+    }
     if (body.picture && !body.avatar) body.avatar = body.picture;
     if (body.avatar && !body.picture) body.picture = body.avatar;
     if (body.custom) body.custom_fields = body.custom;
@@ -188,6 +199,30 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
           <Field label={tr("profile_field_phone", "No. Telepon")}><input value={f.phone || ""} onChange={set("phone")} className={inp} data-testid="profile-phone-input" /></Field>
           <Field label={tr("profile_field_empid", "ID Employee")}><input value={f.employee_id || ""} onChange={set("employee_id")} placeholder="mis. EMP-001" className={inp} data-testid="profile-employee-id-input" /></Field>
           <Field label={tr("profile_field_employment", "Status Kepegawaian")}><AppSelect value={f.employment_status || ""} onChange={set("employment_status")} placeholder="Pilih status" className={inp} data-testid="profile-employment-status-select">{EMPLOYMENT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</AppSelect></Field>
+          {needsContractPeriod && (
+            <>
+              <Field label={`Mulai ${f.employment_status === "Probation" ? "Probation" : "Kontrak"} *`}>
+                <DatePicker
+                  showQuickPresets={false}
+                  value={f.contract_start || ""}
+                  onChange={(val) => setF({ ...f, contract_start: val })}
+                  placeholder="Pilih tanggal mulai"
+                  className={inp}
+                  data-testid="profile-contract-start-input"
+                />
+              </Field>
+              <Field label={`Akhir ${f.employment_status === "Probation" ? "Probation" : "Kontrak"} *`}>
+                <DatePicker
+                  showQuickPresets={false}
+                  value={f.contract_end || ""}
+                  onChange={(val) => setF({ ...f, contract_end: val })}
+                  placeholder="Pilih tanggal berakhir"
+                  className={inp}
+                  data-testid="profile-contract-end-input"
+                />
+              </Field>
+            </>
+          )}
           <Field label={tr("profile_field_join", "Tanggal Bergabung")}><DatePicker showQuickPresets={false} value={f.join_date || ""} onChange={(val) => setF({ ...f, join_date: val })} placeholder="Pilih tanggal bergabung" className={inp} data-testid="profile-join-date-input" /></Field>
           {isAdmin && <>
             <Field label={tr("profile_field_job", "Jabatan")}><input value={f.job_title || ""} onChange={set("job_title")} className={inp} data-testid="profile-title-input" /></Field>
@@ -596,12 +631,22 @@ export default function Profile() {
       ) {
         loadProfileMeetings();
       }
+      if (evt?.type === "users:changed" && evt?.user?.user_id === uid) {
+        setP((prev) => ({ ...(prev || {}), ...evt.user }));
+      } else if (evt?.type === "hr:changed" && (!evt?.user_id || evt.user_id === uid)) {
+        api.get(`/users/${uid}`).then((r) => {
+          if (r?.data?.user_id === uid) setP(r.data);
+        }).catch(() => {});
+      }
     });
-  }, [subscribe, loadFeedHistory, loadProfileMeetings]);
+  }, [subscribe, uid, loadFeedHistory, loadProfileMeetings]);
 
   const activeRawP = rawP?.user_id === uid ? rawP : null;
   const liveUser = (uid === me?.user_id ? me : null) || userMap?.[uid];
   const baseP = activeRawP || liveUser || { user_id: uid, name: "Employee", job_title: "Anggota Tim" };
+  const baseUpdTs = baseP?.updated_at ? new Date(baseP.updated_at).getTime() : 0;
+  const liveUpdTs = liveUser?.updated_at ? new Date(liveUser.updated_at).getTime() : 0;
+  const liveIsNewer = Boolean(liveUser && liveUpdTs >= baseUpdTs);
   const baseLocTs = baseP?.live_location?.updated_at ? new Date(baseP.live_location.updated_at).getTime() : 0;
   const liveLocTs = liveUser?.live_location?.updated_at ? new Date(liveUser.live_location.updated_at).getTime() : 0;
   const resolvedLiveLocation =
@@ -612,8 +657,8 @@ export default function Profile() {
         : (baseP?.live_location ?? liveUser?.live_location ?? null);
   const p = liveUser
     ? {
-        ...liveUser,
-        ...baseP,
+        ...(liveIsNewer ? baseP : liveUser),
+        ...(liveIsNewer ? liveUser : baseP),
         online: liveUser.online ?? baseP.online,
         availability_status: liveUser.availability_status || baseP.availability_status,
         live_location: resolvedLiveLocation,
@@ -726,7 +771,7 @@ export default function Profile() {
   };
   const mgr = userMap[p.manager_id];
   const isDeadlineToday = Boolean(hasDeadlineToday?.(p.user_id));
-  const canEdit = Boolean(p.can_edit || uid === me?.user_id || ["super_admin", "workspace_admin"].includes(me?.role));
+  const canEdit = Boolean(uid && me?.user_id && uid === me.user_id);
   const profileComp = useMemo(() => getProfileCompletion(p), [p]);
 
   // Compute weekly & monthly meeting statistics for this profile user
@@ -890,6 +935,9 @@ export default function Profile() {
     [Phone, tr("profile_info_phone", "Telepon"), p.phone, "phone"],
     [IdCard, tr("profile_info_empid", "ID Employee"), p.employee_id, "employee_id"],
     [Briefcase, tr("profile_info_employment", "Kepegawaian"), EMPLOYMENT_LABELS[p.employment_status] || p.employment_status, "employment_status"],
+    ...(isContractOrProbation(p.employment_status) && (p.contract_start || p.contract_end)
+      ? [[Calendar, `Periode ${p.employment_status === "Probation" ? "Probation" : "Kontrak"}`, `${formatShortDateId(p.contract_start)} – ${formatShortDateId(p.contract_end)}`, "employment_status"]]
+      : []),
     [Calendar, tr("profile_info_join", "Bergabung"), p.join_date, "join_date"],
     [MapPin, tr("profile_info_location", "Lokasi"), [p.office, p.city, (p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode].filter(Boolean).join(" · ")],
     [Users2, tr("profile_info_division", "Divisi / Tim"), [p.division, p.team].filter(Boolean).join(" / ")],

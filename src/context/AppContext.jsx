@@ -22,7 +22,7 @@ import {
 } from "../lib/workspaceCaches";
 import { preloadAllRoutes } from "../lib/routePreload";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
-import { canAccessEmployeeArchives } from "../lib/orgLevels";
+import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
 import { prefetchEmployeeArchives } from "../lib/archivesCache";
 import { setCachedDriveShortcuts } from "../data/initialDriveShortcuts";
@@ -1675,6 +1675,10 @@ export function AppProvider({ children }) {
     () => canAccessEmployeeArchives(me, { users, serverFlag: serverCanAccessArchives }),
     [me, users, serverCanAccessArchives]
   );
+  const canAccessHr = useMemo(() => canAccessHrHub(me), [me]);
+  const isHr = useMemo(() => isHrRole(me), [me]);
+  const canAccessSales = useMemo(() => canAccessSalesPipeline(me), [me]);
+  const salesPersona = useMemo(() => getUserSalesPersona(me), [me]);
 
   // Gently prewarm Employee Archives cache in background so clicking "Arsip Dokumen" renders in 0ms
   useEffect(() => {
@@ -1684,6 +1688,26 @@ export function AppProvider({ children }) {
     }, 350);
     return () => clearTimeout(timer);
   }, [me?.user_id, canAccessArchives]);
+
+  // Gently prewarm Sales Pipeline cache in background so clicking "Sales Pipeline" renders in 0ms
+  useEffect(() => {
+    if (!me?.user_id || !canAccessSales) return;
+    const timer = setTimeout(() => {
+      api
+        .get("/sales/overview")
+        .then(({ data }) => {
+          if (data && Array.isArray(data.deals)) {
+            try {
+              localStorage.setItem("asli_sales_overview_cache_v3", JSON.stringify(data));
+            } catch {
+              // ignore storage error
+            }
+          }
+        })
+        .catch(() => {});
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [me?.user_id, canAccessSales]);
 
   // Quietly keep live GPS location fresh when browser geolocation permission is already granted
   useEffect(() => {
@@ -1734,6 +1758,10 @@ export function AppProvider({ children }) {
       allStatuses,
       getStatusesForDivision,
       isAdmin: ["super_admin", "workspace_admin"].includes(me?.role),
+      isHr,
+      canAccessHr,
+      canAccessSales,
+      salesPersona,
       isManager: ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(me?.role),
       canAccessArchives,
       isDemo: !!me?.is_demo,
@@ -1755,7 +1783,7 @@ export function AppProvider({ children }) {
       syncCloudNow,
       connectCloudGoogle,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

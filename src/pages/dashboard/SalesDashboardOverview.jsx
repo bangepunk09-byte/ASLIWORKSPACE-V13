@@ -1,0 +1,1122 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  TrendingUp,
+  BarChart3,
+  CalendarClock,
+  Scale,
+  Users,
+  RefreshCw,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronRight,
+  MessageCircle,
+  Mail,
+  Plus,
+  Clock,
+  RotateCcw,
+  LayoutGrid,
+} from "lucide-react";
+import { toast } from "sonner";
+import { useApp } from "../../context/AppContext";
+import { api, invalidateApiGetCache } from "../../lib/api";
+import { Avatar } from "../../components/common";
+import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
+import SalesDealDrawer from "../sales/SalesDealDrawer";
+import {
+  SALES_STAGES,
+  STAGE_MAP,
+  LEGAL_STATUS_MAP,
+  LEGAL_POSITION_MAP,
+  INVOICE_STATUS_MAP,
+  formatIdrCurrency,
+  formatCompactIdr,
+  formatShortDateId,
+  formatRelativeDayLabel,
+  buildSalesWhatsAppUrl,
+  buildSalesMailtoUrl,
+} from "../../lib/salesUtils";
+
+const SALES_CACHE_KEY = "asli_sales_overview_cache_v3";
+
+export const SALES_WIDGET_KEYS = [
+  "kpi",
+  "funnel",
+  "followups",
+  "legal_invoice",
+  "pic_performance",
+  "client_lifecycle",
+];
+
+export const DEFAULT_SALES_DASHBOARD_LAYOUT = {
+  order: [...SALES_WIDGET_KEYS],
+  visible: {
+    kpi: true,
+    funnel: true,
+    followups: true,
+    legal_invoice: true,
+    pic_performance: true,
+    client_lifecycle: true,
+  },
+  density: "spacious",
+};
+
+export const SALES_DASHBOARD_WIDGET_META = {
+  kpi: {
+    title: "KPI Nilai Pipeline, Deal Aktif & Win Rate",
+    desc: "Ringkasan nilai pipeline aktif, win rate, deal tertahan, dan kepatuhan follow-up",
+    icon: TrendingUp,
+  },
+  funnel: {
+    title: "Funnel 10 Proses & Deal Tertahan SLA",
+    desc: "Distribusi deal per proses serta daftar deal yang melewati batas hari",
+    icon: BarChart3,
+  },
+  followups: {
+    title: "Daftar Follow-Up Hari Ini & Terlewat",
+    desc: "Agenda tindak lanjut prioritas lengkap dengan akses cepat WhatsApp & Email",
+    icon: CalendarClock,
+  },
+  legal_invoice: {
+    title: "Antrean Dokumen Legal & Status Invoice",
+    desc: "Pantau posisi draf NDA/PKS serta tagihan invoice menunggak atau berjalan",
+    icon: Scale,
+  },
+  pic_performance: {
+    title: "Performa & Beban Deal per PIC Sales",
+    desc: "Perbandingan jumlah deal aktif, nilai pipeline, dan win rate tiap PIC",
+    icon: Users,
+  },
+  client_lifecycle: {
+    title: "Siklus Klien Aktif, Upsell & Kontrak Berakhir",
+    desc: "Jadwal check-in 30 hari, peluang upsell 60 hari, dan pengingat perpanjangan kontrak",
+    icon: RefreshCw,
+  },
+};
+
+let SALES_OVERVIEW_MEM = null;
+
+function readCachedOverview() {
+  if (SALES_OVERVIEW_MEM) return SALES_OVERVIEW_MEM;
+  try {
+    const raw = localStorage.getItem(SALES_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.deals)) {
+      SALES_OVERVIEW_MEM = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
+function writeCachedOverview(data) {
+  if (!data || !Array.isArray(data.deals)) return;
+  SALES_OVERVIEW_MEM = data;
+  try {
+    localStorage.setItem(SALES_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function daysUntilIso(isoDate) {
+  if (!isoDate) return null;
+  const target = new Date(`${String(isoDate).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(target.getTime())) return null;
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  return Math.round((target.getTime() - today.getTime()) / 86400000);
+}
+
+export default function SalesDashboardOverview({
+  layout = DEFAULT_SALES_DASHBOARD_LAYOUT,
+  createOpen = false,
+  onCreateOpenChange,
+  onResetLayout,
+}) {
+  const { me, users, subscribe, reloadTasks } = useApp();
+  const navigate = useNavigate();
+
+  const [overview, setOverview] = useState(() => readCachedOverview());
+  const [loading, setLoading] = useState(() => !readCachedOverview());
+  const [selectedDealId, setSelectedDealId] = useState(null);
+
+  const loadOverview = useCallback(async ({ silent = false, bypassCache = false } = {}) => {
+    const cached = readCachedOverview();
+    if (!silent && !cached) setLoading(true);
+    if (bypassCache) invalidateApiGetCache("/sales");
+    try {
+      const { data } = await api.get("/sales/overview");
+      if (data) {
+        writeCachedOverview(data);
+        setOverview(data);
+      }
+    } catch (err) {
+      if (!silent) {
+        toast.error(err?.response?.data?.detail || "Gagal memuat ringkasan Sales Pipeline");
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOverview({ silent: Boolean(readCachedOverview()), bypassCache: false });
+  }, [loadOverview]);
+
+  useEffect(() => {
+    if (!subscribe) return;
+    return subscribe((msg) => {
+      if (
+        msg?.type === "sales:changed" ||
+        msg?.type === "tasks:changed" ||
+        msg?.type === "users:changed"
+      ) {
+        loadOverview({ silent: true, bypassCache: true });
+      }
+    });
+  }, [subscribe, loadOverview]);
+
+  const deals = useMemo(
+    () => (Array.isArray(overview?.deals) ? overview.deals : []),
+    [overview]
+  );
+
+  const directory = useMemo(() => {
+    if (Array.isArray(overview?.directory) && overview.directory.length > 0) {
+      return overview.directory;
+    }
+    if (Array.isArray(overview?.team_members) && overview.team_members.length > 0) {
+      return overview.team_members;
+    }
+    return (Array.isArray(users) ? users : []).filter(
+      (u) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted"
+    );
+  }, [overview, users]);
+
+  const userMap = useMemo(() => {
+    const map = new Map();
+    for (const u of directory) {
+      if (u?.user_id) map.set(u.user_id, u);
+    }
+    return map;
+  }, [directory]);
+
+  const selectedDeal = useMemo(
+    () => deals.find((d) => d.id === selectedDealId) || null,
+    [deals, selectedDealId]
+  );
+
+  const computed = useMemo(() => {
+    const activeDeals = deals.filter(
+      (d) => d.stage !== "closed_won" && d.stage !== "closed_lost"
+    );
+    const wonDeals = deals.filter((d) => d.stage === "closed_won");
+    const lostDeals = deals.filter((d) => d.stage === "closed_lost");
+    const closedTotal = wonDeals.length + lostDeals.length;
+    const winRatePct = closedTotal > 0 ? Math.round((wonDeals.length / closedTotal) * 100) : 0;
+
+    const totalPipelineValue = activeDeals.reduce(
+      (acc, d) => acc + Number(d.deal_value || 0),
+      0
+    );
+    const totalWonValue = wonDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+
+    const stalledDeals = activeDeals
+      .filter((d) => d.is_stalled || d.is_aging_breached)
+      .sort((a, b) => Number(b.days_in_stage || 0) - Number(a.days_in_stage || 0));
+    const stalledValue = stalledDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+
+    const avgDaysInStage =
+      activeDeals.length > 0
+        ? Math.round(
+            activeDeals.reduce((acc, d) => acc + Number(d.days_in_stage || 0), 0) /
+              activeDeals.length
+          )
+        : 0;
+
+    const withNextAction = activeDeals.filter((d) => d.has_next_action).length;
+    const coveragePct =
+      activeDeals.length > 0 ? Math.round((withNextAction / activeDeals.length) * 100) : 100;
+
+    const funnelStages = SALES_STAGES.map((st) => {
+      const stageDeals = deals.filter((d) => d.stage === st.key);
+      const value = stageDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+      return {
+        ...st,
+        count: stageDeals.length,
+        value,
+      };
+    });
+    const maxStageCount = Math.max(1, ...funnelStages.map((s) => s.count));
+
+    const followupDeals = activeDeals
+      .filter(
+        (d) =>
+          d.is_next_action_overdue ||
+          d.is_next_action_today ||
+          d.is_missing_next_action ||
+          Boolean(d.next_action_date)
+      )
+      .sort((a, b) => {
+        const score = (x) => {
+          if (x.is_next_action_overdue) return 0;
+          if (x.is_missing_next_action) return 1;
+          if (x.is_next_action_today) return 2;
+          return 3;
+        };
+        const diff = score(a) - score(b);
+        if (diff !== 0) return diff;
+        return String(a.next_action_date || "9999").localeCompare(
+          String(b.next_action_date || "9999")
+        );
+      });
+
+    const legalQueue = deals.filter(
+      (d) =>
+        d.is_waiting_legal ||
+        (d.nda_status && d.nda_status !== "not_started" && d.nda_status !== "signed") ||
+        (d.pks_status && d.pks_status !== "not_started" && d.pks_status !== "signed")
+    );
+
+    const invoiceQueue = deals
+      .filter(
+        (d) =>
+          d.is_invoice_overdue ||
+          (d.invoice_status && d.invoice_status !== "not_sent" && d.invoice_status !== "paid")
+      )
+      .sort((a, b) => Number(Boolean(b.is_invoice_overdue)) - Number(Boolean(a.is_invoice_overdue)));
+
+    const picMap = new Map();
+    for (const d of deals) {
+      const pid = d.sales_owner_id || "unassigned";
+      if (!picMap.has(pid)) {
+        const u = userMap.get(pid);
+        picMap.set(pid, {
+          user_id: pid,
+          name: u?.name || d.sales_owner_name || "Belum Ditentukan",
+          user: u || { user_id: pid, name: d.sales_owner_name || "?" },
+          activeCount: 0,
+          pipelineValue: 0,
+          stalledCount: 0,
+          wonCount: 0,
+          wonValue: 0,
+          lostCount: 0,
+        });
+      }
+      const row = picMap.get(pid);
+      if (d.stage === "closed_won") {
+        row.wonCount += 1;
+        row.wonValue += Number(d.deal_value || 0);
+      } else if (d.stage === "closed_lost") {
+        row.lostCount += 1;
+      } else {
+        row.activeCount += 1;
+        row.pipelineValue += Number(d.deal_value || 0);
+        if (d.is_stalled || d.is_aging_breached) row.stalledCount += 1;
+      }
+    }
+    const picRows = Array.from(picMap.values())
+      .map((r) => {
+        const closed = r.wonCount + r.lostCount;
+        return {
+          ...r,
+          winRate: closed > 0 ? Math.round((r.wonCount / closed) * 100) : 0,
+        };
+      })
+      .sort((a, b) => b.pipelineValue - a.pipelineValue || b.activeCount - a.activeCount);
+
+    const lifecycleDeals = wonDeals
+      .map((d) => ({
+        ...d,
+        contractDaysLeft: daysUntilIso(d.contract_end_date),
+        checkinDaysLeft: daysUntilIso(d.checkin_30d_date),
+        upsellDaysLeft: daysUntilIso(d.upsell_60d_date),
+      }))
+      .sort((a, b) => {
+        const aMin = Math.min(
+          a.contractDaysLeft ?? 9999,
+          a.checkinDaysLeft ?? 9999,
+          a.upsellDaysLeft ?? 9999
+        );
+        const bMin = Math.min(
+          b.contractDaysLeft ?? 9999,
+          b.checkinDaysLeft ?? 9999,
+          b.upsellDaysLeft ?? 9999
+        );
+        return aMin - bMin;
+      });
+
+    return {
+      activeDeals,
+      wonDeals,
+      lostDeals,
+      winRatePct,
+      totalPipelineValue,
+      totalWonValue,
+      stalledDeals,
+      stalledValue,
+      avgDaysInStage,
+      coveragePct,
+      funnelStages,
+      maxStageCount,
+      followupDeals,
+      legalQueue,
+      invoiceQueue,
+      picRows,
+      lifecycleDeals,
+    };
+  }, [deals, userMap]);
+
+  const density = layout?.density || "spacious";
+  const padCard =
+    density === "compact" ? "p-4" : density === "normal" ? "p-5" : "p-5 sm:p-6";
+  const sectionGap =
+    density === "compact" ? "space-y-4" : density === "normal" ? "space-y-5" : "space-y-6";
+
+  const visibleOrder = useMemo(() => {
+    const rawOrder = Array.isArray(layout?.order) ? layout.order : SALES_WIDGET_KEYS;
+    const normalized = [
+      ...rawOrder.filter((k) => SALES_WIDGET_KEYS.includes(k)),
+      ...SALES_WIDGET_KEYS.filter((k) => !rawOrder.includes(k)),
+    ];
+    return normalized.filter((k) => layout?.visible?.[k] !== false);
+  }, [layout]);
+
+  const handleDealSaved = () => {
+    loadOverview({ silent: true, bypassCache: true });
+    reloadTasks?.();
+  };
+
+  if (loading && deals.length === 0) {
+    return (
+      <div className="space-y-5" data-testid="sales-dashboard-loading">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="h-28 animate-pulse rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
+            />
+          ))}
+        </div>
+        <div className="h-72 animate-pulse rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900" />
+      </div>
+    );
+  }
+
+  const renderKpiWidget = () => {
+    const coverageHealthy = computed.coveragePct >= 95;
+    const urgentFollowups = computed.followupDeals.filter(
+      (d) => d.is_next_action_overdue || d.is_next_action_today || d.is_missing_next_action
+    ).length;
+
+    return (
+      <section
+        key="kpi"
+        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        data-testid="sales-widget-kpi"
+      >
+        <button
+          type="button"
+          onClick={() => navigate("/sales")}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Pipeline Aktif</span>
+            <TrendingUp size={15} className="text-brand shrink-0" />
+          </div>
+          <p className="mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums">
+            {formatCompactIdr(computed.totalPipelineValue)}
+          </p>
+          <p className="mt-1.5 text-xs text-sub tabular-nums">
+            {computed.activeDeals.length} deal aktif · Rata-rata {computed.avgDaysInStage} hari/proses
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/sales?stage=closed_won")}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Closed Won & Win Rate</span>
+            <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2.5">
+            <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {computed.winRatePct}%
+            </span>
+            <span className="text-xs font-bold text-ink tabular-nums">
+              {formatCompactIdr(computed.totalWonValue)}
+            </span>
+          </div>
+          <p className="mt-1.5 text-xs text-sub tabular-nums">
+            {computed.wonDeals.length} deal berhasil · {computed.lostDeals.length} batal
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/sales?quick=stalled")}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Deal Tertahan SLA</span>
+            <AlertTriangle
+              size={15}
+              className={computed.stalledDeals.length > 0 ? "text-rose-600 shrink-0" : "text-emerald-600 shrink-0"}
+            />
+          </div>
+          <p
+            className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+              computed.stalledDeals.length > 0
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-emerald-600 dark:text-emerald-400"
+            }`}
+          >
+            {computed.stalledDeals.length} Deal
+          </p>
+          <p className="mt-1.5 text-xs text-sub tabular-nums">
+            {computed.stalledDeals.length > 0
+              ? `Nilai tertahan ${formatCompactIdr(computed.stalledValue)}`
+              : "Seluruh deal berjalan sesuai SLA"}
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => navigate("/sales?quick=today_followup")}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Kepatuhan Follow-Up</span>
+            <CalendarClock
+              size={15}
+              className={coverageHealthy ? "text-emerald-600 shrink-0" : "text-amber-600 shrink-0"}
+            />
+          </div>
+          <p
+            className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+              coverageHealthy ? "text-ink" : "text-amber-600 dark:text-amber-400"
+            }`}
+          >
+            {computed.coveragePct}%
+          </p>
+          <p className="mt-1.5 text-xs text-sub tabular-nums">
+            Target 95% · {urgentFollowups} agenda prioritas hari ini
+          </p>
+        </button>
+      </section>
+    );
+  };
+
+  const renderFunnelWidget = () => (
+    <section
+      key="funnel"
+      className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+      data-testid="sales-widget-funnel"
+    >
+      {/* Left: 10-Process Funnel */}
+      <div
+        className={`lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+          <div className="min-w-0">
+            <h3 className="text-sm sm:text-base font-bold text-ink">
+              Funnel 10 Proses Pipeline
+            </h3>
+            <p className="text-xs text-sub mt-0.5">
+              Klik baris proses untuk melihat daftar deal terkait di Sales Pipeline
+            </p>
+          </div>
+          <Link
+            to="/sales"
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
+          >
+            Buka Papan <ChevronRight size={14} />
+          </Link>
+        </div>
+
+        <div className="space-y-2.5">
+          {computed.funnelStages.map((st) => {
+            const widthPct =
+              st.count > 0 ? Math.max(10, Math.round((st.count / computed.maxStageCount) * 100)) : 0;
+            return (
+              <button
+                key={st.key}
+                type="button"
+                onClick={() => navigate(`/sales?stage=${st.key}`)}
+                className="group w-full flex items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
+              >
+                <span className="w-36 sm:w-44 shrink-0 text-xs font-semibold text-ink truncate">
+                  {st.order}. {st.shortLabel || st.label}
+                </span>
+                <div className="flex-1 h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-200 ${st.dotClass || "bg-brand"}`}
+                    style={{ width: `${widthPct}%` }}
+                  />
+                </div>
+                <div className="w-28 sm:w-36 shrink-0 text-right text-xs tabular-nums">
+                  <span className="font-bold text-ink">{st.count} deal</span>
+                  <span className="text-sub"> · {st.value > 0 ? formatCompactIdr(st.value) : "Rp 0"}</span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Right: Deal Tertahan SLA */}
+      <div
+        className={`lg:col-span-5 flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+      >
+        <div>
+          <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-base font-bold text-ink">
+                Deal Tertahan Melewati SLA
+              </h3>
+              <p className="text-xs text-sub mt-0.5 tabular-nums">
+                {computed.stalledDeals.length} deal memerlukan perhatian segera
+              </p>
+            </div>
+            <Link
+              to="/sales?quick=stalled"
+              className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-rose-600 hover:underline whitespace-nowrap"
+            >
+              Semua <ChevronRight size={14} />
+            </Link>
+          </div>
+
+          {computed.stalledDeals.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center">
+              <CheckCircle2 size={24} className="mx-auto text-emerald-600 mb-2" />
+              <p className="text-xs font-bold text-ink">Tidak ada deal tertahan</p>
+              <p className="text-xs text-sub mt-1">
+                Seluruh deal aktif masih berada dalam batas durasi proses normal.
+              </p>
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {computed.stalledDeals.slice(0, 5).map((d) => {
+                const st = STAGE_MAP[d.stage];
+                return (
+                  <button
+                    key={d.id}
+                    type="button"
+                    onClick={() => setSelectedDealId(d.id)}
+                    className="w-full py-3 first:pt-0 last:pb-0 text-left flex items-start justify-between gap-3 hover:opacity-85 transition-opacity cursor-pointer"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs sm:text-sm font-bold text-ink truncate">
+                        {d.company_name}
+                      </p>
+                      <p className="text-xs text-sub mt-0.5 truncate">
+                        {st?.shortLabel || d.stage_label} · PIC {d.sales_owner_name || "-"}
+                      </p>
+                      {d.bottleneck_note && (
+                        <p className="text-[11px] text-amber-700 dark:text-amber-400 mt-1 line-clamp-1">
+                          {d.bottleneck_note}
+                        </p>
+                      )}
+                    </div>
+                    <div className="text-right shrink-0 tabular-nums">
+                      <p className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                        {d.days_in_stage}h · batas {d.stage_max_days}h
+                      </p>
+                      <p className="text-[11px] font-semibold text-sub mt-0.5">
+                        {formatCompactIdr(d.deal_value)}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+
+  const renderFollowupsWidget = () => (
+    <section
+      key="followups"
+      className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+      data-testid="sales-widget-followups"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+        <div className="min-w-0">
+          <h3 className="text-sm sm:text-base font-bold text-ink">
+            Daftar Follow-Up Hari Ini & Terlewat
+          </h3>
+          <p className="text-xs text-sub mt-0.5">
+            Prioritas tindak lanjut klien terdekat — klik baris untuk perbarui catatan & jadwal
+          </p>
+        </div>
+        <Link
+          to="/sales?quick=today_followup"
+          className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
+        >
+          Lihat Semua <ChevronRight size={14} />
+        </Link>
+      </div>
+
+      {computed.followupDeals.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center">
+          <CalendarClock size={24} className="mx-auto text-sub mb-2 opacity-60" />
+          <p className="text-xs font-bold text-ink">Belum ada jadwal follow-up aktif</p>
+          <button
+            type="button"
+            onClick={() => onCreateOpenChange?.(true)}
+            className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white cursor-pointer"
+          >
+            <Plus size={13} /> Tambah Deal Baru
+          </button>
+        </div>
+      ) : (
+        <div className="divide-y divide-slate-100 dark:divide-slate-800">
+          {computed.followupDeals.slice(0, 6).map((d) => {
+            const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim Sales");
+            const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim Sales");
+            const urgent = d.is_next_action_overdue || d.is_missing_next_action;
+            const today = d.is_next_action_today;
+
+            return (
+              <div
+                key={d.id}
+                onClick={() => setSelectedDealId(d.id)}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 first:pt-0 last:pb-0 hover:bg-slate-50/80 dark:hover:bg-slate-800/40 -mx-2 px-2 rounded-xl transition-colors cursor-pointer"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                    <span className="text-xs sm:text-sm font-bold text-ink">
+                      {d.company_name}
+                    </span>
+                    <span className="text-xs text-sub">·</span>
+                    <span className="text-xs text-sub">{d.client_pic_name || "-"}</span>
+                    <span className="text-xs text-sub">·</span>
+                    <span className="text-xs font-semibold text-sub">
+                      {STAGE_MAP[d.stage]?.shortLabel || d.stage_label}
+                    </span>
+                  </div>
+                  <p className="text-xs text-ink/90 mt-1 line-clamp-1">
+                    {d.next_action || "Belum ada rencana follow-up"}
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                  <div className="text-left sm:text-right tabular-nums">
+                    <p
+                      className={`text-xs font-bold ${
+                        urgent
+                          ? "text-rose-600 dark:text-rose-400"
+                          : today
+                          ? "text-amber-600 dark:text-amber-400"
+                          : "text-ink"
+                      }`}
+                    >
+                      {d.next_action_date
+                        ? `${formatShortDateId(d.next_action_date)} · ${formatRelativeDayLabel(d.next_action_date)}`
+                        : "Belum dijadwalkan"}
+                    </p>
+                    <p className="text-[11px] text-sub">PIC {d.sales_owner_name || "-"}</p>
+                  </div>
+
+                  <div
+                    className="flex items-center gap-1"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <a
+                      href={waUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title="Hubungi via WhatsApp"
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
+                    >
+                      <MessageCircle size={14} />
+                    </a>
+                    <a
+                      href={mailUrl}
+                      title="Kirim Email"
+                      className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40"
+                    >
+                      <Mail size={14} />
+                    </a>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
+  const renderLegalInvoiceWidget = () => (
+    <section
+      key="legal_invoice"
+      className="grid grid-cols-1 gap-5 lg:grid-cols-2"
+      data-testid="sales-widget-legal-invoice"
+    >
+      {/* Legal Queue */}
+      <div
+        className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <Scale size={16} className="text-indigo-600 shrink-0" />
+            <h3 className="text-sm sm:text-base font-bold text-ink truncate">
+              Antrean Dokumen Legal
+            </h3>
+          </div>
+          <Link
+            to="/sales?tab=legal_invoice"
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-indigo-600 hover:underline whitespace-nowrap"
+          >
+            Kelola <ChevronRight size={14} />
+          </Link>
+        </div>
+
+        {computed.legalQueue.length === 0 ? (
+          <p className="py-6 text-center text-xs text-sub">
+            Tidak ada dokumen NDA atau PKS yang sedang menunggu review saat ini.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {computed.legalQueue.slice(0, 5).map((d) => {
+              const docType =
+                d.pks_status && d.pks_status !== "not_started" && d.pks_status !== "signed"
+                  ? "PKS"
+                  : "NDA";
+              const statusKey = docType === "PKS" ? d.pks_status : d.nda_status;
+              const posKey = docType === "PKS" ? d.pks_position : d.nda_position;
+              const ver = docType === "PKS" ? d.pks_draft_version : d.nda_draft_version;
+              return (
+                <button
+                  key={d.id}
+                  type="button"
+                  onClick={() => setSelectedDealId(d.id)}
+                  className="w-full py-3 first:pt-0 last:pb-0 text-left flex items-center justify-between gap-3 hover:opacity-85 transition-opacity cursor-pointer"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs sm:text-sm font-bold text-ink truncate">
+                      {d.company_name}
+                    </p>
+                    <p className="text-xs text-sub mt-0.5 truncate">
+                      {docType} {ver || "v1.0"} · {LEGAL_STATUS_MAP[statusKey]?.label || statusKey} ·{" "}
+                      {LEGAL_POSITION_MAP[posKey]?.label || "Di Internal"}
+                    </p>
+                  </div>
+                  <div className="text-right shrink-0 tabular-nums">
+                    <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
+                      {d.days_in_stage} hari
+                    </p>
+                    <p className="text-[11px] text-sub">
+                      {d.legal_pic_name || "Tim Legal"}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Invoice Status */}
+      <div
+        className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+          <div className="flex items-center gap-2 min-w-0">
+            <RupiahReceiptIcon size={16} className="text-amber-600 shrink-0" />
+            <h3 className="text-sm sm:text-base font-bold text-ink truncate">
+              Status Tagihan Invoice
+            </h3>
+          </div>
+          <Link
+            to="/sales?tab=legal_invoice"
+            className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-amber-600 hover:underline whitespace-nowrap"
+          >
+            Kelola <ChevronRight size={14} />
+          </Link>
+        </div>
+
+        {computed.invoiceQueue.length === 0 ? (
+          <p className="py-6 text-center text-xs text-sub">
+            Tidak ada tagihan invoice tertunda atau lewat jatuh tempo saat ini.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {computed.invoiceQueue.slice(0, 5).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => setSelectedDealId(d.id)}
+                className="w-full py-3 first:pt-0 last:pb-0 text-left flex items-center justify-between gap-3 hover:opacity-85 transition-opacity cursor-pointer"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs sm:text-sm font-bold text-ink truncate">
+                    {d.company_name}
+                  </p>
+                  <p className="text-xs text-sub mt-0.5 truncate">
+                    {d.invoice_number || "Invoice"} ·{" "}
+                    {INVOICE_STATUS_MAP[d.invoice_status]?.label || d.invoice_status} · PIC{" "}
+                    {d.finance_pic_name || "Finance"}
+                  </p>
+                </div>
+                <div className="text-right shrink-0 tabular-nums">
+                  <p
+                    className={`text-xs font-bold ${
+                      d.is_invoice_overdue
+                        ? "text-rose-600 dark:text-rose-400"
+                        : "text-amber-600 dark:text-amber-400"
+                    }`}
+                  >
+                    {formatCompactIdr(d.invoice_amount || d.deal_value)}
+                  </p>
+                  <p className="text-[11px] text-sub">
+                    {d.invoice_due_date
+                      ? `Tempo ${formatShortDateId(d.invoice_due_date)}`
+                      : "Tanpa jatuh tempo"}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+
+  const renderPicPerformanceWidget = () => (
+    <section
+      key="pic_performance"
+      className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+      data-testid="sales-widget-pic-performance"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+        <div className="min-w-0">
+          <h3 className="text-sm sm:text-base font-bold text-ink">
+            Performa & Beban Deal per PIC Sales
+          </h3>
+          <p className="text-xs text-sub mt-0.5">
+            Klik baris PIC untuk memfilter deal milik PIC tersebut di Sales Pipeline
+          </p>
+        </div>
+        <span className="text-xs font-semibold text-sub tabular-nums shrink-0">
+          {computed.picRows.length} PIC aktif
+        </span>
+      </div>
+
+      {computed.picRows.length === 0 ? (
+        <p className="py-6 text-center text-xs text-sub">Belum ada data deal per PIC Sales.</p>
+      ) : (
+        <div className="overflow-x-auto -mx-2 px-2 py-1 scroll-thin">
+          <table className="w-full min-w-[640px] text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] font-bold text-sub">
+                <th className="py-2.5 pl-3 pr-4 whitespace-nowrap">PIC Sales</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Deal Aktif</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Nilai Pipeline</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Tertahan SLA</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Closed Won</th>
+                <th className="py-2.5 pl-3 pr-3 text-right whitespace-nowrap">Win Rate</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {computed.picRows.map((row) => (
+                <tr
+                  key={row.user_id}
+                  onClick={() => navigate(`/sales?owner=${row.user_id}`)}
+                  className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
+                >
+                  <td className="py-3.5 pl-3 pr-4">
+                    <div className="flex items-center gap-3 min-w-[160px]">
+                      <Avatar user={row.user} size={28} showStatus={false} className="shrink-0" />
+                      <span className="font-bold text-ink whitespace-nowrap">{row.name}</span>
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-3 text-right font-semibold text-ink tabular-nums whitespace-nowrap">
+                    {row.activeCount}
+                  </td>
+                  <td className="py-3.5 px-3 text-right font-bold text-ink tabular-nums whitespace-nowrap">
+                    {formatIdrCurrency(row.pipelineValue)}
+                  </td>
+                  <td
+                    className={`py-3.5 px-3 text-right font-bold tabular-nums whitespace-nowrap ${
+                      row.stalledCount > 0 ? "text-rose-600 dark:text-rose-400" : "text-sub"
+                    }`}
+                  >
+                    {row.stalledCount}
+                  </td>
+                  <td className="py-3.5 px-3 text-right font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                    {row.wonCount} · {formatCompactIdr(row.wonValue)}
+                  </td>
+                  <td className="py-3.5 pl-3 pr-3 text-right font-bold text-ink tabular-nums whitespace-nowrap">
+                    {row.winRate}%
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+
+  const renderClientLifecycleWidget = () => (
+    <section
+      key="client_lifecycle"
+      className={`rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+      data-testid="sales-widget-client-lifecycle"
+    >
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+        <div className="min-w-0">
+          <h3 className="text-sm sm:text-base font-bold text-ink">
+            Siklus Klien Aktif, Upsell & Kontrak Berakhir
+          </h3>
+          <p className="text-xs text-sub mt-0.5">
+            Pantau jadwal check-in rutin 30 hari, penawaran upsell 60 hari, dan pembaruan kontrak
+          </p>
+        </div>
+        <Link
+          to="/sales?tab=siklus_klien"
+          className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-600 hover:underline whitespace-nowrap"
+        >
+          Semua Klien <ChevronRight size={14} />
+        </Link>
+      </div>
+
+      {computed.lifecycleDeals.length === 0 ? (
+        <p className="py-6 text-center text-xs text-sub">
+          Belum ada klien Closed Won yang masuk siklus retensi & upsell.
+        </p>
+      ) : (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+          {computed.lifecycleDeals.slice(0, 6).map((d) => {
+            const contractUrgent =
+              typeof d.contractDaysLeft === "number" && d.contractDaysLeft <= 90;
+            return (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => setSelectedDealId(d.id)}
+                className="text-left rounded-xl border border-slate-200/80 dark:border-slate-800 p-4 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <p className="text-xs sm:text-sm font-bold text-ink truncate">
+                    {d.company_name}
+                  </p>
+                  <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
+                    {formatCompactIdr(d.deal_value)}
+                  </span>
+                </div>
+                <p className="text-[11px] text-sub mt-0.5 truncate">
+                  PIC {d.sales_owner_name || "-"} · {d.product_interest || "Klien Aktif"}
+                </p>
+
+                <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5 text-[11px] tabular-nums">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sub">Check-in 30 Hari</span>
+                    <span className="font-semibold text-ink">
+                      {d.checkin_30d_date ? formatShortDateId(d.checkin_30d_date) : "-"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sub">Peluang Upsell 60 Hari</span>
+                    <span className="font-semibold text-ink">
+                      {d.upsell_60d_date ? formatShortDateId(d.upsell_60d_date) : "-"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sub flex items-center gap-1">
+                      <Clock size={11} /> Kontrak Berakhir
+                    </span>
+                    <span
+                      className={`font-bold ${
+                        contractUrgent
+                          ? "text-amber-600 dark:text-amber-400"
+                          : "text-ink"
+                      }`}
+                    >
+                      {d.contract_end_date
+                        ? `${formatShortDateId(d.contract_end_date)}${
+                            typeof d.contractDaysLeft === "number"
+                              ? ` · ${d.contractDaysLeft}h lagi`
+                              : ""
+                          }`
+                        : "-"}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+
+  const widgetRenderers = {
+    kpi: renderKpiWidget,
+    funnel: renderFunnelWidget,
+    followups: renderFollowupsWidget,
+    legal_invoice: renderLegalInvoiceWidget,
+    pic_performance: renderPicPerformanceWidget,
+    client_lifecycle: renderClientLifecycleWidget,
+  };
+
+  return (
+    <div className={sectionGap} data-testid="sales-dashboard-overview">
+      {visibleOrder.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center bg-white/70 dark:bg-slate-900/60">
+          <LayoutGrid size={28} className="mx-auto text-sub mb-2.5" />
+          <h3 className="font-bold text-ink text-base">
+            Semua widget Sales Pipeline disembunyikan
+          </h3>
+          <p className="text-sub text-xs mt-1 max-w-md mx-auto">
+            Aktifkan kembali widget yang ingin Anda pantau melalui tombol Atur Tata Letak di pojok kanan atas.
+          </p>
+          {onResetLayout && (
+            <button
+              type="button"
+              onClick={onResetLayout}
+              className="btn-accent mt-4 px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <RotateCcw size={14} /> Reset ke Tampilan Standar
+            </button>
+          )}
+        </div>
+      ) : (
+        visibleOrder.map((key) => widgetRenderers[key]?.())
+      )}
+
+      {/* Direct Deal Detail / Create Drawer on Dashboard */}
+      <SalesDealDrawer
+        open={Boolean(selectedDealId) || Boolean(createOpen)}
+        deal={selectedDealId ? selectedDeal : null}
+        directory={directory}
+        me={me}
+        canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
+        onClose={() => {
+          setSelectedDealId(null);
+          onCreateOpenChange?.(false);
+        }}
+        onSaved={() => {
+          setSelectedDealId(null);
+          onCreateOpenChange?.(false);
+          handleDealSaved();
+        }}
+        onDeleted={() => {
+          setSelectedDealId(null);
+          handleDealSaved();
+        }}
+        onTaskCreated={handleDealSaved}
+      />
+    </div>
+  );
+}

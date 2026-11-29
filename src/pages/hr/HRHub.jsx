@@ -1,0 +1,1592 @@
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  UserCheck,
+  Users,
+  Briefcase,
+  Search,
+  Plus,
+  Download,
+  FileSpreadsheet,
+  AlertTriangle,
+  CheckSquare,
+  ExternalLink,
+  MapPin,
+  Pencil,
+  CalendarDays,
+  Calculator,
+  FileText,
+  UserPlus,
+  Lock,
+  Loader2,
+  Star,
+  Paperclip,
+  Trash2,
+  RefreshCw,
+} from "lucide-react";
+import { toast } from "sonner";
+import { useApp } from "../../context/AppContext";
+import { api, errMsg, fileUrl, invalidateApiGetCache } from "../../lib/api";
+import { Avatar } from "../../components/common";
+import { AppSelect } from "../../components/ui/select";
+import { DatePicker } from "../../components/ui/date-picker";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
+import { DEFAULT_ORG_LEVELS, inferUserOrgLevel } from "../../lib/orgLevels";
+import {
+  EMPLOYMENT_OPTIONS,
+  EMPLOYMENT_LABELS,
+  RECRUITMENT_STAGES,
+  getHrRoleLabel,
+  isContractOrProbation,
+  validateContractDatesClient,
+  formatRupiah,
+  formatShortDateId,
+  computeContractDaysRemaining,
+  formatContractCountdown,
+  exportEmployeesToCsv,
+  exportEmployeesToExcel,
+} from "../../lib/hrUtils";
+import { ROLE_OPTIONS } from "../../components/common";
+import { upsertAccountInVault } from "../../lib/persistentMirror";
+
+const EmployeeHrDrawer = lazy(() => import("./EmployeeHrDrawer"));
+const CandidateMomDrawer = lazy(() => import("./CandidateMomDrawer"));
+const OfferingBuilderDrawer = lazy(() => import("./OfferingBuilderDrawer"));
+const LiveLocationMapDialog = lazy(() =>
+  import("../../components/LiveLocationMapDialog").then((m) => ({ default: m.LiveLocationMapDialog }))
+);
+
+const hrOverviewCache = new Map();
+
+function buildInstantOverviewFromContext(ctxUsers = [], ws = null, ctxBoards = [], year = new Date().getFullYear()) {
+  const humanUsers = (Array.isArray(ctxUsers) ? ctxUsers : []).filter(
+    (u) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted"
+  );
+  const contractAlerts = [];
+  const employees = humanUsers.map((u) => {
+    const resolvedDept = u.department || u.division || "Umum";
+    const quotaRaw = Number(u.annual_leave_quota);
+    const quota = Number.isFinite(quotaRaw) && quotaRaw >= 0 ? Math.min(60, Math.round(quotaRaw)) : 12;
+    const adjRaw = Number(u.annual_leave_adjustment);
+    const adj = Number.isFinite(adjRaw) ? Math.max(-30, Math.min(30, Math.round(adjRaw))) : 0;
+    const eff = Math.max(0, quota + adj);
+    const isContract = isContractOrProbation(u.employment_status);
+    const daysRemaining = isContract && u.contract_end ? computeContractDaysRemaining(u.contract_end) : null;
+    if (isContract && daysRemaining !== null && daysRemaining <= 30) {
+      contractAlerts.push({
+        user_id: u.user_id,
+        name: u.name,
+        avatar: u.avatar || u.picture || "",
+        department: resolvedDept,
+        job_title: u.job_title || "",
+        employment_status: u.employment_status,
+        contract_start: u.contract_start || null,
+        contract_end: String(u.contract_end).slice(0, 10),
+        days_remaining: daysRemaining,
+        task_id: null,
+        task_key: null,
+      });
+    }
+    return {
+      ...u,
+      role: u.role || "employee",
+      department: resolvedDept,
+      division: u.division || resolvedDept,
+      team: u.team || "",
+      work_mode: u.work_mode || "",
+      office: u.office || "",
+      city: u.city || "",
+      custom_location: u.custom_location || "",
+      phone: u.phone || "",
+      manager_id: u.manager_id || null,
+      employee_id: u.employee_id || "",
+      employment_status: u.employment_status || "",
+      join_date: u.join_date || "",
+      contract_start: u.contract_start || null,
+      contract_end: u.contract_end || null,
+      contract_days_remaining: daysRemaining,
+      annual_leave_quota: quota,
+      annual_leave_adjustment: adj,
+      hr_notes: u.hr_notes || "",
+      leave_stats: {
+        year,
+        annual_leave_quota: quota,
+        annual_leave_adjustment: adj,
+        annual_leave_effective_quota: eff,
+        annual_leave_used: 0,
+        annual_leave_count: 0,
+        annual_leave_remaining: eff,
+        yearly_permission_count: 0,
+        yearly_permission_days: 0,
+        total_absences_count: 0,
+        breakdown: { sick_count: 0, urgent_count: 0, special_leave_count: 0, wfh_count: 0, other_count: 0 },
+        records: [],
+      },
+    };
+  });
+  contractAlerts.sort((a, b) => (a.days_remaining ?? 999) - (b.days_remaining ?? 999));
+  const divisions = Array.from(
+    new Set([
+      ...(Array.isArray(ws?.divisions) ? ws.divisions : []),
+      ...employees.map((e) => e.department).filter(Boolean),
+    ])
+  ).sort((a, b) => a.localeCompare(b));
+  const boards = (Array.isArray(ctxBoards) ? ctxBoards : []).map((b) => ({
+    id: b.id,
+    name: b.name,
+    department: b.department || "",
+    color: b.color || "#FF5364",
+  }));
+  return {
+    employees,
+    candidates: [],
+    contract_alerts: contractAlerts,
+    divisions,
+    boards,
+  };
+}
+
+const STAGE_LABEL_MAP = Object.fromEntries(RECRUITMENT_STAGES.map((s) => [s.id, s.label]));
+
+const OFFER_STATUS_LABELS = {
+  draft: "Draft",
+  sent: "Terkirim",
+  accepted: "Diterima",
+  negotiating: "Negosiasi",
+  declined: "Ditolak",
+};
+
+export default function HRHub() {
+  const { me, ws, users: ctxUsers, boards: ctxBoards, canAccessHr, subscribe, currentRoomSlug, reloadUsers, setSession } = useApp();
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const roomKey = currentRoomSlug || "asli-workspace";
+  const roomPrefix = `/w/${roomKey}`;
+  const withRoom = (p) => `${roomPrefix}${p.startsWith("/") ? p : `/${p}`}`;
+
+  const [activeTab, setActiveTab] = useState(() =>
+    searchParams.get("tab") === "recruitment" ? "recruitment" : "employees"
+  );
+  const [activeYear, setActiveYear] = useState(() => new Date().getFullYear());
+  const cacheKey = `${roomKey}:${activeYear}`;
+
+  const initialOverview = useMemo(() => {
+    const cached = hrOverviewCache.get(cacheKey);
+    if (cached) return cached;
+    if (Array.isArray(ctxUsers) && ctxUsers.length > 0) {
+      return buildInstantOverviewFromContext(ctxUsers, ws, ctxBoards, activeYear);
+    }
+    return {
+      employees: [],
+      candidates: [],
+      contract_alerts: [],
+      divisions: [],
+      boards: [],
+    };
+  }, [cacheKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const [overview, setOverview] = useState(initialOverview);
+  const hasVisibleDataRef = useRef(initialOverview.employees.length > 0);
+  const [loading, setLoading] = useState(() => initialOverview.employees.length === 0);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState("");
+
+  // Employee sheet filters
+  const [empSearch, setEmpSearch] = useState("");
+  const [empDiv, setEmpDiv] = useState("all");
+  const [empStatus, setEmpStatus] = useState("all");
+  const [empRole, setEmpRole] = useState("all");
+  const [onlyExpiring, setOnlyExpiring] = useState(false);
+
+  // Recruitment filters
+  const [candSearch, setCandSearch] = useState("");
+  const [candStage, setCandStage] = useState("all");
+  const [candDiv, setCandDiv] = useState("all");
+
+  // Drawers & Modals
+  const [empDrawer, setEmpDrawer] = useState({ open: false, mode: "add", employee: null });
+  const [candDrawer, setCandDrawer] = useState({ open: false, candidate: null });
+  const [offeringDrawer, setOfferingDrawer] = useState({ open: false, candidate: null });
+  const [mapUser, setMapUser] = useState(null);
+
+  // Quick Action: Create Task Card for Expiring Contract
+  const [taskModalAlert, setTaskModalAlert] = useState(null);
+  const [selectedBoardId, setSelectedBoardId] = useState("");
+  const [creatingTask, setCreatingTask] = useState(false);
+
+  // 1-Click Candidate -> Employee Conversion Modal
+  const [convertCand, setConvertCand] = useState(null);
+  const [convertForm, setConvertForm] = useState({
+    email: "",
+    employee_id: "",
+    employment_status: "Probation",
+    contract_start: new Date().toISOString().slice(0, 10),
+    contract_end: "",
+    join_date: new Date().toISOString().slice(0, 10),
+    org_level: "Staff",
+    annual_leave_quota: 12,
+  });
+  const [converting, setConverting] = useState(false);
+
+  const highlightUid = searchParams.get("highlight") || "";
+
+  const loadOverview = useCallback(
+    async ({ silent = false, forceFresh = false } = {}) => {
+      if (!canAccessHr) return;
+      const shouldShowSpinner = !silent && !hasVisibleDataRef.current;
+      if (shouldShowSpinner) setLoading(true);
+      else setRefreshing(true);
+      try {
+        if (forceFresh) {
+          invalidateApiGetCache("/hr/overview");
+        }
+        const { data } = await api.get("/hr/overview", {
+          params: { year: activeYear },
+          noCache: forceFresh,
+        });
+        const nextOverview = {
+          employees: Array.isArray(data?.employees) ? data.employees : [],
+          candidates: Array.isArray(data?.candidates) ? data.candidates : [],
+          contract_alerts: Array.isArray(data?.contract_alerts) ? data.contract_alerts : [],
+          divisions: Array.isArray(data?.divisions) ? data.divisions : [],
+          boards: Array.isArray(data?.boards) ? data.boards : [],
+        };
+        hrOverviewCache.set(`${roomKey}:${activeYear}`, nextOverview);
+        hasVisibleDataRef.current = nextOverview.employees.length > 0;
+        setOverview(nextOverview);
+        setError("");
+      } catch (err) {
+        if (!hasVisibleDataRef.current) {
+          setError(errMsg(err, "Gagal memuat data HR Hub."));
+        }
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [canAccessHr, activeYear, roomKey]
+  );
+
+  useEffect(() => {
+    const cached = hrOverviewCache.get(cacheKey);
+    if (cached) {
+      hasVisibleDataRef.current = cached.employees.length > 0;
+      setOverview(cached);
+      setLoading(false);
+      loadOverview({ silent: true });
+    } else {
+      loadOverview({ silent: hasVisibleDataRef.current });
+    }
+  }, [cacheKey, loadOverview]);
+
+  useEffect(() => {
+    if (!canAccessHr) return undefined;
+    return subscribe((evt) => {
+      if (
+        evt?.type === "hr:changed" ||
+        evt?.type === "users:changed" ||
+        evt?.type === "org:changed" ||
+        evt?.type === "employee_archives:changed"
+      ) {
+        loadOverview({ silent: true, forceFresh: true });
+      }
+    });
+  }, [canAccessHr, subscribe, loadOverview]);
+
+  // Keep drawer employee/candidate objects fresh after reload
+  const freshDrawerEmployee = useMemo(() => {
+    if (!empDrawer.employee?.user_id) return null;
+    return (
+      overview.employees.find((e) => e.user_id === empDrawer.employee.user_id) ||
+      empDrawer.employee
+    );
+  }, [empDrawer.employee, overview.employees]);
+
+  const freshOfferingCandidate = useMemo(() => {
+    if (!offeringDrawer.candidate?.id) return null;
+    return (
+      overview.candidates.find((c) => c.id === offeringDrawer.candidate.id) ||
+      offeringDrawer.candidate
+    );
+  }, [offeringDrawer.candidate, overview.candidates]);
+
+  const freshCandDrawerCandidate = useMemo(() => {
+    if (!candDrawer.candidate?.id) return null;
+    return (
+      overview.candidates.find((c) => c.id === candDrawer.candidate.id) ||
+      candDrawer.candidate
+    );
+  }, [candDrawer.candidate, overview.candidates]);
+
+  const filteredEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    return overview.employees.filter((e) => {
+      if (empDiv !== "all" && (e.department || "") !== empDiv) return false;
+      if (empStatus !== "all") {
+        if (empStatus === "__unset__") {
+          if (e.employment_status) return false;
+        } else if ((e.employment_status || "") !== empStatus) {
+          return false;
+        }
+      }
+      if (empRole !== "all") {
+        const normalizedRole =
+          e.role === "super_admin" ? "super_admin" : e.role === "hr" ? "hr" : "employee";
+        if (normalizedRole !== empRole) return false;
+      }
+      if (onlyExpiring) {
+        if (!isContractOrProbation(e.employment_status)) return false;
+        if (e.contract_days_remaining === null || e.contract_days_remaining > 30) return false;
+      }
+      if (q) {
+        const roleLabel = getHrRoleLabel(e.role);
+        const hay = `${e.name || ""} ${e.email || ""} ${e.employee_id || ""} ${e.job_title || ""} ${e.department || ""} ${e.team || ""} ${roleLabel} ${e.work_mode || ""} ${e.city || ""} ${e.office || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [overview.employees, empSearch, empDiv, empStatus, empRole, onlyExpiring]);
+
+  const filteredCandidates = useMemo(() => {
+    const q = candSearch.trim().toLowerCase();
+    return overview.candidates.filter((c) => {
+      if (candStage !== "all" && c.stage !== candStage) return false;
+      if (candDiv !== "all" && (c.department || "") !== candDiv) return false;
+      if (q) {
+        const hay = `${c.name || ""} ${c.email || ""} ${c.position || ""} ${c.department || ""} ${(c.skills || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [overview.candidates, candSearch, candStage, candDiv]);
+
+  const stageCounts = useMemo(() => {
+    const map = { all: overview.candidates.length };
+    for (const s of RECRUITMENT_STAGES) map[s.id] = 0;
+    for (const c of overview.candidates) {
+      if (map[c.stage] !== undefined) map[c.stage] += 1;
+    }
+    return map;
+  }, [overview.candidates]);
+
+  const kpi = useMemo(() => {
+    const totalEmp = overview.employees.length;
+    const divisionCount = overview.divisions.length;
+    const permanentCount = overview.employees.filter(
+      (e) => String(e.employment_status || "").toLowerCase() === "full-time"
+    ).length;
+    const contractOnlyCount = overview.employees.filter((e) => {
+      const s = String(e.employment_status || "").toLowerCase();
+      return s === "contract" || s === "kontrak";
+    }).length;
+    const probationCount = overview.employees.filter(
+      (e) => String(e.employment_status || "").toLowerCase() === "probation"
+    ).length;
+    const contractCount = contractOnlyCount + probationCount;
+    const expiringCount = overview.contract_alerts.length;
+    const urgentExpiringCount = overview.contract_alerts.filter(
+      (a) => typeof a.days_remaining === "number" && a.days_remaining <= 14
+    ).length;
+    const activeCandidates = overview.candidates.filter((c) => !["hired", "rejected"].includes(c.stage)).length;
+    const totalCandidates = overview.candidates.length;
+    const hiredCandidates = overview.candidates.filter((c) => c.stage === "hired").length;
+    return {
+      totalEmp,
+      divisionCount,
+      permanentCount,
+      contractCount,
+      contractOnlyCount,
+      probationCount,
+      expiringCount,
+      urgentExpiringCount,
+      activeCandidates,
+      totalCandidates,
+      hiredCandidates,
+    };
+  }, [overview]);
+
+  const openCreateContractTask = (alertOrEmp) => {
+    const existingTaskId = alertOrEmp.task_id || alertOrEmp.contract_task_id;
+    if (existingTaskId) {
+      navigate(withRoom(`/tasks?task=${existingTaskId}`));
+      return;
+    }
+    setSelectedBoardId(overview.boards[0]?.id || "");
+    setTaskModalAlert({
+      user_id: alertOrEmp.user_id,
+      name: alertOrEmp.name,
+      department: alertOrEmp.department,
+      employment_status: alertOrEmp.employment_status,
+      contract_end: alertOrEmp.contract_end,
+      days_remaining: alertOrEmp.days_remaining ?? alertOrEmp.contract_days_remaining,
+    });
+  };
+
+  const handleConfirmCreateTask = async () => {
+    if (!taskModalAlert?.user_id || creatingTask) return;
+    setCreatingTask(true);
+    try {
+      const { data } = await api.post(`/hr/contracts/${taskModalAlert.user_id}/create-task`, {
+        board_id: selectedBoardId || undefined,
+      });
+      toast.success(
+        data?.already_exists
+          ? `Card Task sudah ada (${data.task?.key || "Task"})`
+          : `Card Task evaluasi dibuat (${data.task?.key || "Task"})`
+      );
+      setTaskModalAlert(null);
+      loadOverview({ silent: true });
+      if (data?.task?.id) {
+        navigate(withRoom(`/tasks?task=${data.task.id}`));
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal membuat Card Task."));
+    } finally {
+      setCreatingTask(false);
+    }
+  };
+
+  const handleStageQuickChange = async (candId, nextStage) => {
+    try {
+      await api.patch(`/hr/candidates/${candId}`, { stage: nextStage });
+      toast.success(`Tahap kandidat diubah ke ${STAGE_LABEL_MAP[nextStage] || nextStage}`);
+      loadOverview({ silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mengubah tahap kandidat."));
+    }
+  };
+
+  const handleDeleteCandidate = async (cand) => {
+    if (!cand?.id) return;
+    try {
+      await api.delete(`/hr/candidates/${cand.id}`);
+      toast.success(`Kandidat ${cand.name} dihapus.`);
+      loadOverview({ silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menghapus kandidat."));
+    }
+  };
+
+  const openConvertModal = (cand) => {
+    const latestOff = cand.latest_offering;
+    const defaultStatus = latestOff?.employment_status || "Probation";
+    const today = new Date().toISOString().slice(0, 10);
+    const threeMonths = new Date(Date.now() + 90 * 86400000).toISOString().slice(0, 10);
+    setConvertCand(cand);
+    setConvertForm({
+      email: cand.email || "",
+      employee_id: "",
+      employment_status: defaultStatus,
+      contract_start: latestOff?.start_date || today,
+      contract_end: isContractOrProbation(defaultStatus) ? threeMonths : "",
+      join_date: latestOff?.start_date || today,
+      org_level: "Staff",
+      annual_leave_quota: 12,
+    });
+  };
+
+  const handleConfirmConvert = async (e) => {
+    e.preventDefault();
+    if (!convertCand?.id || converting) return;
+    if (!convertForm.email.trim() || !convertForm.email.includes("@")) {
+      return toast.error("Email kerja yang valid wajib diisi.");
+    }
+    const contractErr = validateContractDatesClient(
+      convertForm.employment_status,
+      convertForm.contract_start,
+      convertForm.contract_end
+    );
+    if (contractErr) return toast.error(contractErr);
+
+    setConverting(true);
+    try {
+      await api.post(`/hr/candidates/${convertCand.id}/convert`, {
+        ...convertForm,
+        email: convertForm.email.trim().toLowerCase(),
+        contract_start: isContractOrProbation(convertForm.employment_status) ? convertForm.contract_start : null,
+        contract_end: isContractOrProbation(convertForm.employment_status) ? convertForm.contract_end : null,
+      });
+      toast.success(`${convertCand.name} berhasil dikonversi menjadi karyawan aktif!`);
+      setConvertCand(null);
+      setCandDrawer({ open: false, candidate: null });
+      reloadUsers?.();
+      loadOverview({ silent: true });
+      setActiveTab("employees");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mengonversi kandidat menjadi karyawan."));
+    } finally {
+      setConverting(false);
+    }
+  };
+
+  if (!canAccessHr) {
+    return (
+      <div className="mx-auto flex min-h-[70vh] max-w-lg flex-col items-center justify-center p-6 text-center">
+        <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/10 text-brand">
+          <Lock size={26} />
+        </div>
+        <h1 className="text-xl font-extrabold text-ink">Akses HR & List Karyawan Terbatas</h1>
+        <p className="mt-2 text-sm text-sub leading-relaxed">
+          Modul <strong>HR & Karyawan</strong> hanya tersedia untuk pengguna yang ditetapkan Admin dengan role khusus{" "}
+          <strong>Human Resource (HR)</strong>.
+        </p>
+        <button
+          type="button"
+          onClick={() => navigate(withRoom("/"))}
+          className="btn-accent mt-5 h-10 px-5 text-xs font-bold"
+        >
+          Kembali ke Dashboard
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6 space-y-5" data-testid="hr-hub-page">
+      {/* Header Row */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-extrabold tracking-tight text-ink">HR & List Karyawan</h1>
+          <p className="mt-0.5 text-xs sm:text-sm text-sub">
+            Database karyawan aktif, sisa cuti tahunan, statistik izin, pengingat kontrak, serta pipeline rekrutmen & offering gaji.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <AppSelect
+            value={String(activeYear)}
+            onChange={(e) => setActiveYear(Number(e.target.value))}
+            className="h-9 w-24 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink tabular-nums"
+            aria-label="Pilih Tahun"
+          >
+            {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1].map((y) => (
+              <option key={y} value={String(y)}>{y}</option>
+            ))}
+          </AppSelect>
+          <button
+            type="button"
+            onClick={() => loadOverview({ silent: true, forceFresh: true })}
+            disabled={refreshing}
+            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
+            <span>Sinkron</span>
+          </button>
+          {activeTab === "employees" ? (
+            <button
+              type="button"
+              onClick={() => setEmpDrawer({ open: true, mode: "add", employee: null })}
+              className="btn-accent inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
+              data-testid="hr-add-employee-btn"
+            >
+              <Plus size={14} />
+              <span>Tambah Karyawan</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCandDrawer({ open: true, candidate: null })}
+              className="btn-accent inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
+              data-testid="hr-add-candidate-btn"
+            >
+              <Plus size={14} />
+              <span>Tambah Kandidat / MOM</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Top 4 KPI Cards (Uniform with Platform Dashboard Style) */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-sub">Total Karyawan Aktif</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
+              <Users size={15} />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
+            {kpi.totalEmp}
+          </p>
+          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+            <span className="font-bold text-emerald-600">{kpi.permanentCount} penuh waktu</span> ·{" "}
+            {kpi.divisionCount} divisi
+          </p>
+        </div>
+
+        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-sub">Kontrak & Probation</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+              <UserCheck size={15} />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
+            {kpi.contractCount}
+          </p>
+          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+            {kpi.contractOnlyCount} kontrak · {kpi.probationCount} probation
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("employees");
+            setOnlyExpiring((v) => !v);
+          }}
+          className={`rounded-3xl border bg-surface p-5 text-left shadow-2xs transition-colors cursor-pointer hover:bg-surface2/40 ${
+            onlyExpiring
+              ? "border-amber-400 dark:border-amber-700"
+              : "border-slate-200/80 dark:border-slate-800"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-sub">Akhir Kontrak ≤ 30 Hari</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
+              <AlertTriangle size={15} />
+            </span>
+          </div>
+          <p
+            className={`mt-3 text-2xl font-extrabold font-sans tabular-nums ${
+              kpi.expiringCount > 0 ? "text-amber-600 dark:text-amber-400" : "text-ink"
+            }`}
+          >
+            {kpi.expiringCount}
+          </p>
+          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+            {kpi.urgentExpiringCount} H-14/H-7 · reminder otomatis
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab("recruitment")}
+          className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 text-left shadow-2xs transition-colors cursor-pointer hover:bg-surface2/40"
+        >
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-semibold text-sub">Proses Rekrutmen Aktif</p>
+            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
+              <Briefcase size={15} />
+            </span>
+          </div>
+          <p className="mt-3 text-2xl font-extrabold text-brand font-sans tabular-nums">
+            {kpi.activeCandidates}
+          </p>
+          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+            {kpi.hiredCandidates} hired · {kpi.totalCandidates} total kandidat
+          </p>
+        </button>
+      </div>
+
+      {/* Contract & Probation Expiry Alert Banner (H-30, H-14, H-7, Expired) */}
+      {overview.contract_alerts.length > 0 && (
+        <section
+          className="rounded-2xl border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/60 dark:bg-amber-950/20 p-4 space-y-3"
+          data-testid="hr-contract-alerts-banner"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
+              <AlertTriangle size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                Pengingat Akhir Kontrak & Probation ({overview.contract_alerts.length} karyawan memasuki bulan terakhir)
+              </span>
+            </div>
+            <span className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+              Reminder otomatis H-30 · H-14 · H-7
+            </span>
+          </div>
+
+          <div className="divide-y divide-amber-200/70 dark:divide-amber-900/50 rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-surface">
+            {overview.contract_alerts.map((al) => {
+              const cd = formatContractCountdown(al.days_remaining);
+              return (
+                <div
+                  key={al.user_id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="font-bold text-ink">{al.name}</span>
+                      <span className="text-sub">·</span>
+                      <span className="text-sub">
+                        {al.job_title || "Karyawan"} · {al.department}
+                      </span>
+                      <span className="text-sub">·</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          cd.tone === "danger"
+                            ? "text-rose-600 dark:text-rose-400"
+                            : "text-amber-600 dark:text-amber-400"
+                        }`}
+                      >
+                        {al.employment_status === "Probation" ? "Probation" : "Kontrak"} · {cd.label}
+                      </span>
+                      <span className="text-[11px] text-sub tabular-nums">
+                        (s/d {formatShortDateId(al.contract_end)})
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openCreateContractTask(al)}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        al.task_id
+                          ? "border border-border bg-surface2 text-ink hover:bg-surface"
+                          : "bg-brand text-white hover:opacity-90"
+                      }`}
+                      data-testid={`alert-create-task-${al.user_id}`}
+                    >
+                      {al.task_id ? <ExternalLink size={12} /> : <CheckSquare size={12} />}
+                      <span>{al.task_id ? `Lihat ${al.task_key || "Task"}` : "Jadikan Card Task"}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Primary Section Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("employees");
+              setSearchParams({ tab: "employees" });
+            }}
+            className={`inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === "employees"
+                ? "bg-brand text-white"
+                : "text-sub hover:bg-surface2 hover:text-ink"
+            }`}
+            data-testid="hr-tab-employees"
+          >
+            <Users size={14} />
+            <span>List Karyawan ({overview.employees.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab("recruitment");
+              setSearchParams({ tab: "recruitment" });
+            }}
+            className={`inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+              activeTab === "recruitment"
+                ? "bg-brand text-white"
+                : "text-sub hover:bg-surface2 hover:text-ink"
+            }`}
+            data-testid="hr-tab-recruitment"
+          >
+            <Briefcase size={14} />
+            <span>Rekrutmen & MOM ({overview.candidates.length})</span>
+          </button>
+        </div>
+
+        {activeTab === "employees" && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                exportEmployeesToCsv(filteredEmployees, activeYear);
+                toast.success("Data karyawan diekspor ke CSV.");
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+              data-testid="hr-export-csv-btn"
+            >
+              <Download size={13} />
+              <span>Export CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await exportEmployeesToExcel(filteredEmployees, activeYear);
+                  toast.success("Data karyawan diekspor ke Excel (.xlsx).");
+                } catch {
+                  toast.error("Gagal mengekspor data ke Excel.");
+                }
+              }}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+              data-testid="hr-export-xlsx-btn"
+            >
+              <FileSpreadsheet size={13} className="text-emerald-600" />
+              <span>Export Excel</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Loading / Error State */}
+      {loading ? (
+        <div className="flex items-center justify-center rounded-2xl border border-border bg-surface py-16 text-xs font-semibold text-sub gap-2">
+          <Loader2 size={16} className="animate-spin text-brand" />
+          <span>Memuat data HR & karyawan...</span>
+        </div>
+      ) : error ? (
+        <div className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/20 p-6 text-center space-y-2">
+          <p className="text-sm font-bold text-rose-700 dark:text-rose-300">{error}</p>
+          <button
+            type="button"
+            onClick={() => loadOverview()}
+            className="btn-accent h-9 px-4 text-xs font-bold"
+          >
+            Coba Lagi
+          </button>
+        </div>
+      ) : activeTab === "employees" ? (
+        /* ======================== TAB 1: ACTIVE EMPLOYEE SHEET ======================== */
+        <div className="space-y-3">
+          {/* Compact Filter Bar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+              <input
+                value={empSearch}
+                onChange={(e) => setEmpSearch(e.target.value)}
+                placeholder="Cari nama, ID, email, jabatan, atau lokasi..."
+                className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-xs text-ink outline-none focus:border-brand"
+                data-testid="hr-emp-search-input"
+              />
+            </div>
+            <AppSelect
+              value={empDiv}
+              onChange={(e) => setEmpDiv(e.target.value)}
+              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+            >
+              <option value="all">Semua Divisi</option>
+              {overview.divisions.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </AppSelect>
+            <AppSelect
+              value={empStatus}
+              onChange={(e) => setEmpStatus(e.target.value)}
+              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+            >
+              <option value="all">Semua Status</option>
+              {EMPLOYMENT_OPTIONS.map(([v, l]) => (
+                <option key={v} value={v}>{l}</option>
+              ))}
+              <option value="__unset__">Belum diatur</option>
+            </AppSelect>
+            <AppSelect
+              value={empRole}
+              onChange={(e) => setEmpRole(e.target.value)}
+              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+            >
+              <option value="all">Semua Role</option>
+              {ROLE_OPTIONS.map(([k, l]) => (
+                <option key={k} value={k}>{l}</option>
+              ))}
+            </AppSelect>
+            <button
+              type="button"
+              onClick={() => setOnlyExpiring((v) => !v)}
+              className={`h-9 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                onlyExpiring
+                  ? "border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200"
+                  : "border-border bg-surface text-sub hover:text-ink"
+              }`}
+            >
+              Kontrak ≤ 30 Hari
+            </button>
+          </div>
+
+          {/* High-Density Spreadsheet Table */}
+          <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+            <table className="w-full min-w-[980px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub">
+                  <th className="px-4 py-2.5">Karyawan</th>
+                  <th className="px-3 py-2.5">Jabatan · Divisi · Role</th>
+                  <th className="px-3 py-2.5">Status & Kontrak</th>
+                  <th className="px-3 py-2.5">Kantor & Mode Kerja</th>
+                  <th className="px-3 py-2.5 text-right">Sisa Cuti {activeYear}</th>
+                  <th className="px-3 py-2.5 text-right">Izin {activeYear}</th>
+                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredEmployees.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-12 text-center text-xs text-sub">
+                      Tidak ada karyawan yang sesuai filter saat ini.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredEmployees.map((emp) => {
+                    const ls = emp.leave_stats || {};
+                    const isContract = isContractOrProbation(emp.employment_status);
+                    const cd = isContract ? formatContractCountdown(emp.contract_days_remaining) : null;
+                    const quota = Math.max(1, Number(ls.annual_leave_effective_quota ?? emp.annual_leave_quota ?? 12));
+                    const rem = Number(ls.annual_leave_remaining ?? quota);
+                    const pctRem = Math.min(100, Math.max(0, Math.round((rem / quota) * 100)));
+                    const officeCityLabel = [emp.office, emp.city].filter(Boolean).join(" · ");
+                    const modeLabel = emp.work_mode || "";
+                    const primaryLocLabel = officeCityLabel || emp.custom_location || emp.live_location?.label || "Belum diatur";
+                    const hasGps = Boolean(emp.live_location?.lat && emp.live_location?.lng);
+                    const isHighlighted = highlightUid && emp.user_id === highlightUid;
+                    const roleLabel = getHrRoleLabel(emp.role);
+                    const levelLabel = emp.org_level || inferUserOrgLevel(emp, DEFAULT_ORG_LEVELS);
+                    const izinParts = [];
+                    if (ls.breakdown?.sick_count) izinParts.push(`Sakit ${ls.breakdown.sick_count}`);
+                    if (ls.breakdown?.urgent_count) izinParts.push(`Mendesak ${ls.breakdown.urgent_count}`);
+                    if (ls.breakdown?.wfh_count) izinParts.push(`WFH ${ls.breakdown.wfh_count}`);
+                    if (ls.breakdown?.special_leave_count) izinParts.push(`Khusus ${ls.breakdown.special_leave_count}`);
+
+                    return (
+                      <tr
+                        key={emp.user_id}
+                        className={`hover:bg-surface2/45 transition-colors ${
+                          isHighlighted ? "bg-amber-50/60 dark:bg-amber-950/20" : ""
+                        }`}
+                        data-testid={`hr-emp-row-${emp.user_id}`}
+                      >
+                        <td className="px-4 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => navigate(withRoom(`/people/${emp.user_id}`))}
+                            className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer"
+                            title="Buka profil karyawan"
+                          >
+                            <Avatar user={emp} size={30} showStatus={false} />
+                            <div className="min-w-0">
+                              <p className="truncate font-semibold text-ink group-hover:text-brand transition-colors">
+                                {emp.name}
+                              </p>
+                              <p className="truncate text-[11px] text-sub">
+                                {emp.employee_id ? `${emp.employee_id} · ` : ""}
+                                {emp.email}
+                              </p>
+                            </div>
+                          </button>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-1.5 min-w-0 max-w-[230px]">
+                            <p className="font-medium text-ink truncate">{emp.job_title || "—"}</p>
+                            <span className="text-sub">·</span>
+                            <span
+                              className={`shrink-0 text-[10.5px] font-bold ${
+                                emp.role === "super_admin"
+                                  ? "text-brand"
+                                  : emp.role === "hr"
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-sub"
+                              }`}
+                            >
+                              {roleLabel}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-sub truncate max-w-[230px]">
+                            {emp.department || "Umum"}
+                            {emp.team ? ` (${emp.team})` : ""} · {levelLabel}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <p className={`font-semibold ${emp.employment_status ? "text-ink" : "text-sub font-normal"}`}>
+                            {EMPLOYMENT_LABELS[emp.employment_status] || emp.employment_status || "Belum diatur"}
+                          </p>
+                          {isContract && (emp.contract_start || emp.contract_end) ? (
+                            <p className="text-[11px] text-sub tabular-nums">
+                              {formatShortDateId(emp.contract_start)} – {formatShortDateId(emp.contract_end)}
+                              {cd && (
+                                <span
+                                  className={`ml-1.5 font-bold ${
+                                    cd.tone === "danger"
+                                      ? "text-rose-600 dark:text-rose-400"
+                                      : cd.tone === "warn"
+                                      ? "text-amber-600 dark:text-amber-400"
+                                      : "text-sub"
+                                  }`}
+                                >
+                                  ({cd.label})
+                                </span>
+                              )}
+                            </p>
+                          ) : (
+                            <p className="text-[11px] text-sub tabular-nums">
+                              {emp.join_date ? `Gabung ${formatShortDateId(emp.join_date)}` : "—"}
+                            </p>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex items-center gap-1.5 max-w-[210px]">
+                            <span className={`truncate ${officeCityLabel || emp.custom_location || emp.live_location?.label ? "font-medium text-ink" : "text-sub"}`}>
+                              {primaryLocLabel}
+                            </span>
+                            {hasGps && (
+                              <button
+                                type="button"
+                                onClick={() => setMapUser(emp)}
+                                className="shrink-0 text-brand hover:underline inline-flex items-center gap-0.5 text-[11px] font-semibold cursor-pointer"
+                                title="Lihat titik lokasi GPS di peta"
+                              >
+                                <MapPin size={12} />
+                                <span>Peta</span>
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-sub truncate max-w-[210px]">
+                            {modeLabel || (emp.live_location?.label && officeCityLabel ? `GPS: ${emp.live_location.label}` : "—")}
+                            {modeLabel && emp.live_location?.label && officeCityLabel ? ` · GPS: ${emp.live_location.label}` : ""}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">
+                          <p className="font-bold text-ink">
+                            {rem} <span className="font-normal text-sub">/ {ls.annual_leave_effective_quota ?? 12} hr</span>
+                          </p>
+                          <div className="mt-1 ml-auto h-1 w-20 rounded-full bg-surface2 overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${
+                                rem <= 2 ? "bg-rose-500" : rem <= 5 ? "bg-amber-500" : "bg-emerald-500"
+                              }`}
+                              style={{ width: `${pctRem}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">
+                          <p className="font-bold text-ink">{ls.yearly_permission_count || 0} kali</p>
+                          <p className="text-[10.5px] text-sub truncate max-w-[140px] ml-auto">
+                            {izinParts.length > 0 ? izinParts.join(" · ") : "Belum ada izin"}
+                          </p>
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {isContract && emp.contract_days_remaining !== null && emp.contract_days_remaining <= 30 && (
+                              <button
+                                type="button"
+                                onClick={() => openCreateContractTask(emp)}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg bg-brand/10 px-2 text-[11px] font-bold text-brand hover:bg-brand hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                                title="Jadikan Card Task Evaluasi Kontrak"
+                              >
+                                <CheckSquare size={12} />
+                                <span>{emp.contract_task_key || "Task"}</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setEmpDrawer({ open: true, mode: "detail", employee: emp })}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+                              title="Cuti & Riwayat Izin"
+                            >
+                              <CalendarDays size={12} />
+                              <span>Cuti</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEmpDrawer({ open: true, mode: "edit", employee: emp })}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                              title="Edit Data HR"
+                              data-testid={`hr-emp-edit-${emp.user_id}`}
+                            >
+                              <Pencil size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        /* ======================== TAB 2: RECRUITMENT & MOM ======================== */
+        <div className="space-y-3">
+          {/* Pipeline Stage Filter Strip */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCandStage("all")}
+              className={`h-8 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                candStage === "all"
+                  ? "border-brand bg-brand text-white"
+                  : "border-border bg-surface text-sub hover:text-ink"
+              }`}
+            >
+              Semua ({stageCounts.all || 0})
+            </button>
+            {RECRUITMENT_STAGES.map((st) => (
+              <button
+                key={st.id}
+                type="button"
+                onClick={() => setCandStage(st.id)}
+                className={`h-8 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                  candStage === st.id
+                    ? "border-brand bg-brand text-white"
+                    : "border-border bg-surface text-sub hover:text-ink"
+                }`}
+              >
+                {st.label} ({stageCounts[st.id] || 0})
+              </button>
+            ))}
+          </div>
+
+          {/* Search & Division Filter */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+              <input
+                value={candSearch}
+                onChange={(e) => setCandSearch(e.target.value)}
+                placeholder="Cari nama kandidat, posisi, skill, atau email..."
+                className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-xs text-ink outline-none focus:border-brand"
+                data-testid="hr-cand-search-input"
+              />
+            </div>
+            <AppSelect
+              value={candDiv}
+              onChange={(e) => setCandDiv(e.target.value)}
+              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+            >
+              <option value="all">Semua Divisi</option>
+              {overview.divisions.map((d) => (
+                <option key={d} value={d}>{d}</option>
+              ))}
+            </AppSelect>
+          </div>
+
+          {/* Recruitment Table */}
+          <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+            <table className="w-full min-w-[1000px] border-collapse text-left text-xs">
+              <thead>
+                <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub">
+                  <th className="px-4 py-2.5">Kandidat</th>
+                  <th className="px-3 py-2.5">Posisi · Skill</th>
+                  <th className="px-3 py-2.5">Tahap Pipeline</th>
+                  <th className="px-3 py-2.5 text-right">Gaji Lama / Ekspektasi</th>
+                  <th className="px-3 py-2.5 text-center">Skor MOM</th>
+                  <th className="px-3 py-2.5">Offering</th>
+                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-border">
+                {filteredCandidates.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="px-4 py-12 text-center text-xs text-sub">
+                      Belum ada kandidat rekrutmen. Klik <strong>Tambah Kandidat / MOM</strong> untuk mulai mencatat interview & offering.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredCandidates.map((cand) => {
+                    const latestOff = cand.latest_offering;
+                    const avg = Number(cand.scores?.average || 0);
+                    return (
+                      <tr key={cand.id} className="hover:bg-surface2/45 transition-colors" data-testid={`hr-cand-row-${cand.id}`}>
+                        <td className="px-4 py-2.5">
+                          <p className="font-semibold text-ink">{cand.name}</p>
+                          <p className="text-[11px] text-sub truncate max-w-[200px]">
+                            {cand.email || "Email belum diisi"}
+                            {cand.phone ? ` · ${cand.phone}` : ""}
+                          </p>
+                          {cand.cv_attachment?.id && (
+                            <a
+                              href={fileUrl(cand.cv_attachment.id)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand hover:underline"
+                            >
+                              <Paperclip size={10} />
+                              <span className="truncate max-w-[160px]">{cand.cv_attachment.name || "CV"}</span>
+                            </a>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <p className="font-medium text-ink">
+                            {cand.position} · <span className="text-sub">{cand.department}</span>
+                          </p>
+                          <p className="text-[11px] text-sub truncate max-w-[220px]">
+                            {Array.isArray(cand.skills) && cand.skills.length > 0
+                              ? cand.skills.slice(0, 4).join(" · ")
+                              : "Belum ada skill dicatat"}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <AppSelect
+                            value={cand.stage}
+                            onChange={(e) => handleStageQuickChange(cand.id, e.target.value)}
+                            className="h-8 w-32 rounded-lg border border-border bg-surface2/70 px-2.5 text-xs font-semibold text-ink"
+                          >
+                            {RECRUITMENT_STAGES.map((s) => (
+                              <option key={s.id} value={s.id}>{s.label}</option>
+                            ))}
+                          </AppSelect>
+                        </td>
+                        <td className="px-3 py-2.5 text-right tabular-nums">
+                          <p className="font-semibold text-ink">
+                            {cand.expected_salary ? formatRupiah(cand.expected_salary) : "—"}
+                          </p>
+                          <p className="text-[10.5px] text-sub">
+                            Lama: {cand.previous_salary ? formatRupiah(cand.previous_salary) : "—"}
+                          </p>
+                        </td>
+                        <td className="px-3 py-2.5 text-center tabular-nums">
+                          {avg > 0 ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-ink">
+                              <Star size={12} className="text-amber-500 fill-amber-500" />
+                              {avg}
+                            </span>
+                          ) : (
+                            <span className="text-sub">—</span>
+                          )}
+                          {cand.mom?.recommendation && (
+                            <p className="text-[10px] font-semibold text-sub">{cand.mom.recommendation}</p>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5">
+                          {latestOff ? (
+                            <div className="tabular-nums">
+                              <p className="font-bold text-ink">
+                                {formatRupiah(latestOff.offered_total_salary || latestOff.offered_base_salary)}
+                              </p>
+                              <p
+                                className={`text-[10.5px] font-semibold ${
+                                  latestOff.status === "accepted"
+                                    ? "text-emerald-600 dark:text-emerald-400"
+                                    : latestOff.status === "negotiating"
+                                    ? "text-amber-600 dark:text-amber-400"
+                                    : latestOff.status === "declined"
+                                    ? "text-rose-600 dark:text-rose-400"
+                                    : "text-sub"
+                                }`}
+                              >
+                                {OFFER_STATUS_LABELS[latestOff.status] || latestOff.status}
+                                {latestOff.status === "negotiating" && latestOff.counter_offer_amount
+                                  ? ` (${formatRupiah(latestOff.counter_offer_amount)})`
+                                  : ""}
+                              </p>
+                            </div>
+                          ) : (
+                            <span className="text-sub">Belum ada</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 text-right">
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setCandDrawer({ open: true, candidate: cand })}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+                              data-testid={`hr-cand-mom-${cand.id}`}
+                            >
+                              <FileText size={12} />
+                              <span>MOM</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setOfferingDrawer({ open: true, candidate: cand })}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-brand/40 bg-brand/[0.06] px-2 text-[11px] font-bold text-brand hover:bg-brand hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                              data-testid={`hr-cand-offer-${cand.id}`}
+                            >
+                              <Calculator size={12} />
+                              <span>Offering</span>
+                            </button>
+                            {!cand.converted_user_id ? (
+                              <button
+                                type="button"
+                                onClick={() => openConvertModal(cand)}
+                                className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                                title="Konversi 1-Klik Menjadi Karyawan Aktif"
+                                data-testid={`hr-cand-convert-${cand.id}`}
+                              >
+                                <UserPlus size={12} />
+                                <span>Hire</span>
+                              </button>
+                            ) : (
+                              <span className="px-1.5 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                                Aktif
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCandidate(cand)}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-sub hover:text-rose-600 cursor-pointer"
+                              title="Hapus kandidat"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* Drawers (lazy-mounted on demand so HRHub mounts instantaneously) */}
+      {empDrawer.open && (
+        <Suspense fallback={null}>
+          <EmployeeHrDrawer
+            open={empDrawer.open}
+            onOpenChange={(v) => setEmpDrawer((p) => ({ ...p, open: v }))}
+            mode={empDrawer.mode}
+            employee={freshDrawerEmployee}
+            divisions={overview.divisions}
+            managers={overview.employees}
+            activeYear={activeYear}
+            onViewProfile={(userId) => navigate(withRoom(`/people/${userId}`))}
+            onSaved={(savedUser) => {
+              if (savedUser?.user_id) {
+                upsertAccountInVault(savedUser);
+                if (savedUser.user_id === me?.user_id && setSession) {
+                  setSession((s) => (s ? { ...s, user: { ...s.user, ...savedUser } } : s));
+                }
+              }
+              reloadUsers?.();
+              loadOverview({ silent: true, forceFresh: true });
+            }}
+          />
+        </Suspense>
+      )}
+
+      {candDrawer.open && (
+        <Suspense fallback={null}>
+          <CandidateMomDrawer
+            open={candDrawer.open}
+            onOpenChange={(v) => setCandDrawer((p) => ({ ...p, open: v }))}
+            candidate={freshCandDrawerCandidate}
+            divisions={overview.divisions}
+            onSaved={() => loadOverview({ silent: true, forceFresh: true })}
+            onOpenOffering={(cand) => {
+              setCandDrawer({ open: false, candidate: null });
+              setOfferingDrawer({ open: true, candidate: cand });
+            }}
+            onOpenConvert={(cand) => openConvertModal(cand)}
+          />
+        </Suspense>
+      )}
+
+      {offeringDrawer.open && (
+        <Suspense fallback={null}>
+          <OfferingBuilderDrawer
+            open={offeringDrawer.open}
+            onOpenChange={(v) => setOfferingDrawer((p) => ({ ...p, open: v }))}
+            candidate={freshOfferingCandidate}
+            divisions={overview.divisions}
+            existingOfferings={freshOfferingCandidate?.offerings || []}
+            onOfferingUpdated={() => loadOverview({ silent: true, forceFresh: true })}
+          />
+        </Suspense>
+      )}
+
+      {/* Live Location Map Preview Dialog */}
+      {Boolean(mapUser) && (
+        <Suspense fallback={null}>
+          <LiveLocationMapDialog
+            open={Boolean(mapUser)}
+            onOpenChange={(v) => {
+              if (!v) setMapUser(null);
+            }}
+            user={mapUser}
+            liveLocation={mapUser?.live_location || null}
+          />
+        </Suspense>
+      )}
+
+      {/* Quick Action Modal: Create Contract Evaluation Task Card */}
+      <Dialog open={Boolean(taskModalAlert)} onOpenChange={(v) => !v && setTaskModalAlert(null)}>
+        <DialogContent className="bg-surface rounded-2xl max-w-md p-5 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-ink flex items-center gap-2">
+              <CheckSquare size={17} className="text-brand" />
+              <span>Buat Card Task Evaluasi Kontrak</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-sub">
+              Otomatis membuat Card Task dengan checklist evaluasi performa, persetujuan atasan, dan dokumen addendum/PKWT.
+            </DialogDescription>
+          </DialogHeader>
+
+          {taskModalAlert && (
+            <div className="space-y-3 text-xs">
+              <div className="rounded-xl border border-border bg-surface2/50 p-3.5 space-y-1.5">
+                <p className="font-bold text-ink">{taskModalAlert.name}</p>
+                <p className="text-sub">
+                  {taskModalAlert.department || "Umum"} ·{" "}
+                  {taskModalAlert.employment_status === "Probation" ? "Probation" : "Kontrak"} · Berakhir{" "}
+                  <strong className="text-ink tabular-nums">{formatShortDateId(taskModalAlert.contract_end)}</strong>
+                </p>
+              </div>
+
+              {overview.boards.length > 0 && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-sub">Pilih Board Tugas</label>
+                  <AppSelect
+                    value={selectedBoardId}
+                    onChange={(e) => setSelectedBoardId(e.target.value)}
+                    className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink"
+                  >
+                    {overview.boards.map((b) => (
+                      <option key={b.id} value={b.id}>
+                        {b.name} {b.department ? `(${b.department})` : ""}
+                      </option>
+                    ))}
+                  </AppSelect>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="mt-4 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={creatingTask}
+              onClick={() => setTaskModalAlert(null)}
+              className="h-9 rounded-xl border border-border px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={creatingTask}
+              onClick={handleConfirmCreateTask}
+              className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold whitespace-nowrap"
+              data-testid="confirm-create-contract-task-btn"
+            >
+              {creatingTask ? <Loader2 size={13} className="animate-spin" /> : <CheckSquare size={13} />}
+              <span>Buat Card Task Sekarang</span>
+            </button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 1-Click Candidate -> Active Employee Conversion Modal */}
+      <Dialog open={Boolean(convertCand)} onOpenChange={(v) => !v && setConvertCand(null)}>
+        <DialogContent className="bg-surface rounded-2xl max-w-lg p-5 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-ink flex items-center gap-2">
+              <UserPlus size={17} className="text-emerald-600" />
+              <span>Konversi Kandidat ke Karyawan Aktif</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-sub">
+              {convertCand?.name} ({convertCand?.position} · {convertCand?.department}) akan langsung masuk ke List Karyawan Aktif.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmConvert} className="space-y-3.5 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="mb-1 block font-semibold text-sub">Email Kerja *</label>
+                <input
+                  type="email"
+                  value={convertForm.email}
+                  onChange={(e) => setConvertForm((p) => ({ ...p, email: e.target.value }))}
+                  placeholder="nama@perusahaan.id"
+                  className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink outline-none focus:border-brand"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-sub">ID Karyawan</label>
+                <input
+                  value={convertForm.employee_id}
+                  onChange={(e) => setConvertForm((p) => ({ ...p, employee_id: e.target.value }))}
+                  placeholder="mis. EMP-045"
+                  className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink outline-none focus:border-brand"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-sub">Status Kepegawaian</label>
+                <AppSelect
+                  value={convertForm.employment_status}
+                  onChange={(e) => setConvertForm((p) => ({ ...p, employment_status: e.target.value }))}
+                  className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink"
+                >
+                  {EMPLOYMENT_OPTIONS.map(([v, l]) => (
+                    <option key={v} value={v}>{l}</option>
+                  ))}
+                </AppSelect>
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-sub">Level</label>
+                <AppSelect
+                  value={convertForm.org_level}
+                  onChange={(e) => setConvertForm((p) => ({ ...p, org_level: e.target.value }))}
+                  className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink"
+                >
+                  {DEFAULT_ORG_LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>{lvl}</option>
+                  ))}
+                </AppSelect>
+              </div>
+
+              {isContractOrProbation(convertForm.employment_status) && (
+                <>
+                  <div>
+                    <label className="mb-1 block font-semibold text-sub">
+                      Mulai {convertForm.employment_status === "Probation" ? "Probation" : "Kontrak"} *
+                    </label>
+                    <DatePicker
+                      showQuickPresets={false}
+                      value={convertForm.contract_start}
+                      onChange={(val) => setConvertForm((p) => ({ ...p, contract_start: val }))}
+                      className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block font-semibold text-sub">
+                      Akhir {convertForm.employment_status === "Probation" ? "Probation" : "Kontrak"} *
+                    </label>
+                    <DatePicker
+                      showQuickPresets={false}
+                      value={convertForm.contract_end}
+                      onChange={(val) => setConvertForm((p) => ({ ...p, contract_end: val }))}
+                      className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs"
+                    />
+                  </div>
+                </>
+              )}
+
+              <div>
+                <label className="mb-1 block font-semibold text-sub">Tanggal Bergabung</label>
+                <DatePicker
+                  showQuickPresets={false}
+                  value={convertForm.join_date}
+                  onChange={(val) => setConvertForm((p) => ({ ...p, join_date: val }))}
+                  className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block font-semibold text-sub">Kuota Cuti Tahunan (Hari)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={60}
+                  value={convertForm.annual_leave_quota}
+                  onChange={(e) => setConvertForm((p) => ({ ...p, annual_leave_quota: Number(e.target.value) }))}
+                  className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs font-semibold tabular-nums text-ink outline-none focus:border-brand"
+                />
+              </div>
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={converting}
+                onClick={() => setConvertCand(null)}
+                className="h-10 rounded-xl border border-border px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={converting}
+                className="btn-accent inline-flex h-10 items-center gap-1.5 px-5 text-xs font-bold whitespace-nowrap"
+                data-testid="confirm-convert-candidate-btn"
+              >
+                {converting ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
+                <span>Konversi Menjadi Karyawan</span>
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

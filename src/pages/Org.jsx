@@ -18,7 +18,8 @@ import {
   Users,
   Check,
   Building2,
-  UserPlus
+  UserPlus,
+  Layers
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
@@ -986,25 +987,67 @@ export default function Org() {
         }
       />
 
-      {/* Summary Bar */}
-      <div className="mb-5 grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
-        <div className="rounded-2xl border bg-surface p-3 sm:p-3.5">
-          <p className="text-[11px] sm:text-xs font-semibold text-sub">{t("org_stat_units", "Total Unit & Divisi")}</p>
-          <p className="mt-1 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{units.length}</p>
-        </div>
-        <div className="rounded-2xl border bg-surface p-3 sm:p-3.5">
-          <p className="text-[11px] sm:text-xs font-semibold text-sub">{t("org_stat_divisions", "Divisi Terdaftar")}</p>
-          <p className="mt-1 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{(ws?.divisions || []).length}</p>
-        </div>
-        <div className="rounded-2xl border bg-surface p-3 sm:p-3.5">
-          <p className="text-[11px] sm:text-xs font-semibold text-sub">{t("org_stat_members", "Personel Aktif")}</p>
-          <p className="mt-1 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{humanUsers.length}</p>
-        </div>
-        <div className="rounded-2xl border bg-surface p-3 sm:p-3.5">
-          <p className="text-[11px] sm:text-xs font-semibold text-sub">{t("org_stat_levels", "Level")}</p>
-          <p className="mt-1 text-xs sm:text-sm font-bold text-ink truncate">{levels.join(" → ")}</p>
-        </div>
-      </div>
+      {/* Summary Bar (Uniform with HR & Karyawan KPI Cards) */}
+      {(() => {
+        const subUnitsCount = Math.max(0, units.length - roots.length);
+        const populatedUnitsCount = units.filter((u) => (members[u.id] || []).length > 0).length;
+        const assignedUsersCount = Math.max(0, humanUsers.length - unassigned.length);
+        return (
+          <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-sub">{t("org_stat_units", "Total Unit & Divisi")}</p>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
+                  <Network size={15} />
+                </span>
+              </div>
+              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{units.length}</p>
+              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+                <span className="font-bold text-emerald-600">{roots.length} unit induk</span> · {subUnitsCount} sub-unit
+              </p>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-sub">{t("org_stat_divisions", "Divisi Terdaftar")}</p>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+                  <Building2 size={15} />
+                </span>
+              </div>
+              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{(ws?.divisions || []).length}</p>
+              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+                {populatedUnitsCount} unit terisi · sinkron otomatis
+              </p>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-sub">{t("org_stat_members", "Personel Aktif")}</p>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
+                  <Users size={15} />
+                </span>
+              </div>
+              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{humanUsers.length}</p>
+              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+                {assignedUsersCount} ditempatkan · {unassigned.length} belum ditempatkan
+              </p>
+            </div>
+
+            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-sub">{t("org_stat_levels", "Level")}</p>
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
+                  <Layers size={15} />
+                </span>
+              </div>
+              <p className="mt-3 text-2xl font-extrabold text-brand font-sans tabular-nums">{levels.length}</p>
+              <p className="mt-1 text-xs text-sub font-sans leading-relaxed break-words">
+                {levels.join(" → ")}
+              </p>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* View Switcher & Search */}
       <div className="mb-5 flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5">

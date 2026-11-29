@@ -10,7 +10,8 @@ import { Slider } from "../components/ui/slider";
 import ThemeEditor from "./settings/ThemeEditor";
 import BackgroundEditor from "./settings/BackgroundEditor";
 import { UserProfileSettings } from "./settings/UserProfileSettings";
-import { Card, AdminOverview, PeopleAccess, WorkspaceBranding, DivisionsAdmin, ItemTypesAdmin, WeeklyReportCard, LabelsAdmin, StatusesAdmin, ProfileFieldsAdmin, StickersAdmin, AssistantBranding, MarketplaceSettingsCard } from "./settings/AdminPanels";
+import { Card, AdminOverview, PeopleAccess, WorkspaceBranding, DivisionsAdmin, ItemTypesAdmin, WeeklyReportCard, LabelsAdmin, StatusesAdmin, ProfileFieldsAdmin, StickersAdmin, AssistantBranding, MarketplaceSettingsCard, prefetchAdminAccessData, prefetchAdminOverviewData } from "./settings/AdminPanels";
+import { SidebarOrderListEditor } from "../components/SidebarOrderEditor";
 import BillingPanel, { prefetchBillingOverview } from "../components/BillingPanel";
 import { DEFAULT_COPYWRITING, COPYWRITING_GROUPS, getEffectiveCopywriting, cleanCopywritingMap, generateCopywritingCsv, parseCopywritingCsv } from "../lib/i18n";
 import { DEFAULT_MARKETPLACE_COPYWRITING, reconcileMarketplaceEnabledCache } from "./marketplace/marketplaceStore";
@@ -1083,14 +1084,25 @@ export default function Settings() {
       setTab("profile");
     }
   }, [isSuperAdmin, tab]);
+  const isTopAdmin = me?.role === "super_admin" || me?.role === "workspace_admin";
   useEffect(() => {
     if (isSuperAdmin) {
       prefetchBillingOverview();
     }
     if (isAdmin) {
       prefetchBackupSummary();
+      prefetchAdminAccessData(isTopAdmin);
+      prefetchAdminOverviewData();
     }
-  }, [isAdmin, isSuperAdmin]);
+  }, [isAdmin, isSuperAdmin, isTopAdmin]);
+
+  const warmSettingsTab = (tabKey) => {
+    if (tabKey === "backup" && isAdmin) prefetchBackupSummary();
+    else if (tabKey === "access" && isAdmin) prefetchAdminAccessData(isTopAdmin);
+    else if (tabKey === "admin" && isAdmin) prefetchAdminOverviewData();
+    else if (tabKey === "billing" && isSuperAdmin) prefetchBillingOverview();
+  };
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-5 lg:px-10 lg:py-10 animate-crossfade" data-testid="settings-page">
       <PageHeader icon={Cog} title={t("settings_title", "Pengaturan")} subtitle={t("settings_subtitle", "Sesuaikan tampilan ASLIWORKSPACE dan kelola workspace Anda.")} />
@@ -1100,6 +1112,8 @@ export default function Settings() {
             <button
               key={k}
               onClick={() => setTab(k)}
+              onMouseEnter={() => warmSettingsTab(k)}
+              onPointerDown={() => warmSettingsTab(k)}
               className={`h-10 shrink-0 whitespace-nowrap rounded-xl px-3.5 text-left text-xs sm:text-sm font-semibold transition-colors ${
                 tab === k
                   ? "bg-brand text-white shadow-xs lg:bg-surface lg:text-ink lg:border"
@@ -1123,7 +1137,7 @@ export default function Settings() {
           {tab === "statuses" && <StatusesAdmin />}
           {tab === "admin" && <AdminOverview />}
           {tab === "access" && <PeopleAccess />}
-          {tab === "workspace" && <div className="space-y-5"><WorkspaceBranding /><AssistantBranding /><WeeklyReportCard /><DivisionsAdmin /><ItemTypesAdmin /></div>}
+          {tab === "workspace" && <div className="space-y-5"><WorkspaceBranding />{isSuperAdmin && <Card title="Urutan Menu Sidebar" testid="sidebar-order-settings-card"><SidebarOrderListEditor /></Card>}<AssistantBranding /><WeeklyReportCard /><DivisionsAdmin /><ItemTypesAdmin /></div>}
           {tab === "marketplace" && isSuperAdmin && <MarketplaceSettingsCard />}
           {tab === "backup" && <BackupRestorePanel />}
           {tab === "fields" && <ProfileFieldsAdmin />}

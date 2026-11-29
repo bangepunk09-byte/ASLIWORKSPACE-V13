@@ -16,6 +16,8 @@ export const routeLoaders = {
   "/projects": () => import("../pages/Projects"),
   "/marketplace": () => import("../pages/Marketplace"),
   "/archives": () => import("../pages/EmployeeArchives"),
+  "/hr": () => import("../pages/hr/HRHub"),
+  "/sales": () => import("../pages/sales/SalesPipeline"),
   "/settings": () => import("../pages/Settings"),
   "/onboarding": () => import("../pages/Onboarding"),
   "/platform-owner": () => import("../pages/PlatformOwnerConsole"),
@@ -87,9 +89,27 @@ export function prefetchRouteData(path) {
     case "/archives":
       warm("/employee-archives");
       break;
+    case "/hr":
+      warm("/hr/overview", { year: new Date().getFullYear() });
+      break;
+    case "/sales":
+      warm("/sales/overview");
+      break;
+    case "/org":
+      warm("/org/units");
+      break;
+    case "/settings":
+      warm("/admin/users");
+      warm("/admin/invitations");
+      warm("/admin/access-requests");
+      warm("/admin/room-invite-code");
+      warm("/admin/backup/summary");
+      warm("/admin/stats");
+      break;
     case "/":
       warm("/meetings");
       warm("/boards");
+      warm("/sales/overview");
       break;
     default:
       break;
@@ -106,40 +126,46 @@ export function preloadAllRoutes() {
       return;
     }
   }
-  // Gently warm all sidebar workspace chunks during idle time right after first paint
+  // Warm all sidebar workspace chunks rapidly in small parallel batches right after first paint
   // so every menu switch renders instantaneously without waiting for chunk downloads.
   const allTargets = [
+    "/",
+    "/sales",
+    "/settings",
     "/messages",
     "/tasks",
     "/beranda",
-    "/",
-    "/archives",
-    "/groups",
-    "/schedule",
+    "/hr",
+    "/org",
     "/employee",
     "/projects",
+    "/schedule",
+    "/groups",
     "/directory",
-    "/org",
+    "/archives",
     "/marketplace",
-    "/settings",
     "/people",
   ];
-  const runNext = (idx) => {
+  const BATCH_SIZE = 4;
+  const runBatch = (idx) => {
     if (idx >= allTargets.length) return;
-    preloadRoute(allTargets[idx]);
-    if (idx + 1 < allTargets.length) {
+    const end = Math.min(allTargets.length, idx + BATCH_SIZE);
+    for (let i = idx; i < end; i++) {
+      preloadRoute(allTargets[i]);
+    }
+    if (end < allTargets.length) {
       if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(() => runNext(idx + 1), { timeout: 1500 });
+        window.requestIdleCallback(() => runBatch(end), { timeout: 500 });
       } else {
-        setTimeout(() => runNext(idx + 1), 220);
+        setTimeout(() => runBatch(end), 80);
       }
     }
   };
   setTimeout(() => {
     if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-      window.requestIdleCallback(() => runNext(0), { timeout: 1500 });
+      window.requestIdleCallback(() => runBatch(0), { timeout: 400 });
     } else {
-      runNext(0);
+      runBatch(0);
     }
-  }, 600);
+  }, 120);
 }

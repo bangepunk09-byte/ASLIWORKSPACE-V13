@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Bell, CheckCheck, X } from "lucide-react";
+import { Bell, CheckCheck, CheckSquare, Loader2, X } from "lucide-react";
+import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
-import { api } from "../lib/api";
+import { api, errMsg } from "../lib/api";
 import { Avatar, rel } from "./common";
 import { showSystemNotification } from "../lib/systemNotifications";
 
 export function NotificationList({ onNavigate }) {
-  const { me, setUnread, userMap, subscribe, showTopNotif, t } = useApp();
+  const { me, setUnread, userMap, subscribe, showTopNotif, t, currentRoomSlug } = useApp();
   const cacheKey = me?.user_id ? `circle_notifications_cache_${me.user_id}` : "circle_notifications_cache";
   const [data, setData] = useState(() => {
     try {
@@ -17,7 +18,15 @@ export function NotificationList({ onNavigate }) {
     return null;
   });
   const [cat, setCat] = useState("all");
+  const [creatingTaskForNotif, setCreatingTaskForNotif] = useState({});
+  const [createdTaskByNotif, setCreatedTaskByNotif] = useState({});
   const navigate = useNavigate();
+  const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
+  const resolveLink = (p) => {
+    if (!p || typeof p !== "string") return p;
+    if (p.startsWith("/w/") || p.startsWith("http")) return p;
+    return `${roomPrefix}${p.startsWith("/") ? p : `/${p}`}`;
+  };
   const load = () => api.get("/notifications").then((r) => {
     setData(r.data);
     setUnread(r.data.unread);
@@ -44,10 +53,42 @@ export function NotificationList({ onNavigate }) {
         ? `/messages/${n.conversation_id}`
         : null);
     if (targetLink) {
-      navigate(targetLink);
+      navigate(resolveLink(targetLink));
       onNavigate?.();
     }
   };
+
+  const handleQuickCreateContractTask = async (e, n) => {
+    e.stopPropagation();
+    if (!n?.contract_user_id || creatingTaskForNotif[n.id]) return;
+    const existingTask = createdTaskByNotif[n.id];
+    if (existingTask?.id) {
+      navigate(resolveLink(`/tasks?task=${existingTask.id}`));
+      onNavigate?.();
+      return;
+    }
+    setCreatingTaskForNotif((prev) => ({ ...prev, [n.id]: true }));
+    try {
+      const { data: res } = await api.post(`/hr/contracts/${n.contract_user_id}/create-task`, {});
+      const task = res?.task;
+      if (task?.id) {
+        setCreatedTaskByNotif((prev) => ({ ...prev, [n.id]: task }));
+        api.post(`/notifications/${n.id}/read`).then(load).catch(() => {});
+        toast.success(
+          res?.already_exists
+            ? `Card Task sudah tersedia (${task.key || "Tugas"})`
+            : `Card Task evaluasi dibuat (${task.key || "Tugas"})`
+        );
+        navigate(resolveLink(`/tasks?task=${task.id}`));
+        onNavigate?.();
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal membuat Card Task evaluasi kontrak"));
+    } finally {
+      setCreatingTaskForNotif((prev) => ({ ...prev, [n.id]: false }));
+    }
+  };
+
   const handleClose = () => {
     if (onNavigate) {
       onNavigate();
@@ -84,6 +125,7 @@ export function NotificationList({ onNavigate }) {
     chat: t("notif_cat_chat", "Pesan"),
     beranda: t("notif_cat_beranda", "Beranda"),
     approval: t("notif_cat_approval", "Approval"),
+    hr: t("notif_cat_hr", "HR"),
     system: t("notif_cat_system", "Sistem"),
     calendar: t("notif_cat_calendar", "Jadwal"),
     meetings: t("notif_cat_meetings", "Rapat"),
@@ -112,23 +154,55 @@ export function NotificationList({ onNavigate }) {
         {data && !items.length && <div className="p-10 text-center text-sm text-sub"><Bell className="mx-auto mb-2" size={22} />{t("notif_empty", "Semua sudah terbaca")}</div>}
         {items.map((n) => {
           const isBeranda = n.category === "beranda" || Boolean(n.post_id) || (typeof n.link === "string" && n.link.startsWith("/beranda"));
+          const isContractReminder = n.type === "hr_contract_reminder" && Boolean(n.contract_user_id);
+          const isCreating = Boolean(creatingTaskForNotif[n.id]);
+          const createdTask = createdTaskByNotif[n.id];
           return (
-            <button key={n.id} onClick={() => open(n)} className={`flex w-full items-start gap-3 border-b px-4 py-3 text-left hover:bg-surface2 ${n.read ? "" : "bg-soft-red"}`} data-testid={`notification-${n.id}`}>
+            <div
+              key={n.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => open(n)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  open(n);
+                }
+              }}
+              className={`flex w-full cursor-pointer items-start gap-3 border-b px-4 py-3 text-left hover:bg-surface2 ${n.read ? "" : "bg-soft-red"}`}
+              data-testid={`notification-${n.id}`}
+            >
               {n.actor_id && userMap[n.actor_id] ? <Avatar user={userMap[n.actor_id]} size={32} showStatus={false} /> : <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-surface2"><Bell size={14} /></span>}
               <span className="min-w-0 flex-1">
                 <span className="block text-sm font-semibold">{n.title}</span>
                 {n.body && <span className="block line-clamp-2 whitespace-normal break-words text-xs text-sub">{n.body}</span>}
-                <span className="mt-1 flex items-center gap-2 text-[10px] text-sub">
+                <span className="mt-1.5 flex flex-wrap items-center gap-2 text-[10px] text-sub">
                   <span>{rel(n.created_at)}</span>
                   {isBeranda && (
                     <span className="inline-flex items-center rounded-md bg-brand/10 px-1.5 py-0.5 font-semibold text-brand">
                       Lihat di Beranda →
                     </span>
                   )}
+                  {isContractReminder && (
+                    <button
+                      type="button"
+                      disabled={isCreating}
+                      onClick={(e) => handleQuickCreateContractTask(e, n)}
+                      className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-brand px-2.5 py-1 text-[11px] font-semibold text-white hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      data-testid={`notif-create-contract-task-${n.id}`}
+                    >
+                      {isCreating ? (
+                        <Loader2 size={11} className="animate-spin" />
+                      ) : (
+                        <CheckSquare size={11} />
+                      )}
+                      <span>{createdTask ? `Buka ${createdTask.key || "Task"} →` : "Jadikan Card Task"}</span>
+                    </button>
+                  )}
                 </span>
               </span>
               {!n.read && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-brand" />}
-            </button>
+            </div>
           );
         })}
       </div>

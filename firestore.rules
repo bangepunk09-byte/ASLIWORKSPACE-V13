@@ -160,7 +160,8 @@ service cloud.firestore {
     // 4. Workspace Backup Headers
     match /workspaceBackups/{backupId} {
       allow get: if isVerifiedUser() && isValidId(backupId) && (
-        existing().ownerUid == request.auth.uid ||
+        (resource == null && backupId == 'live_sync_' + request.auth.uid) ||
+        (resource != null && existing().ownerUid == request.auth.uid) ||
         (isSharedBackupId(backupId) && isTeamDomainMember()) ||
         isAdmin()
       );

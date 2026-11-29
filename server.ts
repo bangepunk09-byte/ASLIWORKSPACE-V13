@@ -21,6 +21,17 @@ import { computeWorkspaceWorkload, generateCircleBotReply } from './src/server/c
 import { CIRCLE_FEATURE_CATALOG, CIRCLE_FEATURE_CATEGORIES } from './src/server/circleCatalog.js';
 import { ensureMarketplaceData, registerMarketplaceRoutes } from './src/server/marketplace.js';
 import {
+  registerHrHubRoutes,
+  validateContractDateRange,
+  evaluateContractReminders,
+  canAccessHrHubServer,
+} from './src/server/hrHub.js';
+import {
+  registerSalesPipelineRoutes,
+  evaluateSalesPipelineReminders,
+  canAccessSalesPipelineServer,
+} from './src/server/salesPipeline.js';
+import {
   getMasterKey,
   hashPassword,
   isPasswordHashed,
@@ -378,6 +389,10 @@ async function startServer() {
     marketplace_wishlists: {},
     circle_notes: [],
     employee_archives: [],
+    hr_candidates: [],
+    hr_offerings: [],
+    hr_leave_records: [],
+    hr_contract_reminders: [],
     deleted_user_ids: [],
     deleted_user_emails: [],
     deleted_task_ids: [],
@@ -1320,9 +1335,345 @@ async function startServer() {
     defaultAdmin.password_updated_at = new Date().toISOString();
   }
 
+  const PURGED_TESTER_USER_IDS = new Set<string>([
+    "user_g_e232f75102",
+    "user_g_6136358215",
+    "user_g_9187e6f0d2",
+    "user_1795703796220",
+    "user_g_d45ca9e11d",
+    "user_test_mkt",
+    "user_g_9bbc314397",
+    "user_g_ba2b982a77",
+  ]);
+  const PURGED_TESTER_USER_EMAILS = new Set<string>([
+    "test.bypass@gmail.com",
+    "test.asli@asliri.id",
+    "smoke.ext@gmail.com",
+    "verify_1795703796213@asliri.id",
+    "smoke.asli@asliri.id",
+    "delext_1795882470821@gmail.com",
+    "deltest_1795882470790@asliri.id",
+    "jessica@asliri.id",
+  ]);
+
+  function isPurgedTesterAccount(userId?: string, email?: string): boolean {
+    const cleanUid = userId ? String(userId).trim() : "";
+    const cleanEmail = email ? String(email).toLowerCase().trim() : "";
+    if (cleanUid && PURGED_TESTER_USER_IDS.has(cleanUid)) return true;
+    if (cleanEmail && PURGED_TESTER_USER_EMAILS.has(cleanEmail)) return true;
+    return false;
+  }
+
+  function isFallbackAvatar(url: any): boolean {
+    const s = String(url || "").trim();
+    return !s || s.includes("api.dicebear.com") || s.startsWith("data:image/svg+xml");
+  }
+
+  function mergeDuplicateServerUsers(existing: any, incoming: any): any {
+    const curTime = new Date(existing?.updated_at || existing?.created_at || 0).getTime() || 0;
+    const incTime = new Date(incoming?.updated_at || incoming?.created_at || 0).getTime() || 0;
+    const curKeys = Object.keys(existing || {}).length;
+    const incKeys = Object.keys(incoming || {}).length;
+    const incomingWins = incTime > curTime || (incTime === curTime && incKeys > curKeys);
+
+    const primary = incomingWins ? incoming : existing;
+    const secondary = incomingWins ? existing : incoming;
+    const merged: any = { ...secondary, ...primary };
+
+    for (const [k, v] of Object.entries(secondary || {})) {
+      const pv = merged[k];
+      const isEmptyPrimary =
+        pv === undefined || pv === null || pv === "" || (Array.isArray(pv) && pv.length === 0);
+      const hasSecondary =
+        v !== undefined && v !== null && v !== "" && (!Array.isArray(v) || v.length > 0);
+      if (isEmptyPrimary && hasSecondary) {
+        merged[k] = v;
+      }
+    }
+
+    if (isFallbackAvatar(merged.avatar) && !isFallbackAvatar(secondary?.avatar)) {
+      merged.avatar = secondary.avatar;
+    }
+    if (isFallbackAvatar(merged.picture) && !isFallbackAvatar(secondary?.picture)) {
+      merged.picture = secondary.picture;
+    }
+    if (isFallbackAvatar(merged.avatar) && !isFallbackAvatar(merged.picture)) {
+      merged.avatar = merged.picture;
+    }
+    if (isFallbackAvatar(merged.picture) && !isFallbackAvatar(merged.avatar)) {
+      merged.picture = merged.avatar;
+    }
+
+    if (existing?.status === "active" || incoming?.status === "active") {
+      merged.status = "active";
+    }
+    if (existing?.role === "super_admin" || incoming?.role === "super_admin") {
+      merged.role = "super_admin";
+    }
+    merged.token_version = Math.max(
+      Number(existing?.token_version || 1),
+      Number(incoming?.token_version || 1)
+    );
+    if (existing?.password_hash && !merged.password_hash) {
+      merged.password_hash = existing.password_hash;
+      merged.password_updated_at = existing.password_updated_at;
+    } else if (incoming?.password_hash && !merged.password_hash) {
+      merged.password_hash = incoming.password_hash;
+      merged.password_updated_at = incoming.password_updated_at;
+    }
+    if (existing?.user_id) {
+      merged.user_id = String(existing.user_id).trim();
+    }
+    if (merged.email) {
+      merged.email = String(merged.email).trim();
+    }
+    return merged;
+  }
+
+  function deduplicateAndSanitizeUsersInDb(options?: {
+    persist?: boolean;
+    bumpRevision?: boolean;
+  }): boolean {
+    let changed = false;
+
+    if (!Array.isArray(db.deleted_user_ids)) db.deleted_user_ids = [];
+    if (!Array.isArray(db.deleted_user_emails)) db.deleted_user_emails = [];
+    if (!Array.isArray(db.deleted_entity_ids)) db.deleted_entity_ids = [];
+
+    const prevDelIdCount = db.deleted_user_ids.length;
+    const prevDelEmailCount = db.deleted_user_emails.length;
+    db.deleted_user_ids = Array.from(
+      new Set(
+        [...db.deleted_user_ids, ...Array.from(PURGED_TESTER_USER_IDS)]
+          .map((id: any) => String(id || "").trim())
+          .filter(Boolean)
+      )
+    );
+    db.deleted_user_emails = Array.from(
+      new Set(
+        [...db.deleted_user_emails, ...Array.from(PURGED_TESTER_USER_EMAILS)]
+          .map((e: any) => String(e || "").toLowerCase().trim())
+          .filter(Boolean)
+      )
+    );
+    if (
+      db.deleted_user_ids.length !== prevDelIdCount ||
+      db.deleted_user_emails.length !== prevDelEmailCount
+    ) {
+      changed = true;
+    }
+
+    const delIdSet = new Set<string>(db.deleted_user_ids);
+    const delEmailSet = new Set<string>(db.deleted_user_emails);
+
+    if (Array.isArray(db.users)) {
+      const beforeUsersLen = db.users.length;
+      const deduped: any[] = [];
+      const idxById = new Map<string, number>();
+      const idxByEmail = new Map<string, number>();
+
+      for (const u of db.users) {
+        if (!u || typeof u !== "object") {
+          changed = true;
+          continue;
+        }
+        const uid = String(u.user_id || u.id || "").trim();
+        const email = String(u.email || "").toLowerCase().trim();
+        if (!uid && !email) {
+          changed = true;
+          continue;
+        }
+        // Remove purged tester accounts (and any explicitly deleted non-bot/non-seed users)
+        if (isPurgedTesterAccount(uid, email)) {
+          changed = true;
+          continue;
+        }
+        if (
+          !u.is_bot &&
+          uid !== CIRCLE_BOT_ID &&
+          uid !== "user_admin1" &&
+          uid !== "user_superadmin_saeful" &&
+          ((uid && delIdSet.has(uid)) || (email && delEmailSet.has(email)))
+        ) {
+          changed = true;
+          continue;
+        }
+
+        const existingIdx =
+          (uid ? idxById.get(uid) : undefined) ??
+          (email ? idxByEmail.get(email) : undefined);
+
+        if (existingIdx === undefined) {
+          const nextIdx = deduped.length;
+          deduped.push(u);
+          if (uid) idxById.set(uid, nextIdx);
+          if (email) idxByEmail.set(email, nextIdx);
+        } else {
+          const merged = mergeDuplicateServerUsers(deduped[existingIdx], u);
+          deduped[existingIdx] = merged;
+          const mergedUid = String(merged.user_id || "").trim();
+          const mergedEmail = String(merged.email || "").toLowerCase().trim();
+          if (mergedUid) idxById.set(mergedUid, existingIdx);
+          if (uid) idxById.set(uid, existingIdx);
+          if (mergedEmail) idxByEmail.set(mergedEmail, existingIdx);
+          if (email) idxByEmail.set(email, existingIdx);
+          changed = true;
+        }
+      }
+
+      if (deduped.length !== beforeUsersLen) {
+        changed = true;
+      }
+      db.users = deduped;
+    }
+
+    // Clean references to purged tester IDs from groups, conversations, boards, org_units
+    if (Array.isArray(db.groups)) {
+      for (const g of db.groups) {
+        if (!g || typeof g !== "object") continue;
+        if (Array.isArray(g.member_ids)) {
+          const next = Array.from(
+            new Set(g.member_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
+          );
+          if (next.length !== g.member_ids.length) {
+            g.member_ids = next;
+            changed = true;
+          }
+        }
+        if (Array.isArray(g.admin_ids)) {
+          const next = Array.from(
+            new Set(g.admin_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
+          );
+          if (next.length !== g.admin_ids.length) {
+            g.admin_ids = next;
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(db.conversations)) {
+      for (const c of db.conversations) {
+        if (!c || typeof c !== "object") continue;
+        if (Array.isArray(c.member_ids)) {
+          const next = Array.from(
+            new Set(c.member_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
+          );
+          if (next.length !== c.member_ids.length) {
+            c.member_ids = next;
+            changed = true;
+          }
+        }
+        if (Array.isArray(c.members)) {
+          const next = Array.from(
+            new Set(c.members.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
+          );
+          if (next.length !== c.members.length) {
+            c.members = next;
+            changed = true;
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(db.boards)) {
+      for (const b of db.boards) {
+        if (!b || typeof b !== "object") continue;
+        for (const field of ["member_ids", "invited_member_ids"]) {
+          if (Array.isArray(b[field])) {
+            const next = Array.from(
+              new Set(b[field].filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
+            );
+            if (next.length !== b[field].length) {
+              b[field] = next;
+              changed = true;
+            }
+          }
+        }
+      }
+    }
+
+    if (Array.isArray(db.org_units)) {
+      for (const o of db.org_units) {
+        if (!o || typeof o !== "object") continue;
+        if (Array.isArray(o.member_ids)) {
+          const next = Array.from(
+            new Set(o.member_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
+          );
+          if (next.length !== o.member_ids.length) {
+            o.member_ids = next;
+            changed = true;
+          }
+        }
+        if (o.lead_id && PURGED_TESTER_USER_IDS.has(String(o.lead_id).trim())) {
+          o.lead_id = null;
+          changed = true;
+        }
+      }
+    }
+
+    // Remove tester/smoke/verify access requests and record their IDs in deleted_entity_ids
+    if (Array.isArray(db.access_requests)) {
+      const removedReqIds: string[] = [];
+      const nextReqs = db.access_requests.filter((r: any) => {
+        if (!r || typeof r !== "object") return false;
+        const reqId = String(r.id || "").trim();
+        const reqEmail = String(r.email || "").toLowerCase().trim();
+        const reqName = String(r.name || "").toLowerCase().trim();
+        const isTesterReq =
+          reqId.startsWith("req_test_") ||
+          PURGED_TESTER_USER_EMAILS.has(reqEmail) ||
+          reqName === "test bypass" ||
+          reqName === "test asli" ||
+          reqName === "smoke ext" ||
+          reqName === "smoke asli" ||
+          reqName === "smoke external" ||
+          reqName === "verify user";
+        if (isTesterReq) {
+          if (reqId) removedReqIds.push(reqId);
+          return false;
+        }
+        return true;
+      });
+      if (nextReqs.length !== db.access_requests.length) {
+        db.access_requests = nextReqs;
+        if (removedReqIds.length > 0) {
+          db.deleted_entity_ids = Array.from(new Set([...db.deleted_entity_ids, ...removedReqIds]));
+        }
+        changed = true;
+      }
+    }
+
+    // Remove tester invitations
+    if (Array.isArray(db.invitations)) {
+      const nextInv = db.invitations.filter(
+        (inv: any) => !PURGED_TESTER_USER_EMAILS.has(String(inv?.email || "").toLowerCase().trim())
+      );
+      if (nextInv.length !== db.invitations.length) {
+        db.invitations = nextInv;
+        changed = true;
+      }
+    }
+
+    if (changed && options?.persist) {
+      if (options?.bumpRevision) {
+        db.revision = Number(db.revision || 1) + 10;
+        db.last_mutated_at = new Date().toISOString();
+      }
+      saveDbToFile(true);
+    }
+
+    return changed;
+  }
+
   // Migrate any legacy plaintext passwords or recovery keys to salted scrypt & AES-256-GCM on startup
+  const didCleanUsers = deduplicateAndSanitizeUsersInDb({ persist: true, bumpRevision: true });
   if (migrateSecurityAtRest() || saefulRohmanPromoted) {
-    saveDbToFile(true);
+    if (!didCleanUsers) {
+      saveDbToFile(true);
+    } else {
+      saveDbToFile(true);
+    }
   }
 
   // Production cleanup: clear only initial uninitialized seed, NEVER wipe real persisted users/tasks/chats
@@ -2603,6 +2954,7 @@ async function startServer() {
   const ALLOWED_ROLES = new Set([
     "super_admin",
     "workspace_admin",
+    "hr",
     "department_manager",
     "project_manager",
     "employee",
@@ -2635,6 +2987,11 @@ async function startServer() {
     "phone",
     "employee_id",
     "employment_status",
+    "contract_start",
+    "contract_end",
+    "annual_leave_quota",
+    "annual_leave_adjustment",
+    "hr_notes",
     "join_date",
     "bio",
     "skills",
@@ -2708,6 +3065,9 @@ async function startServer() {
   function isUserExplicitlyDeleted(userId?: string, email?: string): boolean {
     const cleanUid = userId ? String(userId).trim() : "";
     const cleanEmail = email ? String(email).toLowerCase().trim() : "";
+    if (isPurgedTesterAccount(cleanUid, cleanEmail)) {
+      return true;
+    }
     if (cleanUid && db.session_user_id && String(db.session_user_id) === cleanUid) {
       return false;
     }
@@ -2817,6 +3177,10 @@ async function startServer() {
           }
         }
       }
+    }
+
+    if (deduplicateAndSanitizeUsersInDb()) {
+      changed = true;
     }
 
     if (changed) {
@@ -3281,6 +3645,10 @@ async function startServer() {
       "meetings",
       "circle_notes",
       "employee_archives",
+      "hr_candidates",
+      "hr_offerings",
+      "hr_leave_records",
+      "hr_contract_reminders",
       "marketplace_listings",
       "marketplace_orders",
       "marketplace_reviews",
@@ -3763,6 +4131,10 @@ async function startServer() {
       "meetings",
       "circle_notes",
       "employee_archives",
+      "hr_candidates",
+      "hr_offerings",
+      "hr_leave_records",
+      "hr_contract_reminders",
       "marketplace_listings",
       "marketplace_orders",
       "marketplace_reviews",
@@ -3910,9 +4282,17 @@ async function startServer() {
 
     // Keep current executing admin account present so active session stays valid
     if (!Array.isArray(db.users)) db.users = [];
-    if (!db.users.some((u: any) => u?.user_id === reqUser.user_id)) {
+    const reqUserEmail = String(reqUser?.email || "").toLowerCase().trim();
+    if (
+      !db.users.some(
+        (u: any) =>
+          u?.user_id === reqUser.user_id ||
+          (reqUserEmail && String(u?.email || "").toLowerCase().trim() === reqUserEmail)
+      )
+    ) {
       db.users.push(reqUser);
     }
+    deduplicateAndSanitizeUsersInDb();
 
     // Prevent startup cleanup from removing restored data
     db.prod_clean_v2 = true;
@@ -4109,6 +4489,10 @@ async function startServer() {
       "drive_shortcuts", "access_requests", "sticker_packs", "stickers", "meetings",
       "circle_notes",
       "employee_archives",
+      "hr_candidates",
+      "hr_offerings",
+      "hr_leave_records",
+      "hr_contract_reminders",
       "marketplace_listings", "marketplace_orders", "marketplace_reviews", "marketplace_vouchers",
     ];
 
@@ -4117,12 +4501,14 @@ async function startServer() {
       (rawData.workspace && typeof rawData.workspace === "object");
     if (!hasRecognized) return false;
 
-    // Protect currently active users in db.users from stale deleted_user_ids/deleted_user_emails in snapshots
+    // Protect currently active non-tester users in db.users from stale deleted_user_ids/deleted_user_emails in snapshots
     const protectedActiveIds = new Set<string>();
     const protectedActiveEmails = new Set<string>();
-    if (db.session_user_id) protectedActiveIds.add(String(db.session_user_id).trim());
+    if (db.session_user_id && !PURGED_TESTER_USER_IDS.has(String(db.session_user_id).trim())) {
+      protectedActiveIds.add(String(db.session_user_id).trim());
+    }
     for (const u of Array.isArray(db.users) ? db.users : []) {
-      if (u && !u.is_bot && u.status === "active") {
+      if (u && !u.is_bot && u.status === "active" && !isPurgedTesterAccount(u.user_id, u.email)) {
         if (u.user_id) protectedActiveIds.add(String(u.user_id).trim());
         if (u.email) protectedActiveEmails.add(String(u.email).toLowerCase().trim());
       }
@@ -4132,9 +4518,9 @@ async function startServer() {
     const nextDelIds = Array.isArray(rawData.deleted_user_ids) ? rawData.deleted_user_ids : [];
     db.deleted_user_ids = Array.from(
       new Set(
-        [...prevDelIds, ...nextDelIds]
+        [...prevDelIds, ...nextDelIds, ...Array.from(PURGED_TESTER_USER_IDS)]
           .map((id: any) => String(id || "").trim())
-          .filter((id: string) => Boolean(id) && !protectedActiveIds.has(id))
+          .filter((id: string) => Boolean(id) && (PURGED_TESTER_USER_IDS.has(id) || !protectedActiveIds.has(id)))
       )
     );
 
@@ -4142,9 +4528,9 @@ async function startServer() {
     const nextDelEmails = Array.isArray(rawData.deleted_user_emails) ? rawData.deleted_user_emails : [];
     db.deleted_user_emails = Array.from(
       new Set(
-        [...prevDelEmails, ...nextDelEmails]
+        [...prevDelEmails, ...nextDelEmails, ...Array.from(PURGED_TESTER_USER_EMAILS)]
           .map((e: any) => String(e || "").toLowerCase().trim())
-          .filter((e: string) => Boolean(e) && !protectedActiveEmails.has(e))
+          .filter((e: string) => Boolean(e) && (PURGED_TESTER_USER_EMAILS.has(e) || !protectedActiveEmails.has(e)))
       )
     );
 
@@ -4216,6 +4602,7 @@ async function startServer() {
               return mergedUser;
             });
           mergeKnownAccountsIntoDb(existingUsers, undefined, { allowCreateUsers: true });
+          deduplicateAndSanitizeUsersInDb();
         } else if (k === "tasks") {
           db.tasks = rawData.tasks.filter(
             (t: any) =>
@@ -4466,12 +4853,14 @@ async function startServer() {
 
     let anyChanged = false;
 
-    // 1. Sync deletion tombstones first, while protecting currently active users in db.users
+    // 1. Sync deletion tombstones first, while protecting currently active non-tester users in db.users
     const protectedActiveIds = new Set<string>();
     const protectedActiveEmails = new Set<string>();
-    if (db.session_user_id) protectedActiveIds.add(String(db.session_user_id).trim());
+    if (db.session_user_id && !PURGED_TESTER_USER_IDS.has(String(db.session_user_id).trim())) {
+      protectedActiveIds.add(String(db.session_user_id).trim());
+    }
     for (const u of Array.isArray(db.users) ? db.users : []) {
-      if (u && !u.is_bot && u.status === "active") {
+      if (u && !u.is_bot && u.status === "active" && !isPurgedTesterAccount(u.user_id, u.email)) {
         if (u.user_id) protectedActiveIds.add(String(u.user_id).trim());
         if (u.email) protectedActiveEmails.add(String(u.email).toLowerCase().trim());
       }
@@ -4481,9 +4870,9 @@ async function startServer() {
     const nextDelIds = Array.isArray(rawData.deleted_user_ids) ? rawData.deleted_user_ids : [];
     db.deleted_user_ids = Array.from(
       new Set(
-        [...prevDelIds, ...nextDelIds]
+        [...prevDelIds, ...nextDelIds, ...Array.from(PURGED_TESTER_USER_IDS)]
           .map((id: any) => String(id || "").trim())
-          .filter((id: string) => Boolean(id) && !protectedActiveIds.has(id))
+          .filter((id: string) => Boolean(id) && (PURGED_TESTER_USER_IDS.has(id) || !protectedActiveIds.has(id)))
       )
     );
 
@@ -4491,9 +4880,9 @@ async function startServer() {
     const nextDelEmails = Array.isArray(rawData.deleted_user_emails) ? rawData.deleted_user_emails : [];
     db.deleted_user_emails = Array.from(
       new Set(
-        [...prevDelEmails, ...nextDelEmails]
+        [...prevDelEmails, ...nextDelEmails, ...Array.from(PURGED_TESTER_USER_EMAILS)]
           .map((e: any) => String(e || "").toLowerCase().trim())
-          .filter((e: string) => Boolean(e) && !protectedActiveEmails.has(e))
+          .filter((e: string) => Boolean(e) && (PURGED_TESTER_USER_EMAILS.has(e) || !protectedActiveEmails.has(e)))
       )
     );
 
@@ -4563,7 +4952,7 @@ async function startServer() {
     if (Array.isArray(rawData.users) && rawData.users.length > 0) {
       const beforeCount = (db.users || []).length;
       mergeKnownAccountsIntoDb(rawData.users, undefined, { allowCreateUsers: Boolean(serverBootedFreshSeed) });
-      if ((db.users || []).length !== beforeCount) anyChanged = true;
+      if (deduplicateAndSanitizeUsersInDb() || (db.users || []).length !== beforeCount) anyChanged = true;
     }
 
     // 3. Tasks
@@ -4622,6 +5011,10 @@ async function startServer() {
       "meetings",
       "circle_notes",
       "employee_archives",
+      "hr_candidates",
+      "hr_offerings",
+      "hr_leave_records",
+      "hr_contract_reminders",
       "notifications",
       "marketplace_listings",
       "marketplace_orders",
@@ -4952,6 +5345,7 @@ async function startServer() {
         }
       }
     }
+    deduplicateAndSanitizeUsersInDb();
 
     serverBootedFreshSeed = false;
     await enqueuePostgresSave({ allowEmptyOverwrite: false });
@@ -7082,7 +7476,7 @@ async function startServer() {
   function canAccessLocationTrackingServer(u: any): boolean {
     if (!u || u.is_bot || u.role === "assistant") return false;
     const role = String(u.role || "").toLowerCase();
-    if (["super_admin", "workspace_admin", "department_manager", "project_manager", "manager"].includes(role)) {
+    if (["super_admin", "workspace_admin", "hr", "department_manager", "project_manager", "manager"].includes(role)) {
       return true;
     }
     const rawLevel = String(u.org_level || "").replace(/^\s*\d+\.\s*/, "").trim().toLowerCase();
@@ -7367,7 +7761,7 @@ async function startServer() {
     if (!reqUser) return res.status(401).json({ detail: "Silakan login terlebih dahulu." });
     const user = db.users.find((u: any) => u.user_id === req.params.id);
     if (!user) return res.status(404).json({ detail: "User not found" });
-    const canEdit = user.user_id === reqUser.user_id || ["super_admin", "workspace_admin"].includes(reqUser.role);
+    const canEdit = user.user_id === reqUser.user_id;
     const sanitized = sanitizeUser(user);
     if (!canAccessLocationTrackingServer(reqUser)) {
       sanitized.live_location = null;
@@ -7417,9 +7811,8 @@ async function startServer() {
       user = db.users.find((u: any) => u.user_id === reqUser.user_id);
     }
     if (!user) return res.status(404).json({ detail: "User not found" });
-    const isAdminOrMgr = ["super_admin", "workspace_admin"].includes(reqUser.role);
-    if (user.user_id !== reqUser.user_id && !isAdminOrMgr) {
-      return res.status(403).json({ detail: "Tidak diizinkan mengubah profil pengguna lain." });
+    if (user.user_id !== reqUser.user_id) {
+      return res.status(403).json({ detail: "Tidak diizinkan mengubah profil pengguna lain. Setiap pengguna hanya dapat mengedit profilnya sendiri." });
     }
     const {
       password: _ignorePw,
@@ -7439,30 +7832,37 @@ async function startServer() {
     if (safeBody.share_location === false) {
       safeBody.live_location = null;
     }
-    if (isAdminOrMgr) {
-      if (req.body?.role !== undefined) {
-        if (!isValidWorkspaceRole(req.body.role)) {
-          return res.status(400).json({ detail: "Role tidak valid." });
-        }
-        if ((req.body.role === "super_admin" || user.role === "super_admin") && reqUser.role !== "super_admin") {
-          return res.status(403).json({ detail: "Hanya Super Admin yang dapat mengelola akun atau role Super Admin." });
-        }
-        safeBody.role = req.body.role;
+    if (
+      safeBody.employment_status !== undefined ||
+      safeBody.contract_start !== undefined ||
+      safeBody.contract_end !== undefined
+    ) {
+      const nextEmpStatus =
+        safeBody.employment_status !== undefined ? safeBody.employment_status : user.employment_status;
+      const nextStart =
+        safeBody.contract_start !== undefined ? safeBody.contract_start : user.contract_start;
+      const nextEnd =
+        safeBody.contract_end !== undefined ? safeBody.contract_end : user.contract_end;
+      const contractCheck = validateContractDateRange(nextEmpStatus, nextStart, nextEnd);
+      if (!contractCheck.ok) {
+        return res.status(400).json({ detail: contractCheck.detail });
       }
-      if (req.body?.status !== undefined) {
-        if (user.role === "super_admin" && reqUser.role !== "super_admin") {
-          return res.status(403).json({ detail: "Hanya Super Admin yang dapat mengubah status akun Super Admin." });
-        }
-        safeBody.status = req.body.status;
-      }
+      safeBody.contract_start = contractCheck.contract_start;
+      safeBody.contract_end = contractCheck.contract_end;
     }
     if (safeBody.avatar && !safeBody.picture) safeBody.picture = safeBody.avatar;
     if (safeBody.picture && !safeBody.avatar) safeBody.avatar = safeBody.picture;
     if (safeBody.custom && !safeBody.custom_fields) safeBody.custom_fields = safeBody.custom;
     if (safeBody.custom_fields && !safeBody.custom) safeBody.custom = safeBody.custom_fields;
+    if (safeBody.department && !safeBody.division) safeBody.division = safeBody.department;
+    if (safeBody.division && !safeBody.department) safeBody.department = safeBody.division;
     const wasVerifiedBefore = computeProfileCompletion(user).isVerified;
     Object.assign(user, safeBody);
+    user.updated_at = new Date().toISOString();
     syncUserOrgAndDepartment(user, safeBody);
+    try {
+      evaluateContractReminders({ db, createNotification, saveDbToFile } as any);
+    } catch {}
     const nowComp = computeProfileCompletion(user);
     user.is_verified = nowComp.isVerified;
     user.profile_completion = nowComp.percent;
@@ -7479,11 +7879,13 @@ async function startServer() {
       });
     }
     saveDbToFile(true);
-    broadcast({ type: "users:changed", user: sanitizeUser(user) });
+    const safeUpdatedUser = sanitizeUser(user);
+    broadcast({ type: "users:changed", user: safeUpdatedUser });
     broadcast({ type: "org:changed", units: db.org_units });
     broadcast({ type: "groups:changed" });
     broadcast({ type: "conversations:changed" });
-    res.json(sanitizeUser(user));
+    broadcast({ type: "hr:changed", user_id: user.user_id });
+    res.json(safeUpdatedUser);
   });
 
   app.patch("/api/admin/users/:id", (req, res) => {
@@ -7503,15 +7905,49 @@ async function startServer() {
       }
     }
 
-    const {
-      password: _ignorePw,
-      password_hash: _ignorePwh,
-      token_version: _ignoreTv,
-      has_password: _ignoreHasPw,
-      is_verified: _ignoreVerified,
-      verified_at: _ignoreVerifiedAt,
-      ...safeBody
-    } = req.body || {};
+    // Admins/managers updating another user's account may only manage organizational/account fields,
+    // never personal profile fields (name, bio, avatar, cover, phone, skills, etc.).
+    const ADMIN_MANAGED_USER_FIELDS = new Set([
+      "role",
+      "status",
+      "department",
+      "division",
+      "org_unit_id",
+      "org_level",
+      "manager_id",
+      "can_access_hr",
+      "can_access_sales",
+      "sales_team_role",
+      "can_access_archives",
+    ]);
+    const rawBody = req.body && typeof req.body === "object" ? req.body : {};
+    const isEditingOtherUser = user.user_id !== reqUser.user_id;
+    const safeBody: Record<string, any> = {};
+    if (isEditingOtherUser) {
+      const attemptedKeys = Object.keys(rawBody);
+      const disallowedKeys = attemptedKeys.filter((k) => !ADMIN_MANAGED_USER_FIELDS.has(k));
+      for (const key of attemptedKeys) {
+        if (ADMIN_MANAGED_USER_FIELDS.has(key)) {
+          safeBody[key] = rawBody[key];
+        }
+      }
+      if (Object.keys(safeBody).length === 0 && disallowedKeys.length > 0) {
+        return res.status(403).json({
+          detail: "Admin tidak dapat mengedit profil pribadi pengguna lain. Hanya pengaturan role, status akun, divisi, atau level yang diizinkan.",
+        });
+      }
+    } else {
+      const {
+        password: _ignorePw,
+        password_hash: _ignorePwh,
+        token_version: _ignoreTv,
+        has_password: _ignoreHasPw,
+        is_verified: _ignoreVerified,
+        verified_at: _ignoreVerifiedAt,
+        ...rest
+      } = rawBody;
+      Object.assign(safeBody, rest);
+    }
 
     if (safeBody.role !== undefined) {
       if (!isValidWorkspaceRole(safeBody.role)) {
@@ -7532,9 +7968,15 @@ async function startServer() {
       safeBody.org_level = cleanLvl || null;
     }
 
+    if (safeBody.department && !safeBody.division) safeBody.division = safeBody.department;
+    if (safeBody.division && !safeBody.department) safeBody.department = safeBody.division;
     const wasVerifiedBefore = computeProfileCompletion(user).isVerified;
     Object.assign(user, safeBody);
+    user.updated_at = new Date().toISOString();
     syncUserOrgAndDepartment(user, safeBody);
+    try {
+      evaluateContractReminders({ db, createNotification, saveDbToFile } as any);
+    } catch {}
     const nowComp = computeProfileCompletion(user);
     user.is_verified = nowComp.isVerified;
     user.profile_completion = nowComp.percent;
@@ -7551,11 +7993,13 @@ async function startServer() {
       });
     }
     saveDbToFile(true);
-    broadcast({ type: "users:changed", user: sanitizeUser(user) });
+    const safeUpdatedAdminUser = sanitizeUser(user);
+    broadcast({ type: "users:changed", user: safeUpdatedAdminUser });
     broadcast({ type: "org:changed", units: db.org_units });
     broadcast({ type: "groups:changed" });
     broadcast({ type: "conversations:changed" });
-    res.json(sanitizeUser(user));
+    broadcast({ type: "hr:changed", user_id: user.user_id });
+    res.json(safeUpdatedAdminUser);
   });
 
   // Admin Direct Reset Password for any Employee
@@ -7827,6 +8271,22 @@ async function startServer() {
       verified_at: _igVerAt,
       ...safeOnbBody
     } = req.body || {};
+    if (
+      safeOnbBody.employment_status !== undefined ||
+      safeOnbBody.contract_start !== undefined ||
+      safeOnbBody.contract_end !== undefined
+    ) {
+      const contractCheck = validateContractDateRange(
+        safeOnbBody.employment_status,
+        safeOnbBody.contract_start,
+        safeOnbBody.contract_end
+      );
+      if (!contractCheck.ok) {
+        return res.status(400).json({ detail: contractCheck.detail });
+      }
+      safeOnbBody.contract_start = contractCheck.contract_start;
+      safeOnbBody.contract_end = contractCheck.contract_end;
+    }
     const wasFirstTime = !actor.onboarded;
     Object.assign(actor, safeOnbBody, { onboarded: true });
     const u = db.users.find((x: any) => x.user_id === actor.user_id);
@@ -7834,6 +8294,9 @@ async function startServer() {
       Object.assign(u, safeOnbBody, { onboarded: true });
       syncUserOrgAndDepartment(u, safeOnbBody);
     }
+    try {
+      evaluateContractReminders({ db, createNotification, saveDbToFile } as any);
+    } catch {}
 
       if (wasFirstTime) {
         const botId = "user_circle_assistant";
@@ -10337,8 +10800,22 @@ async function startServer() {
       });
     }
 
+    if (t.sales_deal_id && Array.isArray(db.sales_deals)) {
+      const linkedDeal = db.sales_deals.find((d: any) => d && d.id === t.sales_deal_id);
+      if (linkedDeal && t.status === "done" && oldStatus !== "done") {
+        linkedDeal.updated_at = new Date().toISOString();
+        linkedDeal.last_followup_at = linkedDeal.updated_at;
+        if (!linkedDeal.last_note || !String(linkedDeal.last_note).includes(t.title)) {
+          linkedDeal.last_note = `Task selesai: ${t.title}${linkedDeal.last_note ? ` · ${linkedDeal.last_note}` : ""}`;
+        }
+      }
+    }
+
     saveDbToFile(true);
     broadcast({ type: "tasks:changed", task: t });
+    if (t.sales_deal_id) {
+      broadcast({ type: "sales:changed", deal_id: t.sales_deal_id });
+    }
     const board = db.boards?.find((b: any) => b.id === t.board_id) || db.boards?.[0] || null;
     res.json({ ...t, board, newly_invited_assignees: newlyInvitedAssignees });
   });
@@ -11498,12 +11975,18 @@ async function startServer() {
   // Groups & Channels Endpoints
   const isGroupAdmin = (g: any, user: any): boolean => {
     if (!g || !user?.user_id) return false;
-    if (user.role === "super_admin") return true;
+    const rawMems = Array.isArray(g.member_ids)
+      ? g.member_ids
+      : (Array.isArray(g.members) ? g.members : []);
+    // Enforce reasonable boundary: nobody (including Super Admin) can manage or force-enter a group they are not a member of.
+    if (!rawMems.includes(user.user_id)) return false;
     if (g.created_by && g.created_by === user.user_id) return true;
     const admins = Array.isArray(g.admin_ids) ? g.admin_ids : [];
     if (admins.includes(user.user_id)) return true;
+    const isDeptGroup = g.group_type === "department" || String(g.id || "").startsWith("group_official_");
+    if (isDeptGroup && user.role === "super_admin") return true;
     if (
-      (g.group_type === "department" || String(g.id || "").startsWith("group_official_")) &&
+      isDeptGroup &&
       ["manager", "department_manager", "project_manager"].includes(user.role) &&
       user.department &&
       String(user.department).trim().toLowerCase() === String(g.name || "").trim().toLowerCase()
@@ -11530,7 +12013,7 @@ async function startServer() {
       const pendingReqs = rawReqs.filter((r: any) => r && r.user_id && r.status === "pending");
       const rawInvs = Array.isArray(conv?.invitations) ? conv.invitations : (Array.isArray(g.invitations) ? g.invitations : []);
       const pendingInvs = rawInvs.filter((inv: any) => inv && inv.user_id && inv.status === "pending");
-      const canManage = isGroupAdmin({ ...g, admin_ids: adminIds, created_by: g.created_by || conv?.created_by }, reqUser);
+      const canManage = isGroupAdmin({ ...g, member_ids: mems, admin_ids: adminIds, created_by: g.created_by || conv?.created_by }, reqUser);
       const isMember = Boolean(userId && mems.includes(userId));
       const hasInvitation = Boolean(userId && pendingInvs.some((inv: any) => inv.user_id === userId));
       const resolvedGroupType = conv?.group_type || g.group_type || (String(g.id || "").startsWith("group_official_") ? "department" : "public");
@@ -12709,9 +13192,8 @@ async function startServer() {
     const p = db.posts.find((x: any) => x.id === req.params.id);
     if (!p) return res.status(404).json({ detail: "Post not found" });
 
-    const isAdminUser = ["super_admin", "workspace_admin"].includes(reqUser?.role);
-    if (p.author_id !== uid && !isAdminUser) {
-      return res.status(403).json({ detail: "Anda tidak memiliki izin untuk mengedit postingan ini." });
+    if (p.author_id !== uid) {
+      return res.status(403).json({ detail: "Hanya pembuat postingan yang dapat mengedit postingan ini." });
     }
 
     if (req.body.text !== undefined) {
@@ -14447,7 +14929,7 @@ async function startServer() {
 
     const grpRecord = (db.groups || []).find((g: any) => g.id === c.id);
     const groupType = c.group_type || grpRecord?.group_type || (String(c.id).startsWith("group_official_") ? "department" : undefined);
-    const isRestrictedNonMember = c.type === "group" && (groupType === "private" || groupType === "department") && !isMember;
+    const isRestrictedNonMember = c.type === "group" && !isMember;
     const rawReqs = Array.isArray(c.join_requests) ? c.join_requests : (Array.isArray(grpRecord?.join_requests) ? grpRecord.join_requests : []);
     const pendingReqs = rawReqs.filter((r: any) => r && r.user_id && r.status === "pending");
     const rawInvs = Array.isArray(c.invitations) ? c.invitations : (Array.isArray(grpRecord?.invitations) ? grpRecord.invitations : []);
@@ -14455,7 +14937,7 @@ async function startServer() {
     const adminIds = Array.from(
       new Set([c.created_by || grpRecord?.created_by, ...(Array.isArray(c.admin_ids) ? c.admin_ids : (Array.isArray(grpRecord?.admin_ids) ? grpRecord.admin_ids : []))].filter(Boolean))
     );
-    const canManageGroup = isGroupAdmin({ ...c, group_type: groupType, created_by: c.created_by || grpRecord?.created_by, admin_ids: adminIds }, reqUser);
+    const canManageGroup = isGroupAdmin({ ...c, member_ids: mems, group_type: groupType, created_by: c.created_by || grpRecord?.created_by, admin_ids: adminIds }, reqUser);
 
     const convFiles = isRestrictedNonMember
       ? []
@@ -14503,11 +14985,13 @@ async function startServer() {
       if (c.type === "dm" && !mems.includes(userId)) {
         return res.status(403).json({ detail: "You are not a member of this conversation" });
       }
-      if (c.type === "group" && (gType === "private" || gType === "department") && !mems.includes(userId)) {
+      if (c.type === "group" && !mems.includes(userId)) {
         return res.status(403).json({
           detail: gType === "department"
             ? "Grup divisi hanya dapat diakses oleh anggota divisi atau rekan tim yang telah diundang."
-            : "Grup ini bersifat privat. Minta izin admin grup untuk mengakses pesan."
+            : gType === "private" || gType === "project"
+            ? "Anda belum menjadi anggota grup ini. Minta izin admin grup atau tunggu undangan untuk mengakses pesan."
+            : "Anda harus bergabung ke grup terlebih dahulu untuk membaca pesan."
         });
       }
     }
@@ -14569,22 +15053,15 @@ async function startServer() {
 
     const grpMeta = (db.groups || []).find((g: any) => g.id === id);
     const msgGroupType = conv.group_type || grpMeta?.group_type || (String(id).startsWith("group_official_") ? "department" : undefined);
-    const isRestrictedGroup = msgGroupType === "private" || msgGroupType === "department";
     const mems = Array.isArray(conv.member_ids) ? conv.member_ids : (Array.isArray(conv.members) ? conv.members : []);
     if (!mems.includes(sender_id)) {
-      if (conv.type === "group" && !isRestrictedGroup && senderUser?.role === "super_admin") {
-        mems.push(sender_id);
-        conv.member_ids = mems;
-        conv.members = mems;
-      } else {
-        return res.status(403).json({
-          detail: msgGroupType === "department"
-            ? "Grup divisi hanya dapat diikuti melalui undangan."
-            : msgGroupType === "private"
-            ? "Grup privat memerlukan approval bergabung sebelum mengirim pesan."
-            : "Anda bukan anggota percakapan ini"
-        });
-      }
+      return res.status(403).json({
+        detail: msgGroupType === "department"
+          ? "Grup divisi hanya dapat diikuti melalui undangan."
+          : msgGroupType === "private" || msgGroupType === "project"
+          ? "Grup ini memerlukan approval bergabung atau undangan sebelum mengirim pesan."
+          : "Anda bukan anggota percakapan ini."
+      });
     }
 
     const stickerObj = req.body.sticker || (req.body.sticker_id && (db.stickers || []).find((s: any) => s.id === req.body.sticker_id));
@@ -14905,8 +15382,10 @@ async function startServer() {
     const msg = db.messages.find((m: any) => m.id === req.params.id);
     if (!msg) return res.status(404).json({ detail: "Message not found" });
     const ownerId = msg.sender_id || msg.user_id;
-    const isAdminUser = ["super_admin", "workspace_admin"].includes(reqUser.role);
-    if (ownerId !== reqUser.user_id && !isAdminUser) {
+    const msgConv = (db.conversations || []).find((c: any) => c.id === msg.conversation_id);
+    const msgConvMems = Array.isArray(msgConv?.member_ids) ? msgConv.member_ids : (Array.isArray(msgConv?.members) ? msgConv.members : []);
+    const isAdminMember = ["super_admin", "workspace_admin"].includes(reqUser.role) && msgConvMems.includes(reqUser.user_id);
+    if (ownerId !== reqUser.user_id && !isAdminMember) {
       return res.status(403).json({ detail: "Anda tidak memiliki izin untuk menghapus pesan ini." });
     }
     msg.deleted = true;
@@ -14941,7 +15420,7 @@ async function startServer() {
     const isSuperAdmin = ["super_admin", "workspace_admin"].includes(reqUser?.role);
 
     if (conv.type === "dm") {
-      if (!isCircleOwn && !mems.includes(userId) && !isSuperAdmin) {
+      if (!isCircleOwn && !mems.includes(userId)) {
         return res.status(403).json({ detail: "Anda tidak memiliki izin menghapus percakapan ini." });
       }
     } else {
@@ -15075,8 +15554,44 @@ async function startServer() {
       return res.json(joinedGroup ? { ...joinedGroup, is_member: true, has_invitation: false } : { success: true, is_member: true });
     }
 
-    // Private group: require creator/admin approval instead of auto-joining
-    if (primaryType === "private") {
+    // Private & Project groups: accept pending invitation if invited, otherwise require creator/admin approval
+    if (primaryType === "private" || primaryType === "project") {
+      const pendingInvites = Array.isArray(primary.invitations) ? primary.invitations : [];
+      const hasInvite = pendingInvites.some((inv: any) => inv && inv.user_id === userId && inv.status === "pending");
+      if (hasInvite) {
+        let joinedGroup: any = null;
+        [db.groups, db.conversations].forEach((list) => {
+          const g = list.find((x: any) => x.id === req.params.id);
+          if (g) {
+            const cleanMems = Array.from(new Set([...(g.member_ids || g.members || []), userId])).filter((id: any) => Boolean(id) && id !== CIRCLE_BOT_ID);
+            g.member_ids = cleanMems;
+            g.members = cleanMems;
+            g.member_count = cleanMems.length;
+            g.manually_joined_ids = Array.from(new Set([...(g.manually_joined_ids || []), userId]));
+            if (Array.isArray(g.left_member_ids)) {
+              g.left_member_ids = g.left_member_ids.filter((id: any) => id !== userId);
+            }
+            if (Array.isArray(g.invitations)) {
+              g.invitations = g.invitations.filter((inv: any) => inv?.user_id !== userId);
+            }
+            if (Array.isArray(g.join_requests)) {
+              g.join_requests = g.join_requests.filter((r: any) => r?.user_id !== userId);
+            }
+            joinedGroup = g;
+          }
+        });
+        if (joinedGroup && !db.conversations.some((c: any) => c.id === joinedGroup.id)) {
+          db.conversations.push({ ...joinedGroup, type: "group" });
+        }
+        saveDbToFile(true);
+        if (joinedGroup) {
+          broadcast({ type: "group:updated", data: { ...joinedGroup, is_member: true, has_invitation: false } });
+          broadcast({ type: "conversation:upsert", data: { ...joinedGroup, type: "group", is_member: true, has_invitation: false } });
+        }
+        broadcast({ type: "groups:changed" });
+        return res.json(joinedGroup ? { ...joinedGroup, is_member: true, has_invitation: false } : { success: true, is_member: true });
+      }
+
       const pendingEntry = {
         user_id: userId,
         name: reqUser.name || "Pengguna",
@@ -15098,17 +15613,16 @@ async function startServer() {
 
       const groupAdmins = Array.from(
         new Set([primary.created_by, ...(Array.isArray(primary.admin_ids) ? primary.admin_ids : [])].filter(Boolean))
-      );
-      const notifyTargets = groupAdmins.length > 0
-        ? groupAdmins
-        : (db.users || []).filter((u: any) => u.role === "super_admin").map((u: any) => u.user_id);
+      ).filter((uid) => currentMems.includes(uid));
+      const notifyTargets = groupAdmins.length > 0 ? groupAdmins : currentMems;
+      const groupKindLabel = primaryType === "project" ? "Grup Proyek" : "Grup Privat";
 
       notifyTargets.forEach((adminUid: string) => {
         if (!adminUid || adminUid === userId) return;
         createNotification({
           user_id: adminUid,
-          title: `Permintaan Gabung Grup Privat "${primary.name}"`,
-          body: `${reqUser.name || "Seseorang"} meminta izin untuk bergabung ke grup privat "${primary.name}".`,
+          title: `Permintaan Gabung ${groupKindLabel} "${primary.name}"`,
+          body: `${reqUser.name || "Seseorang"} meminta izin untuk bergabung ke ${groupKindLabel.toLowerCase()} "${primary.name}".`,
           type: "group_join_request",
           category: "system",
           actor_id: userId,
@@ -17023,7 +17537,7 @@ async function startServer() {
       return res.status(404).json({ detail: "Grup tujuan tidak ditemukan." });
     }
     const mems = Array.isArray(conv.member_ids) ? conv.member_ids : (Array.isArray(conv.members) ? conv.members : []);
-    if (!mems.includes(reqUser.user_id) && reqUser.role !== "super_admin") {
+    if (!mems.includes(reqUser.user_id)) {
       return res.status(403).json({ detail: "Anda belum menjadi anggota grup ini." });
     }
 
@@ -17529,6 +18043,7 @@ async function startServer() {
     }
     const role = String(reqUser.role || "").toLowerCase();
     const isAdminRole = role === "super_admin" || role === "workspace_admin";
+    const isHrSpecialRole = role === "hr";
     const isManagerRole = ["department_manager", "project_manager", "manager"].includes(role);
     const { level, rank } = inferServerUserOrgLevel(reqUser);
     const dept = String(reqUser.department || "").trim();
@@ -17549,8 +18064,8 @@ async function startServer() {
         (a: any) => a && Array.isArray(a.approver_ids) && a.approver_ids.includes(reqUser.user_id)
       );
 
-    const allowed = isAdminRole || isManagerRole || rank <= 4 || isHrOrFinance || isDirectManager || isDesignatedApprover;
-    const canViewAllDivisions = isAdminRole || rank <= 2 || isHrOrFinance;
+    const allowed = isAdminRole || isHrSpecialRole || isManagerRole || rank <= 4 || isHrOrFinance || isDirectManager || isDesignatedApprover;
+    const canViewAllDivisions = isAdminRole || isHrSpecialRole || rank <= 2 || isHrOrFinance;
     return {
       allowed,
       canViewAllDivisions,
@@ -17558,6 +18073,7 @@ async function startServer() {
       rank,
       department: dept || "Umum",
       isAdmin: isAdminRole,
+      isHr: isHrSpecialRole,
       isDesignatedApprover,
     };
   }
@@ -17948,10 +18464,11 @@ async function startServer() {
       req.body?.marketplace_enabled !== undefined ||
       req.body?.marketplace_config !== undefined ||
       req.body?.custom_copywriting !== undefined ||
-      req.body?.notification_sound_config !== undefined;
+      req.body?.notification_sound_config !== undefined ||
+      req.body?.sidebar_order !== undefined;
     if (touchesSuperAdminOnly && reqUser.role !== "super_admin") {
       return res.status(403).json({
-        detail: "Hanya Super Admin yang dapat mengubah copywriting, suara notifikasi kustom, dan pengaturan Marketplace.",
+        detail: "Hanya Super Admin yang dapat mengubah copywriting, suara notifikasi kustom, urutan menu sidebar, dan pengaturan Marketplace.",
       });
     }
     const touchesAccessPolicy =
@@ -17989,6 +18506,21 @@ async function startServer() {
     if (nextPayload.marketplace_enabled !== undefined) {
       nextPayload.marketplace_enabled = Boolean(nextPayload.marketplace_enabled);
     }
+    if (nextPayload.sidebar_order !== undefined) {
+      if (nextPayload.sidebar_order === null) {
+        nextPayload.sidebar_order = [];
+      } else if (Array.isArray(nextPayload.sidebar_order)) {
+        nextPayload.sidebar_order = Array.from(
+          new Set(
+            nextPayload.sidebar_order
+              .map((id: any) => String(id || "").trim())
+              .filter((id: string) => /^[a-z0-9_-]{1,40}$/i.test(id))
+          )
+        ).slice(0, 30);
+      } else {
+        delete nextPayload.sidebar_order;
+      }
+    }
 
     db.workspace = { ...db.workspace, ...nextPayload };
     if (req.body.name && !req.body.brand_name) db.workspace.brand_name = req.body.name;
@@ -18023,6 +18555,16 @@ async function startServer() {
         action: nextPayload.marketplace_enabled
           ? "mengaktifkan fitur Marketplace Employee"
           : "menonaktifkan fitur Marketplace Employee",
+        created_at: new Date().toISOString(),
+      });
+    }
+    if (req.body?.sidebar_order !== undefined && reqUser) {
+      db.audit_logs = db.audit_logs || [];
+      db.audit_logs.unshift({
+        id: `log_nav_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Super Admin",
+        action: "memperbarui urutan menu sidebar workspace",
         created_at: new Date().toISOString(),
       });
     }
@@ -18321,6 +18863,46 @@ async function startServer() {
   });
 
   registerMarketplaceRoutes(app, { db, getReqUser, saveDbToFile, broadcast, createNotification });
+
+  registerHrHubRoutes(app, {
+    db,
+    getReqUser,
+    sanitizeUser,
+    saveDbToFile,
+    broadcast,
+    createNotification,
+    syncUserOrgAndDepartment,
+    normalizeEmployeeOrgLevel,
+    computeProfileCompletion,
+  });
+
+  registerSalesPipelineRoutes(app, {
+    db,
+    getReqUser,
+    sanitizeUser,
+    saveDbToFile,
+    broadcast,
+    createNotification,
+    normalizeEmployeeOrgLevel,
+  });
+
+  // Periodic HR contract/probation expiry & Sales pipeline reminder sweep
+  setTimeout(() => {
+    try {
+      evaluateContractReminders({ db, createNotification, saveDbToFile } as any);
+    } catch {}
+    try {
+      evaluateSalesPipelineReminders({ db, createNotification, saveDbToFile, broadcast } as any);
+    } catch {}
+  }, 15000);
+  setInterval(() => {
+    try {
+      evaluateContractReminders({ db, createNotification, saveDbToFile } as any);
+    } catch {}
+    try {
+      evaluateSalesPipelineReminders({ db, createNotification, saveDbToFile, broadcast } as any);
+    } catch {}
+  }, 6 * 60 * 60 * 1000);
 
   app.get("/api/item-types", (req, res) => {
     res.json(db.workspace.item_types || DEFAULT_WORKSPACE_ITEM_TYPES);

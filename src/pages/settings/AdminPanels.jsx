@@ -22,7 +22,17 @@ import {
 } from "../marketplace/marketplaceStore";
 import { syncWorkspaceMirror } from "../../lib/persistentMirror";
 import { ADMIN_PANELS_CACHE_BOX, hydrateAdminPanelsCache } from "../../lib/bootstrapCaches";
-import { DEFAULT_ORG_LEVELS, inferUserOrgLevel } from "../../lib/orgLevels";
+import {
+  DEFAULT_ORG_LEVELS,
+  SALES_TEAM_ROLE_OPTIONS,
+  inferUserOrgLevel,
+  canAccessHrHub,
+  canAccessSalesPipeline,
+  getDefaultHrAccess,
+  getDefaultSalesPersona,
+  getUserSalesPersona,
+  getUserSalesTeamBucket,
+} from "../../lib/orgLevels";
 import {
   normalizeTaskStatusList,
   findDivisionStatusEntry,
@@ -118,6 +128,7 @@ let ACCESS_REQ_CACHE = ADMIN_PANELS_CACHE_BOX.accessReqs;
 let DIVISIONS_CACHE = ADMIN_PANELS_CACHE_BOX.divisions;
 let STICKERS_CACHE = ADMIN_PANELS_CACHE_BOX.stickers || DEFAULT_STICKERS_DATA;
 let RECOVERY_KEY_CACHE = ADMIN_PANELS_CACHE_BOX.recoveryKey || "";
+let ROOM_INVITE_CODE_CACHE = "";
 
 try {
   if (!ADMIN_STATS_CACHE) {
@@ -144,6 +155,12 @@ try {
     const sDivs = localStorage.getItem("circle_admin_divisions");
     if (sDivs) DIVISIONS_CACHE = JSON.parse(sDivs);
   }
+  if (!RECOVERY_KEY_CACHE) {
+    const sRec = localStorage.getItem("circle_admin_recovery_key");
+    if (sRec) RECOVERY_KEY_CACHE = sRec;
+  }
+  const sRoomInvite = localStorage.getItem("circle_admin_room_invite_code");
+  if (sRoomInvite) ROOM_INVITE_CODE_CACHE = sRoomInvite;
   if (STICKERS_CACHE === DEFAULT_STICKERS_DATA) {
     const sStickers = localStorage.getItem("circle_admin_stickers_data");
     if (sStickers) {
@@ -153,6 +170,72 @@ try {
   }
 } catch (e) {
   console.warn("Failed to load admin cache", e);
+}
+
+let adminAccessPrefetchAt = 0;
+let adminOverviewPrefetchAt = 0;
+
+export function prefetchAdminOverviewData() {
+  const now = Date.now();
+  if (now - adminOverviewPrefetchAt < 8000) return;
+  adminOverviewPrefetchAt = now;
+  Promise.allSettled([
+    api.get("/admin/stats").then((r) => {
+      if (r.data) {
+        ADMIN_STATS_CACHE = r.data;
+        try { localStorage.setItem("circle_admin_stats", JSON.stringify(r.data)); } catch {}
+      }
+    }),
+    api.get("/admin/audit").then((r) => {
+      if (Array.isArray(r.data) && r.data.length > 0) {
+        AUDIT_LOGS_CACHE = r.data;
+        try { localStorage.setItem("circle_admin_audit", JSON.stringify(r.data)); } catch {}
+      }
+    }),
+  ]);
+}
+
+export function prefetchAdminAccessData(isTopAdmin = false) {
+  const now = Date.now();
+  if (now - adminAccessPrefetchAt < 8000) return;
+  adminAccessPrefetchAt = now;
+  const tasks = [
+    api.get("/admin/users").then((r) => {
+      if (Array.isArray(r.data)) {
+        USERS_CACHE = r.data;
+        try { localStorage.setItem("circle_admin_users", JSON.stringify(r.data)); } catch {}
+      }
+    }),
+    api.get("/admin/invitations").then((r) => {
+      if (Array.isArray(r.data)) {
+        INVITES_CACHE = r.data;
+        try { localStorage.setItem("circle_admin_invites", JSON.stringify(r.data)); } catch {}
+      }
+    }),
+    api.get("/admin/access-requests").then((r) => {
+      if (Array.isArray(r.data)) {
+        ACCESS_REQ_CACHE = r.data;
+        try { localStorage.setItem("circle_admin_access_reqs", JSON.stringify(r.data)); } catch {}
+      }
+    }),
+    api.get("/admin/room-invite-code").then((r) => {
+      if (r.data?.invite_code) {
+        ROOM_INVITE_CODE_CACHE = r.data.invite_code;
+        try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
+      }
+    }),
+  ];
+  if (isTopAdmin) {
+    tasks.push(
+      api.get("/admin/recovery-key").then((r) => {
+        if (r.data?.recovery_key) {
+          RECOVERY_KEY_CACHE = r.data.recovery_key;
+          try { localStorage.setItem("circle_admin_recovery_key", r.data.recovery_key); } catch {}
+        }
+      })
+    );
+  }
+  Promise.allSettled(tasks);
 }
 
 export function AdminOverview() {
@@ -248,12 +331,14 @@ export function AdminOverview() {
 }
 
 export function PeopleAccess() {
-  const { me, ws, users: appUsers, reloadWs, reloadUsers, subscribe } = useApp();
+  const { me, ws, users: appUsers, setSession, reloadWs, reloadUsers, subscribe } = useApp();
   const [users, setUsers] = useState(() => (Array.isArray(appUsers) && appUsers.length > 0 ? appUsers : USERS_CACHE || []));
   const [invites, setInvites] = useState(() => INVITES_CACHE || []);
   const [accessRequests, setAccessRequests] = useState(() => ACCESS_REQ_CACHE || []);
   const [loading, setLoading] = useState(false);
   const [reqFilter, setReqFilter] = useState("pending");
+  const [featureAccessFilter, setFeatureAccessFilter] = useState("all");
+  const [featureAccessSearch, setFeatureAccessSearch] = useState("");
   const [inv, setInv] = useState({ email: "", role: "employee" });
   const formatDomains = (raw) => {
     if (Array.isArray(raw) && raw.length > 0) return raw.join(", ");
@@ -278,9 +363,8 @@ export function PeopleAccess() {
   const [copiedRecoveryKey, setCopiedRecoveryKey] = useState(false);
   const [busyRecoveryKey, setBusyRecoveryKey] = useState(false);
 
-  const [roomInviteCode, setRoomInviteCode] = useState("");
+  const [roomInviteCode, setRoomInviteCode] = useState(() => ROOM_INVITE_CODE_CACHE || "");
   const [copiedInviteCode, setCopiedInviteCode] = useState(false);
-  const [copiedInviteLink, setCopiedInviteLink] = useState(false);
   const [busyRegenInviteCode, setBusyRegenInviteCode] = useState(false);
   const [editingInviteCode, setEditingInviteCode] = useState(false);
   const [customInviteInput, setCustomInviteInput] = useState("");
@@ -346,12 +430,17 @@ export function PeopleAccess() {
       localStorage.setItem("circle_admin_access_reqs", JSON.stringify(r.data));
     }).catch(() => {}).finally(() => setLoading(false));
     api.get("/admin/room-invite-code").then((r) => {
-      if (r.data?.invite_code) setRoomInviteCode(r.data.invite_code);
+      if (r.data?.invite_code) {
+        ROOM_INVITE_CODE_CACHE = r.data.invite_code;
+        try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
+        setRoomInviteCode(r.data.invite_code);
+      }
     }).catch(() => {});
     if (isTopAdmin) {
       api.get("/admin/recovery-key").then((r) => {
         if (r.data?.recovery_key) {
           RECOVERY_KEY_CACHE = r.data.recovery_key;
+          try { localStorage.setItem("circle_admin_recovery_key", r.data.recovery_key); } catch {}
           setRecoveryKey(r.data.recovery_key);
         }
       }).catch(() => {});
@@ -370,7 +459,20 @@ export function PeopleAccess() {
     });
   }, [subscribe]);
 
-  const upd = (uid, body) => run(() => api.patch(`/admin/users/${uid}`, body), "Data anggota diperbarui").then(() => { load(); reloadUsers(); });
+  const upd = async (uid, body, customMsg = "Data anggota diperbarui") => {
+    setUsers((prev) =>
+      prev.map((u) => (u && u.user_id === uid ? { ...u, ...body } : u))
+    );
+    if (uid === me?.user_id && typeof setSession === "function") {
+      setSession((prev) =>
+        prev?.user ? { ...prev, user: { ...prev.user, ...body } } : prev
+      );
+    }
+    const ok = await run(() => api.patch(`/admin/users/${uid}`, body), customMsg);
+    load();
+    reloadUsers();
+    return ok;
+  };
 
   const approveRequest = async (id, role, department, reqType) => {
     setBusyAction(id);
@@ -630,8 +732,7 @@ export function PeopleAccess() {
       </Card>
 
       <Card title="Undang Anggota Baru" testid="invite-card">
-        {roomInviteCode && (
-          <div className="mb-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-surface2/50 p-3.5 sm:p-4 space-y-2.5" data-testid="room-unique-invite-box">
+        <div className="mb-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-surface2/50 p-3.5 sm:p-4 space-y-2.5" data-testid="room-unique-invite-box">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-bold text-ink">Kode Undangan Unik Room</p>
@@ -639,14 +740,16 @@ export function PeopleAccess() {
                   Bagikan kode ini ke rekan tim yang belum memiliki workspace (1 akun Google hanya untuk 1 workspace).
                 </p>
               </div>
-              <div className="font-sans text-base font-extrabold tracking-wide text-brand tabular-nums" data-testid="room-invite-code-value">
-                {roomInviteCode}
+              <div className="font-sans text-base font-extrabold tracking-wide text-brand tabular-nums sm:text-right" data-testid="room-invite-code-value">
+                {roomInviteCode || <span className="inline-block h-5 w-28 animate-pulse rounded-md bg-slate-200 dark:bg-slate-700 align-middle" />}
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                disabled={!roomInviteCode}
                 onClick={async () => {
+                  if (!roomInviteCode) return;
                   try {
                     await navigator.clipboard.writeText(roomInviteCode);
                     setCopiedInviteCode(true);
@@ -654,38 +757,22 @@ export function PeopleAccess() {
                     toast.success("Kode undangan room berhasil disalin!");
                   } catch {}
                 }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
                 data-testid="copy-room-invite-code-btn"
               >
                 {copiedInviteCode ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
                 <span>{copiedInviteCode ? "Kode Disalin" : "Salin Kode"}</span>
               </button>
-              <button
-                type="button"
-                onClick={async () => {
-                  try {
-                    const url = `${window.location.origin}/login?invite=${encodeURIComponent(roomInviteCode)}`;
-                    await navigator.clipboard.writeText(url);
-                    setCopiedInviteLink(true);
-                    setTimeout(() => setCopiedInviteLink(false), 1800);
-                    toast.success("Tautan undangan room berhasil disalin!");
-                  } catch {}
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
-                data-testid="copy-room-invite-link-btn"
-              >
-                {copiedInviteLink ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                <span>{copiedInviteLink ? "Tautan Disalin" : "Salin Link Undangan"}</span>
-              </button>
               {isTopAdmin && (
                 <>
                   <button
                     type="button"
+                    disabled={!roomInviteCode}
                     onClick={() => {
                       setCustomInviteInput(roomInviteCode);
                       setEditingInviteCode((v) => !v);
                     }}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
                     data-testid="custom-room-invite-code-btn"
                   >
                     <Pencil size={12} />
@@ -699,6 +786,8 @@ export function PeopleAccess() {
                       try {
                         const r = await api.post("/admin/room-invite-code/regenerate");
                         if (r.data?.invite_code) {
+                          ROOM_INVITE_CODE_CACHE = r.data.invite_code;
+                          try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
                           setRoomInviteCode(r.data.invite_code);
                           setEditingInviteCode(false);
                           toast.success(`Kode undangan unik diperbarui: ${r.data.invite_code}`);
@@ -731,12 +820,14 @@ export function PeopleAccess() {
                     if (!isValidCode) return;
                     setBusySaveInviteCode(true);
                     try {
-                      const r = await api.put("/admin/room-invite-code", { invite_code: trimmed });
-                      if (r.data?.invite_code) {
-                        setRoomInviteCode(r.data.invite_code);
-                        setEditingInviteCode(false);
-                        toast.success(`Kode undangan custom disimpan: ${r.data.invite_code}`);
-                      }
+                        const r = await api.put("/admin/room-invite-code", { invite_code: trimmed });
+                        if (r.data?.invite_code) {
+                          ROOM_INVITE_CODE_CACHE = r.data.invite_code;
+                          try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
+                          setRoomInviteCode(r.data.invite_code);
+                          setEditingInviteCode(false);
+                          toast.success(`Kode undangan custom disimpan: ${r.data.invite_code}`);
+                        }
                     } catch (err) {
                       toast.error(errMsg(err, "Gagal menyimpan kode undangan custom"));
                     } finally {
@@ -787,7 +878,6 @@ export function PeopleAccess() {
               );
             })()}
           </div>
-        )}
         <p className="mb-2 text-xs font-semibold text-sub">Undang langsung via Email Google</p>
         <div className="flex flex-wrap gap-2"><input value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} placeholder="nama@perusahaan.com" className={`${inp} min-w-[200px] flex-1`} data-testid="invite-email-input" />
           <AppSelect value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })} className={`${inp} font-medium`} data-testid="invite-role-select">{ROLE_OPTIONS.filter(([k]) => k !== "super_admin" || me?.role === "super_admin").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</AppSelect>
@@ -795,8 +885,257 @@ export function PeopleAccess() {
         <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? "bergabung" : "menunggu"}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label="Hapus undangan"><Trash2 size={14} /></button></li>)}</ul>
       </Card>
 
+      {/* Hak Akses Fitur Khusus: HR & Sales Pipeline */}
+      {(() => {
+        const humanUsers = users.filter(
+          (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
+        );
+        const hrUsersCount = humanUsers.filter((u) => canAccessHrHub(u)).length;
+        const salesUsersCount = humanUsers.filter((u) => canAccessSalesPipeline(u)).length;
+        const qNorm = featureAccessSearch.trim().toLowerCase();
+        const filteredFeatureUsers = humanUsers.filter((u) => {
+          if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
+          if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u)) return false;
+          if (!qNorm) return true;
+          return (
+            String(u.name || "").toLowerCase().includes(qNorm) ||
+            String(u.department || "").toLowerCase().includes(qNorm) ||
+            String(u.job_title || "").toLowerCase().includes(qNorm) ||
+            String(u.email || "").toLowerCase().includes(qNorm)
+          );
+        });
+
+        const personaLabelMap = {
+          admin: "Admin",
+          atasan_sales: "Atasan Sales",
+          atasan: "Atasan",
+          sales: "PIC Sales",
+          legal: "Legal",
+          finance: "Finance",
+          none: "Nonaktif",
+        };
+
+        return (
+          <Card title="Hak Akses Fitur HR & Sales Pipeline" testid="feature-access-admin">
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
+                <p className="text-xs text-sub leading-relaxed max-w-xl">
+                  Atur siapa saja yang dapat mengakses menu <b className="text-ink">HR & List Karyawan</b> serta <b className="text-ink">Sales Pipeline</b>. Secara default akses otomatis menyesuaikan Divisi & Level, atau ubah switch pada anggota untuk mengatur secara manual.
+                </p>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setFeatureAccessFilter("all")}
+                    className={`h-8 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      featureAccessFilter === "all"
+                        ? "bg-brand text-white shadow-2xs"
+                        : "bg-surface2 text-sub hover:text-ink"
+                    }`}
+                    data-testid="feature-access-filter-all"
+                  >
+                    Semua · {humanUsers.length}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeatureAccessFilter("hr")}
+                    className={`h-8 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      featureAccessFilter === "hr"
+                        ? "bg-indigo-600 text-white shadow-2xs"
+                        : "bg-surface2 text-sub hover:text-ink"
+                    }`}
+                    data-testid="feature-access-filter-hr"
+                  >
+                    Akses HR · {hrUsersCount}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFeatureAccessFilter("sales")}
+                    className={`h-8 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
+                      featureAccessFilter === "sales"
+                        ? "bg-emerald-600 text-white shadow-2xs"
+                        : "bg-surface2 text-sub hover:text-ink"
+                    }`}
+                    data-testid="feature-access-filter-sales"
+                  >
+                    Akses Sales · {salesUsersCount}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <input
+                  type="text"
+                  value={featureAccessSearch}
+                  onChange={(e) => setFeatureAccessSearch(e.target.value)}
+                  placeholder="Cari nama anggota, jabatan, atau divisi..."
+                  className={`${inp} h-9 flex-1 min-w-[220px] text-xs`}
+                  data-testid="feature-access-search"
+                />
+                <div className="flex items-center gap-2 text-[11px] text-sub">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
+                    HR Aktif: <b>{hrUsersCount}</b>
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+                    Sales Aktif: <b>{salesUsersCount}</b>
+                  </span>
+                </div>
+              </div>
+
+              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface">
+                {filteredFeatureUsers.map((u) => {
+                  const isSuper = u.role === "super_admin";
+                  const canManageTarget = me?.role === "super_admin" || !isSuper;
+                  const hasHr = canAccessHrHub(u);
+                  const hasSales = canAccessSalesPipeline(u);
+                  const isManualHr = typeof u.can_access_hr === "boolean";
+                  const isManualSales = typeof u.can_access_sales === "boolean";
+                  const salesPersona = getUserSalesPersona(u);
+                  const lvl = inferUserOrgLevel(u, DEFAULT_ORG_LEVELS);
+
+                  return (
+                    <div
+                      key={`feat_${u.user_id}`}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 px-4 py-3.5 text-xs"
+                      data-testid={`feature-access-row-${u.user_id}`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <Avatar user={u} size={36} showStatus={false} />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-ink truncate">{u.name}</span>
+                            <span className="rounded-md bg-surface2 px-2 py-0.5 text-[10.5px] font-semibold text-sub">
+                              {u.department || "General"} · {lvl}
+                            </span>
+                            {isSuper && (
+                              <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10.5px] font-bold text-brand">
+                                Super Admin
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-sub truncate">
+                            {u.job_title || u.email}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                        {/* Toggle Akses HR */}
+                        <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-surface2/40 px-3 py-2">
+                          <div>
+                            <span className="block text-[11px] font-bold text-ink leading-tight">
+                              Fitur HR
+                            </span>
+                            <span className="block text-[10px] text-sub leading-tight mt-0.5">
+                              {isSuper ? "Super Admin" : isManualHr ? "Diatur Manual" : "Otomatis Role"}
+                            </span>
+                          </div>
+                          <Switch
+                            checked={hasHr}
+                            disabled={!canManageTarget || isSuper}
+                            onCheckedChange={(checked) =>
+                              upd(
+                                u.user_id,
+                                { can_access_hr: checked },
+                                `Akses HR untuk ${u.name} ${checked ? "diaktifkan" : "dinonaktifkan"}`
+                              )
+                            }
+                            data-testid={`toggle-hr-access-${u.user_id}`}
+                          />
+                          {isManualHr && !isSuper && canManageTarget && (
+                            <button
+                              type="button"
+                              title="Kembalikan ke deteksi otomatis"
+                              onClick={() =>
+                                upd(
+                                  u.user_id,
+                                  { can_access_hr: null },
+                                  `Akses HR ${u.name} dikembalikan ke otomatis`
+                                )
+                              }
+                              className="rounded-lg p-1 text-sub hover:bg-surface hover:text-ink cursor-pointer"
+                            >
+                              <RotateCcw size={12} />
+                            </button>
+                          )}
+                        </div>
+
+                        {/* Toggle Akses Sales Pipeline & Override Peran Tim */}
+                        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-surface2/40 px-3 py-2">
+                          <div>
+                            <span className="block text-[11px] font-bold text-ink leading-tight">
+                              Sales Pipeline
+                            </span>
+                            <span className="block text-[10px] text-sub leading-tight mt-0.5">
+                              {hasSales
+                                ? `${personaLabelMap[salesPersona] || "Aktif"} · ${u.sales_team_role && u.sales_team_role !== "auto" ? "Peran Manual" : isManualSales ? "Manual" : "Otomatis"}`
+                                : isManualSales
+                                ? "Nonaktif · Manual"
+                                : "Nonaktif · Otomatis"}
+                            </span>
+                          </div>
+                          {!isSuper && canManageTarget && (
+                            <AppSelect
+                              value={u.sales_team_role || "auto"}
+                              onValueChange={(val) => {
+                                const nextRole = val === "auto" ? null : val;
+                                const payload = nextRole
+                                  ? { sales_team_role: nextRole, can_access_sales: true }
+                                  : { sales_team_role: null };
+                                const roleLabel =
+                                  SALES_TEAM_ROLE_OPTIONS.find((o) => o.value === val)?.label || "Otomatis";
+                                upd(
+                                  u.user_id,
+                                  payload,
+                                  `Peran tim Sales Pipeline ${u.name} diatur ke ${roleLabel}`
+                                );
+                              }}
+                              className="h-8 w-[132px] shrink-0 rounded-lg border-slate-200 dark:border-slate-700 bg-surface px-2.5 text-[11px] font-semibold"
+                              options={SALES_TEAM_ROLE_OPTIONS}
+                              data-testid={`sales-team-role-${u.user_id}`}
+                              title="Atur tim Sales, Legal, atau Finance secara manual"
+                            />
+                          )}
+                          <Switch
+                            checked={hasSales}
+                            disabled={!canManageTarget || isSuper}
+                            onCheckedChange={(checked) =>
+                              upd(
+                                u.user_id,
+                                { can_access_sales: checked },
+                                `Akses Sales Pipeline untuk ${u.name} ${checked ? "diaktifkan" : "dinonaktifkan"}`
+                              )
+                            }
+                            data-testid={`toggle-sales-access-${u.user_id}`}
+                          />
+                          {(isManualSales || (u.sales_team_role && u.sales_team_role !== "auto")) && !isSuper && canManageTarget && (
+                            <button
+                              type="button"
+                              title="Kembalikan ke deteksi otomatis"
+                              onClick={() =>
+                                upd(
+                                  u.user_id,
+                                  { can_access_sales: null, sales_team_role: null },
+                                  `Akses Sales Pipeline ${u.name} dikembalikan ke otomatis`
+                                )
+                              }
+                              className="rounded-lg p-1 text-sub hover:bg-surface hover:text-ink cursor-pointer"
+                            >
+                              <RotateCcw size={12} />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </Card>
+        );
+      })()}
+
       <Card title="Tim, Divisi & Akses" testid="users-admin">
-        <div className="divide-y">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
           {users
             .filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
             .map((u) => {
@@ -819,19 +1158,33 @@ export function PeopleAccess() {
               );
               const targetIsSuperAdmin = u.role === "super_admin";
               const canManageTarget = me?.role === "super_admin" || !targetIsSuperAdmin;
+              const teamBucket = getUserSalesTeamBucket(u);
               return (
-                <div key={u.user_id} className="flex flex-col sm:flex-row sm:flex-nowrap sm:items-center sm:justify-between gap-2 py-2.5" data-testid={`admin-user-${u.user_id}`}>
-                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                    <Avatar user={u} size={32} showStatus={false} />
-                    <span className="text-sm font-bold text-ink truncate" title={u.name}>{u.name}</span>
+                <div
+                  key={u.user_id}
+                  className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 py-3"
+                  data-testid={`admin-user-${u.user_id}`}
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Avatar user={u} size={34} showStatus={false} />
+                    <div className="min-w-0 flex-1">
+                      <span className="text-sm font-bold text-ink truncate block" title={u.name}>
+                        {u.name}
+                      </span>
+                      {teamBucket !== "other" && (
+                        <span className="text-[11px] font-medium text-sub block truncate">
+                          {teamBucket === "sales" ? "Tim Sales" : teamBucket === "legal" ? "Tim Legal" : "Tim Finance"}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <Select
                       value={u.department || "Management"}
                       onValueChange={(val) => upd(u.user_id, { department: val })}
                       disabled={!canManageTarget}
                     >
-                      <SelectTrigger className="h-8 w-auto min-w-[120px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`dept-select-${u.user_id}`}>
+                      <SelectTrigger className="h-9 w-[152px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`dept-select-${u.user_id}`}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -846,7 +1199,7 @@ export function PeopleAccess() {
                       onValueChange={(val) => upd(u.user_id, { org_level: val })}
                       disabled={!canManageTarget}
                     >
-                      <SelectTrigger className="h-8 w-auto min-w-[116px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`level-select-${u.user_id}`}>
+                      <SelectTrigger className="h-9 w-[110px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`level-select-${u.user_id}`}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -857,11 +1210,11 @@ export function PeopleAccess() {
                     </Select>
 
                     <Select
-                      value={u.role === "super_admin" ? "super_admin" : "employee"}
+                      value={u.role === "super_admin" ? "super_admin" : u.role === "hr" ? "hr" : "employee"}
                       onValueChange={(val) => upd(u.user_id, { role: val })}
                       disabled={!canManageTarget}
                     >
-                      <SelectTrigger className="h-8 w-auto min-w-[132px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`role-select-${u.user_id}`}>
+                      <SelectTrigger className="h-9 w-[130px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`role-select-${u.user_id}`}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -877,19 +1230,19 @@ export function PeopleAccess() {
                       type="button"
                       disabled={!canManageTarget}
                       onClick={() => canManageTarget && openResetPwModal(u)}
-                      className="h-8 px-2.5 shrink-0 whitespace-nowrap rounded-xl flex items-center gap-1 text-xs font-semibold text-sub hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-transparent hover:border-indigo-200 dark:hover:border-indigo-900/50 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      className="h-9 w-9 shrink-0 rounded-xl flex items-center justify-center text-sub hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-transparent hover:border-indigo-200 dark:hover:border-indigo-900/50 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                      aria-label={`Reset password untuk ${u.name}`}
                       title={canManageTarget ? `Reset password untuk ${u.name}` : "Hanya Super Admin yang dapat mengelola akun Super Admin"}
                       data-testid={`reset-pw-user-${u.user_id}`}
                     >
-                      <KeyRound size={14} />
-                      <span>Reset PW</span>
+                      <KeyRound size={15} />
                     </button>
 
                     <button
                       type="button"
                       disabled={u.user_id === me?.user_id || !canManageTarget}
                       onClick={() => canManageTarget && handleDeleteClick(u)}
-                      className={`h-8 w-8 shrink-0 rounded-xl flex items-center justify-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`h-9 w-9 shrink-0 rounded-xl flex items-center justify-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         u.user_id === me?.user_id || !canManageTarget
                           ? "text-slate-300 dark:text-slate-600 hover:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                           : "text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900/50"
@@ -899,7 +1252,7 @@ export function PeopleAccess() {
                           ? "Tidak dapat menghapus akun sendiri"
                           : !canManageTarget
                           ? "Hanya Super Admin yang dapat mengelola akun Super Admin"
-                          : `Hapus ${u.name} (perlu approval Manajer Divisi)`
+                          : `Hapus ${u.name}`
                       }
                       data-testid={`delete-user-${u.user_id}`}
                     >

@@ -171,10 +171,33 @@ export function getOrgLevelMeta(level, levels = DEFAULT_ORG_LEVELS) {
 const ARCHIVE_APPROVER_DEPT_OR_TITLE_RE =
   /\b(hr|hrd|human resource|people ops|finance|accounting|ga|general affair|procurement|legal|office manager|admin)\b/i;
 
+export function isHrRole(user) {
+  if (!user || user.is_bot || user.role === "assistant") return false;
+  return String(user.role || "").toLowerCase() === "hr";
+}
+
+export function getDefaultHrAccess(user) {
+  if (!user || user.is_bot || user.role === "assistant") return false;
+  const role = String(user.role || "").toLowerCase();
+  const dept = String(user.department || "").toLowerCase();
+  const title = String(user.job_title || "").toLowerCase();
+  if (role === "hr" || role === "super_admin" || role === "workspace_admin") return true;
+  if (/\b(hr|hrd|human resource|people ops|hc|personalia)\b/i.test(`${dept} ${title}`)) return true;
+  return false;
+}
+
+export function canAccessHrHub(user) {
+  if (!user || user.is_bot || user.role === "assistant") return false;
+  const role = String(user.role || "").toLowerCase();
+  if (role === "super_admin") return true;
+  if (typeof user.can_access_hr === "boolean") return user.can_access_hr;
+  return getDefaultHrAccess(user);
+}
+
 export function canViewAllArchiveDivisions(user) {
   if (!user || user.is_bot || user.role === "assistant") return false;
   const role = String(user.role || "").toLowerCase();
-  if (role === "super_admin" || role === "workspace_admin") return true;
+  if (role === "super_admin" || role === "workspace_admin" || role === "hr") return true;
   const level = inferUserOrgLevel(user);
   const rank = getOrgLevelRank(level);
   if (rank <= 2) return true; // C Level & Direktur
@@ -190,7 +213,7 @@ export function canAccessEmployeeArchives(user, { users = [], serverFlag = false
   if (!user || user.is_bot || user.role === "assistant") return false;
   if (serverFlag || user.can_access_archives || user.can_approve || user.archive_access) return true;
   const role = String(user.role || "").toLowerCase();
-  if (["super_admin", "workspace_admin", "department_manager", "project_manager", "manager"].includes(role)) {
+  if (["super_admin", "workspace_admin", "hr", "department_manager", "project_manager", "manager"].includes(role)) {
     return true;
   }
   const level = inferUserOrgLevel(user);
@@ -211,7 +234,7 @@ export function canAccessEmployeeArchives(user, { users = [], serverFlag = false
 export function canAccessLocationTracking(user) {
   if (!user || user.is_bot || user.role === "assistant") return false;
   const role = String(user.role || "").toLowerCase();
-  if (["super_admin", "workspace_admin", "department_manager", "project_manager", "manager"].includes(role)) {
+  if (["super_admin", "workspace_admin", "hr", "department_manager", "project_manager", "manager"].includes(role)) {
     return true;
   }
   const level = inferUserOrgLevel(user);
@@ -220,4 +243,112 @@ export function canAccessLocationTracking(user) {
   return rank <= 4;
 }
 
+export const SALES_TEAM_ROLE_OPTIONS = [
+  { value: "auto", label: "Otomatis" },
+  { value: "sales", label: "PIC Sales" },
+  { value: "legal", label: "Tim Legal" },
+  { value: "finance", label: "Tim Finance" },
+  { value: "atasan_sales", label: "Atasan Sales" },
+  { value: "atasan", label: "Atasan" },
+];
 
+const VALID_MANUAL_SALES_ROLES = new Set(["sales", "legal", "finance", "atasan_sales", "atasan"]);
+
+export function getDefaultSalesPersona(user) {
+  if (!user || user.is_bot || user.role === "assistant") return "none";
+  const role = String(user.role || "").toLowerCase();
+  const dept = String(user.department || user.division || "").toLowerCase();
+  const title = String(user.job_title || "").toLowerCase();
+  const combined = `${dept} ${title}`;
+
+  if (role === "super_admin" || role === "workspace_admin") return "admin";
+
+  const level = inferUserOrgLevel(user);
+  const rank = getOrgLevelRank(level);
+  const isAtasan =
+    rank <= 4 ||
+    ["department_manager", "project_manager", "manager"].includes(role);
+
+  const isSales = /\b(sales|commercial|business development|bizdev|bd|account executive|account manager|key account|b2b|partnership|penjualan)\b/i.test(combined);
+  const isLegal = /\b(legal|hukum|compliance|contract|kontrak|corporate secretary)\b/i.test(combined);
+  const isFinance = /\b(finance|accounting|akuntansi|keuangan|billing|invoic|ap\/ar|ar|treasury|tax)\b/i.test(combined);
+
+  if (isAtasan && isSales) return "atasan_sales";
+  if (isLegal) return "legal";
+  if (isFinance) return "finance";
+  if (isSales) return "sales";
+  if (isAtasan) return "atasan";
+  return "none";
+}
+
+export function getUserSalesPersona(user) {
+  if (!user || user.is_bot || user.role === "assistant") return "none";
+  const role = String(user.role || "").toLowerCase();
+  if (role === "super_admin") return "admin";
+  if (user.can_access_sales === false) return "none";
+  const manualRole = String(user.sales_team_role || "").toLowerCase();
+  if (VALID_MANUAL_SALES_ROLES.has(manualRole)) {
+    return manualRole;
+  }
+  const def = getDefaultSalesPersona(user);
+  if (def !== "none") return def;
+  if (user.can_access_sales === true) {
+    const level = inferUserOrgLevel(user);
+    const rank = getOrgLevelRank(level);
+    return rank <= 4 ? "atasan" : "sales";
+  }
+  return "none";
+}
+
+export function canAccessSalesPipeline(user) {
+  return getUserSalesPersona(user) !== "none";
+}
+
+export function getUserSalesTeamBucket(user) {
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return "other";
+  const manualRole = String(user.sales_team_role || "").toLowerCase();
+  if (manualRole === "legal") return "legal";
+  if (manualRole === "finance") return "finance";
+  if (manualRole === "sales" || manualRole === "atasan_sales") return "sales";
+
+  const dept = String(user.department || user.division || "").toLowerCase();
+  const title = String(user.job_title || "").toLowerCase();
+  const combined = `${dept} ${title}`;
+
+  if (/\b(legal|hukum|compliance|contract|kontrak|corporate secretary)\b/i.test(combined)) {
+    return "legal";
+  }
+  if (/\b(finance|accounting|akuntansi|keuangan|billing|invoic|ap\/ar|treasury|tax)\b/i.test(combined)) {
+    return "finance";
+  }
+  if (/\b(sales|commercial|business development|bizdev|bd|account executive|account manager|key account|b2b|partnership|penjualan)\b/i.test(combined)) {
+    return "sales";
+  }
+  return "other";
+}
+
+export function partitionSalesDirectory(users = []) {
+  const allHumans = (Array.isArray(users) ? users : []).filter(
+    (u) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.status !== "deleted" && u.user_id !== "user_circle_assistant"
+  );
+  const salesTeam = [];
+  const legalTeam = [];
+  const financeTeam = [];
+  const otherMembers = [];
+
+  for (const u of allHumans) {
+    const bucket = u.sales_team_bucket || getUserSalesTeamBucket(u);
+    if (bucket === "legal") legalTeam.push(u);
+    else if (bucket === "finance") financeTeam.push(u);
+    else if (bucket === "sales") salesTeam.push(u);
+    else otherMembers.push(u);
+  }
+
+  return {
+    allHumans,
+    salesTeam,
+    legalTeam,
+    financeTeam,
+    otherMembers,
+  };
+}

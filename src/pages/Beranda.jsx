@@ -1101,16 +1101,18 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply }) {
           </div>
           {(p.author_id === me?.user_id || isAdmin) && (
             <div className="ml-auto flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={startEdit}
-                className="flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink transition-colors"
-                title={t("beranda_edit_post_title", "Ubah postingan")}
-                aria-label={t("beranda_edit_post_title", "Ubah postingan")}
-                data-testid={`post-edit-${p.id}`}
-              >
-                <Pencil size={13.5} />
-              </button>
+              {p.author_id === me?.user_id && (
+                <button
+                  type="button"
+                  onClick={startEdit}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink transition-colors"
+                  title={t("beranda_edit_post_title", "Ubah postingan")}
+                  aria-label={t("beranda_edit_post_title", "Ubah postingan")}
+                  data-testid={`post-edit-${p.id}`}
+                >
+                  <Pencil size={13.5} />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={del}

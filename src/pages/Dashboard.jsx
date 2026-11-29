@@ -31,7 +31,10 @@ import {
   Pencil,
   StickyNote,
   AlertTriangle,
-  Instagram
+  Instagram,
+  ArrowUp,
+  ArrowDown,
+  Briefcase
 } from "lucide-react";
 import StickyNotesWidget from "../components/StickyNotesWidget";
 import InstagramTrackerWidget from "../components/InstagramTrackerWidget";
@@ -41,12 +44,18 @@ import { api, errMsg, fileUrl } from "../lib/api";
 import { hasCompletedInitialHydrate } from "../lib/persistentMirror";
 import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
 import { bgLayer } from "../lib/theme";
+import { canAccessSalesPipeline } from "../lib/orgLevels";
 import { AvatarStack, AccentButton, GhostButton } from "../components/common";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/sheet";
 import BackgroundEditor from "./settings/BackgroundEditor";
 import TaskCreate from "./tasks/TaskCreate";
 import TaskDetail from "./tasks/TaskDetail";
 import MonthlyStats from "./dashboard/MonthlyStats";
+import SalesDashboardOverview, {
+  DEFAULT_SALES_DASHBOARD_LAYOUT,
+  SALES_DASHBOARD_WIDGET_META,
+  SALES_WIDGET_KEYS,
+} from "./dashboard/SalesDashboardOverview";
 import { playSound } from "../lib/sound";
 
 const DEFAULT_WIDGET_CONFIG = {
@@ -100,7 +109,8 @@ import {
 } from "./Directory";
 
 export default function Dashboard() {
-  const { me, prefs, users, t: tr, subscribe, tasks: ctxTasks } = useApp();
+  const { me, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
+  const hasSalesAccess = Boolean(canAccessSales || canAccessSalesPipeline(me));
   // Dashboard Data Caching & Hydration
   const [tasks, setTasks] = useState(() => {
     if (Array.isArray(ctxTasks) && ctxTasks.length > 0) return ctxTasks;
@@ -141,6 +151,106 @@ export default function Dashboard() {
   const [bgOpen, setBgOpen] = useState(false);
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [newDealOpen, setNewDealOpen] = useState(false);
+  const [dashboardMode, setDashboardMode] = useState(() => (hasSalesAccess ? "sales" : "general"));
+  const hasUserSwitchedModeRef = useRef(false);
+
+  useEffect(() => {
+    if (!hasSalesAccess) {
+      setDashboardMode("general");
+    } else if (!hasUserSwitchedModeRef.current) {
+      setDashboardMode("sales");
+    }
+  }, [hasSalesAccess]);
+
+  const isSalesMode = hasSalesAccess && dashboardMode === "sales";
+  const salesLayoutStorageKey = `circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`;
+
+  const [salesWidgetLayout, setSalesWidgetLayout] = useState(() => {
+    try {
+      const saved = localStorage.getItem(`circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return {
+          ...DEFAULT_SALES_DASHBOARD_LAYOUT,
+          ...parsed,
+          order: Array.isArray(parsed.order)
+            ? [
+                ...parsed.order.filter((k) => SALES_WIDGET_KEYS.includes(k)),
+                ...SALES_WIDGET_KEYS.filter((k) => !parsed.order.includes(k)),
+              ]
+            : [...SALES_WIDGET_KEYS],
+          visible: { ...DEFAULT_SALES_DASHBOARD_LAYOUT.visible, ...(parsed.visible || {}) },
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_SALES_DASHBOARD_LAYOUT;
+  });
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(salesLayoutStorageKey);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        setSalesWidgetLayout({
+          ...DEFAULT_SALES_DASHBOARD_LAYOUT,
+          ...parsed,
+          order: Array.isArray(parsed.order)
+            ? [
+                ...parsed.order.filter((k) => SALES_WIDGET_KEYS.includes(k)),
+                ...SALES_WIDGET_KEYS.filter((k) => !parsed.order.includes(k)),
+              ]
+            : [...SALES_WIDGET_KEYS],
+          visible: { ...DEFAULT_SALES_DASHBOARD_LAYOUT.visible, ...(parsed.visible || {}) },
+        });
+      }
+    } catch {
+      // ignore
+    }
+  }, [salesLayoutStorageKey]);
+
+  const updateSalesLayout = (updater) => {
+    setSalesWidgetLayout((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+      scheduleJsonStorageWrite(salesLayoutStorageKey, next);
+      return next;
+    });
+  };
+
+  const moveSalesWidget = (widgetKey, direction) => {
+    playSound("click");
+    updateSalesLayout((prev) => {
+      const ord = [...(prev.order || SALES_WIDGET_KEYS)];
+      const idx = ord.indexOf(widgetKey);
+      if (idx === -1) return prev;
+      const targetIdx = idx + direction;
+      if (targetIdx < 0 || targetIdx >= ord.length) return prev;
+      const tmp = ord[idx];
+      ord[idx] = ord[targetIdx];
+      ord[targetIdx] = tmp;
+      return { ...prev, order: ord };
+    });
+  };
+
+  const toggleSalesWidget = (widgetKey) => {
+    playSound("click");
+    updateSalesLayout((prev) => ({
+      ...prev,
+      visible: {
+        ...prev.visible,
+        [widgetKey]: prev.visible?.[widgetKey] === false,
+      },
+    }));
+  };
+
+  const resetSalesLayout = () => {
+    playSound("click");
+    updateSalesLayout(DEFAULT_SALES_DASHBOARD_LAYOUT);
+    toast.success("Tata letak Dashboard Sales dikembalikan ke standar.");
+  };
+
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const selectedTaskObj = useMemo(() => {
     if (!selectedTaskId) return null;
@@ -764,40 +874,122 @@ export default function Dashboard() {
             <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words" data-testid="dashboard-greeting">
               {greet}, {me?.name?.split(" ")[0]} 👋
             </h1>
+            {hasSalesAccess && (
+              <div className="mt-2.5 inline-flex items-center gap-1 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-surface p-1 shadow-2xs" data-testid="dashboard-mode-switcher">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound("click");
+                    hasUserSwitchedModeRef.current = true;
+                    setDashboardMode("sales");
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    isSalesMode
+                      ? "bg-brand text-white shadow-2xs"
+                      : "text-sub hover:text-ink"
+                  }`}
+                  data-testid="dashboard-mode-sales-btn"
+                >
+                  <Briefcase size={13} />
+                  <span>Sales Pipeline</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound("click");
+                    hasUserSwitchedModeRef.current = true;
+                    setDashboardMode("general");
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    !isSalesMode
+                      ? "bg-brand text-white shadow-2xs"
+                      : "text-sub hover:text-ink"
+                  }`}
+                  data-testid="dashboard-mode-general-btn"
+                >
+                  <LayoutGrid size={13} />
+                  <span>Umum</span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Action Buttons in Top Right: Responsive Grid on Mobile, Flex on Desktop */}
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto min-w-0">
-            <AccentButton
-              onClick={() => setNewTaskOpen(true)}
-              data-testid="dashboard-new-task-btn"
-              className="col-span-2 sm:col-span-1 h-10 w-full sm:w-auto justify-center"
-            >
-              <Plus size={16} /> {tr("dash_new_task", "Tugas Baru")}
-            </AccentButton>
+            {isSalesMode ? (
+              <>
+                <AccentButton
+                  onClick={() => setNewDealOpen(true)}
+                  data-testid="dashboard-new-deal-btn"
+                  className="col-span-2 sm:col-span-1 h-10 w-full sm:w-auto justify-center"
+                >
+                  <Plus size={16} /> Tambah Deal
+                </AccentButton>
 
-            <GhostButton
-              onClick={() => setBgOpen(true)}
-              data-testid="dashboard-background-btn"
-              className="h-10 w-full min-w-0 sm:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
-            >
-              <Image size={15} className="shrink-0" /> <span className="truncate">{tr("dash_background", "Latar Dashboard")}</span>
-            </GhostButton>
+                <GhostButton
+                  onClick={() => navigate("/sales")}
+                  data-testid="dashboard-open-sales-btn"
+                  className="h-10 w-full min-w-0 sm:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
+                >
+                  <TrendingUp size={15} className="text-brand shrink-0" />
+                  <span className="truncate">Buka Pipeline</span>
+                </GhostButton>
 
-            <GhostButton
-              onClick={() => {
-                playSound("click");
-                setLayoutOpen(true);
-              }}
-              data-testid="dashboard-customize-layout-btn"
-              className="h-10 w-full min-w-0 sm:w-auto justify-center border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-slate-300 dark:hover:border-slate-600"
-            >
-              <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
-              <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
-            </GhostButton>
+                <GhostButton
+                  onClick={() => {
+                    playSound("click");
+                    setLayoutOpen(true);
+                  }}
+                  data-testid="dashboard-customize-layout-btn"
+                  className="h-10 w-full min-w-0 sm:w-auto justify-center border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-slate-300 dark:hover:border-slate-600"
+                >
+                  <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
+                  <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
+                </GhostButton>
+              </>
+            ) : (
+              <>
+                <AccentButton
+                  onClick={() => setNewTaskOpen(true)}
+                  data-testid="dashboard-new-task-btn"
+                  className="col-span-2 sm:col-span-1 h-10 w-full sm:w-auto justify-center"
+                >
+                  <Plus size={16} /> {tr("dash_new_task", "Tugas Baru")}
+                </AccentButton>
+
+                <GhostButton
+                  onClick={() => setBgOpen(true)}
+                  data-testid="dashboard-background-btn"
+                  className="h-10 w-full min-w-0 sm:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
+                >
+                  <Image size={15} className="shrink-0" /> <span className="truncate">{tr("dash_background", "Latar Dashboard")}</span>
+                </GhostButton>
+
+                <GhostButton
+                  onClick={() => {
+                    playSound("click");
+                    setLayoutOpen(true);
+                  }}
+                  data-testid="dashboard-customize-layout-btn"
+                  className="h-10 w-full min-w-0 sm:w-auto justify-center border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-slate-300 dark:hover:border-slate-600"
+                >
+                  <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
+                  <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
+                </GhostButton>
+              </>
+            )}
           </div>
         </div>
 
+        {isSalesMode ? (
+          <SalesDashboardOverview
+            layout={salesWidgetLayout}
+            createOpen={newDealOpen}
+            onCreateOpenChange={setNewDealOpen}
+            onResetLayout={resetSalesLayout}
+          />
+        ) : (
+        <>
         {/* ============================================================ */}
         {/* TEAM WORKLOAD & MONTHLY PERFORMANCE SECTION (MOVED TO TOP)   */}
         {/* ============================================================ */}
@@ -1046,6 +1238,8 @@ export default function Dashboard() {
             )}
           </div>
         )}
+        </>
+        )}
       </div>
 
       {/* ============================================================ */}
@@ -1059,14 +1253,149 @@ export default function Dashboard() {
                 <SlidersHorizontal size={20} />
               </span>
               <div>
-                <SheetTitle className="text-lg font-bold">{tr("dash_layout_title", "Atur Tata Letak Widget")}</SheetTitle>
+                <SheetTitle className="text-lg font-bold">
+                  {isSalesMode ? "Atur Widget Sales Pipeline" : tr("dash_layout_title", "Atur Tata Letak Widget")}
+                </SheetTitle>
                 <SheetDescription className="text-xs text-sub mt-0.5">
-                  {tr("dash_layout_desc", "Atur urutan kartu, visibilitas widget, dan kerapatan tampilan dashboard Anda.")}
+                  {isSalesMode
+                    ? "Pilih widget analitik Sales Pipeline yang ingin ditampilkan dan atur urutannya sesuai kebutuhan Anda."
+                    : tr("dash_layout_desc", "Atur urutan kartu, visibilitas widget, dan kerapatan tampilan dashboard Anda.")}
                 </SheetDescription>
               </div>
             </div>
           </SheetHeader>
 
+          {isSalesMode ? (
+            <>
+              <div className="space-y-3">
+                <label className="block text-xs font-bold uppercase tracking-wider text-sub">
+                  Kerapatan Tampilan
+                </label>
+                <div className="grid grid-cols-3 gap-2.5">
+                  {[
+                    { id: "spacious", label: "Lega & Luas", desc: "Margin lega" },
+                    { id: "normal", label: "Standar", desc: "Proporsional" },
+                    { id: "compact", label: "Kompak", desc: "Hemat ruang" },
+                  ].map((d) => {
+                    const active = (salesWidgetLayout.density || "spacious") === d.id;
+                    return (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => {
+                          playSound("click");
+                          updateSalesLayout({ density: d.id });
+                        }}
+                        className={`flex flex-col items-center justify-center rounded-2xl border p-3 text-center transition-colors duration-120 cursor-pointer ${
+                          active
+                            ? "border-rose-500 bg-rose-50/50 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300"
+                            : "border-slate-200 dark:border-slate-800 bg-surface2/50 hover:bg-surface2 text-sub"
+                        }`}
+                      >
+                        <span className="text-xs font-bold text-ink">{d.label}</span>
+                        <span className="text-[10px] text-sub mt-0.5">{d.desc}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-sub">
+                    Widget Overview Sales Pipeline
+                  </label>
+                  <span className="text-[11px] text-sub">Urutkan & pilih tampil</span>
+                </div>
+                <div className="space-y-2.5">
+                  {(salesWidgetLayout.order || SALES_WIDGET_KEYS).map((wKey, index, arr) => {
+                    const meta = SALES_DASHBOARD_WIDGET_META[wKey];
+                    if (!meta) return null;
+                    const Icon = meta.icon;
+                    const isVisible = salesWidgetLayout.visible?.[wKey] !== false;
+                    return (
+                      <div
+                        key={wKey}
+                        className={`flex items-center justify-between gap-2 rounded-2xl border p-3.5 transition-colors duration-120 ${
+                          isVisible
+                            ? "border-slate-200 dark:border-slate-700 bg-surface shadow-xs"
+                            : "border-slate-200/60 dark:border-slate-800/60 bg-surface2/40 opacity-60"
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 font-bold text-xs tabular-nums">
+                            {index + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <Icon size={14} className="text-brand shrink-0" />
+                              <p className="text-xs font-bold text-ink truncate">{meta.title}</p>
+                            </div>
+                            <p className="text-[11px] text-sub truncate mt-0.5">{meta.desc}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => moveSalesWidget(wKey, -1)}
+                            disabled={index === 0}
+                            className="flex h-8 w-8 items-center justify-center rounded-xl border bg-surface hover:bg-surface2 text-sub disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                            title="Geser ke atas"
+                          >
+                            <ArrowUp size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => moveSalesWidget(wKey, 1)}
+                            disabled={index === arr.length - 1}
+                            className="flex h-8 w-8 items-center justify-center rounded-xl border bg-surface hover:bg-surface2 text-sub disabled:opacity-30 disabled:pointer-events-none cursor-pointer"
+                            title="Geser ke bawah"
+                          >
+                            <ArrowDown size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleSalesWidget(wKey)}
+                            className={`flex h-8 px-2.5 items-center gap-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                              isVisible
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                : "border-slate-200 bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+                            }`}
+                          >
+                            {isVisible ? <Eye size={13} /> : <EyeOff size={13} />}
+                            <span>{isVisible ? "Tampil" : "Sembunyi"}</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={resetSalesLayout}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-sub hover:text-ink px-3 py-2 rounded-xl transition-colors cursor-pointer"
+                >
+                  <RotateCcw size={14} /> Reset Standar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound("click");
+                    setLayoutOpen(false);
+                    toast.success("Tata letak Dashboard Sales berhasil disimpan.");
+                  }}
+                  className="btn-accent px-5 py-2.5 text-xs font-bold shadow-md inline-flex items-center gap-2 cursor-pointer"
+                >
+                  <Check size={14} /> Simpan & Terapkan
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
           {/* Section 1: Kerapatan & Jarak Tampilan (Spacing Audit) */}
           <div className="space-y-3">
             <label className="block text-xs font-bold uppercase tracking-wider text-sub">
@@ -1309,6 +1638,8 @@ export default function Dashboard() {
               <Check size={14} /> {tr("dash_layout_save_btn", "Simpan & Terapkan")}
             </button>
           </div>
+            </>
+          )}
         </SheetContent>
       </Sheet>
 

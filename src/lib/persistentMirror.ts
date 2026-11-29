@@ -7,11 +7,15 @@ import {
   syncServerQuotaPauseUntil,
 } from './firestoreBackup';
 import {
+  deduplicateUsersList,
   getItemId,
   hasMeaningfulWorkspaceData,
+  isPurgedTesterUser,
   mergeItemsById,
   mergeTasksArrayNonDestructive,
   mergeTwoSnapshotsNonDestructive,
+  PURGED_TESTER_USER_EMAILS,
+  PURGED_TESTER_USER_IDS,
 } from './snapshotMerge';
 
 const IDB_NAME = 'circle_persistent_mirror_v1';
@@ -45,6 +49,11 @@ export interface VaultAccountRecord {
   phone?: string;
   employee_id?: string;
   employment_status?: string;
+  contract_start?: string | null;
+  contract_end?: string | null;
+  annual_leave_quota?: number;
+  annual_leave_adjustment?: number;
+  hr_notes?: string;
   join_date?: string;
   bio?: string;
   skills?: string[];
@@ -82,6 +91,11 @@ const VAULT_PROFILE_KEYS = [
   'phone',
   'employee_id',
   'employment_status',
+  'contract_start',
+  'contract_end',
+  'annual_leave_quota',
+  'annual_leave_adjustment',
+  'hr_notes',
   'join_date',
   'bio',
   'skills',
@@ -123,7 +137,17 @@ function readVaultRaw(): VaultAccountRecord[] {
       return vaultMemoryCache;
     }
     const parsed = JSON.parse(raw);
-    vaultMemoryCache = Array.isArray(parsed) ? parsed.filter((u) => u && u.email && u.user_id) : [];
+    const cleaned = Array.isArray(parsed)
+      ? deduplicateUsersList(
+          parsed.filter((u) => u && u.email && u.user_id && !isPurgedTesterUser(u))
+        )
+      : [];
+    vaultMemoryCache = cleaned;
+    if (Array.isArray(parsed) && cleaned.length !== parsed.length) {
+      try {
+        localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(cleaned));
+      } catch {}
+    }
     return vaultMemoryCache;
   } catch {
     vaultMemoryCache = [];
@@ -166,25 +190,27 @@ export function pruneDeletedAccountsFromVault(
       }
     } catch {}
     const idSet = new Set(
-      (Array.isArray(deletedIds) ? deletedIds : [])
+      [...(Array.isArray(deletedIds) ? deletedIds : []), ...Array.from(PURGED_TESTER_USER_IDS)]
         .map((x) => String(x || '').trim())
         .filter((x) => Boolean(x) && x !== activeSessionUid)
     );
     const emailSet = new Set(
-      (Array.isArray(deletedEmails) ? deletedEmails : [])
+      [...(Array.isArray(deletedEmails) ? deletedEmails : []), ...Array.from(PURGED_TESTER_USER_EMAILS)]
         .map((x) => String(x || '').toLowerCase().trim())
         .filter((x) => Boolean(x) && x !== activeSessionEmail)
     );
     if (idSet.size === 0 && emailSet.size === 0) return;
     const list = readVaultRaw();
-    const filtered = list.filter((u) => {
-      const uid = String(u?.user_id || '').trim();
-      const email = String(u?.email || '').toLowerCase().trim();
-      if ((activeSessionUid && uid === activeSessionUid) || (activeSessionEmail && email === activeSessionEmail)) {
-        return true;
-      }
-      return !idSet.has(uid) && !emailSet.has(email);
-    });
+    const filtered = deduplicateUsersList(
+      list.filter((u) => {
+        const uid = String(u?.user_id || '').trim();
+        const email = String(u?.email || '').toLowerCase().trim();
+        if ((activeSessionUid && uid === activeSessionUid) || (activeSessionEmail && email === activeSessionEmail)) {
+          return !isPurgedTesterUser(u);
+        }
+        return !idSet.has(uid) && !emailSet.has(email) && !isPurgedTesterUser(u);
+      })
+    );
     if (filtered.length !== list.length) {
       vaultMemoryCache = filtered;
       if (vaultWriteTimer) {
@@ -192,6 +218,19 @@ export function pruneDeletedAccountsFromVault(
         vaultWriteTimer = null;
       }
       localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(filtered));
+    }
+    for (const cacheKey of ['circle_users_cache', 'circle_admin_users']) {
+      try {
+        const rawCache = localStorage.getItem(cacheKey);
+        if (!rawCache) continue;
+        const parsedCache = JSON.parse(rawCache);
+        if (Array.isArray(parsedCache)) {
+          const nextCache = deduplicateUsersList(parsedCache, [], idSet, emailSet);
+          if (nextCache.length !== parsedCache.length) {
+            localStorage.setItem(cacheKey, JSON.stringify(nextCache));
+          }
+        }
+      } catch {}
     }
   } catch {}
 }
@@ -524,7 +563,8 @@ function mergeAccountIntoVaultList(list: VaultAccountRecord[], account: any): bo
   if (
     account.is_bot ||
     account.role === 'assistant' ||
-    account.user_id === 'user_circle_assistant'
+    account.user_id === 'user_circle_assistant' ||
+    isPurgedTesterUser(account)
   ) {
     return false;
   }
@@ -1204,6 +1244,38 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
     }
   }
 
+  // Always enforce user deduplication and deleted/tester user tombstones in persisted mirror
+  const allDeletedUserIds = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(mergedData.deleted_user_ids) ? mergedData.deleted_user_ids : []),
+        ...Array.from(PURGED_TESTER_USER_IDS),
+      ]
+        .map((id: any) => String(id || '').trim())
+        .filter(Boolean)
+    )
+  );
+  const allDeletedUserEmails = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(mergedData.deleted_user_emails) ? mergedData.deleted_user_emails : []),
+        ...Array.from(PURGED_TESTER_USER_EMAILS),
+      ]
+        .map((e: any) => String(e || '').toLowerCase().trim())
+        .filter(Boolean)
+    )
+  );
+  mergedData.deleted_user_ids = allDeletedUserIds;
+  mergedData.deleted_user_emails = allDeletedUserEmails;
+  if (Array.isArray(mergedData.users)) {
+    mergedData.users = deduplicateUsersList(
+      mergedData.users,
+      [],
+      new Set(allDeletedUserIds),
+      new Set(allDeletedUserEmails)
+    );
+  }
+
   const finalEnvelope: PersistentMirrorEnvelope = {
     ...envelope,
     snapshot: mergedSnapshot,
@@ -1217,7 +1289,9 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
     !existingPair.richest ||
     mergedTasksCount >= richestTasksCount ||
     allDeletedTaskIds.length > 0 ||
-    allDeletedEntityIds.length > 0;
+    allDeletedEntityIds.length > 0 ||
+    allDeletedUserIds.length > 0 ||
+    allDeletedUserEmails.length > 0;
 
   await new Promise<void>((resolve) => {
     try {
@@ -1263,9 +1337,29 @@ export async function loadMirrorSnapshot(): Promise<PersistentMirrorEnvelope | n
         }
         try {
           const snapData = env?.snapshot?.data || env?.snapshot;
+          const delIds = Array.from(
+            new Set([
+              ...(Array.isArray(snapData?.deleted_user_ids) ? snapData.deleted_user_ids : []),
+              ...Array.from(PURGED_TESTER_USER_IDS),
+            ])
+          );
+          const delEmails = Array.from(
+            new Set([
+              ...(Array.isArray(snapData?.deleted_user_emails) ? snapData.deleted_user_emails : []),
+              ...Array.from(PURGED_TESTER_USER_EMAILS),
+            ])
+          );
+          if (snapData && Array.isArray(snapData.users)) {
+            snapData.deleted_user_ids = delIds;
+            snapData.deleted_user_emails = delEmails;
+            snapData.users = deduplicateUsersList(
+              snapData.users,
+              [],
+              new Set(delIds.map((x: any) => String(x || '').trim())),
+              new Set(delEmails.map((x: any) => String(x || '').toLowerCase().trim()))
+            );
+          }
           const snapUsers = snapData?.users;
-          const delIds = snapData?.deleted_user_ids || [];
-          const delEmails = snapData?.deleted_user_emails || [];
           const delTaskIds = Array.from(
             new Set([...(snapData?.deleted_task_ids || []), ...getLocalDeletedTaskIds()])
           );

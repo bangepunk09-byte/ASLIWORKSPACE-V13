@@ -152,11 +152,13 @@ export default function Groups() {
     const computedMember = mems ? mems.includes(me?.user_id) : Boolean(g.is_member);
     const isDeptManager = isDeptGroup && ["manager", "department_manager", "project_manager"].includes(me?.role) && isMyDept;
     const canManage = Boolean(
-      g.can_manage ||
-      me?.role === "super_admin" ||
-      (g.created_by && me?.user_id === g.created_by) ||
-      (Array.isArray(g.admin_ids) && g.admin_ids.includes(me?.user_id)) ||
-      isDeptManager
+      computedMember && (
+        g.can_manage ||
+        (g.created_by && me?.user_id === g.created_by) ||
+        (Array.isArray(g.admin_ids) && g.admin_ids.includes(me?.user_id)) ||
+        isDeptManager ||
+        (isDeptGroup && me?.role === "super_admin")
+      )
     );
     return { ...g, is_member: computedMember, can_manage: canManage, is_dept_group: isDeptGroup };
   });

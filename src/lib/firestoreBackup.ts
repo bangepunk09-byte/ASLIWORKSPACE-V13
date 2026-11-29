@@ -5,6 +5,7 @@ import {
   initializeFirestore,
   Firestore,
   doc,
+  getDoc,
   getDocFromServer,
   getDocs,
   setDoc,
@@ -31,7 +32,7 @@ function createFirestoreInstance(): Firestore {
   try {
     return initializeFirestore(
       app,
-      { experimentalForceLongPolling: true },
+      { experimentalAutoDetectLongPolling: true },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {
@@ -171,6 +172,32 @@ export function clearFirestoreQuotaPause(): void {
   } catch {}
 }
 
+let firestoreNetworkDisabled = false;
+
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function disableFirestoreNetwork(): void {
+  firestoreNetworkDisabled = true;
+  void disableNetwork(firestoreDb).catch(() => {});
+}
+
+async function ensureFirestoreNetworkEnabled(): Promise<boolean> {
+  if (isBrowserOffline() || isFirestoreQuotaPaused()) {
+    return false;
+  }
+  if (firestoreNetworkDisabled) {
+    try {
+      await enableNetwork(firestoreDb);
+      firestoreNetworkDisabled = false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
 function activateQuotaPause(customUntilMs?: number): string {
   const until = customUntilMs && customUntilMs > Date.now() ? customUntilMs : getNextUtcMidnightMs();
   const prev = getQuotaPausedUntil();
@@ -187,7 +214,7 @@ function activateQuotaPause(customUntilMs?: number): string {
     }
   }
   // Immediately abort Firestore SDK internal PersistentWriteStream exponential backoff queue
-  void disableNetwork(firestoreDb).catch(() => {});
+  disableFirestoreNetwork();
   notifyQuotaAborters('Quota exceeded: Free daily write units per project reached.');
   return FIRESTORE_CONSOLE_UPGRADE_URL;
 }
@@ -230,7 +257,7 @@ try {
 } catch {}
 
 async function testConnection() {
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+  if (isBrowserOffline()) return;
   if (isFirestoreQuotaPaused()) return;
   try {
     await getDocFromServer(doc(firestoreDb, 'test', 'connection'));
@@ -243,18 +270,18 @@ async function testConnection() {
 
 const initialQuotaPaused = isFirestoreQuotaPaused();
 if (initialQuotaPaused) {
-  void disableNetwork(firestoreDb).catch(() => {});
+  disableFirestoreNetwork();
 } else {
   void testConnection();
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('offline', () => {
-    void disableNetwork(firestoreDb).catch(() => {});
+    disableFirestoreNetwork();
   });
   window.addEventListener('online', () => {
     if (!isFirestoreQuotaPaused()) {
-      void enableNetwork(firestoreDb).catch(() => {});
+      void ensureFirestoreNetworkEnabled();
     }
   });
 }
@@ -304,9 +331,24 @@ export function subscribeCloudSyncStatus(cb: (status: CloudSyncStatus) => void) 
   };
 }
 
+function isOfflineFirestoreError(error: unknown): boolean {
+  const code = String((error as any)?.code || '').toLowerCase();
+  const raw = error instanceof Error ? error.message : String(error || '');
+  const lower = raw.toLowerCase();
+  return (
+    code === 'unavailable' ||
+    lower.includes('client is offline') ||
+    lower.includes('unavailable') ||
+    lower.includes('could not reach') ||
+    lower.includes('failed to get document because the client is offline') ||
+    lower.includes('network')
+  );
+}
+
 function formatReadableFirestoreError(error: unknown): {
   message: string;
   isQuota: boolean;
+  isOffline: boolean;
   upgradeUrl: string | null;
 } {
   const raw = error instanceof Error ? error.message : String(error || '');
@@ -322,6 +364,7 @@ function formatReadableFirestoreError(error: unknown): {
       message:
         'Quota exceeded. Kuota tulis harian gratis Firestore tercapai (reset besok UTC). Data tetap aman tersimpan di server & IndexedDB lokal.',
       isQuota: true,
+      isOffline: false,
       upgradeUrl,
     };
   }
@@ -330,24 +373,22 @@ function formatReadableFirestoreError(error: unknown): {
       message:
         'Izin Cloud Firestore ditolak — pastikan login dengan akun Google terverifikasi (@asliri.id / Admin).',
       isQuota: false,
+      isOffline: false,
       upgradeUrl: null,
     };
   }
-  if (
-    lower.includes('client is offline') ||
-    lower.includes('network') ||
-    lower.includes('unavailable') ||
-    lower.includes('could not reach')
-  ) {
+  if (isOfflineFirestoreError(error)) {
     return {
       message: 'Jaringan sedang offline — perubahan disimpan lokal & akan tersinkron otomatis.',
       isQuota: false,
+      isOffline: true,
       upgradeUrl: null,
     };
   }
   return {
     message: 'Sinkronisasi Cloud Firestore tertunda — data tetap aman di cache browser.',
     isQuota: false,
+    isOffline: false,
     upgradeUrl: null,
   };
 }
@@ -356,7 +397,7 @@ export function handleFirestoreError(
   error: unknown,
   operationType: OperationType,
   path: string | null,
-  options?: { silentConsoleOnQuota?: boolean }
+  options?: { silentConsoleOnQuota?: boolean; silentConsoleOnOffline?: boolean }
 ): never {
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
@@ -384,7 +425,11 @@ export function handleFirestoreError(
     lastErrorIsQuota: formatted.isQuota,
     quotaUpgradeUrl: formatted.upgradeUrl,
   });
-  if (!formatted.isQuota && !options?.silentConsoleOnQuota) {
+  const suppressConsole =
+    formatted.isQuota ||
+    (formatted.isOffline && Boolean(options?.silentConsoleOnOffline)) ||
+    Boolean(options?.silentConsoleOnQuota && formatted.isQuota);
+  if (!suppressConsole) {
     console.error('Firestore Error: ', JSON.stringify(errInfo));
   }
   throw new Error(JSON.stringify(errInfo));
@@ -395,7 +440,7 @@ async function guardedFirestoreWrite<T>(
   operationType: OperationType,
   path: string,
   timeoutMs = 6000,
-  options?: { silentConsoleOnQuota?: boolean }
+  options?: { silentConsoleOnQuota?: boolean; silentConsoleOnOffline?: boolean }
 ): Promise<T> {
   if (isFirestoreQuotaPaused()) {
     const upgradeUrl = activateQuotaPause();
@@ -736,7 +781,7 @@ async function upsertBackupDocumentWithChunks(
   summary: Record<string, unknown>,
   user: User,
   existingSnapData?: any,
-  writeOpts?: { silentConsoleOnQuota?: boolean }
+  writeOpts?: { silentConsoleOnQuota?: boolean; silentConsoleOnOffline?: boolean }
 ) {
   const headerRef = doc(firestoreDb, 'workspaceBackups', backupId);
   const exists = Boolean(existingSnapData);
@@ -912,7 +957,7 @@ export async function saveBackupToFirestore(backupPayload: any, customLabel?: st
       'Kuota tulis harian gratis Firestore sudah tercapai hari ini (reset besok 00:05 UTC). Gunakan Unduh Backup JSON untuk cadangan instan.'
     );
   }
-  await enableNetwork(firestoreDb).catch(() => {});
+  await ensureFirestoreNetworkEnabled();
 
   const backupId = `bk_${Date.now()}`;
   const chunks = buildChunksFromBackup(backupPayload);
@@ -1013,9 +1058,12 @@ function mapBackupDocToRecord(id: string, data: any): CloudBackupRecord {
   };
 }
 
-export async function listFirestoreBackups(): Promise<CloudBackupRecord[]> {
+export async function listFirestoreBackups(options?: {
+  background?: boolean;
+}): Promise<CloudBackupRecord[]> {
   const user = firebaseAuth.currentUser;
   if (!user || isFirestoreQuotaPaused()) return [];
+  if (!(await ensureFirestoreNetworkEnabled())) return [];
 
   const path = 'workspaceBackups';
   try {
@@ -1033,7 +1081,7 @@ export async function listFirestoreBackups(): Promise<CloudBackupRecord[]> {
 
       if (isTeamDomainUser(user)) {
         try {
-          const sharedSnap = await getDocFromServer(
+          const sharedSnap = await getDoc(
             doc(firestoreDb, 'workspaceBackups', SHARED_LIVE_BACKUP_ID)
           );
           if (sharedSnap.exists()) {
@@ -1050,7 +1098,19 @@ export async function listFirestoreBackups(): Promise<CloudBackupRecord[]> {
     rows.sort((a, b) => b.createdAtIso.localeCompare(a.createdAtIso));
     return rows;
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    if (options?.background && isOfflineFirestoreError(error)) {
+      const formatted = formatReadableFirestoreError(error);
+      updateCloudSyncStatus({
+        syncing: false,
+        lastError: formatted.message,
+        lastErrorIsQuota: false,
+        quotaUpgradeUrl: null,
+      });
+      return [];
+    }
+    handleFirestoreError(error, OperationType.LIST, path, {
+      silentConsoleOnOffline: Boolean(options?.background),
+    });
   }
 }
 
@@ -1071,9 +1131,20 @@ export async function saveLiveSyncToFirestore(
 
   if (options?.bypassQuotaPause) {
     clearFirestoreQuotaPause();
-    await enableNetwork(firestoreDb).catch(() => {});
+    firestoreNetworkDisabled = true;
+    await ensureFirestoreNetworkEnabled();
   } else if (isFirestoreQuotaPaused()) {
     // Respect UTC-midnight quota circuit breaker (do NOT fire doomed writes!)
+    return null;
+  }
+
+  if (!(await ensureFirestoreNetworkEnabled())) {
+    updateCloudSyncStatus({
+      syncing: false,
+      lastError: 'Jaringan sedang offline — perubahan disimpan lokal & akan tersinkron otomatis.',
+      lastErrorIsQuota: false,
+      quotaUpgradeUrl: null,
+    });
     return null;
   }
 
@@ -1104,7 +1175,7 @@ export async function saveLiveSyncToFirestore(
 
     let existingHeaderData: any = null;
     try {
-      const headerSnap = await getDocFromServer(
+      const headerSnap = await getDoc(
         doc(firestoreDb, 'workspaceBackups', primaryTargetId)
       );
       if (headerSnap.exists()) {
@@ -1137,7 +1208,9 @@ export async function saveLiveSyncToFirestore(
             sharedUsers > localUsers;
 
           if (sharedMightHaveMore) {
-            const cloudShared = await loadBackupFromFirestoreOptional(SHARED_LIVE_BACKUP_ID);
+            const cloudShared = await loadBackupFromFirestoreOptional(SHARED_LIVE_BACKUP_ID, {
+              background: !options?.manualForce,
+            });
             if (cloudShared && hasMeaningfulWorkspaceData(cloudShared)) {
               const cloudChunks = buildChunksFromBackup(cloudShared);
               cloudSharedDigest = computeChunksDigest(cloudChunks);
@@ -1208,7 +1281,10 @@ export async function saveLiveSyncToFirestore(
       summary,
       user,
       existingHeaderData,
-      { silentConsoleOnQuota: !options?.manualForce }
+      {
+        silentConsoleOnQuota: !options?.manualForce,
+        silentConsoleOnOffline: !options?.manualForce,
+      }
     );
 
     setPersistedUploadedDigest(primaryTargetId, currentDigest);
@@ -1238,16 +1314,32 @@ export async function saveLiveSyncToFirestore(
   }
 }
 
-async function loadBackupFromFirestoreOptional(backupId: string) {
+async function loadBackupFromFirestoreOptional(
+  backupId: string,
+  options?: { background?: boolean }
+) {
   const user = firebaseAuth.currentUser;
   if (!user || isFirestoreQuotaPaused()) return null;
+  if (!(await ensureFirestoreNetworkEnabled())) return null;
 
   const headerPath = `workspaceBackups/${backupId}`;
   let headerSnap;
   try {
-    headerSnap = await getDocFromServer(doc(firestoreDb, 'workspaceBackups', backupId));
+    headerSnap = await getDoc(doc(firestoreDb, 'workspaceBackups', backupId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.GET, headerPath);
+    if (options?.background && isOfflineFirestoreError(error)) {
+      const formatted = formatReadableFirestoreError(error);
+      updateCloudSyncStatus({
+        syncing: false,
+        lastError: formatted.message,
+        lastErrorIsQuota: false,
+        quotaUpgradeUrl: null,
+      });
+      return null;
+    }
+    handleFirestoreError(error, OperationType.GET, headerPath, {
+      silentConsoleOnOffline: Boolean(options?.background),
+    });
   }
 
   // Non-existent doc is normal during bootstrap/discovery — do NOT throw or log Firestore Error
@@ -1272,7 +1364,12 @@ async function loadBackupFromFirestoreOptional(backupId: string) {
       .map((d): Record<string, any> => ({ id: d.id, ...(d.data() as Record<string, any>) }))
       .sort((a, b) => Number(a.chunkIndex || 0) - Number(b.chunkIndex || 0));
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, chunksPath);
+    if (options?.background && isOfflineFirestoreError(error)) {
+      return null;
+    }
+    handleFirestoreError(error, OperationType.LIST, chunksPath, {
+      silentConsoleOnOffline: Boolean(options?.background),
+    });
   }
 
   const reconstructedData: Record<string, any> = {
@@ -1342,17 +1439,19 @@ async function loadBackupFromFirestoreOptional(backupId: string) {
 export async function loadLiveSyncFromFirestore() {
   const user = firebaseAuth.currentUser;
   if (!user || !user.emailVerified || isFirestoreQuotaPaused()) return null;
+  if (!(await ensureFirestoreNetworkEnabled())) return null;
 
   const liveId = `live_sync_${user.uid}`;
   const candidateIds: string[] = [];
+  let listedSuccessfully = false;
 
   if (isTeamDomainUser(user)) {
     candidateIds.push(SHARED_LIVE_BACKUP_ID);
   }
-  candidateIds.push(liveId);
 
   try {
-    const rows = await listFirestoreBackups();
+    const rows = await listFirestoreBackups({ background: true });
+    listedSuccessfully = true;
     if (Array.isArray(rows) && rows.length > 0) {
       rows.sort((a, b) => {
         const aTasks = Number(a.summary?.tasks || 0);
@@ -1364,6 +1463,9 @@ export async function loadLiveSyncFromFirestore() {
         if (bMsgs !== aMsgs) return bMsgs - aMsgs;
         return b.createdAtIso.localeCompare(a.createdAtIso);
       });
+      if (rows.some((r) => r.id === liveId) && !candidateIds.includes(liveId)) {
+        candidateIds.push(liveId);
+      }
       for (const row of rows.slice(0, 3)) {
         if (!candidateIds.includes(row.id)) {
           candidateIds.push(row.id);
@@ -1372,10 +1474,14 @@ export async function loadLiveSyncFromFirestore() {
     }
   } catch {}
 
+  if (!listedSuccessfully && !candidateIds.includes(liveId)) {
+    candidateIds.push(liveId);
+  }
+
   const loadedSnapshots: Array<{ id: string; payload: any; score: number }> = [];
   for (const id of candidateIds.slice(0, 4)) {
     try {
-      const payload = await loadBackupFromFirestoreOptional(id);
+      const payload = await loadBackupFromFirestoreOptional(id, { background: true });
       if (payload && hasMeaningfulWorkspaceData(payload)) {
         const s = computePayloadSummary(payload);
         const score = s.tasks * 100 + s.messages * 5 + s.posts * 3 + s.users * 2;

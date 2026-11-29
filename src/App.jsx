@@ -14,6 +14,8 @@ import Messages from "./pages/Messages";
 import Tasks from "./pages/Tasks";
 import Projects from "./pages/Projects";
 import EmployeeArchives from "./pages/EmployeeArchives";
+import HRHub from "./pages/hr/HRHub";
+import SalesPipeline from "./pages/sales/SalesPipeline";
 
 const Login = lazy(routeLoaders["/login"]);
 const PlatformOwnerConsole = lazy(routeLoaders["/platform-owner"]);
@@ -25,6 +27,7 @@ const Settings = lazy(routeLoaders["/settings"]);
 const Onboarding = lazy(routeLoaders["/onboarding"]);
 const Schedule = lazy(routeLoaders["/schedule"]);
 const Marketplace = lazy(routeLoaders["/marketplace"]);
+const PublicOfferingPage = lazy(() => import("./pages/hr/PublicOfferingPage"));
 const NotificationList = lazy(() =>
   import("./components/NotificationPanel").then((m) => ({ default: m.NotificationList }))
 );
@@ -169,6 +172,8 @@ const workspaceChildRoutes = (
     <Route path="groups" element={<LazyPage><Groups /></LazyPage>} />
     <Route path="directory" element={<LazyPage><Directory /></LazyPage>} />
     <Route path="employee" element={<Employees />} />
+    <Route path="hr" element={<HRHub />} />
+    <Route path="sales" element={<SalesPipeline />} />
     <Route path="people" element={<Employees />} />
     <Route path="people/:uid" element={<LazyPage><Profile /></LazyPage>} />
     <Route path="org" element={<LazyPage><Org /></LazyPage>} />
@@ -220,6 +225,14 @@ function Router() {
         element={
           <Suspense fallback={<Spinner label={t("err_loading_page", "Memuat Console Owner")} />}>
             <PlatformOwnerConsole />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/offer/:token"
+        element={
+          <Suspense fallback={<Spinner label={t("err_loading_page", "Memuat Offering")} />}>
+            <PublicOfferingPage />
           </Suspense>
         }
       />
