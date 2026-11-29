@@ -22,7 +22,6 @@ import {
   X,
   Building2,
   Users,
-  Eye,
   Filter,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -112,7 +111,7 @@ const CATEGORY_MAP = Object.fromEntries(ARCHIVE_CATEGORIES.map((c) => [c.id, c])
 
 const STATUS_META = {
   approved: {
-    label: "Disetujui",
+    label: "Approve",
     badge: "bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/70",
     icon: CheckCircle2,
   },
@@ -1660,9 +1659,9 @@ export default function EmployeeArchives() {
                     <th className="py-3 pl-4 pr-3">Dokumen & No. Arsip</th>
                     <th className="py-3 px-3">Karyawan & Divisi</th>
                     <th className="py-3 px-3">Ringkasan / Nilai</th>
-                    <th className="py-3 px-3">Approver & Status</th>
+                    <th className="py-3 px-3">Approver</th>
                     <th className="py-3 px-3">Tanggal</th>
-                    <th className="py-3 pl-3 pr-4 text-right">Aksi</th>
+                    <th className="py-3 pl-3 pr-4 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -1760,33 +1759,49 @@ export default function EmployeeArchives() {
                         </td>
 
                         <td className="py-3.5 px-3 whitespace-nowrap">
-                          <div className="flex flex-col items-start gap-1">
-                            <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${stMeta.badge}`}>
-                              <StIcon size={11} />
-                              <span>
-                                {stMeta.label}
-                                {it.status === "partial" ? ` (${it.progress}%)` : ""}
-                              </span>
-                            </span>
-                            {Array.isArray(it.approver_ids) && it.approver_ids.length > 0 && (
-                              <div className="flex items-center -space-x-1">
-                                {it.approver_ids.slice(0, 3).map((uid) => (
-                                  <Avatar
-                                    key={uid}
-                                    user={userMap?.[uid] || { user_id: uid, name: uid }}
-                                    size={20}
-                                    showStatus={false}
-                                    ringDeadline={false}
-                                  />
-                                ))}
-                                {it.approver_ids.length > 3 && (
-                                  <span className="ml-1.5 text-[10px] font-bold text-sub">
-                                    +{it.approver_ids.length - 3}
+                          {(() => {
+                            const decisionRecords = [...(it.approvals || []), ...(it.rejections || [])];
+                            const apprIds =
+                              Array.isArray(it.approver_ids) && it.approver_ids.length > 0
+                                ? it.approver_ids
+                                : decisionRecords
+                                    .map((r) => (typeof r === "string" ? r : r?.user_id))
+                                    .filter(Boolean);
+                            if (apprIds.length === 0) {
+                              return <span className="text-xs text-sub">—</span>;
+                            }
+                            return (
+                              <div className="flex flex-col items-start gap-1.5">
+                                {apprIds.slice(0, 2).map((uid) => {
+                                  const dec = decisionRecords.find(
+                                    (r) => (typeof r === "string" ? r : r?.user_id) === uid
+                                  );
+                                  const apprUser = userMap?.[uid] || {
+                                    user_id: uid,
+                                    name: (typeof dec === "object" && dec?.name) || uid,
+                                  };
+                                  return (
+                                    <div key={uid} className="flex items-center gap-2 min-w-0">
+                                      <Avatar
+                                        user={apprUser}
+                                        size={26}
+                                        showStatus={false}
+                                        ringDeadline={false}
+                                      />
+                                      <span className="truncate max-w-[150px] text-xs font-bold text-ink">
+                                        {apprUser.name}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                                {apprIds.length > 2 && (
+                                  <span className="pl-1 text-[10px] font-bold text-sub">
+                                    +{apprIds.length - 2} approver lainnya
                                   </span>
                                 )}
                               </div>
-                            )}
-                          </div>
+                            );
+                          })()}
                         </td>
 
                         <td className="py-3.5 px-3 whitespace-nowrap text-xs font-medium text-sub">
@@ -1794,21 +1809,22 @@ export default function EmployeeArchives() {
                         </td>
 
                         <td className="py-3.5 pl-3 pr-4 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedItem(it);
-                            }}
-                            className={`inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
-                              needsMyAction
-                                ? "bg-brand text-white hover:opacity-90"
-                                : "border bg-surface hover:bg-surface2 text-ink"
-                            }`}
-                          >
-                            <Eye size={13} />
-                            <span>{needsMyAction ? "Tinjau" : "Detail"}</span>
-                          </button>
+                          <div className="inline-flex items-center justify-end">
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${
+                                needsMyAction
+                                  ? "border-brand/40 bg-brand/10 text-brand"
+                                  : stMeta.badge
+                              }`}
+                              title={needsMyAction ? "Klik untuk meninjau & memutuskan approval" : stMeta.label}
+                            >
+                              <StIcon size={12} />
+                              <span>
+                                {stMeta.label}
+                                {it.status === "partial" ? ` (${it.progress}%)` : ""}
+                              </span>
+                            </span>
+                          </div>
                         </td>
                       </tr>
                     );

@@ -13,6 +13,11 @@ import {
   getSalesPipelineSnapshotForAssistant,
   answerSalesPipelineQuery
 } from "./salesPipeline";
+import {
+  createDivisionScopedDb,
+  detectAssistantScopeViolation,
+  type AssistantAccessScope
+} from "./assistantAccess";
 
 export { computeTaskProgressPercent, extractTaskCheckpointInfo };
 export type { AssistantReportItem, AssistantReportPayload };
@@ -257,7 +262,7 @@ export function buildWorkspaceIntelligence(db: Record<string, any>, senderUser?:
     if (Array.isArray(t.assignee_ids)) assignees.push(...t.assignee_ids);
     if (t.assignee_id && !assignees.includes(t.assignee_id)) assignees.push(t.assignee_id);
     const uniqueAssignees = Array.from(new Set(assignees));
-    const assigneeNames = uniqueAssignees.map((uid) => userById.get(uid)?.name || uid);
+    const assigneeNames = uniqueAssignees.map((uid) => userById.get(uid)?.name || "Rekan Lintas Divisi");
     const dl = t.deadline ? new Date(t.deadline) : null;
     const dlValid = dl && !isNaN(dl.getTime());
     const isDone = t.status === "done" || Boolean(t.archived);
@@ -694,11 +699,73 @@ function formatTaskListLines(tasks: any[], limit = 8): string {
   return lines.join("\n");
 }
 
-function buildCapabilityHelpMessage(intel: ReturnType<typeof buildWorkspaceIntelligence>): string {
+function buildCapabilityHelpMessage(
+  intel: ReturnType<typeof buildWorkspaceIntelligence>,
+  scope?: AssistantAccessScope
+): string {
+  const effectiveScope = scope || {
+    isSuperAdmin: true,
+    userId: "",
+    divisionName: "",
+    divisionKey: "",
+    divisionFamily: "",
+    canQuerySalesPipeline: true,
+    salesAccessMode: "all" as const,
+    scopeLabel: "Seluruh Workspace"
+  };
+
+  if (!effectiveScope.isSuperAdmin) {
+    const divLabel = effectiveScope.divisionName ? `Divisi ${effectiveScope.divisionName}` : "tugas & jadwal pribadi Anda";
+    const lines = [
+      `Halo! Saya **Asli**, asisten kerja harian Anda di **${intel.workspace_name}**.`,
+      `Cakupan akses Anda saat ini: **${effectiveScope.scopeLabel}**. Anda bisa bertanya dengan bahasa sehari-hari, misalnya:`,
+      ``,
+      `📌 **Cek Pekerjaan & Jadwal ${effectiveScope.divisionName ? `Tim ${effectiveScope.divisionName}` : "Anda"}**`,
+      `• _"Apa saja pekerjaan saya yang harus diselesaikan hari ini?"_`,
+      ...(effectiveScope.divisionName
+        ? [
+            `• _"Bagaimana kondisi beban kerja tim ${effectiveScope.divisionName}?"_`,
+            `• _"Apakah ada pekerjaan di Divisi ${effectiveScope.divisionName} yang lewat batas waktu?"_`
+          ]
+        : [`• _"Apakah ada tugas saya yang lewat batas waktu?"_`])
+    ];
+
+    if (effectiveScope.canQuerySalesPipeline) {
+      lines.push(
+        ``,
+        `💼 **Pantau Pipeline Sales, Legal & Tagihan**`,
+        ...(effectiveScope.salesAccessMode === "legal"
+          ? [`• _"Dokumen NDA atau PKS mana yang masih ditunggu?"_`]
+          : effectiveScope.salesAccessMode === "finance"
+          ? [`• _"Cek tagihan invoice yang sudah jatuh tempo"_`]
+          : [
+              `• _"Ada deal klien yang perlu di-follow up hari ini?"_`,
+              `• _"Dokumen NDA atau PKS mana yang masih ditunggu?"_`,
+              `• _"Cek tagihan invoice yang sudah jatuh tempo"_`
+            ])
+      );
+    }
+
+    lines.push(
+      ``,
+      `☕ **Ngobrol Santai & Topik Bebas**`,
+      `• _"Rekomendasi menu makan siang yang enak hari ini dong"_`,
+      `• _"Kasih tebak-tebakan lucu biar gak ngantuk"_`,
+      `• _"Rekomendasi film, resep kopi, tips liburan, atau pengetahuan umum apa saja"_`,
+      ``,
+      `⚡ **Pintasan Cepat**`,
+      `• Buat tugas baru: \`/task [judul] @nama deadline besok\``,
+      `• Ringkasan pagi: \`/morning-brief\` · Jadwal rapat: \`/meeting Judul | besok | 14:00\``,
+      ``,
+      `_Cakupan data internal: ${divLabel} (akses lintas divisi khusus Super Admin)._`
+    );
+    return lines.join("\n");
+  }
+
   const divNames = intel.divisions.map((d) => d.name).join(", ") || "Marketing, Sales, IT, Finance, Legal, HRGA, Management";
   return [
-    `Halo! Saya **Asli**, asisten kerja harian Anda di **${intel.workspace_name}**.`,
-    `Ada yang bisa saya bantu hari ini? Anda cukup tanya dengan bahasa sehari-hari, misalnya:`,
+    `Halo! Saya **Asli**, asisten kerja & teman ngobrol santai Anda di **${intel.workspace_name}**.`,
+    `Selain bantu urusan kerja (sebagai **Super Admin**, Anda bisa cek data semua divisi & pekerjaan siapa saja), Anda juga bebas ajak saya ngobrol santai soal apa pun di luar kerjaan:`,
     ``,
     `📌 **Cek Pekerjaan & Jadwal Tim**`,
     `• _"Apa saja pekerjaan saya yang harus diselesaikan hari ini?"_`,
@@ -710,6 +777,11 @@ function buildCapabilityHelpMessage(intel: ReturnType<typeof buildWorkspaceIntel
     `• _"Dokumen NDA atau PKS mana yang masih ditunggu?"_`,
     `• _"Cek tagihan invoice yang sudah jatuh tempo"_`,
     ``,
+    `☕ **Ngobrol Santai & Topik Bebas**`,
+    `• _"Rekomendasi makan siang atau kopi enak dong"_`,
+    `• _"Kasih tebak-tebakan atau jokes biar rileks"_`,
+    `• _"Bahas film, musik, resep, traveling, tips hidup, atau pengetahuan umum apa pun"_`,
+    ``,
     `⚡ **Pintasan Cepat**`,
     `• Buat tugas baru: \`/task [judul] @nama deadline besok\``,
     `• Ringkasan pagi: \`/morning-brief\` · Jadwal rapat: \`/meeting Judul | besok | 14:00\``,
@@ -718,24 +790,36 @@ function buildCapabilityHelpMessage(intel: ReturnType<typeof buildWorkspaceIntel
   ].join("\n");
 }
 
-function formatFullOverview(intel: ReturnType<typeof buildWorkspaceIntelligence>): string {
+function formatFullOverview(
+  intel: ReturnType<typeof buildWorkspaceIntelligence>,
+  scope?: AssistantAccessScope
+): string {
+  const isSuperAdmin = scope ? scope.isSuperAdmin : true;
+  const scopeTitle = isSuperAdmin ? "Workspace" : scope?.scopeLabel || "Divisi Anda";
+
   const topDivs = intel.divisions.map((d) => {
     const lateTag = d.overdue_tasks.length > 0 ? `, ${d.overdue_tasks.length} telat` : "";
     return `• **${d.name}** (${d.member_count} orang): **${d.load_status_label}** — ${d.active_tasks_count} aktif${lateTag}, ${d.done_tasks_count} selesai`;
   });
 
   const sections: string[] = [
-    `📊 **Ringkasan Lengkap Workspace (${intel.generated_at_wib})**`,
+    `📊 **Ringkasan Lengkap ${scopeTitle} (${intel.generated_at_wib})**`,
     ``,
     `👥 **Employee:** **${intel.employees.total} orang** (${intel.employees.active} aktif, ${intel.employees.online} sedang online)`,
     `⚡ **Beban Kerja Employee:** ${intel.workload_summary.optimal_count} Optimal · ${intel.workload_summary.stabil_count} Stabil · ${intel.workload_summary.pressure_count} Under Pressure`,
     `📌 **Tugas (Task):** **${intel.tasks.total} total** (${intel.tasks.active} aktif, ${intel.tasks.done} selesai, **${intel.tasks.overdue_count} telat/overdue**, ${intel.tasks.under_6h_count} deadline <6 jam)`,
     `🗂️ **Proyek & Board:** ${intel.projects.length} proyek · ${intel.boards.length} board divisi`,
     `📰 **Beranda & Chat:** ${intel.feed.posts_count} postingan (${intel.feed.comments_count} komentar) · ${intel.chat.groups_count} grup chat · ${intel.polls.length} polling`,
-    `📅 **Jadwal & Akses:** ${intel.meetings.upcoming.length} meeting mendatang · ${intel.access_requests.pending_count} permintaan akses pending · ${intel.drive.total} shortcut Drive`,
-    ``,
-    `🏢 **Status Load per Divisi:**`,
-    ...topDivs
+    isSuperAdmin
+      ? `📅 **Jadwal & Akses:** ${intel.meetings.upcoming.length} meeting mendatang · ${intel.access_requests.pending_count} permintaan akses pending · ${intel.drive.total} shortcut Drive`
+      : `📅 **Jadwal & Drive:** ${intel.meetings.upcoming.length} meeting mendatang · ${intel.drive.total} shortcut Drive`,
+    ...(topDivs.length > 0
+      ? [
+          ``,
+          isSuperAdmin ? `🏢 **Status Load per Divisi:**` : `🏢 **Status Load ${scopeTitle}:**`,
+          ...topDivs
+        ]
+      : [])
   ];
 
   if (intel.tasks.overdue_count > 0) {
@@ -749,18 +833,32 @@ export function answerWorkspaceQuestionDeterministically(
   question: string,
   db: Record<string, any>,
   senderUser?: any,
-  now = new Date()
+  now = new Date(),
+  precomputed?: { scopedDb?: Record<string, any>; scope?: AssistantAccessScope; intel?: ReturnType<typeof buildWorkspaceIntelligence> }
 ): string {
-  const intel = buildWorkspaceIntelligence(db, senderUser, now);
+  const scopeCheck = precomputed?.scope
+    ? { allowed: true }
+    : detectAssistantScopeViolation(question, db, senderUser);
+  if (!scopeCheck.allowed && scopeCheck.replyText) {
+    return scopeCheck.replyText;
+  }
+
+  const scopedPair = precomputed?.scopedDb && precomputed?.scope
+    ? { scopedDb: precomputed.scopedDb, scope: precomputed.scope }
+    : createDivisionScopedDb(db, senderUser);
+  const { scopedDb, scope } = scopedPair;
+  const intel = precomputed?.intel || buildWorkspaceIntelligence(scopedDb, senderUser, now);
   const norm = normalizeText(question);
 
   if (!norm) {
-    return buildCapabilityHelpMessage(intel);
+    return buildCapabilityHelpMessage(intel, scope);
   }
 
-  const salesAns = answerSalesPipelineQuery(question, db, senderUser);
-  if (salesAns.handled) {
-    return salesAns.text;
+  if (scope.canQuerySalesPipeline) {
+    const salesAns = answerSalesPipelineQuery(question, scopedDb, senderUser);
+    if (salesAns.handled) {
+      return salesAns.text;
+    }
   }
 
   const targetDiv = findMentionedDivision(norm, intel);
@@ -789,12 +887,12 @@ export function answerWorkspaceQuestionDeterministically(
 
   // Greeting / Help (only when it's strictly greeting or asking what bot can do, without specific data query)
   if (hasHelpKw && !hasOverdueKw && !hasLoadKw && !hasEmployeeKw && !hasTaskKw && !hasOverviewKw && !hasProjectKw && !hasFeedKw && !hasPollKw && !hasMeetingKw && !hasAccessKw && !targetDiv) {
-    return buildCapabilityHelpMessage(intel);
+    return buildCapabilityHelpMessage(intel, scope);
   }
 
   // Full Overview
   if (hasOverviewKw && !targetDiv && !targetPerson && !hasOverdueKw && !hasLoadKw && !hasEmployeeKw) {
-    return formatFullOverview(intel);
+    return formatFullOverview(intel, scope);
   }
 
   const answerBlocks: string[] = [];
@@ -889,10 +987,10 @@ export function answerWorkspaceQuestionDeterministically(
     const emptyDepts = intel.divisions.filter((d) => d.member_count === 0).map((d) => d.name);
 
     const empText = [
-      `👥 **Data Employee ${intel.workspace_name}**`,
+      `👥 **Data Employee ${scope.isSuperAdmin ? intel.workspace_name : scope.scopeLabel}**`,
       `• Total Employee: **${intel.employees.total} orang** (${intel.employees.active} aktif, ${intel.employees.online} sedang online)`,
       ...(intel.employees.inactive > 0 ? [`• Nonaktif/Suspended: ${intel.employees.inactive} orang`] : []),
-      ...(intel.access_requests.pending_count > 0 ? [`• Menunggu Approval Akses: ${intel.access_requests.pending_count} orang`] : []),
+      ...(scope.isSuperAdmin && intel.access_requests.pending_count > 0 ? [`• Menunggu Approval Akses: ${intel.access_requests.pending_count} orang`] : []),
       ``,
       `🏢 **Sebaran per Divisi:**`,
       ...(byDeptLines.length ? byDeptLines : ["• Belum ada employee terdaftar."]),
@@ -901,7 +999,7 @@ export function answerWorkspaceQuestionDeterministically(
     answerBlocks.push(empText);
   }
 
-  // 4. Overdue / Late tasks (Workspace-wide)
+  // 4. Overdue / Late tasks
   if (hasOverdueKw) {
     const divLateSummary = intel.divisions
       .filter((d) => d.overdue_tasks.length > 0)
@@ -909,7 +1007,7 @@ export function answerWorkspaceQuestionDeterministically(
       .join("\n");
 
     answerBlocks.push([
-      `⏰ **Laporan Tugas Telat (Overdue) Workspace: ${intel.tasks.overdue_count} tugas**`,
+      `⏰ **Laporan Tugas Telat (Overdue) ${scope.isSuperAdmin ? "Workspace" : scope.scopeLabel}: ${intel.tasks.overdue_count} tugas**`,
       intel.tasks.overdue_count > 0
         ? `Sebaran per Divisi:\n${divLateSummary || "- Tersebar di board"}\n\n📋 **Daftar Tugas Telat:**\n${formatTaskListLines(intel.tasks.overdue_list, 10)}`
         : `Semua **${intel.tasks.active} tugas aktif** berada dalam tenggat waktu (0 tugas terlambat).`
@@ -941,7 +1039,7 @@ export function answerWorkspaceQuestionDeterministically(
     );
 
     answerBlocks.push([
-      `📊 **Analisa Load / Beban Kerja Workspace**`,
+      `📊 **Analisa Load / Beban Kerja ${scope.isSuperAdmin ? "Workspace" : scope.scopeLabel}**`,
       `• Ringkasan Employee: **${intel.workload_summary.optimal_count} Optimal** · **${intel.workload_summary.stabil_count} Stabil** · **${intel.workload_summary.pressure_count} Under Pressure**`,
       `• Total Tugas Aktif Berjalan: **${intel.workload_summary.total_active_tasks} tugas**`,
       ``,
@@ -1012,7 +1110,7 @@ export function answerWorkspaceQuestionDeterministically(
       .join("\n");
 
     answerBlocks.push([
-      `📌 **Statistik Tugas Workspace: ${intel.tasks.total} total** (${intel.tasks.active} aktif · ${intel.tasks.done} selesai · ${intel.tasks.overdue_count} telat)`,
+      `📌 **Statistik Tugas ${scope.isSuperAdmin ? "Workspace" : scope.scopeLabel}: ${intel.tasks.total} total** (${intel.tasks.active} aktif · ${intel.tasks.done} selesai · ${intel.tasks.overdue_count} telat)`,
       stLines ? `• Per Status: ${stLines}` : "",
       prLines ? `• Per Prioritas: ${prLines}` : "",
       `• Belum Di-assign (Unassigned): ${intel.tasks.unassigned_active} tugas aktif`,
@@ -1026,11 +1124,11 @@ export function answerWorkspaceQuestionDeterministically(
   // 10. Boards / Org structure
   if (hasBoardKw && !hasEmployeeKw && !hasLoadKw && !hasTaskKw) {
     const bLines = intel.boards.map((b) => `• **${b.name}** (Divisi ${b.department}): ${b.tasks_total} tugas (${b.tasks_active} aktif, ${b.tasks_overdue} telat)`);
-    answerBlocks.push(`🧩 **Daftar Board & Divisi (${intel.boards.length} board):**\n${bLines.join("\n")}`);
+    answerBlocks.push(`🧩 **Daftar Board ${scope.isSuperAdmin ? "& Divisi" : scope.scopeLabel} (${intel.boards.length} board):**\n${bLines.join("\n")}`);
   }
 
-  // 11. Access Requests / Invitations
-  if (hasAccessKw) {
+  // 11. Access Requests / Invitations (Super Admin only)
+  if (hasAccessKw && scope.isSuperAdmin) {
     const reqLines = intel.access_requests.pending_list.map((r) => `• **${r.name}** (${r.email}) — Divisi ${r.department} [${r.type}]`);
     answerBlocks.push([
       `🔐 **Permintaan Akses & Undangan**`,
@@ -1113,12 +1211,15 @@ export function answerWorkspaceQuestionDeterministically(
   }
 
   // Smart fallback: return concise live overview + tip so user always gets real data
+  const fallbackTip = scope.isSuperAdmin
+    ? `💡 _Tips: Anda bisa tanya lebih spesifik, misalnya "Berapa jumlah employee?", "Berapa load team Marketing?", "Tugas yang telat di IT?", atau "Feed & polling terbaru"._`
+    : `💡 _Tips: Anda bisa tanya lebih spesifik seputar ${scope.scopeLabel}, misalnya "Tugas saya hari ini?", "Bagaimana beban kerja tim ${scope.divisionName || "saya"}?", atau "Tugas yang telat?"._`;
   return [
-    `Saya sudah memeriksa data langsung workspace untuk pertanyaan: _"${question}"_`,
+    `Saya sudah memeriksa data langsung ${scope.isSuperAdmin ? "workspace" : scope.scopeLabel} untuk pertanyaan: _"${question}"_`,
     ``,
-    formatFullOverview(intel),
+    formatFullOverview(intel, scope),
     ``,
-    `💡 _Tips: Anda bisa tanya lebih spesifik, misalnya "Berapa jumlah employee?", "Berapa load team Marketing?", "Tugas yang telat di IT?", atau "Feed & polling terbaru"._`
+    fallbackTip
   ].join("\n");
 }
 
@@ -1148,11 +1249,16 @@ function formatPersonRoleDivision(person: { job_title?: string; department?: str
   return titlePart || deptPart || rawDept || "";
 }
 
-function buildFullOverviewReport(intel: ReturnType<typeof buildWorkspaceIntelligence>): AssistantReportPayload {
+function buildFullOverviewReport(
+  intel: ReturnType<typeof buildWorkspaceIntelligence>,
+  scope?: AssistantAccessScope
+): AssistantReportPayload {
+  const isSuperAdmin = scope ? scope.isSuperAdmin : true;
+  const scopeTitle = isSuperAdmin ? "Workspace" : scope?.scopeLabel || "Divisi Anda";
   const completionPct = intel.tasks.total > 0 ? Math.round((intel.tasks.done / intel.tasks.total) * 100) : 100;
   return buildSummaryReportPayload({
-    title: "Ringkasan Lengkap Workspace",
-    subtitle: `${intel.workspace_name} · ${intel.generated_at_wib}`,
+    title: `Ringkasan Lengkap ${scopeTitle}`,
+    subtitle: `${isSuperAdmin ? intel.workspace_name : scopeTitle} · ${intel.generated_at_wib}`,
     progressPercent: completionPct,
     progressLabel: "Penyelesaian tugas",
     progressTone: intel.tasks.overdue_count === 0 ? "good" : "brand",
@@ -1170,7 +1276,7 @@ function buildFullOverviewReport(intel: ReturnType<typeof buildWorkspaceIntellig
     ],
     rows: intel.divisions.map((d) => ({
       id: d.key || d.name,
-      section: "Status Load per Divisi",
+      section: isSuperAdmin ? "Status Load per Divisi" : `Status Load ${scopeTitle}`,
       title: `Divisi ${d.name}`,
       subtitle: `${d.member_count} anggota · ${d.done_tasks_count}/${d.total_tasks} selesai · ${d.active_tasks_count} aktif${d.overdue_tasks.length > 0 ? ` · ${d.overdue_tasks.length} telat` : ""}`,
       status_label: d.load_status_label,
@@ -1185,8 +1291,11 @@ function buildFullOverviewReport(intel: ReturnType<typeof buildWorkspaceIntellig
 
 function extractStructuredReport(
   question: string,
-  intel: ReturnType<typeof buildWorkspaceIntelligence>
+  intel: ReturnType<typeof buildWorkspaceIntelligence>,
+  scope?: AssistantAccessScope
 ): AssistantReportPayload | null {
+  const isSuperAdmin = scope ? scope.isSuperAdmin : true;
+  const scopeLabel = isSuperAdmin ? intel.workspace_name : (scope?.scopeLabel || intel.workspace_name);
   const norm = normalizeText(question);
   if (!norm) return null;
 
@@ -1196,23 +1305,32 @@ function extractStructuredReport(
   const targetProject = findMentionedProject(norm, intel);
   const asksAboutMe = /\b(saya|aku|punyaku|milikku|taskku|tugasku|gue|gw)\b/i.test(norm);
 
+  const hasExplicitWorkCtx = /(task|tugas|pekerjaan|kerjaan|deadline|tenggat|proyek|project|divisi|tim|team|employee|karyawan|pegawai|anggota|workspace|board|kanban|kpi|sla|meeting|rapat|beranda|feed|polling|drive|approval|akses)/i.test(norm);
+
   const hasOverdueKw = /(telat|terlambat|terlewat|overdue|molor|lewat batas|lewat deadline|lewat tenggat)/i.test(norm);
-  const hasDeadlineKw = /(deadline|tenggat|jatuh tempo|6 jam|hari ini|besok|mendesak|urgent deadline)/i.test(norm);
-  const hasLoadKw = /(\bload\b|beban|kapasitas|workload|optimal|stabil|pressure|under pressure|sibuk|padat|luang|santai|kosong|overload|performa tim|kondisi tim|profil|kinerja)/i.test(norm);
-  const hasEmployeeKw = /(employee|karyawan|pegawai|karyawati|staff|staf|\bmbr\b|member|anggota|orang|personil|sdm|headcount|siapa saja|siapa aja|online|hadir)/i.test(norm);
-  const hasTaskKw = /(task|tugas|pekerjaan|kerjaan|todo|progress|progres|review|done|selesai|prioritas|urgent|high|medium|low|kanban)/i.test(norm);
+  const hasDeadlineKw =
+    /(deadline|tenggat|jatuh tempo|6 jam|urgent deadline)/i.test(norm) ||
+    (/(hari ini|besok|mendesak)/i.test(norm) && hasExplicitWorkCtx);
+  const hasLoadKw =
+    /(\bload\b|beban kerja|workload|kapasitas tim|kapasitas kerja|overload|under pressure|performa tim|kondisi tim|kinerja tim|kinerja karyawan)/i.test(norm) ||
+    (/(beban|kapasitas|optimal|stabil|pressure|sibuk|padat|luang|kosong|profil|kinerja)/i.test(norm) && hasExplicitWorkCtx);
+  const hasEmployeeKw =
+    /(employee|karyawan|pegawai|karyawati|staff|staf|\bmbr\b|member|anggota|personil|sdm|headcount|yang online|sedang online|siapa online)/i.test(norm) ||
+    (/(siapa saja|siapa aja)/i.test(norm) && /(divisi|tim|team|kantor|workspace|kerja|online|hadir|anggota|karyawan|employee|proyek|board)/i.test(norm));
+  const hasTaskKw = /(task|tugas|pekerjaan|kerjaan|todo|progres kerja|progress kerja|in review|kanban|prioritas tugas)/i.test(norm) ||
+    (/(progress|progres|review|done|selesai|prioritas|urgent)/i.test(norm) && hasExplicitWorkCtx);
   const hasOverviewKw = /(ringkasan|overview|summary|laporan|briefing|semua data|rekap|statistik|dashboard|apa kabar workspace|kondisi workspace)/i.test(norm);
   const hasHelpKw = /^(halo|hai|hi|hello|pagi|siang|sore|malam|tes|test|p)\b|(\bbantuan\b|\bhelp\b|bisa apa|bisa tanya|fitur|perintah|panduan|menu)/i.test(norm);
   const hasProjectKw = /(proyek|project)/i.test(norm);
-  const hasBoardKw = /(board|papan|divisi|departemen|struktur|organisasi|org)/i.test(norm);
-  const hasAccessKw = /(akses|permintaan|request|approval|setuju|undangan|invite|pending)/i.test(norm);
-  const hasFeedKw = /(feed|beranda|postingan|post|trending|pengumuman|berita)/i.test(norm);
-  const hasPollKw = /(poll|polling|voting|vote|suara|survey|survei)/i.test(norm);
-  const hasChatKw = /(grup|group|chat|percakapan|pesan|obrolan)/i.test(norm);
-  const hasMeetingKw = /(meeting|rapat|jadwal|agenda|kalender|event)/i.test(norm);
+  const hasBoardKw = /(board|papan tugas|daftar divisi|divisi|departemen|struktur organisasi)/i.test(norm);
+  const hasAccessKw = /(permintaan akses|access request|undangan pending|approval pending|antrean approval|request akses|pending invite)/i.test(norm);
+  const hasFeedKw = /(feed|beranda|postingan|pengumuman kantor|trending beranda|post workspace)/i.test(norm);
+  const hasPollKw = /(poll|polling|voting|vote|survei workspace|survey workspace)/i.test(norm);
+  const hasChatKw = /(grup chat|daftar grup|jumlah grup|statistik chat|statistik pesan|percakapan dm|total pesan|chat workspace)/i.test(norm);
+  const hasMeetingKw = /(meeting|rapat|jadwal rapat|jadwal meeting|jadwal kerja|jadwal saya|agenda rapat|agenda kantor|kalender kerja)/i.test(norm);
   const hasReminderKw = /(reminder|pengingat)/i.test(norm);
-  const hasDriveKw = /(drive|dokumen|file|folder|shortcut)/i.test(norm);
-  const hasActivityKw = /(aktivitas|activity|riwayat|history|log)/i.test(norm);
+  const hasDriveKw = /(google drive|\bdrive\b|shortcut drive|folder drive)/i.test(norm);
+  const hasActivityKw = /(aktivitas workspace|aktivitas terbaru|aktivitas tim|riwayat aktivitas|log aktivitas|activity log)/i.test(norm);
 
   const hasAnyWorkspaceSignal = Boolean(
     targetDiv || targetPerson || targetLabel || targetProject ||
@@ -1221,16 +1339,22 @@ function extractStructuredReport(
     hasPollKw || hasChatKw || hasMeetingKw || hasReminderKw || hasDriveKw || hasActivityKw
   );
 
-  // Do not turn pure creative/copywriting/brainstorming prompts into report cards
-  const isCreativeOrFreeform = /(buatin|buatkan|bikin|tulis|caption|strategi|ide|brainstorm|sop|translate|terjemah|email|surat|coding|script|hitung|kalkulasi)/i.test(norm);
-  if (isCreativeOrFreeform) return null;
+  // Do not turn casual, general-knowledge, lifestyle, entertainment, or creative prompts into rigid work report cards
+  const isCasualOrNonWork =
+    /(buatin|buatkan|bikin|tulis|caption|strategi|ide|brainstorm|sop|translate|terjemah|email|surat|coding|script|hitung|kalkulasi|jokes|joke|lelucon|lucu|ngakak|tebak|pantun|resep|masak|makan siang|makan malam|sarapan|kuliner|kopi|nongkrong|jajanan|film|movie|drakor|anime|lagu|musik|konser|game|buku|novel|wisata|liburan|travel|healing|staycation|olahraga|gym|lari|tidur|ngantuk|capek|lelah|stres|burnout|curhat|semangatin|motivasi|quote|kutipan|puisi|cerita|dongeng|sejarah|fakta unik|trivia|cuaca|hujan|zodiak|horoskop|ngobrol|iseng|bosan|gabut|menurut kamu|menurutmu|pendapatmu|rekomendasi|saran dong|kenapa sih|mengapa|apa bedanya|apa arti|jelaskan tentang|ceritain)/i.test(
+      norm
+    );
+  const asksWorkspaceRecommendation = /(rekomendasi|saran).*(siapa|assignee|orang|anggota|tim|divisi|task|tugas|proyek|beban)/i.test(norm);
+  if (isCasualOrNonWork && !asksWorkspaceRecommendation && !targetDiv && !targetPerson && !targetProject) {
+    return null;
+  }
 
-  // Pure greetings / help menu stay conversational
-  if (hasHelpKw && !hasAnyWorkspaceSignal) return null;
+  // Pure greetings / help menu / casual chat stay conversational (handled by Gemini)
+  if (!hasAnyWorkspaceSignal || (hasHelpKw && !hasAnyWorkspaceSignal)) return null;
 
-  // 0. Full Workspace Overview
+  // 0. Full Workspace / Division Overview
   if (hasOverviewKw && !targetDiv && !targetPerson && !hasOverdueKw && !hasLoadKw && !hasEmployeeKw && !hasTaskKw && !hasProjectKw && !hasFeedKw && !hasPollKw && !hasChatKw && !hasMeetingKw) {
-    return buildFullOverviewReport(intel);
+    return buildFullOverviewReport(intel, scope);
   }
 
   // 1. Specific Person (ANY query mentioning a person, or "tugas/load/profil saya")
@@ -1435,11 +1559,11 @@ function extractStructuredReport(
     });
   }
 
-  // 5. Workspace-wide overdue tasks
+  // 5. Overdue tasks
   if (hasOverdueKw && !hasEmployeeKw && !hasLoadKw) {
     return buildTaskReportPayload({
-      title: "Laporan Tugas Terlambat",
-      subtitle: intel.workspace_name,
+      title: isSuperAdmin ? "Laporan Tugas Terlambat" : `Laporan Tugas Terlambat · ${scopeLabel}`,
+      subtitle: scopeLabel,
       stats: [
         { label: "Terlambat", value: String(intel.tasks.overdue_count), tone: intel.tasks.overdue_count > 0 ? "danger" : "good" },
         { label: "Deadline < 6j", value: String(intel.tasks.under_6h_count), tone: intel.tasks.under_6h_count > 0 ? "warn" : "default" },
@@ -1453,13 +1577,13 @@ function extractStructuredReport(
     });
   }
 
-  // 6. Workspace-wide urgent deadlines
+  // 6. Urgent deadlines
   if (hasDeadlineKw && !hasOverdueKw && !hasEmployeeKw && !hasLoadKw) {
     const urgentAll = [...intel.tasks.under_6h_list, ...intel.tasks.due_today_list, ...intel.tasks.due_tomorrow_list];
     const uniqueUrgent = Array.from(new Map(urgentAll.map((t) => [t.id, t])).values());
     return buildTaskReportPayload({
-      title: "Monitoring Deadline Terdekat",
-      subtitle: `${intel.workspace_name} · ${intel.generated_at_wib}`,
+      title: isSuperAdmin ? "Monitoring Deadline Terdekat" : `Monitoring Deadline Terdekat · ${scopeLabel}`,
+      subtitle: `${scopeLabel} · ${intel.generated_at_wib}`,
       stats: [
         { label: "Terlambat", value: String(intel.tasks.overdue_count), tone: intel.tasks.overdue_count > 0 ? "danger" : "good" },
         { label: "< 6 Jam", value: String(intel.tasks.under_6h_count), tone: intel.tasks.under_6h_count > 0 ? "warn" : "default" },
@@ -1473,7 +1597,7 @@ function extractStructuredReport(
     });
   }
 
-  // 7. Global Workload / Load
+  // 7. Workload / Load
   if (hasLoadKw) {
     const totalPeople = intel.workload_summary.people.length || 1;
     const healthyPeople = intel.workload_summary.optimal_count + intel.workload_summary.stabil_count;
@@ -1483,7 +1607,7 @@ function extractStructuredReport(
       return (rank[b.status] - rank[a.status]) || (b.active - a.active);
     });
     return buildSummaryReportPayload({
-      title: "Analisa Load & Beban Kerja Workspace",
+      title: isSuperAdmin ? "Analisa Load & Beban Kerja Workspace" : `Analisa Load & Beban Kerja · ${scopeLabel}`,
       subtitle: `${intel.workload_summary.total_active_tasks} tugas aktif berjalan`,
       progressPercent: balancePct,
       progressLabel: "Kapasitas sehat",
@@ -1522,7 +1646,7 @@ function extractStructuredReport(
     const onlinePct = intel.employees.active > 0 ? Math.round((intel.employees.online / intel.employees.active) * 100) : 0;
     const populatedDivs = intel.divisions.filter((d) => d.member_count > 0);
     return buildSummaryReportPayload({
-      title: `Data Employee · ${intel.workspace_name}`,
+      title: `Data Employee · ${scopeLabel}`,
       subtitle: `${intel.employees.total} terdaftar · ${populatedDivs.length} divisi aktif`,
       progressPercent: onlinePct,
       progressLabel: "Sedang online",
@@ -1533,7 +1657,7 @@ function extractStructuredReport(
         { label: "Online", value: String(intel.employees.online), tone: "good" },
         { label: "Divisi", value: String(populatedDivs.length), tone: "default" }
       ],
-      metrics: intel.access_requests.pending_count > 0
+      metrics: isSuperAdmin && intel.access_requests.pending_count > 0
         ? [{ label: `${intel.access_requests.pending_count} menunggu approval akses`, tone: "warn" }]
         : [],
       rows: populatedDivs.map((d) => ({
@@ -1559,7 +1683,7 @@ function extractStructuredReport(
     const totalDoneProj = prjs.reduce((a, p) => a + (p.done_tasks || 0), 0);
     const totalOverdueProj = prjs.reduce((a, p) => a + (p.overdue_tasks || 0), 0);
     return buildSummaryReportPayload({
-      title: "Daftar Proyek Workspace",
+      title: isSuperAdmin ? "Daftar Proyek Workspace" : `Daftar Proyek · ${scopeLabel}`,
       subtitle: `${prjs.length} proyek terdaftar`,
       progressPercent: avgProj,
       progressLabel: "Rata-rata progres",
@@ -1587,8 +1711,8 @@ function extractStructuredReport(
   // 10. General task breakdown
   if (hasTaskKw) {
     return buildTaskReportPayload({
-      title: "Statistik Tugas Workspace",
-      subtitle: intel.workspace_name,
+      title: isSuperAdmin ? "Statistik Tugas Workspace" : `Statistik Tugas · ${scopeLabel}`,
+      subtitle: scopeLabel,
       stats: [
         { label: "Total Tugas", value: String(intel.tasks.total), tone: "strong" },
         { label: "Aktif", value: String(intel.tasks.active), sublabel: intel.tasks.unassigned_active > 0 ? `${intel.tasks.unassigned_active} tanpa PIC` : undefined, tone: "strong" },
@@ -1598,7 +1722,7 @@ function extractStructuredReport(
       tasks: intel.tasks.all_active,
       doneCount: intel.tasks.done,
       totalCount: intel.tasks.total,
-      emptyNote: "Belum ada tugas aktif di workspace saat ini."
+      emptyNote: "Belum ada tugas aktif saat ini."
     });
   }
 
@@ -1607,7 +1731,7 @@ function extractStructuredReport(
     const totalDone = intel.tasks.done || 0;
     const totalAll = intel.tasks.total || 0;
     return buildSummaryReportPayload({
-      title: "Daftar Board & Divisi",
+      title: isSuperAdmin ? "Daftar Board & Divisi" : `Board · ${scopeLabel}`,
       subtitle: `${intel.boards.length} board aktif`,
       progressPercent: totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0,
       progressLabel: "Penyelesaian",
@@ -1630,8 +1754,8 @@ function extractStructuredReport(
     });
   }
 
-  // 12. Access requests
-  if (hasAccessKw) {
+  // 12. Access requests (Super Admin only)
+  if (hasAccessKw && isSuperAdmin) {
     const reqs = intel.access_requests.pending_list || [];
     return buildSummaryReportPayload({
       title: "Permintaan Akses & Undangan",
@@ -1861,15 +1985,27 @@ export async function generateCircleBotReply(params: {
   const { db, senderUser, question, historyMessages = [] } = params;
   const trimmed = (question || "").trim();
   const now = new Date();
-  const intel = buildWorkspaceIntelligence(db, senderUser, now);
+
+  // 1. Server-side RBAC check BEFORE reading or answering anything
+  const scopeCheck = detectAssistantScopeViolation(trimmed, db, senderUser);
+  if (!scopeCheck.allowed && scopeCheck.replyText) {
+    return { text: scopeCheck.replyText, report: null };
+  }
+
+  // 2. Build strict division-scoped DB view for non-Super Admin (Super Admin gets full unfiltered db)
+  const { scopedDb, scope } = createDivisionScopedDb(db, senderUser);
+  const intel = buildWorkspaceIntelligence(scopedDb, senderUser, now);
   const ai = getGeminiClient();
 
-  // Execute 60+ instant slash commands & smart deterministic action/analytics handlers first
+  // 3. Execute instant slash commands & smart deterministic action/analytics handlers
+  //    Reads operate strictly on `scopedDb`; authorized mutations write to `rawDb` (`db`).
   const cmdResult = await tryExecuteCircleCommand({
     question: trimmed,
-    db,
+    db: scopedDb,
+    rawDb: db,
     senderUser,
     intel,
+    scope,
     now,
     aiClient: ai,
     formatWibDateTime
@@ -1884,16 +2020,23 @@ export async function generateCircleBotReply(params: {
     };
   }
 
-  const salesResult = answerSalesPipelineQuery(trimmed, db, senderUser);
-  if (salesResult.handled) {
-    return {
-      text: salesResult.text,
-      report: salesResult.report ?? null
-    };
+  // 4. Sales Pipeline queries (Super Admin or authorized Sales/Legal/Finance division only)
+  if (scope.canQuerySalesPipeline) {
+    const salesResult = answerSalesPipelineQuery(trimmed, scopedDb, senderUser);
+    if (salesResult.handled) {
+      return {
+        text: salesResult.text,
+        report: salesResult.report ?? null
+      };
+    }
   }
 
-  const structuredReport = extractStructuredReport(trimmed, intel);
-  const deterministicReply = answerWorkspaceQuestionDeterministically(trimmed, db, senderUser, now);
+  const structuredReport = extractStructuredReport(trimmed, intel, scope);
+  const deterministicReply = answerWorkspaceQuestionDeterministically(trimmed, db, senderUser, now, {
+    scopedDb,
+    scope,
+    intel
+  });
 
   // If this is a structured report query, return instant deterministic + structured payload
   // so it renders immediately in the unified Executive Summary + Compact List card.
@@ -1906,7 +2049,7 @@ export async function generateCircleBotReply(params: {
     const isHelpFallback = /^Halo!\s*Saya/i.test(deterministicReply);
     return {
       text: deterministicReply,
-      report: isHelpFallback ? null : buildFullOverviewReport(intel)
+      report: isHelpFallback ? null : buildFullOverviewReport(intel, scope)
     };
   }
 
@@ -1917,28 +2060,44 @@ export async function generateCircleBotReply(params: {
       .map((m: any) => `${m.sender_id === CIRCLE_BOT_ID ? "Asli" : (senderUser?.name || "User")}: ${String(m.text).slice(0, 350)}`)
       .join("\n");
 
+    const accessRuleBlock = scope.isSuperAdmin
+      ? [
+          `HAK AKSES PENANYA (SUPER ADMIN):`,
+          `- Penanya adalah **Super Admin** dengan akses penuh ke seluruh divisi, pekerjaan seluruh anggota, Sales Pipeline, proyek, dan laporan workspace.`
+        ]
+      : [
+          `BATASAN AKSES KETAT (ANGGOTA BIASA — WAJIB DIPATUHI):`,
+          `- Penanya adalah anggota biasa dengan cakupan akses HANYA **${scope.scopeLabel}** (BUKAN Super Admin).`,
+          `- DATA LIVE di bawah sudah difilter ketat hanya untuk **${scope.scopeLabel}** dan tugas/jadwal pribadi penanya.`,
+          `- DILARANG KERAS menjawab, menebak, atau membocorkan informasi mengenai divisi lain, pekerjaan anggota di luar **${scope.scopeLabel}**, atau data lintas divisi (termasuk jika muncul pada riwayat chat sebelumnya).`,
+          `- Jika penanya mencoba menanyakan divisi lain, karyawan di luar divisinya, atau perbandingan lintas divisi, tolak dengan sopan dan jelaskan bahwa anggota hanya dapat menanyakan perihal **${scope.scopeLabel}**, sedangkan pertanyaan lintas divisi hanya untuk **Super Admin**.`
+        ];
+
     const systemInstruction = [
-      `Kamu adalah Asli (ditenagai oleh Google Gemini AI), asisten AI eksekutif, analis data, & partner brainstorming untuk workspace perusahaan "${intel.workspace_name}".`,
-      `KEMAMPUAN UTAMAMU:`,
-      `A) ANALISA DATA WORKSPACE LIVE: Menjawab pertanyaan tentang data internal workspace (employee, divisi, beban kerja/load Optimal/Stabil/Under Pressure, tugas telat/overdue, ketepatan waktu/SLA, deadline, proyek, board, feed Beranda, chat, polling, meeting, drive, permintaan akses, aktivitas, KPI) secara AKURAT, JELAS, dan INFORMATIF.`,
-      `B) ASISTEN AI GEMINI SERBAGUNA: Membantu pengguna untuk brainstorming ide kreatif/kampanye, menyusun strategi bisnis/marketing, copywriting, membuat SOP, menganalisa masalah, coding/teknis, menerjemahkan bahasa, merangkum teks, maupun menjawab pertanyaan pengetahuan umum dengan cerdas dan solutif.`,
+      `Kamu adalah Asli, asisten kerja sekaligus teman ngobrol santai yang cerdas, hangat, dan menyenangkan di workspace "${intel.workspace_name}".`,
+      ...accessRuleBlock,
+      `KEMAMPUAN & KEPRIBADIANMU:`,
+      `A) TEMAN NGOBROL SANTAI & PENGETAHUAN UMUM (DI LUAR KERJAAN): Kamu BISA dan SENANG menjawab pertanyaan apapun di luar soal pekerjaan — seperti rekomendasi makanan/kopi/film/musik/tempat liburan, tebak-tebakan/jokes/pantun, resep masakan, olahraga, kesehatan/relaksasi, hobi, curhat ringan, tips hidup, fakta unik/trivia, teknologi, pengetahuan umum, brainstorming santai, hingga obrolan ringan sehari-hari.`,
+      `B) ANALISA DATA WORKSPACE LIVE: Saat pengguna bertanya tentang pekerjaan atau data internal (employee, divisi, beban kerja/load Optimal/Stabil/Under Pressure, tugas telat/overdue, ketepatan waktu/SLA, deadline, proyek, board, feed Beranda, chat, polling, meeting, drive, aktivitas, KPI), jawablah secara AKURAT, JELAS, dan INFORMATIF berdasarkan DATA LIVE JSON sesuai hak akses penanya.`,
+      `C) PARTNER KREATIF & PRODUKTIVITAS: Membantu copywriting, strategi, SOP, coding/teknis, terjemahan, merangkum teks, dan ide kreatif.`,
       ``,
       `ATURAN KERAS (WAJIB DIPATUHI):`,
-      `1. Untuk setiap pertanyaan mengenai data internal workspace, HANYA gunakan angka, nama orang, nama divisi, judul tugas (TSK-xxx), dan status yang ADA di dalam DATA LIVE WORKSPACE JSON di bawah. DILARANG KERAS mengarang data internal. Jika nilainya 0, nyatakan 0 secara jujur.`,
-      `2. Untuk pertanyaan umum, kreatif, brainstorming, copywriting, strategi, atau diskusi bebas di luar data internal, jawablah secara cerdas, mendalam, terstruktur, dan solutif layaknya Gemini AI profesional.`,
-      `3. Definisi Status Load Tim & Employee di workspace ini:`,
+      `1. GAYA BAHASA ADAPTIF & SANTAI:`,
+      `   - Jika pengguna mengajak ngobrol santai, bercanda, curhat, atau bertanya hal di luar pekerjaan: jawab dengan gaya bahasa Indonesia yang santai, ramah, natural, hangat, dan asik seperti rekan kerja/teman yang seru! JANGAN kaku, JANGAN mengaitkan paksa ke laporan kerja/KPI, dan JANGAN menyisipkan daftar perintah slash kecuali pengguna memintanya.`,
+      `   - Jika pengguna bertanya soal pekerjaan/data kantor: jawab rapi, jelas, tetap ramah, dan gunakan poin bullet (•) serta **bold** untuk angka/nama/poin penting.`,
+      `2. AKURASI DATA INTERNAL: Untuk pertanyaan mengenai data internal workspace, HANYA gunakan angka, nama orang, nama divisi, judul tugas (TSK-xxx), dan status yang ADA di dalam DATA LIVE JSON di bawah. DILARANG KERAS mengarang data internal. Jika nilainya 0, nyatakan 0 secara jujur.`,
+      `3. Definisi Status Load Tim & Employee di workspace ini (gunakan hanya jika membahas beban kerja):`,
       `   - Optimal: Tidak ada tugas telat/deadline < 6 jam, dan beban tugas masih ringan (atau deadline >= 2 hari).`,
       `   - Stabil: Ada >= 3 tugas deadline <= besok, atau ada deadline hari ini (>= 6 jam), atau >= 5 tugas aktif dengan deadline >= 2 hari.`,
       `   - Under Pressure: Ada tugas telat (overdue > 0), atau deadline < 6 jam, atau >= 5 tugas deadline <= besok, atau >= 8 tugas aktif.`,
-      `4. Format jawaban dengan rapi menggunakan poin bullet (•) dan **bold** untuk angka/nama/poin penting agar nyaman dibaca di gelembung chat.`,
-      `5. Kamu juga dapat menyarankan perintah aksi cepat seperti /task, /done, /morning-brief, /kpi, /sla, /rebalance, /meeting, /post, /poll, /content-brief, /caption, atau /ai jika relevan.`
+      `4. Sarankan perintah aksi cepat (/task, /done, /morning-brief, /kpi, /meeting, dll.) HANYA jika relevan dengan pertanyaan pekerjaan.`
     ].join("\n");
 
     const prompt = [
-      `DATA LIVE WORKSPACE (Waktu: ${intel.generated_at_wib}):`,
+      `DATA LIVE (${scope.isSuperAdmin ? "SELURUH WORKSPACE" : scope.scopeLabel.toUpperCase()} · Waktu: ${intel.generated_at_wib}):`,
       JSON.stringify(intel),
       recentHistory ? `\nRIWAYAT CHAT TERAKHIR:\n${recentHistory}` : "",
-      `\nPENANYA SAAT INI: ${senderUser?.name || "Pengguna"} (Divisi: ${senderUser?.department || "-"}, Role: ${senderUser?.role || "member"})`,
+      `\nPENANYA SAAT INI: ${senderUser?.name || "Pengguna"} (Divisi: ${senderUser?.department || "-"}, Role: ${scope.isSuperAdmin ? "super_admin" : (senderUser?.role || "member")}, Cakupan: ${scope.scopeLabel})`,
       `PERTANYAAN PENGGUNA: "${trimmed}"`
     ].filter(Boolean).join("\n");
 
@@ -1962,6 +2121,6 @@ export async function generateCircleBotReply(params: {
   const isHelpFallback = /^Halo!\s*Saya/i.test(deterministicReply);
   return {
     text: deterministicReply,
-    report: isHelpFallback ? null : buildFullOverviewReport(intel)
+    report: isHelpFallback ? null : buildFullOverviewReport(intel, scope)
   };
 }

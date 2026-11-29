@@ -135,14 +135,14 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
     const empId = appr.requester_id || m.sender_id || m.user_id;
     if (empId !== uid) continue;
     const fields = appr.fields || {};
-    const startDate = String(fields.start_date || "").slice(0, 10);
-    const endDate = String(fields.end_date || startDate || "").slice(0, 10);
+    const startDate = String(fields.start_date || fields.date_start || "").slice(0, 10);
+    const endDate = String(fields.end_date || fields.date_end || startDate || "").slice(0, 10);
     if (getRecordYear(startDate, m.created_at) !== year) continue;
     const dedupKey = `msg:${m.id}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
-    const leaveCategory = String(fields.leave_category || "Cuti Tahunan").trim();
-    const days = computeDaysInclusive(startDate, endDate, fields.days);
+    const leaveCategory = String(fields.leave_category || fields.category || appr.title || "Cuti Tahunan").trim();
+    const days = computeDaysInclusive(startDate, endDate, fields.duration_days ?? fields.days);
     approvedRecords.push({
       id: m.id,
       source: "form_approval",
@@ -163,14 +163,16 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
     if (rec.employee_id !== uid) continue;
     if (rec.message_id && seenKeys.has(`msg:${rec.message_id}`)) continue;
     const fields = rec.fields || {};
-    const startDate = String(fields.start_date || "").slice(0, 10);
-    const endDate = String(fields.end_date || startDate || "").slice(0, 10);
+    const startDate = String(rec.date_start || fields.start_date || fields.date_start || "").slice(0, 10);
+    const endDate = String(rec.date_end || fields.end_date || fields.date_end || startDate || "").slice(0, 10);
     if (getRecordYear(startDate, rec.created_at) !== year) continue;
     const dedupKey = `arch:${rec.id}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
-    const leaveCategory = String(fields.leave_category || rec.title || "Izin").trim();
-    const days = computeDaysInclusive(startDate, endDate, fields.days);
+    const leaveCategory = String(
+      rec.sub_category || fields.leave_category || fields.category || rec.title || "Izin"
+    ).trim();
+    const days = computeDaysInclusive(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days);
     approvedRecords.push({
       id: rec.id,
       source: "employee_archive",
@@ -178,7 +180,7 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
       start_date: startDate || String(rec.created_at || "").slice(0, 10),
       end_date: endDate || startDate || String(rec.created_at || "").slice(0, 10),
       days,
-      reason: String(fields.reason || rec.title || "").trim(),
+      reason: String(rec.reason || fields.reason || rec.title || "").trim(),
       created_at: rec.created_at || new Date().toISOString(),
       deducts_annual_leave: isAnnualLeaveCategory(leaveCategory),
     });
@@ -280,15 +282,15 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const uid = String(appr.requester_id || m.sender_id || m.user_id || "");
     if (!uid) continue;
     const fields = appr.fields || {};
-    const startDate = String(fields.start_date || "").slice(0, 10);
-    const endDate = String(fields.end_date || startDate || "").slice(0, 10);
+    const startDate = String(fields.start_date || fields.date_start || "").slice(0, 10);
+    const endDate = String(fields.end_date || fields.date_end || startDate || "").slice(0, 10);
     if (getRecordYear(startDate, m.created_at) !== year) continue;
     const bucket = ensureBucket(uid);
     const dedupKey = `msg:${m.id}`;
     if (bucket.seenKeys.has(dedupKey)) continue;
     bucket.seenKeys.add(dedupKey);
-    const leaveCategory = String(fields.leave_category || "Cuti Tahunan").trim();
-    const days = computeDaysInclusive(startDate, endDate, fields.days);
+    const leaveCategory = String(fields.leave_category || fields.category || appr.title || "Cuti Tahunan").trim();
+    const days = computeDaysInclusive(startDate, endDate, fields.duration_days ?? fields.days);
     bucket.records.push({
       id: m.id,
       source: "form_approval",
@@ -308,16 +310,18 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const uid = String(rec.employee_id || "");
     if (!uid) continue;
     const fields = rec.fields || {};
-    const startDate = String(fields.start_date || "").slice(0, 10);
-    const endDate = String(fields.end_date || startDate || "").slice(0, 10);
+    const startDate = String(rec.date_start || fields.start_date || fields.date_start || "").slice(0, 10);
+    const endDate = String(rec.date_end || fields.end_date || fields.date_end || startDate || "").slice(0, 10);
     if (getRecordYear(startDate, rec.created_at) !== year) continue;
     const bucket = ensureBucket(uid);
     if (rec.message_id && bucket.seenKeys.has(`msg:${rec.message_id}`)) continue;
     const dedupKey = `arch:${rec.id}`;
     if (bucket.seenKeys.has(dedupKey)) continue;
     bucket.seenKeys.add(dedupKey);
-    const leaveCategory = String(fields.leave_category || rec.title || "Izin").trim();
-    const days = computeDaysInclusive(startDate, endDate, fields.days);
+    const leaveCategory = String(
+      rec.sub_category || fields.leave_category || fields.category || rec.title || "Izin"
+    ).trim();
+    const days = computeDaysInclusive(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days);
     bucket.records.push({
       id: rec.id,
       source: "employee_archive",
@@ -325,7 +329,7 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
       start_date: startDate || String(rec.created_at || "").slice(0, 10),
       end_date: endDate || startDate || String(rec.created_at || "").slice(0, 10),
       days,
-      reason: String(fields.reason || rec.title || "").trim(),
+      reason: String(rec.reason || fields.reason || rec.title || "").trim(),
       created_at: rec.created_at || new Date().toISOString(),
       deducts_annual_leave: isAnnualLeaveCategory(leaveCategory),
     });
@@ -708,6 +712,25 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     }
     return reqUser;
   };
+
+  // GET /api/hr/my-leave-balance — Current user's own annual leave quota & usage (for Leave Approval form)
+  app.get("/api/hr/my-leave-balance", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) {
+      return res.status(401).json({ detail: "Silakan login terlebih dahulu." });
+    }
+    ensureHrCollections(db);
+    const yearParam = Number(req.query.year);
+    const activeYear = Number.isFinite(yearParam) && yearParam >= 2020 && yearParam <= 2100
+      ? yearParam
+      : new Date().getFullYear();
+    const liveUser = (db.users || []).find((u: any) => u && u.user_id === reqUser.user_id) || reqUser;
+    const leaveStats = computeEmployeeLeaveStats(db, liveUser, activeYear);
+    res.json({
+      user_id: reqUser.user_id,
+      ...leaveStats,
+    });
+  });
 
   // GET /api/hr/overview — Full HR Hub payload (Active Employees + Leave/Izin Stats + Contract Alerts + Recruitment)
   app.get("/api/hr/overview", (req, res) => {

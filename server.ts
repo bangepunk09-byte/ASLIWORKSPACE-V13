@@ -15268,11 +15268,16 @@ async function startServer() {
     res.json(msg);
   });
 
-  app.get("/api/assistant/catalog", (_req, res) => {
+  app.get("/api/assistant/catalog", (req, res) => {
+    const reqUser = getReqUser(req);
+    const isSuper = String(reqUser?.role || "").toLowerCase() === "super_admin";
+    const commands = isSuper
+      ? CIRCLE_FEATURE_CATALOG
+      : CIRCLE_FEATURE_CATALOG.filter((f) => f.command !== "/audit" && f.command !== "/access-pending");
     res.json({
       categories: CIRCLE_FEATURE_CATEGORIES,
-      total_features: CIRCLE_FEATURE_CATALOG.length,
-      commands: CIRCLE_FEATURE_CATALOG
+      total_features: commands.length,
+      commands
     });
   });
 
@@ -17790,6 +17795,25 @@ async function startServer() {
         size: Number(a.size) || 0,
       }));
     const cleanFields = fields && typeof fields === "object" ? { ...fields } : {};
+    if (cleanFormType === "leave") {
+      const resolvedLeaveCat = String(cleanFields.leave_category || cleanFields.category || "Cuti Tahunan").trim();
+      const sStr = String(cleanFields.start_date || cleanFields.date_start || nowIso.slice(0, 10)).slice(0, 10);
+      const eStr = String(cleanFields.end_date || cleanFields.date_end || sStr).slice(0, 10);
+      let resolvedDays = Number(cleanFields.duration_days ?? cleanFields.days);
+      if (!Number.isFinite(resolvedDays) || resolvedDays <= 0) {
+        const sMs = new Date(`${sStr}T00:00:00`).getTime();
+        const eMs = new Date(`${eStr}T00:00:00`).getTime();
+        resolvedDays = !Number.isNaN(sMs) && !Number.isNaN(eMs) ? Math.max(1, Math.round((eMs - sMs) / 86400000) + 1) : 1;
+      } else {
+        resolvedDays = Math.max(1, Math.min(365, Math.round(resolvedDays)));
+      }
+      cleanFields.category = resolvedLeaveCat;
+      cleanFields.leave_category = resolvedLeaveCat;
+      cleanFields.start_date = sStr;
+      cleanFields.end_date = eStr;
+      cleanFields.duration_days = resolvedDays;
+      cleanFields.days = resolvedDays;
+    }
     if (cleanAttachments.length > 0) {
       cleanFields.attachments = cleanAttachments;
     }
@@ -17980,6 +18004,10 @@ async function startServer() {
 
     saveDbToFile(true);
     broadcast({ type: "message:update", data: msg });
+    broadcast({ type: "employee_archives:changed", data: { message_id: msg.id, status } });
+    if (appr.form_type === "leave") {
+      broadcast({ type: "hr:changed", user_id: appr.requester_id || msg.sender_id });
+    }
 
     if (decision !== "unapprove" && appr.requester_id && appr.requester_id !== reqUser.user_id) {
       createNotification({
@@ -18326,6 +18354,17 @@ async function startServer() {
       durationDays = !Number.isNaN(sMs) && !Number.isNaN(eMs) ? Math.max(1, Math.round((eMs - sMs) / 86400000) + 1) : 1;
     }
 
+    const baseFields = body.fields && typeof body.fields === "object" ? { ...body.fields } : {};
+    if (category === "leave") {
+      const leaveCat = String(body.sub_category || baseFields.leave_category || baseFields.category || title || "Cuti Tahunan").trim();
+      baseFields.leave_category = leaveCat;
+      baseFields.category = leaveCat;
+      baseFields.start_date = dateStart;
+      baseFields.end_date = dateEnd;
+      baseFields.duration_days = durationDays || 1;
+      baseFields.days = durationDays || 1;
+    }
+
     const record = {
       id: `arch_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       source: "manual",
@@ -18342,7 +18381,7 @@ async function startServer() {
       approver_ids: approverIds,
       approvals,
       rejections,
-      fields: body.fields && typeof body.fields === "object" ? body.fields : {},
+      fields: baseFields,
       attachments: cleanAttachments,
       amount_label: amountLabel,
       amount_numeric: amountNumeric,
@@ -18360,6 +18399,9 @@ async function startServer() {
     db.employee_archives.unshift(record);
     saveDbToFile(true);
     broadcast({ type: "employee_archives:changed", data: record });
+    if (category === "leave") {
+      broadcast({ type: "hr:changed", user_id: record.employee_id });
+    }
     res.status(201).json(record);
   });
 
@@ -18410,6 +18452,9 @@ async function startServer() {
     };
     saveDbToFile(true);
     broadcast({ type: "employee_archives:changed", data: db.employee_archives[idx] });
+    if (rec.category === "leave") {
+      broadcast({ type: "hr:changed", user_id: rec.employee_id });
+    }
 
     if (rec.employee_id && rec.employee_id !== reqUser.user_id) {
       createNotification({
@@ -18447,6 +18492,9 @@ async function startServer() {
     db.employee_archives.splice(idx, 1);
     saveDbToFile(true);
     broadcast({ type: "employee_archives:changed", deleted_id: req.params.id });
+    if (rec.category === "leave") {
+      broadcast({ type: "hr:changed", user_id: rec.employee_id });
+    }
     res.json({ success: true });
   });
 

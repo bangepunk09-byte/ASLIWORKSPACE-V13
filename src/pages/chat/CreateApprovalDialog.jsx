@@ -118,6 +118,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
   const [endDate, setEndDate] = useState(todayIso);
   const [delegateId, setDelegateId] = useState("");
   const [leaveReason, setLeaveReason] = useState("");
+  const [leaveBalance, setLeaveBalance] = useState(null);
 
   // Item request state
   const [itemName, setItemName] = useState("");
@@ -183,6 +184,26 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       }
     }
   }, [open]); // eslint-disable-line
+
+  // Load requester's live HR annual leave balance when Leave form is open
+  const leaveYear = useMemo(() => {
+    const m = String(startDate || "").match(/^(\d{4})/);
+    return m ? Number(m[1]) : new Date().getFullYear();
+  }, [startDate]);
+
+  useEffect(() => {
+    if (!open || formType !== "leave" || !me?.user_id) return;
+    let cancelled = false;
+    api
+      .get(`/hr/my-leave-balance?year=${leaveYear}`, { noCache: true })
+      .then(({ data }) => {
+        if (!cancelled && data) setLeaveBalance(data);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, formType, leaveYear, me?.user_id]);
 
   const toggleApprover = (uid) => {
     if (!uid) return;
@@ -259,9 +280,11 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       title = `${leaveCategory} (${leaveDurationDays} Hari)`;
       fields = {
         category: leaveCategory,
+        leave_category: leaveCategory,
         start_date: startDate,
         end_date: endDate,
         duration_days: leaveDurationDays,
+        days: leaveDurationDays,
         delegate_id: delegateId || null,
         delegate_name: delegateUser?.name || null,
         reason: leaveReason.trim(),
@@ -483,6 +506,38 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                     />
                   </div>
                 </div>
+
+                {leaveCategory === "Cuti Tahunan" && leaveBalance && (
+                  (() => {
+                    const remaining = Number(leaveBalance.annual_leave_remaining ?? 0);
+                    const effQuota = Number(leaveBalance.annual_leave_effective_quota ?? 12);
+                    const used = Number(leaveBalance.annual_leave_used ?? 0);
+                    const afterApproval = Math.max(0, remaining - leaveDurationDays);
+                    const exceeds = leaveDurationDays > remaining;
+                    return (
+                      <div
+                        className={`rounded-xl border px-3 py-2 text-xs ${
+                          exceeds
+                            ? "border-rose-200 bg-rose-50/80 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                            : "border-sky-200/80 bg-sky-50/70 text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/35 dark:text-sky-200"
+                        }`}
+                        data-testid="leave-balance-banner"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
+                          <span>Jatah Cuti Tahunan HR ({leaveBalance.year})</span>
+                          <span className="tabular-nums">
+                            Sisa {remaining} / {effQuota} hari
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-[11px] opacity-90">
+                          {exceeds
+                            ? `Pengajuan ${leaveDurationDays} hari melebihi sisa jatah cuti tahunan Anda saat ini (terpakai ${used} hari).`
+                            : `Setelah disetujui, pengajuan ini otomatis memotong ${leaveDurationDays} hari jatah cuti di HR (menjadi sisa ${afterApproval} hari).`}
+                        </p>
+                      </div>
+                    );
+                  })()
+                )}
 
                 <div>
                   <label className="block text-xs font-semibold text-sub mb-1">Alasan / Keterangan Cuti</label>

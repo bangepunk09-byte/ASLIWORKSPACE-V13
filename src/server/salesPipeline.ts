@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
 import { buildSummaryReportPayload } from "./assistantReports";
+import { resolveAssistantAccessScope, isSameDivision } from "./assistantAccess";
 
 export interface SalesPipelineDeps {
   db: Record<string, any>;
@@ -2401,6 +2402,11 @@ export function answerSalesPipelineQuery(
   senderUser?: any
 ): { handled: boolean; text: string; report: any | null } {
   ensureSalesCollections(db);
+  const scope = resolveAssistantAccessScope(senderUser);
+  if (!scope.canQuerySalesPipeline) {
+    return { handled: false, text: "", report: null };
+  }
+
   const rawQ = String(question || "").trim();
   const norm = rawQ
     .toLowerCase()
@@ -2638,17 +2644,22 @@ export function answerSalesPipelineQuery(
       norm
     );
 
-  // Check if any user who owns deals in sales_deals is mentioned
+  // Check if any user who owns deals in sales_deals is mentioned (only Super Admin or same-division Sales member)
   const dealOwnerIds = Array.from(new Set(allDecorated.map((d: any) => d.sales_owner_id).filter(Boolean)));
   let mentionedSalesPic: any = null;
-  for (const uid of dealOwnerIds) {
-    const u = (db.users || []).find((x: any) => x && x.user_id === uid);
-    if (!u?.name) continue;
-    const uNorm = String(u.name).toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
-    const tokens = uNorm.split(/\s+/).filter((t) => t.length >= 3);
-    if (tokens.some((tok) => new RegExp(`\\b${tok}\\b`, "i").test(norm))) {
-      mentionedSalesPic = u;
-      break;
+  if (scope.isSuperAdmin || scope.salesAccessMode === "sales") {
+    for (const uid of dealOwnerIds) {
+      const u = (db.users || []).find((x: any) => x && x.user_id === uid);
+      if (!u?.name) continue;
+      if (!scope.isSuperAdmin && u.user_id !== scope.userId && !isSameDivision(u.department || u.division, scope.divisionName)) {
+        continue;
+      }
+      const uNorm = String(u.name).toLowerCase().replace(/[^a-z0-9\s]/g, " ").trim();
+      const tokens = uNorm.split(/\s+/).filter((t) => t.length >= 3);
+      if (tokens.some((tok) => new RegExp(`\\b${tok}\\b`, "i").test(norm))) {
+        mentionedSalesPic = u;
+        break;
+      }
     }
   }
 

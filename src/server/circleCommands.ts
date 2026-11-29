@@ -5,6 +5,10 @@ import {
   buildSummaryReportPayload,
   type AssistantReportPayload
 } from "./assistantReports";
+import {
+  resolveAssistantAccessScope,
+  type AssistantAccessScope
+} from "./assistantAccess";
 
 const WIB_OFFSET_MS = 7 * 3600000;
 
@@ -330,13 +334,18 @@ function addTaskActivity(db: Record<string, any>, task: any, actorId: string, ac
 export async function tryExecuteCircleCommand(params: {
   question: string;
   db: Record<string, any>;
+  rawDb?: Record<string, any>;
   senderUser: any;
   intel: any;
+  scope?: AssistantAccessScope;
   now: Date;
   aiClient: GoogleGenAI | null;
   formatWibDateTime: (iso?: string | null) => string;
 }): Promise<CircleCommandResult> {
-  const { question, db, senderUser, intel, now, aiClient, formatWibDateTime } = params;
+  const { question, db, rawDb, senderUser, intel, scope, now, aiClient, formatWibDateTime } = params;
+  const mutDb = rawDb || db;
+  const effectiveScope = scope || resolveAssistantAccessScope(senderUser);
+  const scopeLabel = effectiveScope.isSuperAdmin ? intel.workspace_name : effectiveScope.scopeLabel;
   const trimmed = (question || "").trim();
   const lower = trimmed.toLowerCase();
   const actorId = senderUser?.user_id || "user_admin1";
@@ -353,8 +362,11 @@ export async function tryExecuteCircleCommand(params: {
   // 1. /help — Daftar Lengkap Fitur ASLI AI
   // =========================================================================
   if (cmdToken === "/help" || lower === "daftar fitur asli" || lower === "perintah asli" || lower === "daftar fitur circle" || lower === "perintah circle") {
+    const visibleCatalog = effectiveScope.isSuperAdmin
+      ? CIRCLE_FEATURE_CATALOG
+      : CIRCLE_FEATURE_CATALOG.filter((f) => f.command !== "/audit" && f.command !== "/access-pending");
     const groups = new Map<string, typeof CIRCLE_FEATURE_CATALOG>();
-    CIRCLE_FEATURE_CATALOG.forEach((f) => {
+    visibleCatalog.forEach((f) => {
       if (!groups.has(f.category)) groups.set(f.category, []);
       groups.get(f.category)!.push(f);
     });
@@ -365,8 +377,10 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       text: [
-        `🚀 **Katalog Lengkap ASLI AI (${CIRCLE_FEATURE_CATALOG.length} Fitur Siap Pakai)**`,
-        `Anda bisa langsung mengetik perintah di bawah atau membuka tombol **Fitur ASLI AI** di layar chat.`,
+        `🚀 **Katalog Lengkap ASLI AI (${visibleCatalog.length} Fitur Siap Pakai)**`,
+        effectiveScope.isSuperAdmin
+          ? `Anda login sebagai **Super Admin** (akses penuh seluruh divisi & workspace).`
+          : `Cakupan data Anda: **${effectiveScope.scopeLabel}** (akses lintas divisi khusus Super Admin).`,
         ``,
         ...sections
       ].join("\n\n")
@@ -439,12 +453,12 @@ export async function tryExecuteCircleCommand(params: {
 
     const cleanTitle = body.replace(/\s+/g, " ").trim() || "Tugas Baru dari Asli";
     let maxTsk = 0;
-    for (const tk of (db.tasks || [])) {
+    for (const tk of (mutDb.tasks || [])) {
       const m = typeof tk?.number_str === "string" ? tk.number_str.match(/TSK-(\d+)/i) : null;
       const n = m ? Number(m[1]) : Number(tk?.number || 0);
       if (Number.isFinite(n) && n > maxTsk) maxTsk = n;
     }
-    const nextNum = Math.max(maxTsk + 1, (db.tasks?.length || 0) + 1);
+    const nextNum = Math.max(maxTsk + 1, (mutDb.tasks?.length || 0) + 1);
     const newTaskId = `tsk_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const immediateAssigneeIds = assigneeIds.filter((uid: string) => uid === actorId);
     const pendingInviteIds = assigneeIds.filter((uid: string) => uid !== actorId);
@@ -479,8 +493,9 @@ export async function tryExecuteCircleCommand(params: {
       created_at: now.toISOString(),
       updated_at: now.toISOString()
     };
-    addTaskActivity(db, newTask, actorId, `membuat tugas baru "${newTask.title}" melalui Asisten ASLI`);
-    db.tasks.unshift(newTask);
+    addTaskActivity(mutDb, newTask, actorId, `membuat tugas baru "${newTask.title}" melalui Asisten ASLI`);
+    mutDb.tasks = Array.isArray(mutDb.tasks) ? mutDb.tasks : [];
+    mutDb.tasks.unshift(newTask);
 
     const activePicNames = immediateAssigneeIds.map((uid) => findHumanUserByRef(db, uid)?.name || uid).join(", ");
     const pendingPicNames = pendingInviteIds.map((uid) => findHumanUserByRef(db, uid)?.name || uid).join(", ");
@@ -525,7 +540,7 @@ export async function tryExecuteCircleCommand(params: {
     const sub = { id: `sub_${Date.now()}`, title: subTitle, done: false };
     task.subtasks.push(sub);
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, `menambahkan subtugas "${subTitle}" via Asli`);
+    addTaskActivity(mutDb, task, actorId, `menambahkan subtugas "${subTitle}" via Asli`);
     return {
       handled: true,
       effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -563,7 +578,7 @@ export async function tryExecuteCircleCommand(params: {
       task.progress = Math.round((doneCount / task.checkpoints.length) * 100);
     }
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, `menambahkan checkpoint "${cpTitle}" via Asli`);
+    addTaskActivity(mutDb, task, actorId, `menambahkan checkpoint "${cpTitle}" via Asli`);
     return {
       handled: true,
       effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -583,7 +598,7 @@ export async function tryExecuteCircleCommand(params: {
     task.progress = 100;
     task.completed_at = task.completed_at || now.toISOString();
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, `menandai tugas selesai (Done) via Asli`);
+    addTaskActivity(mutDb, task, actorId, `menandai tugas selesai (Done) via Asli`);
     return {
       handled: true,
       effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -618,7 +633,7 @@ export async function tryExecuteCircleCommand(params: {
       task.completed_at = task.completed_at || now.toISOString();
     }
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, `mengubah status tugas menjadi ${stRaw} via Asli`);
+    addTaskActivity(mutDb, task, actorId, `mengubah status tugas menjadi ${stRaw} via Asli`);
     return {
       handled: true,
       effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -637,7 +652,7 @@ export async function tryExecuteCircleCommand(params: {
     }
     task.priority = prRaw;
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, `mengubah prioritas menjadi ${prRaw.toUpperCase()} via Asli`);
+    addTaskActivity(mutDb, task, actorId, `mengubah prioritas menjadi ${prRaw.toUpperCase()} via Asli`);
     return {
       handled: true,
       effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -659,7 +674,7 @@ export async function tryExecuteCircleCommand(params: {
       task.assignee_ids = Array.from(new Set([...existingAssignees, targetUser.user_id]));
       task.assignee_id = task.assignee_ids[0] || targetUser.user_id;
       task.updated_at = now.toISOString();
-      addTaskActivity(db, task, actorId, `menugaskan kepada ${targetUser.name} via Asli`);
+      addTaskActivity(mutDb, task, actorId, `menugaskan kepada ${targetUser.name} via Asli`);
       return {
         handled: true,
         effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -667,7 +682,7 @@ export async function tryExecuteCircleCommand(params: {
       };
     }
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, `mengirim konfirmasi penugasan melalui pesan langsung ke ${targetUser.name} via Asli`);
+    addTaskActivity(mutDb, task, actorId, `mengirim konfirmasi penugasan melalui pesan langsung ke ${targetUser.name} via Asli`);
     return {
       handled: true,
       effects: {
@@ -691,7 +706,7 @@ export async function tryExecuteCircleCommand(params: {
     }
     task.deadline = parsedDl.iso;
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, `memperbarui deadline menjadi ${formatWibDateTime(parsedDl.iso)} via Asli`);
+    addTaskActivity(mutDb, task, actorId, `memperbarui deadline menjadi ${formatWibDateTime(parsedDl.iso)} via Asli`);
     return {
       handled: true,
       effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -723,7 +738,7 @@ export async function tryExecuteCircleCommand(params: {
       created_at: now.toISOString()
     });
     task.updated_at = now.toISOString();
-    addTaskActivity(db, task, actorId, isIssue ? `melaporkan kendala via Asli: "${bodyText}"` : `menambahkan komentar via Asli: "${bodyText}"`);
+    addTaskActivity(mutDb, task, actorId, isIssue ? `melaporkan kendala via Asli: "${bodyText}"` : `menambahkan komentar via Asli: "${bodyText}"`);
     return {
       handled: true,
       effects: { tasksChanged: true, updatedTask: task, needsSave: true },
@@ -1030,8 +1045,8 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: "Scanner Bottleneck & Kendala Workspace",
-        subtitle: intel.workspace_name,
+        title: effectiveScope.isSuperAdmin ? "Scanner Bottleneck & Kendala Workspace" : `Scanner Bottleneck & Kendala · ${scopeLabel}`,
+        subtitle: scopeLabel,
         progressPercent: healthScore,
         progressLabel: "Skor kelancaran",
         progressTone: healthScore >= 85 ? "good" : healthScore >= 60 ? "warn" : "danger",
@@ -1047,7 +1062,7 @@ export async function tryExecuteCircleCommand(params: {
         ctaHref: "/tasks"
       }),
       text: [
-        `🚧 **Scanner Bottleneck & Kendala Workspace**`,
+        `🚧 **Scanner Bottleneck & Kendala ${effectiveScope.isSuperAdmin ? "Workspace" : scopeLabel}**`,
         `• Kendala/Issue Terbuka: **${issueItems.length}**`,
         `• Tugas Menunggu Review: **${stuckReview.length}**`,
         `• Tugas Aktif Tanpa PIC: **${unassigned.length}**`,
@@ -1155,7 +1170,7 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: "Scorecard KPI Seluruh Tim",
+        title: effectiveScope.isSuperAdmin ? "Scorecard KPI Seluruh Tim" : `Scorecard KPI · ${scopeLabel}`,
         subtitle: `${cards.length} employee`,
         progressPercent: avgCompletion,
         progressLabel: "Rata-rata selesai",
@@ -1179,7 +1194,7 @@ export async function tryExecuteCircleCommand(params: {
         ctaHref: "/people"
       }),
       text: [
-        `🏅 **Scorecard KPI Seluruh Tim (${cards.length} Anggota)**`,
+        `🏅 **Scorecard KPI ${effectiveScope.isSuperAdmin ? "Seluruh Tim" : scopeLabel} (${cards.length} Anggota)**`,
         ...cards.slice(0, 12).map((c: any) =>
           `• **${c.name}** (${c.dept}): **${c.done} selesai** (${c.completionRate}%) · Ketepatan Waktu **${c.slaRate}%** (${c.onTime}/${c.evaluatedDue}) · ${c.active} aktif${c.overdue > 0 ? ` · ⚠️ ${c.overdue} telat` : ""}`
         )
@@ -1231,8 +1246,8 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: "Laporan Ketepatan Waktu & SLA",
-        subtitle: intel.workspace_name,
+        title: effectiveScope.isSuperAdmin ? "Laporan Ketepatan Waktu & SLA" : `Laporan Ketepatan Waktu & SLA · ${scopeLabel}`,
+        subtitle: scopeLabel,
         progressPercent: overallSla,
         progressLabel: "Ketepatan waktu",
         progressTone: overallSla >= 85 ? "good" : overallSla >= 65 ? "warn" : "danger",
@@ -1246,12 +1261,12 @@ export async function tryExecuteCircleCommand(params: {
         ctaHref: "/tasks"
       }),
       text: [
-        `📏 **Laporan Ketepatan Waktu & Kepatuhan SLA Workspace**`,
+        `📏 **Laporan Ketepatan Waktu & Kepatuhan SLA ${effectiveScope.isSuperAdmin ? "Workspace" : scopeLabel}**`,
         `• Ketepatan Waktu: **${overallSla}%** (${doneOnTime.length} dari ${evaluatedTotal} tugas tepat waktu)`,
         `• Tugas Selesai: **${doneTasks.length} kartu** (${doneOnTime.length} tepat waktu, ${Math.max(0, doneTasks.length - doneOnTime.length)} selesai telat)`,
         `• Tugas Aktif Overdue: **${activeOverdueCount} kartu**`,
         ``,
-        `🏢 **Ketepatan Waktu per Divisi:**`,
+        `🏢 **Ketepatan Waktu ${effectiveScope.isSuperAdmin ? "per Divisi" : scopeLabel}:**`,
         ...divLines
       ].join("\n")
     };
@@ -1290,7 +1305,7 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: "Leaderboard Produktivitas Workspace",
+        title: effectiveScope.isSuperAdmin ? "Leaderboard Produktivitas Workspace" : `Leaderboard Produktivitas · ${scopeLabel}`,
         subtitle: `${intel.divisions.length} divisi · ${intel.employees.active} employee`,
         progressPercent: wsCompletion,
         progressLabel: "Penyelesaian total",
@@ -1304,9 +1319,9 @@ export async function tryExecuteCircleCommand(params: {
         ctaHref: "/people"
       }),
       text: [
-        `🏆 **Leaderboard Produktivitas Workspace**`,
+        `🏆 **Leaderboard Produktivitas ${effectiveScope.isSuperAdmin ? "Workspace" : scopeLabel}**`,
         ``,
-        `🏢 **Peringkat Divisi (Berdasarkan Penyelesaian Tugas):**`,
+        `🏢 **${effectiveScope.isSuperAdmin ? "Peringkat Divisi" : `Ringkasan ${scopeLabel}`} (Berdasarkan Penyelesaian Tugas):**`,
         ...divRank.slice(0, 7).map((d: any, i: number) => `${i + 1}. **${d.name}** — **${d.done_tasks_count} selesai** (${d.active_tasks_count} aktif)`),
         ``,
         `⭐ **Top Contributor:**`,
@@ -1483,14 +1498,15 @@ export async function tryExecuteCircleCommand(params: {
       location: "Google Meet",
       meet_link: `https://meet.google.com/asli-${Math.random().toString(36).substring(2, 6)}`,
       attendee_ids: [actorId],
+      department: senderUser?.department || undefined,
       gcal_synced: false,
       created_by: actorId,
       created_at: now.toISOString()
     };
-    db.meetings = Array.isArray(db.meetings) ? db.meetings : [];
-    db.meetings.push(m);
-    db.activity = Array.isArray(db.activity) ? db.activity : [];
-    db.activity.unshift({
+    mutDb.meetings = Array.isArray(mutDb.meetings) ? mutDb.meetings : [];
+    mutDb.meetings.push(m);
+    mutDb.activity = Array.isArray(mutDb.activity) ? mutDb.activity : [];
+    mutDb.activity.unshift({
       id: `act_${Date.now()}`,
       actor_id: actorId,
       action: `menjadwalkan meeting "${m.title}" via Asli`,
@@ -1684,9 +1700,12 @@ export async function tryExecuteCircleCommand(params: {
   if (cmdToken === "/cancel-meeting") {
     const kw = argRaw.toLowerCase();
     if (!kw) return { handled: true, text: `⚠️ Format: \`/cancel-meeting [kata kunci judul meeting]\`` };
-    const idx = (db.meetings || []).findIndex((m: any) => String(m.title || "").toLowerCase().includes(kw) || m.id === argRaw);
-    if (idx === -1) return { handled: true, text: `⚠️ Tidak ditemukan jadwal meeting dengan kata kunci **"${argRaw}"**.` };
-    const removed = db.meetings.splice(idx, 1)[0];
+    const found = (db.meetings || []).find((m: any) => String(m.title || "").toLowerCase().includes(kw) || m.id === argRaw);
+    if (!found) return { handled: true, text: `⚠️ Tidak ditemukan jadwal meeting dalam cakupan Anda dengan kata kunci **"${argRaw}"**.` };
+    mutDb.meetings = Array.isArray(mutDb.meetings) ? mutDb.meetings : [];
+    const realIdx = mutDb.meetings.findIndex((m: any) => m?.id === found.id);
+    if (realIdx === -1) return { handled: true, text: `⚠️ Tidak ditemukan jadwal meeting dengan kata kunci **"${argRaw}"**.` };
+    const removed = mutDb.meetings.splice(realIdx, 1)[0];
     return {
       handled: true,
       effects: { meetingsChanged: true, needsSave: true },
@@ -1756,8 +1775,8 @@ export async function tryExecuteCircleCommand(params: {
       done: false,
       created_at: now.toISOString()
     };
-    db.reminders = Array.isArray(db.reminders) ? db.reminders : [];
-    db.reminders.push(r);
+    mutDb.reminders = Array.isArray(mutDb.reminders) ? mutDb.reminders : [];
+    mutDb.reminders.push(r);
     return {
       handled: true,
       effects: { remindersChanged: true, needsSave: true },
@@ -1861,7 +1880,7 @@ export async function tryExecuteCircleCommand(params: {
     const title = partsPipe.length > 1 ? partsPipe[0] : `Catatan ${getWibParts(now).isoDate}`;
     const content = partsPipe.length > 1 ? partsPipe.slice(1).join(" | ") : partsPipe[0];
     if (!content) return { handled: true, text: `⚠️ Format: \`/note Judul | Isi catatan kerja\`` };
-    db.circle_notes = Array.isArray(db.circle_notes) ? db.circle_notes : [];
+    mutDb.circle_notes = Array.isArray(mutDb.circle_notes) ? mutDb.circle_notes : [];
     const note = {
       id: `note_${Date.now()}`,
       user_id: actorId,
@@ -1869,7 +1888,7 @@ export async function tryExecuteCircleCommand(params: {
       content,
       created_at: now.toISOString()
     };
-    db.circle_notes.unshift(note);
+    mutDb.circle_notes.unshift(note);
     return {
       handled: true,
       effects: { needsSave: true },
@@ -1910,7 +1929,7 @@ export async function tryExecuteCircleCommand(params: {
   // =========================================================================
   if (cmdToken === "/post") {
     if (!argRaw) return { handled: true, text: `⚠️ Format: \`/post Isi update yang ingin dipublikasikan ke Beranda\`` };
-    db.posts = Array.isArray(db.posts) ? db.posts : [];
+    mutDb.posts = Array.isArray(mutDb.posts) ? mutDb.posts : [];
     const newPost = {
       id: `pst_${Date.now()}`,
       author_id: actorId,
@@ -1928,7 +1947,7 @@ export async function tryExecuteCircleCommand(params: {
       replies_preview: [],
       created_at: now.toISOString()
     };
-    db.posts.unshift(newPost);
+    mutDb.posts.unshift(newPost);
     return {
       handled: true,
       effects: { postsChanged: true, postNew: newPost, needsSave: true },
@@ -1945,8 +1964,8 @@ export async function tryExecuteCircleCommand(params: {
     if (!questionText || options.length < 2) {
       return { handled: true, text: `⚠️ Format: \`/poll Pertanyaan polling? | Opsi 1 | Opsi 2 | Opsi 3\` (minimal 2 opsi).` };
     }
-    db.polls = Array.isArray(db.polls) ? db.polls : [];
-    db.posts = Array.isArray(db.posts) ? db.posts : [];
+    mutDb.polls = Array.isArray(mutDb.polls) ? mutDb.polls : [];
+    mutDb.posts = Array.isArray(mutDb.posts) ? mutDb.posts : [];
     const pollObj = {
       id: `poll_${Date.now()}`,
       question: questionText,
@@ -1960,7 +1979,7 @@ export async function tryExecuteCircleCommand(params: {
       created_by: actorId,
       created_at: now.toISOString()
     };
-    db.polls.push(pollObj);
+    mutDb.polls.push(pollObj);
     const newPost = {
       id: `pst_${Date.now()}`,
       author_id: actorId,
@@ -1978,7 +1997,7 @@ export async function tryExecuteCircleCommand(params: {
       replies_preview: [],
       created_at: now.toISOString()
     };
-    db.posts.unshift(newPost);
+    mutDb.posts.unshift(newPost);
     return {
       handled: true,
       effects: { postsChanged: true, postNew: newPost, pollsChanged: true, needsSave: true },
@@ -2134,18 +2153,18 @@ export async function tryExecuteCircleCommand(params: {
       replies_preview: [],
       created_at: now.toISOString()
     };
-    db.posts = Array.isArray(db.posts) ? db.posts : [];
-    db.posts.unshift(newPost);
+    mutDb.posts = Array.isArray(mutDb.posts) ? mutDb.posts : [];
+    mutDb.posts.unshift(newPost);
 
     const isAll = targetRaw.toLowerCase() === "semua" || targetRaw.toLowerCase() === "all";
     const targetUsers = (db.users || []).filter((u: any) => {
       if (u.is_bot || u.role === "assistant" || u.user_id === actorId) return false;
-      if (isAll) return true;
+      if (isAll && effectiveScope.isSuperAdmin) return true;
       return String(u.department || "").toLowerCase().includes(targetRaw.toLowerCase());
     });
-    db.notifications = Array.isArray(db.notifications) ? db.notifications : [];
+    mutDb.notifications = Array.isArray(mutDb.notifications) ? mutDb.notifications : [];
     targetUsers.forEach((u: any) => {
-      db.notifications.unshift({
+      mutDb.notifications.unshift({
         id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         user_id: u.user_id,
         title: `Pengumuman Internal (${targetRaw})`,
@@ -2246,10 +2265,11 @@ export async function tryExecuteCircleCommand(params: {
   if (cmdToken === "/project-create") {
     const name = argRaw;
     if (!name) return { handled: true, text: `⚠️ Format: \`/project-create Nama Proyek Baru\`` };
-    db.projects = Array.isArray(db.projects) ? db.projects : [];
+    mutDb.projects = Array.isArray(mutDb.projects) ? mutDb.projects : [];
     const prj = {
       id: `prj_${Date.now()}`,
       name,
+      department: senderUser?.department || undefined,
       status: "active",
       progress: 0,
       member_ids: [actorId],
@@ -2257,7 +2277,7 @@ export async function tryExecuteCircleCommand(params: {
       created_by: actorId,
       created_at: now.toISOString()
     };
-    db.projects.push(prj);
+    mutDb.projects.push(prj);
     return {
       handled: true,
       effects: { projectsChanged: true, needsSave: true },
@@ -2623,9 +2643,15 @@ export async function tryExecuteCircleCommand(params: {
   }
 
   // =========================================================================
-  // 58. /audit
+  // 58. /audit (Super Admin only)
   // =========================================================================
   if (cmdToken === "/audit") {
+    if (!effectiveScope.isSuperAdmin) {
+      return {
+        handled: true,
+        text: `🔒 **Akses Dibatasi (${effectiveScope.scopeLabel})**\n\nLog audit keamanan seluruh workspace hanya dapat diakses oleh **Super Admin**.`
+      };
+    }
     const logs = (db.audit_logs || []).slice(0, 8);
     const acts = (db.activity || []).slice(0, 6);
     const auditRows = [
@@ -2673,9 +2699,15 @@ export async function tryExecuteCircleCommand(params: {
   }
 
   // =========================================================================
-  // 59. /access-pending
+  // 59. /access-pending (Super Admin only)
   // =========================================================================
   if (cmdToken === "/access-pending") {
+    if (!effectiveScope.isSuperAdmin) {
+      return {
+        handled: true,
+        text: `🔒 **Akses Dibatasi (${effectiveScope.scopeLabel})**\n\nAntrean permintaan akses & undangan seluruh workspace hanya dapat diakses oleh **Super Admin**.`
+      };
+    }
     const reqs = intel.access_requests.pending_list || [];
     const totalPending = (intel.access_requests.pending_count || 0) + (intel.access_requests.pending_invitations_count || 0);
     return {
@@ -2728,7 +2760,7 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: "Ringkasan Performa Divisi",
+        title: effectiveScope.isSuperAdmin ? "Ringkasan Performa Divisi" : `Ringkasan Performa · ${scopeLabel}`,
         subtitle: intel.generated_at_wib,
         progressPercent: totalAll > 0 ? Math.round((totalDone / totalAll) * 100) : 0,
         progressLabel: "Penyelesaian total",
@@ -2750,7 +2782,7 @@ export async function tryExecuteCircleCommand(params: {
         ctaHref: "/tasks"
       }),
       text: [
-        `📊 **Ringkasan Ekspor Performa Divisi (${intel.generated_at_wib})**`,
+        `📊 **Ringkasan Ekspor Performa ${effectiveScope.isSuperAdmin ? "Divisi" : scopeLabel} (${intel.generated_at_wib})**`,
         ``,
         header,
         sep,
@@ -2773,7 +2805,7 @@ export async function tryExecuteCircleCommand(params: {
     const briefRows = [
       {
         id: "mb_pulse",
-        title: "Pulse Organisasi",
+        title: effectiveScope.isSuperAdmin ? "Pulse Organisasi" : `Pulse ${scopeLabel}`,
         subtitle: `${intel.employees.online}/${intel.employees.active} online · ${intel.workload_summary.optimal_count} Optimal · ${intel.workload_summary.stabil_count} Stabil · ${intel.workload_summary.pressure_count} Under Pressure`,
         status_label: pressureList.length > 0 ? `${pressureList.length} padat` : "Optimal",
         status_tone: pressureList.length > 0 ? ("danger" as const) : ("good" as const),
@@ -2781,15 +2813,17 @@ export async function tryExecuteCircleCommand(params: {
       },
       {
         id: "mb_tasks",
-        title: "Status Tugas Workspace",
+        title: effectiveScope.isSuperAdmin ? "Status Tugas Workspace" : `Status Tugas ${scopeLabel}`,
         subtitle: `${intel.tasks.active} aktif · ${intel.tasks.done} selesai · ${intel.tasks.overdue_count} overdue · ${intel.tasks.due_today_count} jatuh tempo hari ini`,
         progress: completionPct,
         href: "/tasks"
       },
       {
         id: "mb_agenda",
-        title: "Agenda & Persetujuan Hari Ini",
-        subtitle: `${todayMeetings.length} meeting terjadwal · ${intel.access_requests.pending_count} approval akses pending`,
+        title: effectiveScope.isSuperAdmin ? "Agenda & Persetujuan Hari Ini" : "Agenda Meeting Hari Ini",
+        subtitle: effectiveScope.isSuperAdmin
+          ? `${todayMeetings.length} meeting terjadwal · ${intel.access_requests.pending_count} approval akses pending`
+          : `${todayMeetings.length} meeting terjadwal di ${scopeLabel}`,
         right_value: `${todayMeetings.length} meeting`,
         href: "/schedule"
       },
@@ -2808,8 +2842,8 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: isWeekly ? "Executive Weekly Digest" : "Executive Morning Brief",
-        subtitle: `${intel.workspace_name} · ${intel.generated_at_wib}`,
+        title: isWeekly ? `Weekly Digest · ${scopeLabel}` : `Morning Brief · ${scopeLabel}`,
+        subtitle: `${scopeLabel} · ${intel.generated_at_wib}`,
         progressPercent: completionPct,
         progressLabel: "Penyelesaian",
         progressTone: intel.tasks.overdue_count === 0 ? "good" : "brand",
@@ -2827,12 +2861,14 @@ export async function tryExecuteCircleCommand(params: {
         ctaHref: "/tasks"
       }),
       text: [
-        `${isWeekly ? "📈" : "☀️"} **${isWeekly ? "Executive Weekly Digest" : "Executive Morning Brief"} — ${intel.workspace_name}**`,
+        `${isWeekly ? "📈" : "☀️"} **${isWeekly ? "Weekly Digest" : "Morning Brief"} — ${scopeLabel}**`,
         `_${intel.generated_at_wib}_`,
         ``,
-        `1️⃣ **Pulse Organisasi:** ${intel.employees.online}/${intel.employees.active} employee sedang online · ${intel.workload_summary.optimal_count} Optimal · ${intel.workload_summary.stabil_count} Stabil · ${intel.workload_summary.pressure_count} Under Pressure`,
+        `1️⃣ **Pulse ${effectiveScope.isSuperAdmin ? "Organisasi" : scopeLabel}:** ${intel.employees.online}/${intel.employees.active} employee sedang online · ${intel.workload_summary.optimal_count} Optimal · ${intel.workload_summary.stabil_count} Stabil · ${intel.workload_summary.pressure_count} Under Pressure`,
         `2️⃣ **Status Tugas:** ${intel.tasks.active} aktif · ${intel.tasks.done} selesai · **${intel.tasks.overdue_count} overdue** · ${intel.tasks.due_today_count} jatuh tempo hari ini`,
-        `3️⃣ **Agenda Hari Ini:** ${todayMeetings.length} meeting terjadwal · ${intel.access_requests.pending_count} approval akses pending`,
+        effectiveScope.isSuperAdmin
+          ? `3️⃣ **Agenda Hari Ini:** ${todayMeetings.length} meeting terjadwal · ${intel.access_requests.pending_count} approval akses pending`
+          : `3️⃣ **Agenda Hari Ini:** ${todayMeetings.length} meeting terjadwal`,
         ...(pressureList.length
           ? [``, `🚨 **Perhatian Khusus (Under Pressure):** ${pressureList.map((p: any) => `${p.name} (${p.overdue} telat, ${p.active} aktif)`).join(", ")}`]
           : []),
@@ -2912,7 +2948,7 @@ export async function tryExecuteCircleCommand(params: {
     return {
       handled: true,
       report: buildSummaryReportPayload({
-        title: `Hasil Pencarian · "${argRaw}"`,
+        title: `Hasil Pencarian (${scopeLabel}) · "${argRaw}"`,
         subtitle: `${total} temuan teratas`,
         progressPercent: total > 0 ? 100 : 0,
         progressLabel: total > 0 ? "Ditemukan" : "Kosong",
@@ -2925,19 +2961,19 @@ export async function tryExecuteCircleCommand(params: {
           ...(total === 0 ? [{ label: "0 temuan" }] : [])
         ],
         rows: searchRows,
-        emptyNote: `Tidak ditemukan data yang cocok dengan "${argRaw}".`,
+        emptyNote: `Tidak ditemukan data dalam ${scopeLabel} yang cocok dengan "${argRaw}".`,
         ctaLabel: "Buka Tugas",
         ctaHref: "/tasks"
       }),
       text: [
-        `🔎 **Hasil Pencarian Global: "${argRaw}" (${total} temuan teratas)**`,
+        `🔎 **Hasil Pencarian (${effectiveScope.isSuperAdmin ? "Global" : scopeLabel}): "${argRaw}" (${total} temuan teratas)**`,
         ...(matchedTasks.length ? [`\n📌 **Tugas:**\n${matchedTasks.map((t: any) => `• **${t.number_str || t.id}** — ${t.title} [${t.status}]`).join("\n")}`] : []),
         ...(matchedUsers.length ? [`\n👥 **Employee:**\n${matchedUsers.map((u: any) => `• **${u.name}** — ${u.department} (${u.job_title || "Member"})`).join("\n")}`] : []),
         ...(matchedProjects.length ? [`\n🗂️ **Proyek:**\n${matchedProjects.map((p: any) => `• **${p.name}** (${p.status})`).join("\n")}`] : []),
         ...(matchedMeetings.length ? [`\n📅 **Meeting:**\n${matchedMeetings.map((m: any) => `• **${m.title}** (${m.date} ${m.start_time || ""})`).join("\n")}`] : []),
         ...(matchedPosts.length ? [`\n📰 **Beranda:**\n${matchedPosts.map((p: any) => `• "${String(p.text || p.content || "").slice(0, 80)}"`).join("\n")}`] : []),
         ...(matchedDrive.length ? [`\n📁 **Drive:**\n${matchedDrive.map((d: any) => `• **${d.title || d.name}**`).join("\n")}`] : []),
-        ...(total === 0 ? [`\nTidak ditemukan data yang cocok dengan **"${argRaw}"**.`] : [])
+        ...(total === 0 ? [`\nTidak ditemukan data dalam **${scopeLabel}** yang cocok dengan **"${argRaw}"**.`] : [])
       ].filter(Boolean).join("\n")
     };
   }
@@ -2954,24 +2990,28 @@ export async function tryExecuteCircleCommand(params: {
           `Kamu bisa langsung chat bebas dengan bahasa sehari-hari atau gunakan \`/ai [pertanyaan/instruksi]\`.`,
           ``,
           `**Contoh yang bisa kamu tanyakan ke Asli:**`,
-          `• **Analisa Workspace Live:** _"Siapa yang lagi under pressure dan tugas apa yang paling kritis hari ini?"_`,
+          effectiveScope.isSuperAdmin
+            ? `• **Analisa Workspace Live:** _"Siapa yang lagi under pressure dan tugas apa yang paling kritis hari ini?"_`
+            : `• **Analisa ${scopeLabel}:** _"Bagaimana kondisi beban kerja ${scopeLabel} dan tugas apa yang paling kritis hari ini?"_`,
           `• **Brainstorming & Strategi:** \`/ai Buatkan 5 ide campaign kreatif untuk akhir tahun beserta KPI-nya\``,
           `• **Copywriting & Konten:** \`/caption\`, \`/content-brief\`, \`/polish\`, \`/email\`, \`/translate\`, \`/summarize\``,
           `• **Eksekusi Langsung:** \`/task\`, \`/done\`, \`/meeting\`, \`/post\`, \`/poll\`, \`/remind\``
         ].join("\n")
       };
     }
-    // Return handled: false if argRaw is present so it flows directly into the full context-grounded Gemini AI engine in circleBot.ts,
-    // or execute via aiClient directly with full workspace intelligence:
     if (aiClient) {
+      const scopeRule = effectiveScope.isSuperAdmin
+        ? `Penanya adalah Super Admin dengan akses penuh ke seluruh divisi dan seluruh anggota workspace.`
+        : `BATASAN AKSES KETAT: Penanya adalah anggota biasa dengan cakupan HANYA ${effectiveScope.scopeLabel}. Data JSON di bawah sudah difilter ketat hanya untuk ${effectiveScope.scopeLabel}. DILARANG menjawab atau menebak data divisi lain atau pekerjaan anggota di luar ${effectiveScope.scopeLabel}; jika ditanyakan, tolak dengan sopan dan jelaskan akses lintas divisi khusus Super Admin.`;
       const aiResp = await tryGeminiAssist(
         aiClient,
         [
           `Kamu adalah Asli (ditenagai oleh Google Gemini AI), asisten AI eksekutif & partner brainstorming di workspace "${intel.workspace_name}".`,
+          scopeRule,
           `Jika pertanyaan menyangkut data internal workspace, mengaculah 100% pada data JSON live berikut: ${JSON.stringify(intel)}.`,
           `Jika pertanyaan berupa brainstorming, copywriting, strategi, coding, atau pengetahuan umum, jawab dengan cerdas, lengkap, rapi (gunakan bullet • dan **bold**), serta solutif dalam Bahasa Indonesia.`
         ].join("\n"),
-        `Pengguna: ${actorName} (${senderUser?.department || "Tim"})\nPermintaan: ${argRaw}`,
+        `Pengguna: ${actorName} (Divisi: ${senderUser?.department || "-"}, Cakupan: ${effectiveScope.scopeLabel})\nPermintaan: ${argRaw}`,
         ""
       );
       if (aiResp) {

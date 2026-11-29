@@ -286,7 +286,8 @@ export default function HRHub() {
         evt?.type === "hr:changed" ||
         evt?.type === "users:changed" ||
         evt?.type === "org:changed" ||
-        evt?.type === "employee_archives:changed"
+        evt?.type === "employee_archives:changed" ||
+        (evt?.type === "message:update" && evt?.data?.form_approval?.form_type === "leave")
       ) {
         loadOverview({ silent: true, forceFresh: true });
       }
