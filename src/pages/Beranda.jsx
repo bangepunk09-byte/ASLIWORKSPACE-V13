@@ -2057,7 +2057,7 @@ function Thread({ pid }) {
 export default function Beranda() {
   const { pid } = useParams();
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:py-10 animate-crossfade" data-testid="beranda-page">
+    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="beranda-page">
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px] min-w-0">
         <div className="min-w-0">{pid ? <Thread pid={pid} /> : <Feed />}</div>
         <aside className="hidden lg:block"><div className="sticky top-6"><Trending /></div></aside>

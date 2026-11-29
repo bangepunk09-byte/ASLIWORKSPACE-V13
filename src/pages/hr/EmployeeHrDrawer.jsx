@@ -284,7 +284,7 @@ export default function EmployeeHrDrawer({
                   tab === "leave" ? "bg-brand text-white" : "bg-surface2 text-sub hover:text-ink"
                 }`}
               >
-                Cuti & Riwayat Izin {activeYear} ({records.length})
+                Cuti & Riwayat Izin ({records.length})
               </button>
             </div>
           )}
@@ -614,13 +614,13 @@ export default function EmployeeHrDrawer({
             {stats && (
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-xl border border-border bg-surface2/50 p-3">
-                  <p className="text-[11px] text-sub">Sisa Cuti {activeYear}</p>
+                  <p className="text-[11px] text-sub">Sisa Cuti</p>
                   <p className="mt-1 text-xl font-extrabold text-ink tabular-nums">
                     {stats.annual_leave_remaining}
                     <span className="text-xs font-medium text-sub"> / {stats.annual_leave_effective_quota} hr</span>
                   </p>
                   <p className="text-[10px] text-sub mt-0.5 tabular-nums">
-                    Terpakai {stats.annual_leave_used} hr · Reset 1 Jan {activeYear + 1}
+                    Terpakai {stats.annual_leave_used} hr · Reset 1 Jan
                   </p>
                 </div>
                 <div className="rounded-xl border border-border bg-surface2/50 p-3">

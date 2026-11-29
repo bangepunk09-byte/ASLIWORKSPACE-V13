@@ -30,7 +30,7 @@ import { id as localeId } from "date-fns/locale";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
 import { playSound } from "../lib/sound";
-import { Avatar, Empty, ImageLightbox } from "../components/common";
+import { Avatar, Empty, ImageLightbox, PageHeader } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
@@ -1365,12 +1365,15 @@ export default function EmployeeArchives() {
   }
 
   return (
-    <div className="mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6 space-y-5" data-testid="employee-archives-page">
-      {/* Header */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="text-2xl font-extrabold tracking-tight text-ink">Arsip Dokumen</h1>
+    <div
+      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      data-testid="employee-archives-page"
+    >
+      <PageHeader
+        icon={Archive}
+        title="Arsip Dokumen"
+        badge={
+          <>
             <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${userLevelMeta.badge}`}>
               <ShieldCheck size={12} />
               <span>{userLevelMeta.label}</span>
@@ -1378,36 +1381,35 @@ export default function EmployeeArchives() {
             <span className="inline-flex items-center gap-1 rounded-lg border bg-surface px-2 py-0.5 text-[11px] font-semibold text-sub">
               {canViewAll ? "Semua Divisi" : `Divisi ${accessMeta?.department || me?.department || "Anda"}`}
             </span>
+          </>
+        }
+        subtitle="Arsip terpusat surat izin, request barang, reimburse & administrasi karyawan per divisi."
+        actions={
+          <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              className="inline-flex h-10 items-center gap-2 rounded-xl border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink transition-colors cursor-pointer"
+              data-testid="archive-export-btn"
+            >
+              <Download size={15} className="text-sub" />
+              <span>Export CSV</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                playSound("pop");
+                setCreateOpen(true);
+              }}
+              className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs sm:text-sm font-bold shadow-xs"
+              data-testid="archive-create-btn"
+            >
+              <Plus size={16} />
+              <span>Arsipkan Dokumen</span>
+            </button>
           </div>
-          <p className="mt-1 text-xs sm:text-sm text-sub">
-            Arsip terpusat surat izin, request barang, reimburse & administrasi karyawan per divisi.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            className="inline-flex h-10 items-center gap-2 rounded-xl border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink transition-colors cursor-pointer"
-            data-testid="archive-export-btn"
-          >
-            <Download size={15} className="text-sub" />
-            <span>Export CSV</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              playSound("pop");
-              setCreateOpen(true);
-            }}
-            className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs font-bold shadow-xs"
-            data-testid="archive-create-btn"
-          >
-            <Plus size={16} />
-            <span>Arsipkan Dokumen</span>
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

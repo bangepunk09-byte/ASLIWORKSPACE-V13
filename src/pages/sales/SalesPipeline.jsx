@@ -25,7 +25,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
-import { Avatar } from "../../components/common";
+import { Avatar, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import SalesDealDrawer from "./SalesDealDrawer";
@@ -579,80 +579,77 @@ export default function SalesPipeline() {
     typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5 p-4 md:p-6">
-      {/* Top Header matching HRHub.jsx — Single-line right action bar + Report to Atasan + Icon-only Sync */}
-      <div className="flex flex-col justify-between gap-4 border-b border-border pb-4 lg:flex-row lg:items-center">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-extrabold tracking-tight text-ink">
-              Sales Pipeline & Pengingat Klien
-            </h1>
-            <span
-              className={`inline-flex items-center rounded-md border px-2.5 py-0.5 text-xs font-bold ${personaBadge.cls}`}
+    <div
+      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      data-testid="sales-pipeline-page"
+    >
+      <PageHeader
+        icon={TrendingUp}
+        title="Sales Pipeline"
+        badge={
+          <span
+            className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-bold ${personaBadge.cls}`}
+          >
+            {personaBadge.label}
+          </span>
+        }
+        subtitle="Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Atasan."
+        actions={
+          <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
+            <button
+              type="button"
+              onClick={() => openSettingsModal("report")}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-brand/30 bg-brand/10 px-3.5 text-xs font-bold text-brand transition hover:bg-brand/15 cursor-pointer"
+              title="Kirim laporan Sales Pipeline ke Atasan atau atur jadwal report otomatis"
             >
-              {personaBadge.label}
-            </span>
+              <Send className="h-3.5 w-3.5" />
+              <span>Kirim / Jadwal Report</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openSettingsModal("jadwal")}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
+              title="Atur jadwal follow-up & batas hari tiap proses"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-brand" />
+              <span>Atur Reminder</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleRunRemindersNow}
+              disabled={runningReminders}
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
+              title="Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang"
+            >
+              <Bell
+                className={`h-3.5 w-3.5 text-amber-500 ${runningReminders ? "animate-bounce" : ""}`}
+              />
+              <span>{runningReminders ? "Mengirim..." : "Ingatkan Sekarang"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => loadOverview({ silent: true })}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
+              title="Sinkronisasi Data Pipeline"
+              aria-label="Sinkronisasi Data Pipeline"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-brand" : ""}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setCreateDrawerOpen(true)}
+              className="btn-accent inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap px-4 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Tambah Deal</span>
+            </button>
           </div>
-          <p className="mt-1 text-xs sm:text-sm text-sub">
-            Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Atasan.
-          </p>
-        </div>
-
-        {/* 1-Line Action Buttons on Right */}
-        <div className="flex shrink-0 flex-nowrap items-center gap-2 overflow-x-auto">
-          <button
-            type="button"
-            onClick={() => openSettingsModal("report")}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-brand/30 bg-brand/10 px-3.5 text-xs font-bold text-brand transition hover:bg-brand/15"
-            title="Kirim laporan Sales Pipeline ke Atasan atau atur jadwal report otomatis"
-          >
-            <Send className="h-3.5 w-3.5" />
-            Kirim / Jadwal Report
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSettingsModal("jadwal")}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface2"
-            title="Atur jadwal follow-up & batas hari tiap proses"
-          >
-            <Settings2 className="h-3.5 w-3.5 text-brand" />
-            Atur Reminder
-          </button>
-
-          <button
-            type="button"
-            onClick={handleRunRemindersNow}
-            disabled={runningReminders}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface2 disabled:opacity-50"
-            title="Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang"
-          >
-            <Bell
-              className={`h-3.5 w-3.5 text-amber-500 ${runningReminders ? "animate-bounce" : ""}`}
-            />
-            {runningReminders ? "Mengirim..." : "Ingatkan Sekarang"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => loadOverview({ silent: true })}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub transition hover:bg-surface2 hover:text-ink"
-            title="Sinkronisasi Data Pipeline"
-            aria-label="Sinkronisasi Data Pipeline"
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-brand" : ""}`} />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setCreateDrawerOpen(true)}
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Tambah Deal
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* 4 Separated KPI Cards matching HRHub.jsx */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

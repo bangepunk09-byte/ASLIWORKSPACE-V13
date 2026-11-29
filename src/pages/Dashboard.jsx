@@ -611,7 +611,7 @@ export default function Dashboard() {
   // Density Spacing Presets (Responsive mobile-first padding + spacious desktop)
   const densityStyles = {
     spacious: {
-      outer: "space-y-5 sm:space-y-10 py-4 sm:py-8 px-3.5 sm:px-6 lg:px-8",
+      outer: "space-y-5 sm:space-y-8 px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10",
       gridGap: "gap-5 sm:gap-8",
       cardPadding: "p-4 sm:p-7 lg:p-8",
       cardHeader: "pb-3.5 sm:pb-5 mb-3.5 sm:mb-5",
@@ -620,7 +620,7 @@ export default function Dashboard() {
       footerMargin: "mt-5 sm:mt-7 pt-4 sm:pt-5"
     },
     normal: {
-      outer: "space-y-5 sm:space-y-8 py-4 sm:py-6 px-3.5 sm:px-6 lg:px-8",
+      outer: "space-y-5 sm:space-y-7 px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10",
       gridGap: "gap-4 sm:gap-6",
       cardPadding: "p-4 sm:p-6 lg:p-7",
       cardHeader: "pb-3.5 sm:pb-5 mb-3.5 sm:mb-4",
@@ -629,7 +629,7 @@ export default function Dashboard() {
       footerMargin: "mt-4 sm:mt-6 pt-3.5 sm:pt-4"
     },
     compact: {
-      outer: "space-y-4 sm:space-y-6 py-3.5 sm:py-4 px-3.5 sm:px-5 lg:px-6",
+      outer: "space-y-4 sm:space-y-6 px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10",
       gridGap: "gap-4 sm:gap-5",
       cardPadding: "p-4 sm:p-5",
       cardHeader: "pb-3 sm:pb-4 mb-3",

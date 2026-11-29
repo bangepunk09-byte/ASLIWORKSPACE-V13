@@ -635,9 +635,14 @@ export function AppProvider({ children }) {
     }
   }, [setSession]);
 
+  const lastFreshLoginAtRef = useRef(0);
+
   // Verify any cached session on mount / user switch so removed users are immediately returned to onboarding
   useEffect(() => {
     if (me?.user_id) {
+      if (Date.now() - lastFreshLoginAtRef.current < 15000) {
+        return;
+      }
       checkAuth();
     }
   }, [me?.user_id, currentRoomSlug, checkAuth]);
@@ -766,20 +771,25 @@ export function AppProvider({ children }) {
 
   // Reactive Cloud Firestore sync status + automatic persistent mirror (IndexedDB + Firestore live sync)
   useEffect(() => {
+    let fbSyncTimer = null;
     const unsubStatus = subscribeCloudSyncStatus(setCloudSyncStatus);
-    const unsubFb = subscribeFirebaseAuth(async (fbUser) => {
+    const unsubFb = subscribeFirebaseAuth((fbUser) => {
       if (fbUser?.emailVerified && me?.user_id) {
-        const restored = await attemptAutoHydrateServer(api).catch(() => false);
-        if (restored) {
-          loadAll().catch(() => {});
-        } else {
-          syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
-        }
+        if (fbSyncTimer) clearTimeout(fbSyncTimer);
+        fbSyncTimer = setTimeout(async () => {
+          const restored = await attemptAutoHydrateServer(api).catch(() => false);
+          if (restored) {
+            loadAll().catch(() => {});
+          } else {
+            syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
+          }
+        }, 8000);
       }
     });
 
     if (!me?.user_id) {
       return () => {
+        if (fbSyncTimer) clearTimeout(fbSyncTimer);
         unsubStatus();
         unsubFb();
       };
@@ -799,6 +809,7 @@ export function AppProvider({ children }) {
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onPageHide);
     return () => {
+      if (fbSyncTimer) clearTimeout(fbSyncTimer);
       unsubStatus();
       unsubFb();
       clearInterval(intervalId);
@@ -1623,6 +1634,7 @@ export function AppProvider({ children }) {
     setBoards(DEFAULT_BOARDS);
     setOrgUnits(INITIAL_UNITS);
     if (sessionPayload && sessionPayload.user?.user_id) {
+      lastFreshLoginAtRef.current = Date.now();
       const nextSess = {
         token: sessionPayload.token,
         user: sessionPayload.user,

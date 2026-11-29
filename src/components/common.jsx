@@ -554,7 +554,7 @@ export const rel = (iso) => {
   return Number.isNaN(d.getTime()) ? "" : formatDistanceToNowStrict(d, { addSuffix: true, locale: localeId });
 };
 
-export function PageHeader({ title, subtitle, actions, icon: Icon }) {
+export function PageHeader({ title, subtitle, actions, icon: Icon, badge }) {
   const isMultilineTitle = typeof title === "string" && title.includes("\n");
   const isMultilineSubtitle = typeof subtitle === "string" && subtitle.includes("\n");
   return (
@@ -566,9 +566,12 @@ export function PageHeader({ title, subtitle, actions, icon: Icon }) {
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <h1 className={`text-xl sm:text-3xl font-extrabold tracking-tight text-ink leading-normal ${isMultilineTitle ? "whitespace-pre-line" : "truncate"}`} data-testid="page-title">
-            {typeof title === "string" ? renderFormattedCopy(title) : title}
-          </h1>
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <h1 className={`text-xl sm:text-3xl font-extrabold tracking-tight text-ink leading-normal ${isMultilineTitle ? "whitespace-pre-line" : "truncate"}`} data-testid="page-title">
+              {typeof title === "string" ? renderFormattedCopy(title) : title}
+            </h1>
+            {badge && <div className="flex flex-wrap items-center gap-1.5 shrink-0">{badge}</div>}
+          </div>
           {subtitle && (
             <p className={`text-xs sm:text-sm text-sub mt-0.5 leading-relaxed ${isMultilineSubtitle ? "whitespace-pre-line" : "line-clamp-2 sm:line-clamp-1"}`}>
               {typeof subtitle === "string" ? renderFormattedCopy(subtitle) : subtitle}

@@ -564,7 +564,7 @@ export default function Marketplace() {
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-5 lg:px-10 lg:py-8 space-y-5 animate-crossfade"
+      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
       data-testid="marketplace-page"
     >
       <PageHeader

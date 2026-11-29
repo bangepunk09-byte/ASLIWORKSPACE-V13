@@ -219,16 +219,6 @@ export default function Login({ roomSlugOverride = null }) {
         }
       });
 
-    attemptAutoHydrateServer(api)
-      .then((restored) => {
-        if (restored && active) {
-          api
-            .get(url)
-            .then((r) => active && r?.data && setBrand(r.data))
-            .catch(() => {});
-        }
-      })
-      .catch(() => false);
     return () => {
       active = false;
     };
@@ -268,13 +258,24 @@ export default function Login({ roomSlugOverride = null }) {
       return;
     }
     setLoginAlert(null);
-    await attemptAutoHydrateServer(api).catch(() => false);
-    const { data } = await api.post("/saas/auth/google-lookup", {
+    const lookupPayload = {
       email: cleanEmail,
       name: String(name || "").trim(),
       picture: String(picture || "").trim(),
       idToken,
-    });
+      auto_enter: true,
+      target_room_slug: targetRoomSlug || "",
+    };
+    let { data } = await api.post("/saas/auth/google-lookup", lookupPayload);
+
+    // Cold-start fallback: only attempt local/cloud mirror hydration if server returned 0 rooms for this email
+    if (!Array.isArray(data?.rooms) || data.rooms.length === 0) {
+      const restored = await attemptAutoHydrateServer(api).catch(() => false);
+      if (restored) {
+        const retry = await api.post("/saas/auth/google-lookup", lookupPayload);
+        data = retry.data;
+      }
+    }
 
     const resolvedAcc = {
       email: data.email || cleanEmail,
@@ -293,6 +294,15 @@ export default function Login({ roomSlugOverride = null }) {
       last_room_slug: resolvedAcc.rooms?.[0]?.slug || targetRoomSlug || getActiveRoomSlug(),
     });
     setRecentGoogleAccounts(getRecentGoogleAccounts());
+
+    // Fast path: server already verified & issued the room session in 1 single request
+    if (data?.entered_session?.token && data?.entered_session?.slug) {
+      const entered = data.entered_session;
+      enterRoomSession(entered.slug, entered);
+      toast.success(`Selamat datang di ${entered.workspace?.name || entered.slug}!`);
+      navigate(`/w/${entered.slug}`, { replace: true });
+      return;
+    }
 
     // Enforce 1 akun Google = 1 workspace:
     // Kalo akun Google sudah punya room -> langsung masuk ke room tersebut.
@@ -326,7 +336,11 @@ export default function Login({ roomSlugOverride = null }) {
         firebaseAuth?.currentUser?.email &&
         firebaseAuth.currentUser.email.toLowerCase().trim() === acc.email.toLowerCase().trim()
       ) {
-        liveToken = (await firebaseAuth.currentUser.getIdToken().catch(() => "")) || "";
+        liveToken =
+          (await Promise.race([
+            firebaseAuth.currentUser.getIdToken(false).catch(() => ""),
+            new Promise((resolve) => setTimeout(() => resolve(""), 180)),
+          ])) || "";
       }
       await runGoogleLookup({
         email: acc.email,

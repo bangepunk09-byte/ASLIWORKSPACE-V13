@@ -8,6 +8,7 @@ import { routeLoaders } from "./lib/routePreload";
 import { isValidRoomSlug, roomStorageKey } from "./lib/roomContext";
 
 import Dashboard from "./pages/Dashboard";
+import Login from "./pages/Login";
 const Beranda = lazy(routeLoaders["/beranda"]);
 const Employees = lazy(routeLoaders["/employee"]);
 const Messages = lazy(routeLoaders["/messages"]);
@@ -17,7 +18,6 @@ const EmployeeArchives = lazy(routeLoaders["/archives"]);
 const HRHub = lazy(routeLoaders["/hr"]);
 const SalesPipeline = lazy(routeLoaders["/sales"]);
 
-const Login = lazy(routeLoaders["/login"]);
 const PlatformOwnerConsole = lazy(routeLoaders["/platform-owner"]);
 const Groups = lazy(routeLoaders["/groups"]);
 const Directory = lazy(routeLoaders["/directory"]);

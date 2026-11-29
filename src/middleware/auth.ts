@@ -6,10 +6,29 @@ export interface AuthRequest extends Request {
   user?: DecodedIdToken;
 }
 
+const verifiedTokenCache = new Map<string, { decoded: DecodedIdToken; expiresAt: number }>();
+const TOKEN_CACHE_TTL_MS = 5 * 60 * 1000;
+
 export async function verifyFirebaseIdTokenSafe(token: string | null | undefined): Promise<DecodedIdToken | null> {
   if (!token || typeof token !== 'string') return null;
+  const now = Date.now();
+  const cached = verifiedTokenCache.get(token);
+  if (cached && cached.expiresAt > now) {
+    return cached.decoded;
+  }
   try {
-    return await adminAuth.verifyIdToken(token);
+    const decoded = await adminAuth.verifyIdToken(token);
+    const expMs = decoded?.exp ? decoded.exp * 1000 : now + TOKEN_CACHE_TTL_MS;
+    verifiedTokenCache.set(token, {
+      decoded,
+      expiresAt: Math.min(expMs, now + TOKEN_CACHE_TTL_MS),
+    });
+    if (verifiedTokenCache.size > 500) {
+      for (const [k, v] of verifiedTokenCache.entries()) {
+        if (v.expiresAt <= now) verifiedTokenCache.delete(k);
+      }
+    }
+    return decoded;
   } catch {
     return null;
   }

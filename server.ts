@@ -20826,7 +20826,7 @@ async function startServer() {
   });
 
   app.post("/api/saas/auth/google-lookup", async (req, res) => {
-    const { email, name, picture, idToken } = req.body || {};
+    const { email, name, picture, idToken, auto_enter, target_room_slug } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
     const rawEmail = verifiedFirebase?.email || email;
     const cleanEmail = String(rawEmail || "").toLowerCase().trim();
@@ -20846,6 +20846,64 @@ async function startServer() {
       cleanEmail
     );
 
+    let enteredSession: Record<string, any> | null = null;
+    if (auto_enter && rooms.length > 0) {
+      const boundRoom = rooms[0];
+      const requestedSlug = target_room_slug ? slugifyRoom(target_room_slug) : "";
+      const meta = saas.roomsMeta[boundRoom.slug];
+      if (meta && meta.status !== "suspended" && (!requestedSlug || requestedSlug === boundRoom.slug)) {
+        const roomDb = saas.getRoomDb(boundRoom.slug);
+        roomAls.run({ slug: boundRoom.slug, db: roomDb }, () => {
+          if (!Array.isArray(roomDb.users)) roomDb.users = [];
+          const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
+          const user = roomDb.users.find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
+          const hasExistingProfileData = Boolean(
+            user &&
+              !wasExplicitlyDeleted &&
+              String(user.name || "").trim() &&
+              String(user.department || "").trim() &&
+              user.onboarding_completed !== false &&
+              user.status === "active"
+          );
+          if (hasExistingProfileData && user) {
+            let userMutated = false;
+            const isDefaultSuperAdmin =
+              boundRoom.slug === DEFAULT_ROOM_SLUG &&
+              ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
+            if (isDefaultSuperAdmin && user.role !== "super_admin") {
+              user.role = "super_admin";
+              userMutated = true;
+            }
+            if (!user.auth_provider) {
+              user.auth_provider = "google";
+              userMutated = true;
+            }
+            const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
+            if (cleanPic && hasPlaceholderAvatar && user.avatar !== cleanPic) {
+              user.avatar = cleanPic;
+              user.picture = cleanPic;
+              userMutated = true;
+            }
+            const onlineChanged = setUserOnlineStatus(user.user_id, true);
+            const token = issueUserSession(req, res, user);
+            if (userMutated) {
+              saveDbToFile(false);
+            } else if (onlineChanged) {
+              saas.scheduleSaveRoomDb(boundRoom.slug, false);
+            }
+            enteredSession = {
+              slug: boundRoom.slug,
+              token,
+              user: sanitizeUser(user),
+              account_vault_entry: buildAccountVaultEntry(user),
+              workspace: roomDb.workspace,
+              prefs: roomDb.prefs?.[user.user_id] || { theme_mode: "light" },
+            };
+          }
+        });
+      }
+    }
+
     res.json({
       email: cleanEmail,
       name: cleanName,
@@ -20854,6 +20912,7 @@ async function startServer() {
       rooms,
       is_platform_owner: isPlatformOwner,
       lookup_token: lookupToken,
+      entered_session: enteredSession,
     });
   });
 
@@ -21115,6 +21174,7 @@ async function startServer() {
       const cleanWorkMode = String(work_mode || user?.work_mode || "On-site").trim() || "On-site";
       const cleanNote = String(note || "").trim();
 
+      let userMutated = false;
       if (!user) {
         user = {
           user_id: `user_g_${crypto.createHash("sha1").update(`${cleanSlug}:${cleanEmail}`).digest("hex").slice(0, 10)}`,
@@ -21137,6 +21197,7 @@ async function startServer() {
           picture: resolvedPic,
         };
         roomDb.users.push(user);
+        userMutated = true;
       } else {
         if (needsOnboarding && profile_submitted === true) {
           user.name = resolvedName;
@@ -21145,24 +21206,47 @@ async function startServer() {
           user.phone = cleanPhone;
           user.work_mode = cleanWorkMode;
           if (cleanNote) user.bio = cleanNote;
+          userMutated = true;
         }
-        if (isDefaultSuperAdmin) user.role = "super_admin";
-        if (isAutoApproveEligible && user.status === "pending") user.status = "active";
-        if (!user.auth_provider) user.auth_provider = "google";
+        if (isDefaultSuperAdmin && user.role !== "super_admin") {
+          user.role = "super_admin";
+          userMutated = true;
+        }
+        if (isAutoApproveEligible && user.status === "pending") {
+          user.status = "active";
+          userMutated = true;
+        }
+        if (!user.auth_provider) {
+          user.auth_provider = "google";
+          userMutated = true;
+        }
         const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
-        if (googlePic && hasPlaceholderAvatar) {
+        if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
           user.avatar = googlePic;
           user.picture = googlePic;
+          userMutated = true;
         } else if (resolvedPic && !user.avatar) {
           user.avatar = resolvedPic;
           user.picture = resolvedPic;
+          userMutated = true;
         }
-        user.onboarding_completed = true;
+        if (user.onboarding_completed !== true) {
+          user.onboarding_completed = true;
+          userMutated = true;
+        }
       }
 
-      if (invitation) invitation.used = true;
-      unmarkUserDeleted(user.user_id, cleanEmail);
-      syncUserDivisionAndGroupMembership(user);
+      if (invitation && !invitation.used) {
+        invitation.used = true;
+        userMutated = true;
+      }
+      if (wasExplicitlyDeleted) {
+        unmarkUserDeleted(user.user_id, cleanEmail);
+        userMutated = true;
+      }
+      if (userMutated) {
+        syncUserDivisionAndGroupMembership(user);
+      }
 
       if (!isAutoApproveEligible) {
         user.online = false;
@@ -21246,10 +21330,14 @@ async function startServer() {
         });
       }
 
-      setUserOnlineStatus(user.user_id, true);
+      const onlineChanged = setUserOnlineStatus(user.user_id, true);
       const token = issueUserSession(req, res, user);
-      saveDbToFile(true);
-      saas.savePlatformState();
+      if (userMutated) {
+        saveDbToFile(true);
+        saas.savePlatformState();
+      } else if (onlineChanged) {
+        saas.scheduleSaveRoomDb(cleanSlug, false);
+      }
 
       return res.json({
         slug: cleanSlug,

@@ -27,7 +27,7 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, fileUrl, invalidateApiGetCache } from "../../lib/api";
-import { Avatar } from "../../components/common";
+import { Avatar, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
@@ -555,66 +555,66 @@ export default function HRHub() {
   }
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6 space-y-5" data-testid="hr-hub-page">
-      {/* Header Row */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-extrabold tracking-tight text-ink">HR & List Karyawan</h1>
-          <p className="mt-0.5 text-xs sm:text-sm text-sub">
-            Database karyawan aktif, sisa cuti tahunan, statistik izin, pengingat kontrak, serta pipeline rekrutmen & offering gaji.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <span
-            className="hidden md:inline-flex items-center gap-1 rounded-xl border border-border bg-surface px-2.5 h-9 text-[11px] font-semibold text-sub"
-            title={`Jatah cuti tahunan selalu reset otomatis ke kuota awal setiap 1 Januari (berikutnya: 1 Jan ${activeYear + 1}).`}
-          >
-            <CalendarDays size={12} className="text-brand" />
-            <span>Reset cuti: 1 Jan</span>
-          </span>
-          <AppSelect
-            value={String(activeYear)}
-            onChange={(e) => setActiveYear(Number(e.target.value))}
-            className="h-9 w-24 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink tabular-nums"
-            aria-label="Pilih Tahun"
-          >
-            {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1].map((y) => (
-              <option key={y} value={String(y)}>{y}</option>
-            ))}
-          </AppSelect>
-          <button
-            type="button"
-            onClick={() => loadOverview({ silent: true, forceFresh: true })}
-            disabled={refreshing}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
-          >
-            <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
-            <span>Sinkron</span>
-          </button>
-          {activeTab === "employees" ? (
+    <div
+      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      data-testid="hr-hub-page"
+    >
+      <PageHeader
+        icon={UserCheck}
+        title="HR & List Karyawan"
+        subtitle="Database karyawan aktif, sisa cuti tahunan, statistik izin, pengingat kontrak, serta pipeline rekrutmen & offering gaji."
+        actions={
+          <div className="flex items-center gap-2 flex-nowrap whitespace-nowrap">
+            <span
+              className="hidden md:inline-flex items-center gap-1 rounded-xl border border-border bg-surface px-2.5 h-10 text-[11px] font-semibold text-sub"
+              title={`Jatah cuti tahunan selalu reset otomatis ke kuota awal setiap 1 Januari (berikutnya: 1 Jan ${activeYear + 1}).`}
+            >
+              <CalendarDays size={13} className="text-brand" />
+              <span>Reset cuti: 1 Jan</span>
+            </span>
+            <AppSelect
+              value={String(activeYear)}
+              onChange={(e) => setActiveYear(Number(e.target.value))}
+              className="h-10 w-24 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink tabular-nums"
+              aria-label="Pilih Tahun"
+            >
+              {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1].map((y) => (
+                <option key={y} value={String(y)}>{y}</option>
+              ))}
+            </AppSelect>
             <button
               type="button"
-              onClick={() => setEmpDrawer({ open: true, mode: "add", employee: null })}
-              className="btn-accent inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
-              data-testid="hr-add-employee-btn"
+              onClick={() => loadOverview({ silent: true, forceFresh: true })}
+              disabled={refreshing}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
             >
-              <Plus size={14} />
-              <span>Tambah Karyawan</span>
+              <RefreshCw size={14} className={refreshing ? "animate-spin text-brand" : ""} />
+              <span>Sinkron</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setCandDrawer({ open: true, candidate: null })}
-              className="btn-accent inline-flex h-9 items-center gap-1.5 px-3.5 text-xs font-bold whitespace-nowrap"
-              data-testid="hr-add-candidate-btn"
-            >
-              <Plus size={14} />
-              <span>Tambah Kandidat / MOM</span>
-            </button>
-          )}
-        </div>
-      </div>
+            {activeTab === "employees" ? (
+              <button
+                type="button"
+                onClick={() => setEmpDrawer({ open: true, mode: "add", employee: null })}
+                className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                data-testid="hr-add-employee-btn"
+              >
+                <Plus size={15} />
+                <span>Tambah Karyawan</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCandDrawer({ open: true, candidate: null })}
+                className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                data-testid="hr-add-candidate-btn"
+              >
+                <Plus size={15} />
+                <span>Tambah Kandidat / MOM</span>
+              </button>
+            )}
+          </div>
+        }
+      />
 
       {/* Top 4 KPI Cards (Uniform with Platform Dashboard Style) */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -926,9 +926,9 @@ export default function HRHub() {
                   <th className="px-3 py-2.5">Status & Kontrak</th>
                   <th className="px-3 py-2.5">Kantor & Mode Kerja</th>
                   <th className="px-3 py-2.5 text-right" title={`Reset otomatis ke jatah awal tiap 1 Januari`}>
-                    Sisa Cuti {activeYear}
+                    Sisa Cuti
                   </th>
-                  <th className="px-3 py-2.5 text-right">Izin {activeYear}</th>
+                  <th className="px-3 py-2.5 text-right">Izin</th>
                   <th className="px-4 py-2.5 text-right">Aksi</th>
                 </tr>
               </thead>
