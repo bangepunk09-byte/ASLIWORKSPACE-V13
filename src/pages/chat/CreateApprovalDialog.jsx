@@ -225,8 +225,8 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
     try {
       const uploaded = [];
       for (const file of fileList) {
-        if (file.size > 15 * 1024 * 1024) {
-          toast.error(`File "${file.name}" melebihi batas 15 MB.`);
+        if (file.size > 10 * 1024 * 1024) {
+          toast.error(`File "${file.name}" melebihi batas maksimal 10 MB.`);
           continue;
         }
         const up = await uploadFile(file);

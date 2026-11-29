@@ -30,6 +30,7 @@ import {
   registerSalesPipelineRoutes,
   evaluateSalesPipelineReminders,
   canAccessSalesPipelineServer,
+  buildSalesOverviewForUser,
 } from './src/server/salesPipeline.js';
 import {
   getMasterKey,
@@ -185,10 +186,25 @@ async function startServer() {
     return notif;
   };
 
+  const MAX_UPLOAD_FILE_BYTES = 10 * 1024 * 1024;
   const upload = multer({
     storage: multer.memoryStorage(),
-    limits: { fileSize: 15 * 1024 * 1024 }
+    limits: { fileSize: MAX_UPLOAD_FILE_BYTES }
   });
+  const uploadSingleFile = (req: any, res: any, next: any) => {
+    upload.single("file")(req, res, (err: any) => {
+      if (err) {
+        if (err?.code === "LIMIT_FILE_SIZE") {
+          return res.status(413).json({ detail: "Ukuran file melebihi batas maksimal 10 MB." });
+        }
+        return res.status(400).json({ detail: err?.message || "Gagal mengunggah file." });
+      }
+      if (req.file && req.file.size > MAX_UPLOAD_FILE_BYTES) {
+        return res.status(413).json({ detail: "Ukuran file melebihi batas maksimal 10 MB." });
+      }
+      next();
+    });
+  };
 
   app.set('trust proxy', 1);
   app.set('etag', 'strong');
@@ -848,6 +864,7 @@ async function startServer() {
           ensureWorkspaceCheckpointTemplates();
           migrateSecurityAtRest();
           sanitizeConversationsAndMessages();
+          migrateInlineDataImagesInDb();
           // Ensure designated @asliri.id super_admin accounts retain super_admin role across Cloud SQL hydrations (never revive deleted accounts)
           for (const targetEmail of ["saeful@asliri.id", "saeful.rohman@asliri.id"]) {
             if (isUserExplicitlyDeleted(undefined, targetEmail)) continue;
@@ -1045,10 +1062,144 @@ async function startServer() {
     return db.workspace.checkpoint_templates;
   }
 
+  const INLINE_DATA_IMAGE_RE = /data:image\/(png|jpeg|jpg|gif|webp);base64,([A-Za-z0-9+/=]{2048,})/gi;
+
+  function externalizeInlineImagesInHtml(html: any): string {
+    if (typeof html !== "string" || !html.includes("data:image/")) return html;
+    let changed = false;
+    const replaced = html.replace(INLINE_DATA_IMAGE_RE, (fullMatch, rawExt, b64) => {
+      try {
+        const cleanB64 = String(b64 || "").replace(/\s+/g, "");
+        const buf = Buffer.from(cleanB64, "base64");
+        if (!buf || buf.length < 64) return fullMatch;
+        const extNorm = String(rawExt || "png").toLowerCase() === "jpeg" ? "jpg" : String(rawExt || "png").toLowerCase();
+        const mimetype = extNorm === "jpg" ? "image/jpeg" : `image/${extNorm}`;
+        const hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 20);
+        const fileId = `img_${hash}`;
+        const filename = `${fileId}.${extNorm}`;
+        const diskPath = path.join(UPLOADS_DIR, filename);
+
+        if (!fs.existsSync(UPLOADS_DIR)) {
+          fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+        }
+        if (!fs.existsSync(diskPath)) {
+          fs.writeFileSync(diskPath, buf);
+        }
+
+        if (!db.files || typeof db.files !== "object") db.files = {};
+        if (!db.files[fileId]) {
+          db.files[fileId] = {
+            id: fileId,
+            name: filename,
+            filename,
+            mimetype,
+            size: buf.length,
+          };
+          void saveUploadedFileToPostgres({
+            id: fileId,
+            filename,
+            originalName: filename,
+            mimetype,
+            sizeBytes: buf.length,
+            buffer: buf,
+          }).catch(() => {});
+        }
+        changed = true;
+        return `/api/files/${fileId}`;
+      } catch {
+        return fullMatch;
+      }
+    });
+    return changed ? replaced : html;
+  }
+
+  function slimEmbeddedTaskSnapshot(taskObj: any) {
+    if (!taskObj || typeof taskObj !== "object") return taskObj;
+    const approvals = taskObj.approvals || taskObj.approval || undefined;
+    return {
+      id: taskObj.id,
+      number: taskObj.number,
+      number_str: taskObj.number_str,
+      title: taskObj.title,
+      status: taskObj.status,
+      priority: taskObj.priority,
+      progress: taskObj.progress,
+      deadline: taskObj.deadline ?? null,
+      deadline_compliance: taskObj.deadline_compliance,
+      department: taskObj.department,
+      board_id: taskObj.board_id,
+      project_id: taskObj.project_id ?? null,
+      assignee_id: taskObj.assignee_id ?? null,
+      assignee_ids: Array.isArray(taskObj.assignee_ids) ? taskObj.assignee_ids : [],
+      requestor_id: taskObj.requestor_id ?? null,
+      requestor_ids: Array.isArray(taskObj.requestor_ids) ? taskObj.requestor_ids : [],
+      created_by: taskObj.created_by ?? null,
+      link_url: taskObj.link_url ?? "",
+      completed_at: taskObj.completed_at ?? null,
+      updated_at: taskObj.updated_at ?? null,
+      ...(approvals ? { approvals: { ...approvals }, approval: { ...approvals } } : {}),
+    };
+  }
+
+  function migrateInlineDataImagesInDb(): boolean {
+    let migrated = false;
+    if (Array.isArray(db.tasks)) {
+      for (const t of db.tasks) {
+        if (!t || typeof t !== "object") continue;
+        if (typeof t.description === "string" && t.description.includes("data:image/")) {
+          const nextDesc = externalizeInlineImagesInHtml(t.description);
+          if (nextDesc !== t.description) {
+            t.description = nextDesc;
+            migrated = true;
+          }
+        }
+      }
+    }
+    if (Array.isArray(db.messages)) {
+      for (const m of db.messages) {
+        if (!m || typeof m !== "object") continue;
+        if (m.task && typeof m.task === "object") {
+          const hasHeavyFields =
+            "description" in m.task ||
+            "activity" in m.task ||
+            "comments" in m.task ||
+            "checkpoints" in m.task ||
+            "attachments" in m.task;
+          if (hasHeavyFields) {
+            if (typeof m.task.description === "string" && m.task.description.includes("data:image/")) {
+              externalizeInlineImagesInHtml(m.task.description);
+            }
+            m.task = slimEmbeddedTaskSnapshot(m.task);
+            migrated = true;
+          }
+        }
+      }
+    }
+    if (Array.isArray(db.posts)) {
+      for (const p of db.posts) {
+        if (!p || typeof p !== "object") continue;
+        if (typeof p.content === "string" && p.content.includes("data:image/")) {
+          const nextContent = externalizeInlineImagesInHtml(p.content);
+          if (nextContent !== p.content) {
+            p.content = nextContent;
+            migrated = true;
+          }
+        }
+      }
+    }
+    if (migrated) {
+      console.log("[Perf] Externalized inline base64 images & slimmed embedded task snapshots in DB.");
+    }
+    return migrated;
+  }
+
   // Load persistent DB state on startup
   loadDbFromFile();
   ensureMarketplaceData(db);
   ensureWorkspaceCheckpointTemplates();
+  if (migrateInlineDataImagesInDb()) {
+    saveDbToFile(true);
+  }
 
   // Clean up any historical approval/rejection text messages so only clean approval cards remain
   if (Array.isArray(db.messages)) {
@@ -2504,7 +2655,9 @@ async function startServer() {
         const oldId = b.id;
         b.id = officialId;
         b.department = cleanDiv;
-        b.name = cleanDiv;
+        if (!b.custom_name_set || !String(b.name || "").trim()) {
+          b.name = cleanDiv;
+        }
         b.color = b.color || color;
         b.board_type = "department";
         b.is_collaborative = false;
@@ -2570,11 +2723,17 @@ async function startServer() {
     // 1. Ensure every custom collaborative board has a linked project in db.projects
     db.boards.forEach((b: any) => {
       if (String(b.id || "").startsWith("brd_div_")) return;
+      const isSalesBoard = b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline";
+      if (isSalesBoard) {
+        b.system_key = "sales_pipeline";
+        b.is_protected = true;
+      }
       let linkedPrj = db.projects.find(
         (p: any) =>
           p &&
           ((b.project_id && p.id === b.project_id) ||
             p.board_id === b.id ||
+            (isSalesBoard && (p.id === "prj_board_sales_pipeline" || p.system_key === "sales_pipeline")) ||
             String(p.name || "").trim().toLowerCase() === String(b.name || "").trim().toLowerCase())
       );
       if (!linkedPrj) {
@@ -2591,12 +2750,17 @@ async function startServer() {
           member_ids: Array.isArray(b.member_ids) ? b.member_ids : [],
           label_ids: [],
           department: "Semua Divisi",
+          ...(isSalesBoard ? { system_key: "sales_pipeline", is_protected: true } : {}),
           created_at: b.created_at || new Date().toISOString()
         };
         db.projects.push(linkedPrj);
       } else {
         linkedPrj.board_id = b.id;
         if (b.color && !linkedPrj.color) linkedPrj.color = b.color;
+        if (isSalesBoard) {
+          linkedPrj.system_key = "sales_pipeline";
+          linkedPrj.is_protected = true;
+        }
       }
       b.project_id = linkedPrj.id;
     });
@@ -2622,7 +2786,7 @@ async function startServer() {
           department: "Semua Divisi",
           board_type: "collaborative",
           is_collaborative: true,
-          all_workspace_members: true,
+          all_workspace_members: false,
           project_id: p.id,
           invited_member_ids: Array.isArray(p.member_ids) ? p.member_ids : [],
           member_ids: Array.isArray(p.member_ids) ? p.member_ids : [],
@@ -4442,7 +4606,7 @@ async function startServer() {
         if (m && m.task_id === tid && m.type === "approval_card") {
           const cardCount = Array.isArray(m.approvals?.approved_by) ? m.approvals.approved_by.length : 0;
           if (m.task?.status !== "done" || cardCount < mergedApproved.length) {
-            m.task = { ...task };
+            m.task = slimEmbeddedTaskSnapshot(task);
             m.approvals = { ...task.approvals };
             changed = true;
           }
@@ -9047,6 +9211,9 @@ async function startServer() {
         status: "pending"
       },
       ...req.body,
+      ...(typeof req.body.description === "string"
+        ? { description: externalizeInlineImagesInHtml(req.body.description) }
+        : {}),
       id: newTaskId,
       number: nextTaskNum,
       number_str: taskNum,
@@ -10736,7 +10903,7 @@ async function startServer() {
           t.approval = resetApprovals;
           (db.messages || []).forEach((m: any) => {
             if (m.task_id === t.id && m.type === "approval_card") {
-              m.task = { ...t, status: effectiveStatus, approvals: resetApprovals, approval: resetApprovals };
+              m.task = slimEmbeddedTaskSnapshot({ ...t, status: effectiveStatus, approvals: resetApprovals, approval: resetApprovals });
               m.approvals = { ...resetApprovals };
               broadcast({ type: "message:update", data: m });
             }
@@ -10754,6 +10921,10 @@ async function startServer() {
     if (isLockedByApproval) {
       delete req.body.approvals;
       delete req.body.approval;
+    }
+
+    if (typeof req.body.description === "string" && req.body.description.includes("data:image/")) {
+      req.body.description = externalizeInlineImagesInHtml(req.body.description);
     }
 
     req.body.updated_at = new Date().toISOString();
@@ -11302,36 +11473,100 @@ async function startServer() {
   });
 
 
+  function isProtectedSalesPipelineBoard(b: any): boolean {
+    if (!b) return false;
+    return b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline";
+  }
+
+  function isProtectedSalesPipelineProject(p: any): boolean {
+    if (!p) return false;
+    return (
+      p.id === "prj_board_sales_pipeline" ||
+      p.board_id === "board_sales_pipeline" ||
+      p.system_key === "sales_pipeline"
+    );
+  }
+
+  function canUserAccessProject(user: any, p: any, linkedBoard?: any): boolean {
+    if (!user?.user_id || !p) return false;
+    const board =
+      linkedBoard !== undefined
+        ? linkedBoard
+        : (db.boards || []).find((b: any) => b && (b.project_id === p.id || (p.board_id && b.id === p.board_id)));
+    const isSalesPrj = isProtectedSalesPipelineProject(p) || isProtectedSalesPipelineBoard(board);
+    if (isSalesPrj) {
+      return canAccessSalesPipelineServer(user);
+    }
+    const uid = String(user.user_id);
+    if (String(p.owner_id || "") === uid) return true;
+    if (board && String(board.created_by || "") === uid) return true;
+    const memberSet = new Set<string>(
+      [
+        ...(Array.isArray(p.member_ids) ? p.member_ids : []),
+        ...(Array.isArray(board?.member_ids) ? board.member_ids : []),
+        ...(Array.isArray(board?.invited_member_ids) ? board.invited_member_ids : []),
+        ...(Array.isArray(board?.chat_invited_member_ids) ? board.chat_invited_member_ids : []),
+      ]
+        .filter(Boolean)
+        .map(String)
+    );
+    if (memberSet.has(uid)) return true;
+    if (board) {
+      const scopeInfo = getBoardAllowedMemberIds(board);
+      if (scopeInfo.allowedIds.includes(uid)) return true;
+    }
+    return false;
+  }
+
+  function buildProjectsListForUser(user: any) {
+    if (!user?.user_id) return [];
+    const boards = Array.isArray(db.boards) ? db.boards : [];
+    const tasksAll = Array.isArray(db.tasks) ? db.tasks : [];
+    return (Array.isArray(db.projects) ? db.projects : [])
+      .map((p: any) => {
+        const linkedBoard = boards.find((b: any) => b && (b.project_id === p.id || (p.board_id && b.id === p.board_id)));
+        if (!canUserAccessProject(user, p, linkedBoard)) return null;
+        const boardId = p.board_id || linkedBoard?.id || null;
+        const tasks = tasksAll.filter(
+          (t: any) => !t.archived && (t.project_id === p.id || (boardId && t.board_id === boardId))
+        );
+        const task_done = tasks.filter((t: any) => t.status === "done").length;
+        const task_total = tasks.length;
+        const progress = task_total > 0 ? Math.round((task_done / task_total) * 100) : 0;
+        const isProtected = isProtectedSalesPipelineProject(p) || isProtectedSalesPipelineBoard(linkedBoard);
+        return {
+          ...p,
+          board_id: boardId,
+          is_protected: isProtected,
+          ...(isProtected ? { system_key: "sales_pipeline" } : {}),
+          member_ids: p.member_ids || linkedBoard?.member_ids || [],
+          label_ids: p.label_ids || [],
+          status: p.status || "active",
+          task_done,
+          task_total,
+          progress
+        };
+      })
+      .filter(Boolean);
+  }
+
   app.get("/api/projects", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     syncDivisionsToBoards();
-    const list = db.projects.map((p: any) => {
-      const linkedBoard = (db.boards || []).find((b: any) => b.project_id === p.id || (p.board_id && b.id === p.board_id));
-      const boardId = p.board_id || linkedBoard?.id || null;
-      const tasks = (db.tasks || []).filter(
-        (t: any) => !t.archived && (t.project_id === p.id || (boardId && t.board_id === boardId))
-      );
-      const task_done = tasks.filter((t: any) => t.status === "done").length;
-      const task_total = tasks.length;
-      const progress = task_total > 0 ? Math.round((task_done / task_total) * 100) : 0;
-      return {
-        ...p,
-        board_id: boardId,
-        member_ids: p.member_ids || linkedBoard?.member_ids || [],
-        label_ids: p.label_ids || [],
-        status: p.status || "active",
-        task_done,
-        task_total,
-        progress
-      };
-    });
-    res.json(list);
+    res.json(buildProjectsListForUser(reqUser));
   });
 
   app.get("/api/projects/:id", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     syncDivisionsToBoards();
     const p = db.projects.find((x: any) => x.id === req.params.id);
     if (!p) return res.status(404).json({ detail: "Project not found" });
     const linkedBoard = (db.boards || []).find((b: any) => b.project_id === p.id || (p.board_id && b.id === p.board_id));
+    if (!canUserAccessProject(reqUser, p, linkedBoard)) {
+      return res.status(403).json({ detail: "Anda tidak memiliki akses ke proyek kolaborasi ini." });
+    }
     const boardId = p.board_id || linkedBoard?.id || null;
     const tasks = (db.tasks || []).filter(
       (t: any) => !t.archived && (t.project_id === p.id || (boardId && t.board_id === boardId))
@@ -11339,9 +11574,12 @@ async function startServer() {
     const task_done = tasks.filter((t: any) => t.status === "done").length;
     const task_total = tasks.length;
     const progress = task_total > 0 ? Math.round((task_done / task_total) * 100) : 0;
+    const isProtected = isProtectedSalesPipelineProject(p) || isProtectedSalesPipelineBoard(linkedBoard);
     res.json({
       ...p,
       board_id: boardId,
+      is_protected: isProtected,
+      ...(isProtected ? { system_key: "sales_pipeline" } : {}),
       member_ids: p.member_ids || linkedBoard?.member_ids || [],
       label_ids: p.label_ids || [],
       status: p.status || "active",
@@ -11356,14 +11594,17 @@ async function startServer() {
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const actorUid = actor.user_id;
     const nowIso = new Date().toISOString();
+    const resolvedOwnerId = String(req.body?.owner_id || actorUid).trim() || actorUid;
+    const rawMembers = Array.isArray(req.body?.member_ids) ? req.body.member_ids.filter(Boolean) : (actorUid ? [actorUid] : []);
+    const memberIds = Array.from(new Set([resolvedOwnerId, ...rawMembers].filter(Boolean)));
     const p: any = {
       id: `prj_${Date.now()}`,
       status: "active",
       progress: 0,
-      owner_id: actorUid,
-      member_ids: req.body.member_ids || (actorUid ? [actorUid] : []),
       label_ids: req.body.label_ids || [],
       ...req.body,
+      owner_id: resolvedOwnerId,
+      member_ids: memberIds,
       created_at: nowIso
     };
     const b: any = {
@@ -11374,11 +11615,11 @@ async function startServer() {
       department: "Semua Divisi",
       board_type: "collaborative",
       is_collaborative: true,
-      all_workspace_members: true,
+      all_workspace_members: false,
       project_id: p.id,
       invited_member_ids: p.member_ids,
       member_ids: p.member_ids,
-      created_by: actorUid,
+      created_by: resolvedOwnerId,
       created_at: nowIso
     };
     p.board_id = b.id;
@@ -11395,15 +11636,31 @@ async function startServer() {
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const p = db.projects.find((x: any) => x.id === req.params.id);
     if (!p) return res.status(404).json({ detail: "Project not found" });
-    Object.assign(p, req.body);
+    const patch = { ...(req.body || {}) };
+    delete patch.id;
+    delete patch.system_key;
+    delete patch.is_protected;
+    if (patch.owner_id !== undefined) {
+      const nextOwner = String(patch.owner_id || "").trim();
+      if (nextOwner) {
+        patch.owner_id = nextOwner;
+      } else {
+        delete patch.owner_id;
+      }
+    }
+    Object.assign(p, patch);
     if (!Array.isArray(p.member_ids)) p.member_ids = [];
+    if (p.owner_id && !p.member_ids.includes(p.owner_id)) {
+      p.member_ids = [p.owner_id, ...p.member_ids];
+    }
     if (!Array.isArray(p.label_ids)) p.label_ids = [];
     const linkedBoard = (db.boards || []).find((b: any) => b.project_id === p.id || (p.board_id && b.id === p.board_id));
     if (linkedBoard) {
       if (p.name) linkedBoard.name = p.name;
       if (p.description !== undefined) linkedBoard.description = p.description;
       if (p.color) linkedBoard.color = p.color;
-      if (Array.isArray(req.body.member_ids)) {
+      if (p.owner_id) linkedBoard.created_by = p.owner_id;
+      if (Array.isArray(req.body.member_ids) || patch.owner_id) {
         linkedBoard.member_ids = p.member_ids;
         linkedBoard.invited_member_ids = p.member_ids;
       }
@@ -11411,19 +11668,36 @@ async function startServer() {
     saveDbToFile();
     broadcast({ type: "boards:changed" });
     broadcast({ type: "projects:changed" });
-    res.json(p);
+    res.json({
+      ...p,
+      is_protected: isProtectedSalesPipelineProject(p) || isProtectedSalesPipelineBoard(linkedBoard),
+    });
   });
 
   app.delete("/api/projects/:id", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const target = db.projects.find((x: any) => x.id === req.params.id);
-    db.projects = db.projects.filter((x: any) => x.id !== req.params.id);
-    if (target) {
-      db.boards = (db.boards || []).filter(
-        (b: any) => String(b.id || "").startsWith("brd_div_") || (b.project_id !== req.params.id && b.id !== target.board_id)
-      );
+    if (!target) return res.status(404).json({ detail: "Proyek tidak ditemukan." });
+    const linkedBoard = (db.boards || []).find((b: any) => b.project_id === target.id || (target.board_id && b.id === target.board_id));
+    if (isProtectedSalesPipelineProject(target) || isProtectedSalesPipelineBoard(linkedBoard)) {
+      return res.status(403).json({
+        detail: "Proyek Sales Pipeline tidak dapat dihapus karena merupakan proyek bawaan fitur Sales Pipeline.",
+      });
     }
+    const isAdminOrMgr = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(reqUser.role);
+    if (!isAdminOrMgr && target.owner_id !== reqUser.user_id) {
+      return res.status(403).json({
+        detail: "Hanya pemilik proyek, Manajer, atau Admin yang dapat menghapus proyek ini.",
+      });
+    }
+    db.projects = db.projects.filter((x: any) => x.id !== req.params.id);
+    db.boards = (db.boards || []).filter(
+      (b: any) =>
+        String(b.id || "").startsWith("brd_div_") ||
+        isProtectedSalesPipelineBoard(b) ||
+        (b.project_id !== req.params.id && b.id !== target.board_id)
+    );
     saveDbToFile();
     broadcast({ type: "boards:changed" });
     broadcast({ type: "projects:changed" });
@@ -11444,15 +11718,23 @@ async function startServer() {
 
     const userDept = String(user.department || "").trim().toLowerCase();
     const isSuper = user.role === "super_admin" || user.role === "workspace_admin";
+    const isAdminOrMgr = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(user.role);
+    const hasSalesFeature = canAccessSalesPipelineServer(user);
 
     const enriched = (db.boards || []).map((b: any) => {
       const boardDept = String(b.department || "").trim().toLowerCase();
       const scopeInfo = getBoardAllowedMemberIds(b);
       const isCollab = scopeInfo.isCollab;
+      const isSalesBoard = isProtectedSalesPipelineBoard(b);
       const isDeptMember = Boolean(userDept && boardDept === userDept);
       const isInvited = Boolean(Array.isArray(b.invited_member_ids) && b.invited_member_ids.includes(user.user_id));
       const isAllowedMember = scopeInfo.allowedIds.includes(user.user_id);
       const isCreator = b.created_by === user.user_id;
+      const isAccessible = isSalesBoard
+        ? hasSalesFeature
+        : isCollab
+        ? isInvited || isAllowedMember || isCreator
+        : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
 
       return {
         ...b,
@@ -11468,11 +11750,11 @@ async function startServer() {
         member_ids: scopeInfo.allowedIds,
         is_dept_member: isDeptMember,
         is_invited: isInvited,
-        is_accessible: isSuper || isDeptMember || isInvited || isAllowedMember || isCreator
+        is_accessible: isAccessible
       };
     });
 
-    if (isSuper || req.query.all === "1" || req.query.scope === "all") {
+    if (isAdminOrMgr && (req.query.all === "1" || req.query.scope === "all")) {
       return res.json(enriched);
     }
 
@@ -11801,8 +12083,42 @@ async function startServer() {
     const b = db.boards.find((x: any) => x.id === req.params.id);
     if (!b) return res.status(404).json({ detail: "Board not found" });
     const isOfficialDiv = String(b.id || "").startsWith("brd_div_");
-    Object.assign(b, req.body);
-    if (!isOfficialDiv) {
+    const isAdminOrMgr = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(reqUser.role);
+    const userLevel = String(reqUser.org_level || "").trim().toLowerCase();
+    const isDeptLeader =
+      ["c level", "direktur", "manager", "lead"].includes(userLevel) &&
+      String(reqUser.department || "").trim().toLowerCase() === String(b.department || "").trim().toLowerCase();
+    if (isOfficialDiv && !isAdminOrMgr && !isDeptLeader) {
+      return res.status(403).json({ detail: "Hanya Admin, Manajer, atau Lead divisi yang dapat mengubah nama board divisi." });
+    }
+    const patch = { ...(req.body || {}) };
+    delete patch.id;
+    delete patch.system_key;
+    delete patch.is_protected;
+
+    if (isOfficialDiv) {
+      if (patch.reset_name) {
+        b.name = b.department || b.name;
+        b.custom_name_set = false;
+      } else if (patch.name !== undefined) {
+        const cleanName = String(patch.name || "").trim();
+        if (!cleanName) {
+          return res.status(400).json({ detail: "Nama board tidak boleh kosong." });
+        }
+        b.name = cleanName;
+        b.custom_name_set = cleanName !== String(b.department || "").trim();
+      }
+      if (patch.description !== undefined) b.description = String(patch.description || "");
+      if (patch.color) b.color = patch.color;
+    } else {
+      if (patch.name !== undefined) {
+        const cleanName = String(patch.name || "").trim();
+        if (!cleanName) {
+          return res.status(400).json({ detail: "Nama board tidak boleh kosong." });
+        }
+        patch.name = cleanName;
+      }
+      Object.assign(b, patch);
       b.is_collaborative = true;
       b.board_type = "collaborative";
       b.department = "Semua Divisi";
@@ -11959,12 +12275,23 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const target = db.boards.find((b: any) => b.id === req.params.id);
-    db.boards = db.boards.filter((b: any) => b.id !== req.params.id);
-    if (target && !String(target.id || "").startsWith("brd_div_")) {
-      db.projects = (db.projects || []).filter(
-        (p: any) => p.id !== target.project_id && p.board_id !== target.id
-      );
+    if (!target) return res.status(404).json({ detail: "Board tidak ditemukan." });
+    if (isProtectedSalesPipelineBoard(target)) {
+      return res.status(403).json({
+        detail: "Board Sales Pipeline tidak dapat dihapus karena merupakan board bawaan fitur Sales Pipeline.",
+      });
     }
+    if (String(target.id || "").startsWith("brd_div_")) {
+      return res.status(403).json({
+        detail: "Board resmi divisi tidak dapat dihapus.",
+      });
+    }
+    db.boards = db.boards.filter((b: any) => b.id !== req.params.id);
+    db.projects = (db.projects || []).filter(
+      (p: any) =>
+        isProtectedSalesPipelineProject(p) ||
+        (p.id !== target.project_id && p.board_id !== target.id)
+    );
     saveDbToFile();
     broadcast({ type: "tasks:changed" });
     broadcast({ type: "boards:changed" });
@@ -12812,7 +13139,7 @@ async function startServer() {
     res.send(csv);
   });
 
-  app.post("/api/org/import", upload.single("file"), (req: any, res) => {
+  app.post("/api/org/import", uploadSingleFile, (req: any, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     if (!["super_admin", "workspace_admin"].includes(reqUser.role)) {
@@ -13549,7 +13876,7 @@ async function startServer() {
   // Warm all user/group avatar files into RAM immediately on boot for <0.5ms serving
   void warmAvatarFilesInRam();
 
-  app.post("/api/upload", upload.single("file"), async (req: any, res) => {
+  app.post("/api/upload", uploadSingleFile, async (req: any, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     if (!req.file) {
@@ -14653,6 +14980,7 @@ async function startServer() {
         }
         return {
           ...t,
+          activity: Array.isArray(t.activity) ? t.activity.slice(0, 12) : [],
           ...(approvedArr.length >= 2 && t.status !== "done"
             ? {
                 status: "done",
@@ -14684,9 +15012,11 @@ async function startServer() {
     const deletedGcalIds = new Set(Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : []);
     const deletedMeetingKeys = new Set(Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : []);
     const seenMeetingKeys = new Set<string>();
+    const meetingCutoffIso = new Date(nowMs - 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
     const activeMeetings = (db.meetings || [])
       .filter((m: any) => {
         if (!m || !m.id) return false;
+        if (m.date && String(m.date) < meetingCutoffIso) return false;
         const gcalId = String(m.gcal_event_id || (String(m.id).startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : ""));
         const key = makeMeetingKey(m);
         if (deletedMeetingIds.has(m.id) || (gcalId && deletedGcalIds.has(gcalId)) || deletedMeetingKeys.has(key)) {
@@ -14696,7 +15026,8 @@ async function startServer() {
         seenMeetingKeys.add(key);
         return true;
       })
-      .sort((a: any, b: any) => new Date(`${a.date}T${a.start_time}`).getTime() - new Date(`${b.date}T${b.start_time}`).getTime());
+      .sort((a: any, b: any) => new Date(`${a.date}T${a.start_time}`).getTime() - new Date(`${b.date}T${b.start_time}`).getTime())
+      .slice(0, 120);
 
     const userNotes = (Array.isArray(db.circle_notes) ? db.circle_notes : [])
       .filter((n: any) => n && n.user_id === uid)
@@ -14734,14 +15065,21 @@ async function startServer() {
     const userDept = String(reqUser.department || "").trim().toLowerCase();
     const isSuper = reqUser.role === "super_admin" || reqUser.role === "workspace_admin";
     const isManagerOrAdmin = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(reqUser.role);
+    const hasSalesFeature = canAccessSalesPipelineServer(reqUser);
     const enrichedBoards = (db.boards || []).map((b: any) => {
       const boardDept = String(b.department || "").trim().toLowerCase();
       const scopeInfo = getBoardAllowedMemberIds(b);
       const isCollab = scopeInfo.isCollab;
+      const isSalesBoard = isProtectedSalesPipelineBoard(b);
       const isDeptMember = Boolean(userDept && boardDept === userDept);
       const isInvited = Boolean(Array.isArray(b.invited_member_ids) && b.invited_member_ids.includes(uid));
       const isAllowedMember = scopeInfo.allowedIds.includes(uid);
       const isCreator = b.created_by === uid;
+      const isAccessible = isSalesBoard
+        ? hasSalesFeature
+        : isCollab
+        ? isInvited || isAllowedMember || isCreator
+        : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
       return {
         ...b,
         board_type: isCollab ? (b.board_type || "collaborative") : "department",
@@ -14756,10 +15094,10 @@ async function startServer() {
         member_ids: scopeInfo.allowedIds,
         is_dept_member: isDeptMember,
         is_invited: isInvited,
-        is_accessible: isSuper || isDeptMember || isInvited || isAllowedMember || isCreator,
+        is_accessible: isAccessible,
       };
     });
-    const visibleBoards = isSuper ? enrichedBoards : enrichedBoards.filter((b: any) => b.is_accessible);
+    const visibleBoards = enrichedBoards.filter((b: any) => b.is_accessible);
     const sortedOrgUnits = [...(db.org_units || [])].sort((a: any, b: any) => (a.order ?? 999) - (b.order ?? 999));
     const stickersPayload = {
       recent: db.recent_stickers || [],
@@ -14799,7 +15137,7 @@ async function startServer() {
       users: sanitizeUsersList(db.users),
       labels: db.labels || [],
       notifications: {
-        items: myNotifs.slice(0, 80),
+        items: myNotifs.slice(0, 60),
         unread: unreadNotifs,
       },
       conversations: buildConversationsListForUser(reqUser, 30),
@@ -14814,7 +15152,8 @@ async function startServer() {
       groups: buildGroupsBrowseList(reqUser),
       meetings: activeMeetings,
       notes: userNotes,
-      projects: Array.isArray(db.projects) ? db.projects : [],
+      projects: buildProjectsListForUser(reqUser),
+      sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
       stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
       can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
       ...adminPayload,
@@ -16492,7 +16831,7 @@ async function startServer() {
         text: `${task.title} (${task.number_str})`,
         type: "approval_card",
         task_id: task.id,
-        task: { ...task },
+        task: slimEmbeddedTaskSnapshot(task),
         approvals: { ...task.approvals },
         created_at: new Date().toISOString()
       };
@@ -16666,7 +17005,7 @@ async function startServer() {
     // Sync any message cards in db.messages
     db.messages.forEach((m: any) => {
       if (m.task_id === task.id && m.type === "approval_card") {
-        m.task = { ...task };
+        m.task = slimEmbeddedTaskSnapshot(task);
         m.approvals = { ...task.approvals };
         broadcast({ type: "message:update", data: m });
       }
@@ -20383,7 +20722,7 @@ async function startServer() {
         .filter((m: any) => !m.deleted && visibleConvIds.has(String(m.conversation_id || "")) && (m.text || "").toLowerCase().includes(q))
         .slice(0, 6),
       projects: (db.projects || [])
-        .filter((p: any) => (p.name || "").toLowerCase().includes(q))
+        .filter((p: any) => canUserAccessProject(reqUser, p) && (p.name || "").toLowerCase().includes(q))
         .slice(0, 6),
       polls: (db.polls || [])
         .filter((p: any) => (!p.conversation_id || visibleConvIds.has(String(p.conversation_id))) && (p.question || "").toLowerCase().includes(q))
@@ -20439,7 +20778,7 @@ async function startServer() {
     });
   };
 
-  app.post("/api/saas/upload-branding", upload.single("file"), async (req: any, res) => {
+  app.post("/api/saas/upload-branding", uploadSingleFile, async (req: any, res) => {
     try {
       if (!req.file) {
         return res.status(400).json({ detail: "File gambar wajib dipilih." });

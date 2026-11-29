@@ -671,3 +671,166 @@ if (typeof window !== "undefined") {
   initKeyboardTypingSound();
 }
 
+function playNoiseBurst(ctx, startTime, duration, freq, q, gainPeak) {
+  const sampleRate = ctx.sampleRate || 44100;
+  const frameCount = Math.max(1, Math.floor(sampleRate * duration));
+  const buffer = ctx.createBuffer(1, frameCount, sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < frameCount; i++) {
+    data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / frameCount, 1.8);
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.frequency.setValueAtTime(freq, startTime);
+  filter.Q.setValueAtTime(q, startTime);
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(gainPeak, startTime);
+  gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(startTime);
+  src.stop(startTime + duration + 0.01);
+}
+
+function playTone(ctx, { type = "sine", freq, endFreq, start, dur, peak = 0.14 }) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, start);
+  if (endFreq && endFreq !== freq) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), start + dur * 0.85);
+  }
+  gain.gain.setValueAtTime(0.0008, start);
+  gain.gain.linearRampToValueAtTime(peak, start + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.0008, start + dur);
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + dur + 0.02);
+}
+
+export function playReactionSound(emoji = "👍") {
+  if (!isSoundEnabled()) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const wsCfg = getWorkspaceSoundConfig();
+    const vol = Math.max(0.25, Math.min(1.2, (Number(wsCfg?.volume ?? 100) || 100) / 100));
+    const em = String(emoji || "👍").trim();
+
+    if (em === "👍" || em === "👌" || em === "💪") {
+      // Crisp upbeat double-pop + affirmative major fifth chime
+      playTone(ctx, { type: "sine", freq: 520, endFreq: 860, start: now, dur: 0.09, peak: 0.16 * vol });
+      playTone(ctx, { type: "triangle", freq: 783.99, start: now + 0.065, dur: 0.16, peak: 0.15 * vol });
+      playTone(ctx, { type: "sine", freq: 1046.5, start: now + 0.12, dur: 0.24, peak: 0.16 * vol });
+      return;
+    }
+
+    if (["❤️", "❤", "💖", "💗", "🥰", "😍", "💕", "💓", "💜", "💙", "🧡", "💚", "💛"].includes(em)) {
+      // Warm melodic harp/bell love chord swell (F major 9 shimmer)
+      const notes = [698.46, 880.0, 1046.5, 1396.91];
+      notes.forEach((f, i) => {
+        playTone(ctx, { type: "sine", freq: f, start: now + i * 0.055, dur: 0.36 - i * 0.03, peak: 0.13 * vol });
+        playTone(ctx, { type: "triangle", freq: f * 2, start: now + i * 0.055, dur: 0.14, peak: 0.035 * vol });
+      });
+      return;
+    }
+
+    if (["😂", "🤣", "😄", "😆", "😁", "😀", "😊"].includes(em)) {
+      // Playful bubbly giggle marimba hops
+      const hops = [
+        { f: 783.99, ef: 940, t: 0.0, d: 0.085 },
+        { f: 987.77, ef: 1174, t: 0.075, d: 0.085 },
+        { f: 1174.66, ef: 1396, t: 0.15, d: 0.09 },
+        { f: 987.77, ef: 1244, t: 0.225, d: 0.085 },
+        { f: 1318.51, ef: 1567.98, t: 0.295, d: 0.18 },
+      ];
+      hops.forEach((h) => {
+        playTone(ctx, { type: "sine", freq: h.f, endFreq: h.ef, start: now + h.t, dur: h.d, peak: 0.14 * vol });
+      });
+      return;
+    }
+
+    if (["🎉", "🥳", "🎊", "✨", "🌟"].includes(em)) {
+      // Festive party-popper POP + celebratory fanfare + high sparkle!
+      playNoiseBurst(ctx, now, 0.095, 1800, 1.4, 0.26 * vol);
+      playTone(ctx, { type: "sine", freq: 240, endFreq: 760, start: now, dur: 0.07, peak: 0.18 * vol });
+      const fanfare = [523.25, 659.25, 783.99, 1046.5, 1318.51, 1567.98];
+      fanfare.forEach((f, i) => {
+        playTone(ctx, {
+          type: i >= 4 ? "sine" : "triangle",
+          freq: f,
+          start: now + 0.055 + i * 0.048,
+          dur: i === fanfare.length - 1 ? 0.36 : 0.18,
+          peak: (i >= 4 ? 0.11 : 0.14) * vol,
+        });
+      });
+      return;
+    }
+
+    if (["😮", "🤯", "😱", "😲", "😯"].includes(em)) {
+      // Expressive surprised rising "woooah!" glide + bright sparkle peak
+      playTone(ctx, { type: "sine", freq: 340, endFreq: 940, start: now, dur: 0.24, peak: 0.16 * vol });
+      playTone(ctx, { type: "triangle", freq: 1174.66, start: now + 0.19, dur: 0.22, peak: 0.12 * vol });
+      return;
+    }
+
+    if (["🙏", "🙌", "🤝", "🥹"].includes(em)) {
+      // Serene resonant warm harmonic bell chord (D major shimmer)
+      const chord = [587.33, 880.0, 1174.66, 1479.98];
+      chord.forEach((f, i) => {
+        playTone(ctx, { type: "sine", freq: f, start: now + i * 0.045, dur: 0.48, peak: (0.12 - i * 0.015) * vol });
+      });
+      return;
+    }
+
+    if (em === "👀" || em === "🤔") {
+      // Playful curious sneaky pizzicato pluck
+      playTone(ctx, { type: "triangle", freq: 659.25, endFreq: 698.46, start: now, dur: 0.08, peak: 0.15 * vol });
+      playTone(ctx, { type: "triangle", freq: 932.33, endFreq: 987.77, start: now + 0.095, dur: 0.16, peak: 0.15 * vol });
+      return;
+    }
+
+    if (em === "🔥" || em === "🚀") {
+      // Energetic sizzling whoosh + punchy rising power chord
+      playNoiseBurst(ctx, now, 0.18, 1200, 0.9, 0.18 * vol);
+      [440, 659.25, 880, 1318.51].forEach((f, i) => {
+        playTone(ctx, { type: "triangle", freq: f, endFreq: f * 1.06, start: now + i * 0.045, dur: 0.22, peak: 0.13 * vol });
+      });
+      return;
+    }
+
+    if (em === "👏") {
+      // 3 crisp rhythmic mini-clap bursts + cheerful ding
+      [0, 0.085, 0.17].forEach((t, i) => {
+        playNoiseBurst(ctx, now + t, 0.065, 1650 + i * 220, 2.2, 0.22 * vol);
+      });
+      playTone(ctx, { type: "sine", freq: 1174.66, start: now + 0.21, dur: 0.22, peak: 0.12 * vol });
+      return;
+    }
+
+    if (["💯", "✅", "⭐", "🤩", "🎯", "🏆"].includes(em)) {
+      // Heroic upward sparkle run
+      [523.25, 659.25, 783.99, 987.77, 1318.51].forEach((f, i) => {
+        playTone(ctx, { type: "sine", freq: f, start: now + i * 0.042, dur: 0.22, peak: 0.13 * vol });
+      });
+      return;
+    }
+
+    // Deterministic festive pentatonic sparkle for any other emoji
+    const code = em.codePointAt(0) || 128077;
+    const pentatonic = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.66, 1318.51];
+    const baseIdx = code % (pentatonic.length - 2);
+    playTone(ctx, { type: "sine", freq: pentatonic[baseIdx], endFreq: pentatonic[baseIdx] * 1.15, start: now, dur: 0.1, peak: 0.14 * vol });
+    playTone(ctx, { type: "triangle", freq: pentatonic[baseIdx + 1], start: now + 0.06, dur: 0.16, peak: 0.13 * vol });
+    playTone(ctx, { type: "sine", freq: pentatonic[baseIdx + 2], start: now + 0.12, dur: 0.24, peak: 0.13 * vol });
+  } catch {
+    // ignore Web Audio autoplay restrictions
+  }
+}
+
+

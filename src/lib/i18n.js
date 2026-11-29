@@ -603,7 +603,7 @@ export const DEFAULT_COPYWRITING = {
   task_field_uploading: "Mengunggah…",
   task_field_remove_att_aria: "Hapus lampiran",
   task_field_file_too_big_prefix: "Ukuran",
-  task_field_file_too_big_suffix: "melebihi 15 MB",
+  task_field_file_too_big_suffix: "melebihi 10 MB",
   task_field_list_remove_aria: "Hapus item",
   task_field_list_add_aria: "Tambah item",
 

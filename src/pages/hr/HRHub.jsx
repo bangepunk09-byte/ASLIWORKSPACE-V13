@@ -67,7 +67,19 @@ function buildInstantOverviewFromContext(ctxUsers = [], ws = null, ctxBoards = [
     const resolvedDept = u.department || u.division || "Umum";
     const quotaRaw = Number(u.annual_leave_quota);
     const quota = Number.isFinite(quotaRaw) && quotaRaw >= 0 ? Math.min(60, Math.round(quotaRaw)) : 12;
-    const adjRaw = Number(u.annual_leave_adjustment);
+    const currentCalendarYear = new Date().getFullYear();
+    const byYear = u.annual_leave_adjustments_by_year && typeof u.annual_leave_adjustments_by_year === "object"
+      ? u.annual_leave_adjustments_by_year
+      : null;
+    let adjRaw = 0;
+    if (byYear && Object.prototype.hasOwnProperty.call(byYear, String(year))) {
+      adjRaw = Number(byYear[String(year)]);
+    } else if (
+      (!byYear || Object.keys(byYear).length === 0) &&
+      Number(u.annual_leave_adjustment_year || currentCalendarYear) === year
+    ) {
+      adjRaw = Number(u.annual_leave_adjustment || 0);
+    }
     const adj = Number.isFinite(adjRaw) ? Math.max(-30, Math.min(30, Math.round(adjRaw))) : 0;
     const eff = Math.max(0, quota + adj);
     const isContract = isContractOrProbation(u.employment_status);
@@ -554,6 +566,13 @@ export default function HRHub() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <span
+            className="hidden md:inline-flex items-center gap-1 rounded-xl border border-border bg-surface px-2.5 h-9 text-[11px] font-semibold text-sub"
+            title={`Jatah cuti tahunan selalu reset otomatis ke kuota awal setiap 1 Januari (berikutnya: 1 Jan ${activeYear + 1}).`}
+          >
+            <CalendarDays size={12} className="text-brand" />
+            <span>Reset cuti: 1 Jan</span>
+          </span>
           <AppSelect
             value={String(activeYear)}
             onChange={(e) => setActiveYear(Number(e.target.value))}
@@ -906,7 +925,9 @@ export default function HRHub() {
                   <th className="px-3 py-2.5">Jabatan · Divisi · Role</th>
                   <th className="px-3 py-2.5">Status & Kontrak</th>
                   <th className="px-3 py-2.5">Kantor & Mode Kerja</th>
-                  <th className="px-3 py-2.5 text-right">Sisa Cuti {activeYear}</th>
+                  <th className="px-3 py-2.5 text-right" title={`Reset otomatis ke jatah awal tiap 1 Januari`}>
+                    Sisa Cuti {activeYear}
+                  </th>
                   <th className="px-3 py-2.5 text-right">Izin {activeYear}</th>
                   <th className="px-4 py-2.5 text-right">Aksi</th>
                 </tr>

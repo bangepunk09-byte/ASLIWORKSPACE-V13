@@ -13,14 +13,36 @@ const SelectGroup = SelectPrimitive.Group
 const SelectValue = SelectPrimitive.Value
 
 const UNIFIED_DROPDOWN_TRIGGER_CLASS =
-  "group inline-flex h-10 w-full min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-border bg-surface2/75 px-3.5 py-0 text-xs sm:text-sm font-semibold leading-normal text-ink shadow-xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand disabled:cursor-not-allowed disabled:opacity-50 [&>span]:inline-flex [&>span]:min-w-0 [&>span]:flex-1 [&>span]:overflow-hidden [&>span]:items-center [&>span]:truncate [&>span]:leading-normal cursor-pointer"
+  "group inline-flex h-10 w-full min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-border bg-surface2/75 px-3.5 py-0 text-xs sm:text-sm font-semibold leading-normal text-ink shadow-2xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:inline-flex [&>span]:min-w-0 [&>span]:flex-1 [&>span]:overflow-hidden [&>span]:items-center [&>span]:truncate [&>span]:leading-normal cursor-pointer"
+
+const SEMANTIC_BADGE_BG_RE = /\bbg-(?:emerald|amber|rose|red|blue|sky|indigo|violet|purple|teal|cyan|orange|yellow|green|pink|fuchsia)-/;
+
+function normalizeDropdownTriggerClass(rawClassName) {
+  if (!rawClassName) return "";
+  const hasSemanticColor = SEMANTIC_BADGE_BG_RE.test(rawClassName);
+  return rawClassName
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((tok) => {
+      // Enforce uniform rounded-xl across all dropdowns
+      if (/^rounded-(?:none|sm|md|lg|2xl|3xl|full)$/.test(tok)) return false;
+      // Enforce uniform neutral surface & border unless explicitly styled as a semantic color pill
+      if (!hasSemanticColor) {
+        if (/^(?:hover:)?bg-(?:white|surface|surface2(?:\/\d+)?)$/.test(tok)) return false;
+        if (/^(?:dark:)?border-slate-\d+(?:\/\d+)?$/.test(tok)) return false;
+        if (tok === "font-medium" || tok === "font-bold") return false;
+      }
+      return true;
+    })
+    .join(" ");
+}
 
 const SelectTrigger = React.forwardRef(({ className, children, ...props }, ref) => (
   <SelectPrimitive.Trigger
     ref={ref}
     className={cn(
       UNIFIED_DROPDOWN_TRIGGER_CLASS,
-      className
+      normalizeDropdownTriggerClass(className)
     )}
     {...props}>
     {children}
@@ -291,7 +313,7 @@ const AppSelect = React.forwardRef(
           aria-label={ariaLabel}
           data-testid={testId}
           style={style}
-          className={cn(!/(?:^|[\s:])w-/.test(cleanClassName) && "w-auto", cleanClassName)}
+          className={cn(!/(?:^|[\s:])w-/.test(cleanClassName) && "w-44 shrink-0", cleanClassName)}
         >
           <SelectValue placeholder={placeholder || "Pilih..."} />
         </SelectTrigger>

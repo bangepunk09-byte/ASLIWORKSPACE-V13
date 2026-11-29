@@ -234,11 +234,26 @@ export function formatShortDateId(iso) {
 }
 
 export function formatRelativeDayLabel(daysFromToday) {
-  if (daysFromToday === null || daysFromToday === undefined) return "Belum dijadwalkan";
-  if (daysFromToday === 0) return "Hari ini";
-  if (daysFromToday === 1) return "Besok";
-  if (daysFromToday > 1) return `${daysFromToday} hari lagi`;
-  return `Terlewat ${Math.abs(daysFromToday)} hari`;
+  if (daysFromToday === null || daysFromToday === undefined || daysFromToday === "") {
+    return "Belum dijadwalkan";
+  }
+  let delta = Number(daysFromToday);
+  if (!Number.isFinite(delta) && typeof daysFromToday === "string") {
+    const parsed = new Date(
+      daysFromToday.length === 10 ? `${daysFromToday}T00:00:00` : daysFromToday
+    );
+    if (!Number.isNaN(parsed.getTime())) {
+      const today = new Date();
+      today.setHours(0, 0, 0, 0);
+      parsed.setHours(0, 0, 0, 0);
+      delta = Math.round((parsed.getTime() - today.getTime()) / 86400000);
+    }
+  }
+  if (!Number.isFinite(delta)) return "Belum dijadwalkan";
+  if (delta === 0) return "Hari ini";
+  if (delta === 1) return "Besok";
+  if (delta > 1) return `${delta} hari lagi`;
+  return `Terlewat ${Math.abs(delta)} hari`;
 }
 
 export function buildSalesFollowUpCopy(deal, senderName = "Tim ASLI RI") {

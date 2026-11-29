@@ -827,7 +827,7 @@ export function useUploader(setList) {
   const input = <input ref={ref} type="file" multiple hidden onChange={async (e) => {
     const files = Array.from(e.target.files); e.target.value = "";
     for (const f of files) {
-      if (f.size > 15 * 1024 * 1024) { toast.error(`${tr("task_field_file_too_big_prefix", "Ukuran")} ${f.name} ${tr("task_field_file_too_big_suffix", "melebihi 15 MB")}`); continue; }
+      if (f.size > 10 * 1024 * 1024) { toast.error(`${tr("task_field_file_too_big_prefix", "Ukuran")} ${f.name} ${tr("task_field_file_too_big_suffix", "melebihi 10 MB")}`); continue; }
       try { const up = await uploadFile(f); setList((x) => [...x, up]); } catch (er) { toast.error(errMsg(er)); }
     }
   }} data-testid="task-attachment-input" />;

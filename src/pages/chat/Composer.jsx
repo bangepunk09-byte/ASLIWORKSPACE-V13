@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { Smile, Sticker, Paperclip, Image as ImageIcon, BarChart3, ClipboardCheck, SendHorizonal, X, Search, Upload, FileText, Plus, Sparkles, Trash2, Palette, Users } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
+import { api, errMsg, fileUrl, uploadFile, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { Avatar } from "../../components/common";
@@ -664,7 +664,16 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
   };
   const addFiles = useCallback(async (list) => {
     if (conv?.archived || conv?.is_member === false) return;
-    const picked = Array.from(list || []).filter(Boolean);
+    const rawPicked = Array.from(list || []).filter(Boolean);
+    if (rawPicked.length === 0) return;
+    const picked = [];
+    for (const f of rawPicked) {
+      if (typeof f.size === "number" && f.size > MAX_UPLOAD_FILE_BYTES) {
+        toast.error(`File "${f.name || "file"}" melebihi batas maksimal ${MAX_UPLOAD_FILE_MB} MB.`);
+        continue;
+      }
+      picked.push(f);
+    }
     if (picked.length === 0) return;
 
     const entries = picked.map((f) => {

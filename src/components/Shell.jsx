@@ -1,4 +1,4 @@
-import { memo, Suspense, useEffect, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Home,
@@ -26,7 +26,6 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { Avatar, Logo, AVAILABILITY_STATUS_OPTIONS, getAvailabilityStatusMeta, VerifiedBadge } from "./common";
-import SearchDialog from "./SearchDialog";
 import { NotificationRail } from "./NotificationPanel";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet";
 import { isSoundEnabled, setSoundEnabled, playSound } from "../lib/sound";
@@ -36,7 +35,11 @@ import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
 import { DEFAULT_SIDEBAR_NAV, getOrderedSidebarNav } from "../lib/sidebarNav";
-import { SidebarOrderDialog } from "./SidebarOrderEditor";
+
+const SearchDialog = lazy(() => import("./SearchDialog"));
+const SidebarOrderDialog = lazy(() =>
+  import("./SidebarOrderEditor").then((m) => ({ default: m.SidebarOrderDialog }))
+);
 
 const warmNavTarget = (path) => {
   preloadRoute(path);
@@ -57,17 +60,41 @@ const NavItem = memo(function NavItem({ item, toPath, compact, unread, onClick }
   const Icon = item.icon;
   const label = t(`nav_${item.id}`, item.label);
   const resolvedTo = toPath || item.to;
+  const hoverTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+  }, []);
+
+  const scheduleHoverWarm = () => {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => {
+      hoverTimerRef.current = null;
+      warmNavTarget(resolvedTo);
+    }, 130);
+  };
+  const cancelHoverWarm = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
+
   return (
     <NavLink
       to={resolvedTo}
       end={item.to === "/"}
       onClick={(e) => {
+        cancelHoverWarm();
         playSound("tab");
         onClick?.(e);
       }}
-      onMouseEnter={() => warmNavTarget(resolvedTo)}
-      onPointerDown={() => warmNavTarget(resolvedTo)}
-      onFocus={() => warmNavTarget(resolvedTo)}
+      onMouseEnter={scheduleHoverWarm}
+      onMouseLeave={cancelHoverWarm}
+      onPointerDown={() => {
+        cancelHoverWarm();
+        warmNavTarget(resolvedTo);
+      }}
       onTouchStart={() => warmNavTarget(resolvedTo)}
       data-testid={`sidebar-${item.id}-link`}
       title={label}
@@ -207,7 +234,11 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
             <ArrowUpDown size={14} className="shrink-0 text-brand" />
             {!compact && <span className="truncate">Atur Urutan Menu</span>}
           </button>
-          <SidebarOrderDialog open={orderDialogOpen} onOpenChange={setOrderDialogOpen} />
+          {orderDialogOpen && (
+            <Suspense fallback={null}>
+              <SidebarOrderDialog open={orderDialogOpen} onOpenChange={setOrderDialogOpen} />
+            </Suspense>
+          )}
         </div>
       )}
       <div className="border-t border-slate-200/70 dark:border-slate-800/70 px-2.5 py-2.5 space-y-1.5 relative">
@@ -802,7 +833,11 @@ export default function Shell() {
         </div>
         <NotificationRail open={notifOpen} setOpen={setNotifOpen} />
       </div>
-      <SearchDialog open={search} onOpenChange={setSearch} />
+      {search && (
+        <Suspense fallback={null}>
+          <SearchDialog open={search} onOpenChange={setSearch} />
+        </Suspense>
+      )}
     </>
   );
 }

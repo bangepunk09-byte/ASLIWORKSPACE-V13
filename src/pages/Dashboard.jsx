@@ -47,16 +47,22 @@ import { bgLayer } from "../lib/theme";
 import { canAccessSalesPipeline } from "../lib/orgLevels";
 import { AvatarStack, AccentButton, GhostButton } from "../components/common";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/sheet";
-import BackgroundEditor from "./settings/BackgroundEditor";
-import TaskCreate from "./tasks/TaskCreate";
-import TaskDetail from "./tasks/TaskDetail";
-import MonthlyStats from "./dashboard/MonthlyStats";
-import SalesDashboardOverview, {
+import {
   DEFAULT_SALES_DASHBOARD_LAYOUT,
   SALES_DASHBOARD_WIDGET_META,
   SALES_WIDGET_KEYS,
-} from "./dashboard/SalesDashboardOverview";
+} from "./dashboard/salesDashboardConfig";
 import { playSound } from "../lib/sound";
+
+import MonthlyStats from "./dashboard/MonthlyStats";
+import SalesDashboardOverview from "./dashboard/SalesDashboardOverview";
+
+const BackgroundEditor = lazy(() => import("./settings/BackgroundEditor"));
+const TaskCreate = lazy(() => import("./tasks/TaskCreate"));
+const TaskDetail = lazy(() => import("./tasks/TaskDetail"));
+const DriveShortcutDialog = lazy(() => import("./Directory").then((m) => ({ default: m.DriveShortcutDialog })));
+const DriveAccessDialog = lazy(() => import("./Directory").then((m) => ({ default: m.DriveAccessDialog })));
+const GoogleDriveBrowserDialog = lazy(() => import("./Directory").then((m) => ({ default: m.GoogleDriveBrowserDialog })));
 
 const DEFAULT_WIDGET_CONFIG = {
   columns: ["meetings", "tasks", "messages"],
@@ -101,12 +107,7 @@ import {
   setCachedDriveShortcuts,
   hasShortcutAccess
 } from "../data/initialDriveShortcuts";
-import {
-  DriveIcon,
-  DriveShortcutDialog,
-  DriveAccessDialog,
-  GoogleDriveBrowserDialog
-} from "./Directory";
+import { DriveIcon } from "../components/DriveIcon";
 
 export default function Dashboard() {
   const { me, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
@@ -1649,60 +1650,84 @@ export default function Dashboard() {
           <SheetHeader>
             <SheetTitle>{tr("dash_background", "Latar Dashboard")}</SheetTitle>
           </SheetHeader>
-          <BackgroundEditor />
+          {bgOpen && (
+            <Suspense fallback={<div className="py-8 text-center text-xs text-sub">Memuat…</div>}>
+              <BackgroundEditor />
+            </Suspense>
+          )}
         </SheetContent>
       </Sheet>
 
-      {/* Task Creation & Detail Sheets */}
-      <TaskCreate open={newTaskOpen} onOpenChange={setNewTaskOpen} onCreated={() => loadData(true)} />
-      <TaskDetail
-        id={selectedTaskId}
-        initialTask={selectedTaskObj}
-        onClose={handleCloseTask}
-        onChanged={() => loadData(true)}
-      />
+      {/* Task Creation & Detail Sheets (mounted lazily only when open) */}
+      {newTaskOpen && (
+        <Suspense fallback={null}>
+          <TaskCreate open={newTaskOpen} onOpenChange={setNewTaskOpen} onCreated={() => loadData(true)} />
+        </Suspense>
+      )}
+      {selectedTaskId && (
+        <Suspense fallback={null}>
+          <TaskDetail
+            id={selectedTaskId}
+            initialTask={selectedTaskObj}
+            onClose={handleCloseTask}
+            onChanged={() => loadData(true)}
+          />
+        </Suspense>
+      )}
 
-      {/* Drive Shortcut Customize & Member Access Dialogs */}
-      <DriveShortcutDialog
-        open={shortcutDialogOpen}
-        onOpenChange={setShortcutDialogOpen}
-        initialData={editingShortcut}
-        users={humanUsers}
-        divisions={divisionsList}
-        me={me}
-        onSave={handleSaveDashboardShortcut}
-        onOpenDriveBrowser={() => setDriveBrowserOpen(true)}
-      />
-      <DriveAccessDialog
-        open={!!accessDialogShortcut}
-        onOpenChange={(v) => !v && setAccessDialogShortcut(null)}
-        shortcut={accessDialogShortcut}
-        users={humanUsers}
-        divisions={divisionsList}
-        me={me}
-        onSaveAccess={handleSaveDashboardAccess}
-      />
-      <GoogleDriveBrowserDialog
-        open={driveBrowserOpen}
-        onOpenChange={setDriveBrowserOpen}
-        onSelectDriveFolder={(folderData) => {
-          setEditingShortcut({
-            name: folderData.name,
-            drive_folder_id: folderData.drive_folder_id,
-            drive_url: folderData.drive_url,
-            category: me?.department || "General",
-            badge: "Google Drive",
-            color: "#FF5364",
-            icon: "Folder",
-            pinned: true,
-            show_on_dashboard: true,
-            access_type: "custom",
-            allowed_departments: me?.department ? [me.department] : [],
-            allowed_user_ids: me?.user_id ? [me.user_id] : ["user_admin1"]
-          });
-          setShortcutDialogOpen(true);
-        }}
-      />
+      {/* Drive Shortcut Customize & Member Access Dialogs (mounted lazily only when open) */}
+      {shortcutDialogOpen && (
+        <Suspense fallback={null}>
+          <DriveShortcutDialog
+            open={shortcutDialogOpen}
+            onOpenChange={setShortcutDialogOpen}
+            initialData={editingShortcut}
+            users={humanUsers}
+            divisions={divisionsList}
+            me={me}
+            onSave={handleSaveDashboardShortcut}
+            onOpenDriveBrowser={() => setDriveBrowserOpen(true)}
+          />
+        </Suspense>
+      )}
+      {accessDialogShortcut && (
+        <Suspense fallback={null}>
+          <DriveAccessDialog
+            open={!!accessDialogShortcut}
+            onOpenChange={(v) => !v && setAccessDialogShortcut(null)}
+            shortcut={accessDialogShortcut}
+            users={humanUsers}
+            divisions={divisionsList}
+            me={me}
+            onSaveAccess={handleSaveDashboardAccess}
+          />
+        </Suspense>
+      )}
+      {driveBrowserOpen && (
+        <Suspense fallback={null}>
+          <GoogleDriveBrowserDialog
+            open={driveBrowserOpen}
+            onOpenChange={setDriveBrowserOpen}
+            onSelectDriveFolder={(folderData) => {
+              setEditingShortcut({
+                name: folderData.name,
+                drive_folder_id: folderData.drive_folder_id,
+                drive_url: folderData.drive_url,
+                category: me?.department || "General",
+                badge: "Google Drive",
+                color: "#FF5364",
+                icon: "Folder",
+                pinned: true,
+                show_on_dashboard: true,
+                access_type: "custom",
+                allowed_departments: me?.department ? [me.department] : [],
+                allowed_user_ids: me?.user_id ? [me.user_id] : ["user_admin1"]
+              });
+              setShortcutDialogOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

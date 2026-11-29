@@ -54,7 +54,7 @@ export function prefetchRouteData(path) {
   if (!normalized) return;
   const now = Date.now();
   const lastAt = dataPrefetchTimestamps.get(normalized) || 0;
-  if (now - lastAt < 8000) return;
+  if (now - lastAt < 30000) return;
   dataPrefetchTimestamps.set(normalized, now);
 
   const warm = (url, params) => {
@@ -100,16 +100,10 @@ export function prefetchRouteData(path) {
       break;
     case "/settings":
       warm("/admin/users");
-      warm("/admin/invitations");
       warm("/admin/access-requests");
-      warm("/admin/room-invite-code");
-      warm("/admin/backup/summary");
-      warm("/admin/stats");
       break;
     case "/":
-      warm("/meetings");
       warm("/boards");
-      warm("/sales/overview");
       break;
     default:
       break;

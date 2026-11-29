@@ -28,6 +28,7 @@ import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
 import { Avatar, PageHeader, rel, ImageLightbox, VerifiedBadge, buildMentionMatcher } from "../components/common";
 import { playSound } from "../lib/sound";
+import { triggerReactionEffect } from "../lib/reactionBurst";
 import PollCard from "./chat/PollCard";
 import CreatePollDialog from "./chat/CreatePollDialog";
 import {
@@ -747,14 +748,14 @@ function ReactionPicker({ p, onChange }) {
     return () => clearTimer();
   }, []);
 
-  const react = (emoji) => {
-    playSound("pop");
+  const react = (emoji, evt) => {
     setOpen(false);
     clearTimer();
     // 100% Optimistic reaction toggle (0ms latency)
     const currentList = p.reactions?.[emoji] || [];
     const uid = me?.user_id;
     const hasReacted = uid ? currentList.includes(uid) : false;
+    triggerReactionEffect(emoji, evt, { added: !hasReacted });
     const nextList = uid ? (hasReacted ? currentList.filter((id) => id !== uid) : [...currentList, uid]) : currentList;
     const nextReactions = { ...(p.reactions || {}) };
     if (nextList.length) {
@@ -805,7 +806,7 @@ function ReactionPicker({ p, onChange }) {
               <button
                 key={e}
                 type="button"
-                onClick={() => react(e)}
+                onClick={(evt) => react(e, evt)}
                 className={`flex h-8 w-8 items-center justify-center rounded-full text-lg transition-transform duration-150 hover:scale-125 hover:bg-surface2 active:scale-95 ${
                   isSelected ? "bg-accent/15 scale-110" : ""
                 }`}
@@ -824,11 +825,11 @@ function ReactionPicker({ p, onChange }) {
 
 function ReactionBadges({ p, onChange }) {
   const { me } = useApp();
-  const react = (emoji) => {
-    playSound("pop");
+  const react = (emoji, evt) => {
     const currentList = p.reactions?.[emoji] || [];
     const uid = me?.user_id;
     const hasReacted = uid ? currentList.includes(uid) : false;
+    triggerReactionEffect(emoji, evt, { added: !hasReacted });
     const nextList = uid ? (hasReacted ? currentList.filter((id) => id !== uid) : [...currentList, uid]) : currentList;
     const nextReactions = { ...(p.reactions || {}) };
     if (nextList.length) {
@@ -857,7 +858,7 @@ function ReactionBadges({ p, onChange }) {
         <button
           key={e}
           type="button"
-          onClick={() => react(e)}
+          onClick={(evt) => react(e, evt)}
           className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-colors ${
             me?.user_id && ids.includes(me.user_id) ? "border-[var(--c-accent)] tint-accent" : "text-sub hover:bg-surface2/60"
           }`}

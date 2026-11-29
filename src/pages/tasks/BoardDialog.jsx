@@ -55,22 +55,41 @@ export default function BoardDialog({ board, onClose, onSaved }) {
         (u.department || "").toLowerCase().includes(q.toLowerCase()))
   );
 
+  const isOfficialDiv = Boolean(board?.id && String(board.id).startsWith("brd_div_"));
+  const isProtectedSales = Boolean(
+    board?.is_protected || board?.id === "board_sales_pipeline" || board?.system_key === "sales_pipeline"
+  );
+  const canDeleteBoard = Boolean(
+    board?.id && !isOfficialDiv && !isProtectedSales && (isAdmin || board.created_by === me?.user_id)
+  );
+
   const save = async () => {
     setBusy(true);
     try {
-      const payload = {
-        ...f,
-        board_type: "collaborative",
-        is_collaborative: true,
-        all_workspace_members: false,
-        department: "Semua Divisi",
-        project_id: f.project_id || null,
-        invited_member_ids: f.member_ids
-      };
+      const payload = isOfficialDiv
+        ? {
+            name: f.name.trim(),
+            description: f.description,
+            color: f.color,
+          }
+        : {
+            ...f,
+            name: f.name.trim(),
+            board_type: "collaborative",
+            is_collaborative: true,
+            all_workspace_members: false,
+            department: "Semua Divisi",
+            project_id: f.project_id || null,
+            invited_member_ids: f.member_ids
+          };
       const { data } = board?.id
         ? await api.patch(`/boards/${board.id}`, payload)
         : await api.post("/boards", payload);
-      toast.success(t("board_saved_toast", "Board proyek kolaborasi berhasil disimpan"));
+      toast.success(
+        isOfficialDiv
+          ? "Nama & pengaturan board divisi berhasil disimpan"
+          : t("board_saved_toast", "Board proyek kolaborasi berhasil disimpan")
+      );
       onSaved(data);
       onClose();
     } catch (e) {
@@ -99,10 +118,20 @@ export default function BoardDialog({ board, onClose, onSaved }) {
     <Dialog open onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto rounded-3xl bg-surface" data-testid="board-dialog">
         <DialogHeader>
-          <DialogTitle>{board?.id ? t("board_dialog_edit_title", "Atur Board Kolaborasi / Proyek") : t("board_dialog_new_title", "Buat Board Baru")}</DialogTitle>
+          <DialogTitle>
+            {isOfficialDiv
+              ? "Edit Nama & Pengaturan Board Divisi"
+              : board?.id
+              ? t("board_dialog_edit_title", "Edit Nama & Pengaturan Board")
+              : t("board_dialog_new_title", "Buat Board Baru")}
+          </DialogTitle>
           <p className="text-xs text-sub flex items-center gap-1.5 pt-0.5">
             <FolderKanban size={13} className="text-brand shrink-0" />
-            <span>Board baru khusus untuk kolaborasi lintas divisi & otomatis masuk ke daftar Proyek.</span>
+            <span>
+              {isOfficialDiv
+                ? `Board resmi divisi ${board.department || ""} — ubah nama tampilan, deskripsi, atau warna tema board.`
+                : "Board baru khusus untuk kolaborasi lintas divisi & otomatis masuk ke daftar Proyek."}
+            </span>
           </p>
         </DialogHeader>
 
@@ -113,7 +142,8 @@ export default function BoardDialog({ board, onClose, onSaved }) {
               value={f.name}
               onChange={(e) => setF({ ...f, name: e.target.value })}
               placeholder={t("board_name_collab_ph", "mis. Kolaborasi Launch Produk, Campaign Q4")}
-              className="h-11 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none"
+              autoFocus={Boolean(board?.id)}
+              className="h-11 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none focus:border-brand"
               data-testid="board-name-input"
             />
           </div>
@@ -148,13 +178,16 @@ export default function BoardDialog({ board, onClose, onSaved }) {
             </div>
           </div>
 
+          {!isOfficialDiv && (
           <div className="rounded-xl border border-border bg-surface2/60 p-3 text-xs">
             <p className="font-semibold text-ink">Akses Requestor &amp; Assignee Terbatas ke Board</p>
             <p className="text-sub text-[11px] mt-0.5 leading-relaxed">
               Hanya anggota dalam 1 grup yang terhubung atau orang yang Anda pilih (invite) di bawah yang dapat dipilih sebagai Requestor dan Assignee di board ini.
             </p>
           </div>
+          )}
 
+          {!isOfficialDiv && (
           <div className="pt-2 border-t">
               <div className="flex items-center justify-between mb-1.5">
                 <p className="text-sm font-semibold flex items-center gap-1.5">
@@ -222,10 +255,11 @@ export default function BoardDialog({ board, onClose, onSaved }) {
                 })}
               </div>
             </div>
+          )}
         </div>
 
         <div className="mt-4 flex items-center justify-between gap-3 pt-4 border-t">
-          {board?.id && (isAdmin || board.created_by === me?.user_id) ? (
+          {canDeleteBoard ? (
             confirmDelete ? (
               <div className="flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/30 p-1 rounded-xl">
                 <span className="text-xs text-rose-600 font-bold px-1">{t("board_delete_confirm_q", "Yakin hapus?")}</span>
@@ -257,6 +291,10 @@ export default function BoardDialog({ board, onClose, onSaved }) {
                 <Trash2 size={14} /> {t("board_delete_btn", "Hapus")}
               </button>
             )
+          ) : isProtectedSales ? (
+            <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+              Board bawaan Sales Pipeline
+            </span>
           ) : <div />}
           <button
             type="button"

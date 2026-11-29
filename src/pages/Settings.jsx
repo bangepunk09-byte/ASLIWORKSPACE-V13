@@ -10,7 +10,7 @@ import { Slider } from "../components/ui/slider";
 import ThemeEditor from "./settings/ThemeEditor";
 import BackgroundEditor from "./settings/BackgroundEditor";
 import { UserProfileSettings } from "./settings/UserProfileSettings";
-import { Card, AdminOverview, PeopleAccess, WorkspaceBranding, DivisionsAdmin, ItemTypesAdmin, WeeklyReportCard, LabelsAdmin, StatusesAdmin, ProfileFieldsAdmin, StickersAdmin, AssistantBranding, MarketplaceSettingsCard, prefetchAdminAccessData, prefetchAdminOverviewData } from "./settings/AdminPanels";
+import { Card, AdminOverview, PeopleAccess, WorkspaceBranding, DivisionsAdmin, BoardsNameAdmin, ItemTypesAdmin, WeeklyReportCard, LabelsAdmin, StatusesAdmin, ProfileFieldsAdmin, StickersAdmin, AssistantBranding, MarketplaceSettingsCard, prefetchAdminAccessData, prefetchAdminOverviewData } from "./settings/AdminPanels";
 import { SidebarOrderListEditor } from "../components/SidebarOrderEditor";
 import BillingPanel, { prefetchBillingOverview } from "../components/BillingPanel";
 import { DEFAULT_COPYWRITING, COPYWRITING_GROUPS, getEffectiveCopywriting, cleanCopywritingMap, generateCopywritingCsv, parseCopywritingCsv } from "../lib/i18n";
@@ -1073,6 +1073,7 @@ export default function Settings() {
     ["appearance", t("settings_tab_appearance", "Tema & Tampilan")],
     ...(isAdmin ? [["workspace", t("settings_tab_workspace", "Identitas Workspace")], ["copywriting", t("settings_tab_copywriting", "Kustomisasi Teks")], ["admin", t("settings_tab_admin", "Ringkasan Admin")], ["access", t("settings_tab_access", "Tim, Divisi & Akses")], ["backup", t("settings_tab_backup", "Backup & Restore")]] : []),
     ...(isSuperAdmin ? [["marketplace", t("settings_tab_marketplace", "Marketplace Employee")]] : []),
+    ...(isAdmin || isManager ? [["boards", t("settings_tab_boards", "Pengaturan Board")]] : []),
     ...(isManager ? [["labels", t("settings_tab_labels", "Brand & Label")]] : []),
     ...(canEditTaskStatuses ? [["statuses", t("settings_tab_statuses", "Status Tugas")]] : []),
     ["background", t("settings_tab_background", "Latar Dashboard")],
@@ -1133,11 +1134,12 @@ export default function Settings() {
           {tab === "background" && <Card title={t("settings_tab_background", "Latar Dashboard")} testid="background-card"><BackgroundEditor /></Card>}
           {tab === "notifications" && <NotificationPrefs />}
 
+          {tab === "boards" && (isAdmin || isManager) && <BoardsNameAdmin />}
           {tab === "labels" && <LabelsAdmin />}
           {tab === "statuses" && <StatusesAdmin />}
           {tab === "admin" && <AdminOverview />}
           {tab === "access" && <PeopleAccess />}
-          {tab === "workspace" && <div className="space-y-5"><WorkspaceBranding />{isSuperAdmin && <Card title="Urutan Menu Sidebar" testid="sidebar-order-settings-card"><SidebarOrderListEditor /></Card>}<AssistantBranding /><WeeklyReportCard /><DivisionsAdmin /><ItemTypesAdmin /></div>}
+          {tab === "workspace" && <div className="space-y-5"><WorkspaceBranding />{isSuperAdmin && <Card title="Urutan Menu Sidebar" testid="sidebar-order-settings-card"><SidebarOrderListEditor /></Card>}<AssistantBranding /><WeeklyReportCard /><DivisionsAdmin /><BoardsNameAdmin /><ItemTypesAdmin /></div>}
           {tab === "marketplace" && isSuperAdmin && <MarketplaceSettingsCard />}
           {tab === "backup" && <BackupRestorePanel />}
           {tab === "fields" && <ProfileFieldsAdmin />}

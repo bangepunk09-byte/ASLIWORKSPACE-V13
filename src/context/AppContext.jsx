@@ -20,11 +20,9 @@ import {
   scheduleJsonStorageWrite,
   cancelScheduledStorageWrite,
 } from "../lib/workspaceCaches";
-import { preloadAllRoutes } from "../lib/routePreload";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
 import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
-import { prefetchEmployeeArchives } from "../lib/archivesCache";
 import { setCachedDriveShortcuts } from "../data/initialDriveShortcuts";
 import { showSystemNotification, syncPushSubscription, syncAppBadge } from "../lib/systemNotifications";
 import { attemptAutoHydrateServer, syncWorkspaceMirror, scheduleRealtimeCloudSync, upsertAccountInVault, upsertAccountsListInVault, getKnownAccountsFromVault, removeAccountFromVault, hasCompletedInitialHydrate, rehydrateIfServerRestarted, recordDeletedTaskIds, recordDeletedCheckpointTemplateIds, recordDeletedEntityIds, resetLocalMirrorAfterRestore } from "../lib/persistentMirror";
@@ -54,11 +52,6 @@ import {
 const prefetchMarketplaceStateLazy = (uid) =>
   import("../pages/marketplace/marketplaceStore")
     .then((m) => m.prefetchMarketplaceState?.(uid))
-    .catch(() => null);
-
-const prefetchBillingOverviewLazy = () =>
-  import("../components/BillingPanel")
-    .then((m) => m.prefetchBillingOverview?.())
     .catch(() => null);
 
 const AppCtx = createContext(null);
@@ -518,7 +511,12 @@ export function AppProvider({ children }) {
           scheduleJsonStorageWrite(roomStorageKey("circle_sticky_notes_v1", rid), bootData.notes);
         }
         if (Array.isArray(bootData.projects)) {
-          scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache", rid), bootData.projects);
+          if (currentUid) {
+            scheduleJsonStorageWrite(roomStorageKey(`circle_projects_cache_${currentUid}`, rid), bootData.projects);
+          }
+        }
+        if (bootData.sales_overview && Array.isArray(bootData.sales_overview.deals)) {
+          scheduleJsonStorageWrite("asli_sales_overview_cache_v3", bootData.sales_overview);
         }
         if (bootData.stats_team && typeof bootData.stats_team === "object") {
           hydrateTeamStatsCache(currentUid, bootData.stats_team, "default", "7d");
@@ -532,6 +530,7 @@ export function AppProvider({ children }) {
             meetings: bootData.meetings,
             notes: bootData.notes,
             projects: bootData.projects,
+            sales_overview: bootData.sales_overview,
             stats_team: bootData.stats_team,
             drive_shortcuts: bootData.drive_shortcuts,
           })
@@ -735,8 +734,7 @@ export function AppProvider({ children }) {
         // 1. Critical path: 1 single /api/bootstrap request so workspace is interactive ASAP
         await loadAll(true).catch(() => {});
         if (cancelled) return;
-        preloadAllRoutes();
-        // 2. Defer non-critical background hydration, marketplace prefetch & push sync so first paint stays snappy
+        // 2. Defer non-critical background hydration, mirror sync & push setup so initial render has zero contention
         bgHydrateTimer = setTimeout(async () => {
           if (cancelled) return;
           const restored = await attemptAutoHydrateServer(api).catch(() => false);
@@ -749,19 +747,13 @@ export function AppProvider({ children }) {
               if (!cancelled) {
                 syncWorkspaceMirror(api, false).catch(() => {});
               }
-            }, 3500);
+            }, 6000);
           }
-        }, 1200);
+        }, 3500);
         bgPrefetchTimer = setTimeout(() => {
           if (cancelled) return;
           syncPushSubscription(api).catch(() => {});
-          if (wsRef.current?.marketplace_enabled !== false) {
-            prefetchMarketplaceStateLazy(me.user_id);
-          }
-          if (me?.role === "super_admin") {
-            prefetchBillingOverviewLazy();
-          }
-        }, 1800);
+        }, 4500);
       })();
       return () => {
         cancelled = true;
@@ -1012,7 +1004,6 @@ export function AppProvider({ children }) {
                   }
                 : u
             );
-            scheduleJsonStorageWrite(roomStorageKey("circle_users_cache"), next);
             return next;
           });
           if (incomingAvail && targetUid === myUid) {
@@ -1656,25 +1647,41 @@ export function AppProvider({ children }) {
     setSession(null);
   }, [setSession]);
 
-  // Proactively prewarm employee avatars & workspace logo in browser cache immediately
-  // so profile photos across Dashboard, Pesan, Tugas, Grup, and Employee render with 0ms delay.
+  // Lazily prewarm only NEW avatar URLs during idle time so presence updates never re-trigger image bursts.
+  const warmedAvatarUrlsRef = useRef(new Set());
   useEffect(() => {
     if (!me?.user_id) return;
-    const avatarUrls = [];
-    if (me.avatar || me.picture) avatarUrls.push(me.avatar || me.picture);
-    if (ws?.assistant_avatar) avatarUrls.push(ws.assistant_avatar);
+    const newAvatars = [];
+    const seen = warmedAvatarUrlsRef.current;
+    const enqueue = (src) => {
+      if (!src || seen.has(src)) return;
+      seen.add(src);
+      newAvatars.push(src);
+    };
+    enqueue(me.avatar || me.picture);
+    enqueue(ws?.assistant_avatar);
     if (Array.isArray(users)) {
       for (const u of users) {
-        const src = u?.avatar || u?.picture;
-        if (src) avatarUrls.push(src);
+        enqueue(u?.avatar || u?.picture);
       }
     }
-    if (avatarUrls.length > 0) {
-      prewarmImages(avatarUrls, { concurrency: 10, maxCount: 120, optimizeAsAvatar: true });
-    }
-    if (ws?.logo_file_id && ws.logo_file_id !== "default_workspace_logo") {
-      prewarmImages([fileUrl(ws.logo_file_id)], { concurrency: 2, maxCount: 2, optimizeAsAvatar: false });
-    }
+    const logoUrl =
+      ws?.logo_file_id && ws.logo_file_id !== "default_workspace_logo"
+        ? fileUrl(ws.logo_file_id)
+        : null;
+    const shouldWarmLogo = Boolean(logoUrl && !seen.has(logoUrl));
+    if (shouldWarmLogo) seen.add(logoUrl);
+
+    if (newAvatars.length === 0 && !shouldWarmLogo) return;
+    const timer = setTimeout(() => {
+      if (newAvatars.length > 0) {
+        prewarmImages(newAvatars, { concurrency: 4, maxCount: 30, optimizeAsAvatar: true });
+      }
+      if (shouldWarmLogo) {
+        prewarmImages([logoUrl], { concurrency: 2, maxCount: 2, optimizeAsAvatar: false });
+      }
+    }, 900);
+    return () => clearTimeout(timer);
   }, [me?.user_id, me?.avatar, me?.picture, ws?.logo_file_id, ws?.assistant_avatar, users]);
 
   const canAccessArchives = useMemo(
@@ -1685,35 +1692,6 @@ export function AppProvider({ children }) {
   const isHr = useMemo(() => isHrRole(me), [me]);
   const canAccessSales = useMemo(() => canAccessSalesPipeline(me), [me]);
   const salesPersona = useMemo(() => getUserSalesPersona(me), [me]);
-
-  // Gently prewarm Employee Archives cache in background so clicking "Arsip Dokumen" renders in 0ms
-  useEffect(() => {
-    if (!me?.user_id || !canAccessArchives) return;
-    const timer = setTimeout(() => {
-      prefetchEmployeeArchives(me.user_id).catch(() => {});
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [me?.user_id, canAccessArchives]);
-
-  // Gently prewarm Sales Pipeline cache in background so clicking "Sales Pipeline" renders in 0ms
-  useEffect(() => {
-    if (!me?.user_id || !canAccessSales) return;
-    const timer = setTimeout(() => {
-      api
-        .get("/sales/overview")
-        .then(({ data }) => {
-          if (data && Array.isArray(data.deals)) {
-            try {
-              localStorage.setItem("asli_sales_overview_cache_v3", JSON.stringify(data));
-            } catch {
-              // ignore storage error
-            }
-          }
-        })
-        .catch(() => {});
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [me?.user_id, canAccessSales]);
 
   const [gpsStatus, setGpsStatus] = useState("idle");
   const [gpsActivating, setGpsActivating] = useState(false);

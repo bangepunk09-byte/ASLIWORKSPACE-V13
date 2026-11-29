@@ -582,8 +582,23 @@ async function compressImageForUpload(file, { maxDim = 1600, quality = 0.82 } = 
   }
 }
 
+export const MAX_UPLOAD_FILE_MB = 10;
+export const MAX_UPLOAD_FILE_BYTES = MAX_UPLOAD_FILE_MB * 1024 * 1024;
+
 export async function uploadFile(file, opts = {}) {
+  if (file && typeof file.size === "number" && file.size > MAX_UPLOAD_FILE_BYTES) {
+    const msg = `Ukuran file "${file.name || "file"}" melebihi batas maksimal ${MAX_UPLOAD_FILE_MB} MB.`;
+    const err = new Error(msg);
+    err.response = { status: 413, data: { detail: msg } };
+    throw err;
+  }
   const prepared = opts?.skipCompress ? file : await compressImageForUpload(file, opts);
+  if (prepared && typeof prepared.size === "number" && prepared.size > MAX_UPLOAD_FILE_BYTES) {
+    const msg = `Ukuran file "${prepared.name || file?.name || "file"}" melebihi batas maksimal ${MAX_UPLOAD_FILE_MB} MB.`;
+    const err = new Error(msg);
+    err.response = { status: 413, data: { detail: msg } };
+    throw err;
+  }
   const fd = new FormData();
   fd.append("file", prepared);
   const { data } = await api.post("/upload", fd);

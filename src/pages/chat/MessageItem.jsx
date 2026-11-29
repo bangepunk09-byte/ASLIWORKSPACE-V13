@@ -4,6 +4,7 @@ import { Reply, Smile, Pencil, Trash2, Pin, CheckSquare, FileText, MoreHorizonta
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../../lib/api";
 import { playSound } from "../../lib/sound";
+import { triggerReactionEffect } from "../../lib/reactionBurst";
 import { updateMessageInCache } from "../../lib/workspaceCaches";
 import { useApp } from "../../context/AppContext";
 import { Avatar, StatusBadge, PriorityBadge, fmtTime, ImageLightbox, VerifiedBadge, buildMentionMatcher } from "../../components/common";
@@ -821,8 +822,8 @@ function MessageEmojiPicker({ onReact, messageId, isMine }) {
             <button
               key={e}
               type="button"
-              onClick={() => {
-                onReact(e);
+              onClick={(evt) => {
+                onReact(e, evt);
                 setOpen(false);
               }}
               className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-base sm:text-lg transition-transform duration-150 hover:scale-125 hover:bg-surface2 active:scale-95"
@@ -858,10 +859,12 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
       toast.error(errMsg(e));
     }
   };
-  const react = async (emoji) => {
-    playSound("pop");
+  const react = async (emoji, evt) => {
     const uid = me?.user_id;
     const prev = localReactions;
+    const existingArr = Array.isArray(prev?.[emoji]) ? prev[emoji] : [];
+    const hasReacted = Boolean(uid && existingArr.includes(uid));
+    triggerReactionEffect(emoji, evt, { added: !hasReacted });
     if (uid) {
       setLocalReactions((curr) => {
         const next = { ...(curr || {}) };
@@ -977,7 +980,7 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><button className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-sub hover:bg-surface2" aria-label="Opsi pesan" data-testid={`message-actions-${m.id}`}><MoreHorizontal size={15} /></button></DropdownMenuTrigger>
                 <DropdownMenuContent align={isMine ? "end" : "start"} className="bg-surface">
-                  <div className="flex gap-0.5 p-1">{QUICK.map((e) => <DropdownMenuItem key={e} onClick={() => react(e)} className="h-8 w-8 justify-center rounded-lg p-0 text-lg" data-testid={`react-${e}`}>{e}</DropdownMenuItem>)}</div>
+                  <div className="flex gap-0.5 p-1">{QUICK.map((e) => <DropdownMenuItem key={e} onClick={(evt) => react(e, evt)} className="h-8 w-8 justify-center rounded-lg p-0 text-lg" data-testid={`react-${e}`}>{e}</DropdownMenuItem>)}</div>
                   <DropdownMenuItem onClick={() => onReply(m)} data-testid="action-reply"><Reply size={14} className="mr-2" />{tr("chat_msg_action_reply", "Balas")}</DropdownMenuItem>
                   <DropdownMenuItem onClick={act(() => api.post(`/messages/${m.id}/pin`), "pop")} data-testid="action-pin"><Pin size={14} className="mr-2" />{m.pinned ? tr("chat_msg_action_unpin", "Lepas Sematan") : tr("chat_msg_action_pin", "Sematkan")}</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onCreateTask(m)} data-testid="action-create-task"><CheckSquare size={14} className="mr-2" />{tr("chat_msg_action_task", "Buat Tugas")}</DropdownMenuItem>
@@ -990,7 +993,7 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
           )}
         </div>
         {Object.keys(localReactions || {}).length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1">{Object.entries(localReactions).map(([e, us]) => <button key={e} onClick={() => react(e)} title={us.map((u) => userMap[u]?.name).join(", ")} className={`rounded-full border px-2 py-0.5 text-xs ${us.includes(me?.user_id) ? "border-[var(--c-accent)] bg-soft-red" : "bg-surface"}`} data-testid={`reaction-${e}`}>{e} {us.length}</button>)}</div>
+          <div className="mt-1 flex flex-wrap gap-1">{Object.entries(localReactions).map(([e, us]) => <button key={e} onClick={(evt) => react(e, evt)} title={us.map((u) => userMap[u]?.name).join(", ")} className={`rounded-full border px-2 py-0.5 text-xs ${us.includes(me?.user_id) ? "border-[var(--c-accent)] bg-soft-red" : "bg-surface"}`} data-testid={`reaction-${e}`}>{e} {us.length}</button>)}</div>
         )}
         {isMine && readBy !== undefined && (
           <span

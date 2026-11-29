@@ -3055,6 +3055,142 @@ function applyDealTrackerFieldsFromBody(deal: any, body: any, today: string, def
   }
 }
 
+export function buildSalesOverviewForUser(
+  db: Record<string, any>,
+  reqUser: any,
+  sanitizeUser: (u: any) => any
+) {
+  ensureSalesCollections(db);
+  const roleInfo = classifyUserSalesRole(reqUser);
+  const allDecorated = (db.sales_deals || []).map((d: any) => decorateSalesDeal(d, db));
+
+  const visibleDeals = (
+    roleInfo.canViewAllDeals
+      ? allDecorated
+      : allDecorated.filter(
+          (d: any) =>
+            d.sales_owner_id === reqUser?.user_id ||
+            d.created_by === reqUser?.user_id ||
+            d.legal_pic_id === reqUser?.user_id ||
+            d.finance_pic_id === reqUser?.user_id
+        )
+  ).sort((a: any, b: any) =>
+    String(b.updated_at || b.created_at || "").localeCompare(
+      String(a.updated_at || a.created_at || "")
+    )
+  );
+
+  const visibleDealIds = new Set(visibleDeals.map((d: any) => d.id));
+
+  let allAlerts: any[] = [];
+  try {
+    const evalRes = evaluateSalesPipelineReminders(
+      {
+        db,
+        getReqUser: () => reqUser,
+        sanitizeUser,
+        saveDbToFile: () => {},
+        broadcast: () => {},
+        createNotification: () => null,
+        normalizeEmployeeOrgLevel: (lvl: any) => (lvl ? String(lvl) : null),
+      },
+      { collectAlertsOnly: true }
+    );
+    allAlerts = Array.isArray(evalRes?.alerts) ? evalRes.alerts : [];
+  } catch {
+    allAlerts = [];
+  }
+
+  const visibleAlerts = roleInfo.canViewAllDeals
+    ? allAlerts
+    : allAlerts.filter((a: any) => !a?.deal_id || visibleDealIds.has(a.deal_id));
+
+  const activeDeals = visibleDeals.filter(
+    (d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost"
+  );
+  const wonDeals = visibleDeals.filter((d: any) => d.stage === "closed_won");
+  const lostDeals = visibleDeals.filter((d: any) => d.stage === "closed_lost");
+  const totalPipelineValue = activeDeals.reduce(
+    (sum: number, d: any) => sum + Number(d.deal_value || 0),
+    0
+  );
+  const totalWonValue = wonDeals.reduce(
+    (sum: number, d: any) => sum + Number(d.deal_value || 0),
+    0
+  );
+  const activeWithNextAction = activeDeals.filter((d: any) => d.has_next_action).length;
+  const nextActionCoveragePct =
+    activeDeals.length > 0 ? Math.round((activeWithNextAction / activeDeals.length) * 100) : 100;
+  const avgDaysInStage =
+    activeDeals.length > 0
+      ? Math.round(
+          activeDeals.reduce((sum: number, d: any) => sum + Number(d.days_in_stage || 0), 0) /
+            activeDeals.length
+        )
+      : 0;
+  const stalledDealsCount = activeDeals.filter((d: any) => d.is_stalled).length;
+  const waitingLegalCount = activeDeals.filter((d: any) => d.is_waiting_legal).length;
+  const overdueInvoices = visibleDeals.filter((d: any) => d.is_invoice_overdue);
+  const overdueInvoicesGt14Count = overdueInvoices.filter(
+    (d: any) => Number(d.invoice_days_overdue || 0) > 14
+  ).length;
+  const todayActionsCount = activeDeals.filter(
+    (d: any) => d.is_next_action_today || d.is_next_action_overdue
+  ).length;
+  const scheduledUpsellRenewalCount = wonDeals.filter(
+    (d: any) =>
+      (d.checkin_days_from_today !== null && d.checkin_days_from_today <= 30) ||
+      (d.upsell_days_from_today !== null && d.upsell_days_from_today <= 30) ||
+      (d.contract_days_left !== null && d.contract_days_left <= 90)
+  ).length;
+
+  const metrics = {
+    active_deals_count: activeDeals.length,
+    won_deals_count: wonDeals.length,
+    lost_deals_count: lostDeals.length,
+    total_pipeline_value: totalPipelineValue,
+    total_won_value: totalWonValue,
+    next_action_coverage_pct: nextActionCoveragePct,
+    next_action_target_pct: 95,
+    avg_days_in_stage: avgDaysInStage,
+    stalled_deals_count: stalledDealsCount,
+    waiting_legal_count: waitingLegalCount,
+    overdue_invoices_count: overdueInvoices.length,
+    overdue_invoices_gt14_count: overdueInvoicesGt14Count,
+    today_actions_count: todayActionsCount,
+    scheduled_upsell_renewal_count: scheduledUpsellRenewalCount,
+  };
+
+  const humanUsers = (db.users || [])
+    .filter(
+      (u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted"
+    )
+    .map((u: any) => ({
+      ...sanitizeUser(u),
+      sales_bucket: resolveSalesTeamBucket(u),
+      sales_persona: classifyUserSalesRole(u).persona,
+    }));
+
+  const reportPreview = buildExecutiveSalesReportData(db, {
+    includeSections: db.sales_settings?.auto_report_schedule?.include_sections,
+    customNote: db.sales_settings?.auto_report_schedule?.custom_note || "",
+  });
+
+  return {
+    deals: visibleDeals,
+    metrics,
+    alerts: visibleAlerts,
+    settings: db.sales_settings || DEFAULT_SALES_SETTINGS,
+    stages: SALES_PIPELINE_STAGES,
+    team_members: humanUsers,
+    directory: humanUsers,
+    executive_report_preview: reportPreview.assistantReport,
+    persona: roleInfo.persona,
+    can_manage_settings: roleInfo.canManageSettings,
+    access: roleInfo,
+  };
+}
+
 export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDeps) {
   const { db, getReqUser, sanitizeUser, saveDbToFile, broadcast, createAuditLog } = deps;
 
@@ -3083,11 +3219,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
   app.get("/api/sales/overview", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
-    ensureSalesCollections(db);
 
-    const { reqUser, roleInfo } = auth;
-    // Collect alerts fast without blocking HTTP response on notification/DM dispatch
-    const evalResult = evaluateSalesPipelineReminders(deps, { collectAlertsOnly: true });
     const nowMs = Date.now();
     if (nowMs - lastBackgroundReminderEvalAt > 30000) {
       lastBackgroundReminderEvalAt = nowMs;
@@ -3100,121 +3232,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       });
     }
 
-    const allDecorated = (db.sales_deals || []).map((d: any) => decorateSalesDeal(d, db));
-
-    const visibleDeals = allDecorated.filter((d: any) => {
-      if (roleInfo.persona === "admin" || roleInfo.persona === "leader") return true;
-      if (roleInfo.persona === "legal") return true;
-      if (roleInfo.persona === "finance") return true;
-      return (
-        d.sales_owner_id === reqUser.user_id ||
-        d.legal_tracker?.nda?.pic_user_id === reqUser.user_id ||
-        d.legal_tracker?.pks?.pic_user_id === reqUser.user_id ||
-        d.invoice_tracker?.pic_finance_id === reqUser.user_id
-      );
-    });
-
-    visibleDeals.sort(
-      (a: any, b: any) =>
-        new Date(b.updated_at || b.created_at || 0).getTime() -
-        new Date(a.updated_at || a.created_at || 0).getTime()
-    );
-
-    // Compute PRD Success Metrics
-    const activeDeals = visibleDeals.filter(
-      (d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost"
-    );
-    const wonDeals = visibleDeals.filter((d: any) => d.stage === "closed_won");
-    const lostDeals = visibleDeals.filter((d: any) => d.stage === "closed_lost");
-    const totalPipelineValue = activeDeals.reduce((sum: number, d: any) => sum + Number(d.deal_value || 0), 0);
-    const totalWonValue = wonDeals.reduce((sum: number, d: any) => sum + Number(d.deal_value || 0), 0);
-    const activeWithNextAction = activeDeals.filter((d: any) => d.has_next_action).length;
-    const nextActionCoveragePct =
-      activeDeals.length > 0 ? Math.round((activeWithNextAction / activeDeals.length) * 100) : 100;
-    const avgDaysInStage =
-      activeDeals.length > 0
-        ? Math.round(
-            activeDeals.reduce((sum: number, d: any) => sum + Number(d.days_in_stage || 0), 0) /
-              activeDeals.length
-          )
-        : 0;
-    const stalledDealsCount = visibleDeals.filter((d: any) => d.is_stalled).length;
-    const waitingLegalCount = visibleDeals.filter((d: any) => d.is_waiting_legal).length;
-    const overdueInvoicesCount = visibleDeals.filter((d: any) => d.is_invoice_overdue).length;
-    const overdueInvoicesGt14Count = visibleDeals.filter(
-      (d: any) => d.is_invoice_overdue && Number(d.invoice_days_overdue || 0) >= 14
-    ).length;
-    const todayActionsCount = visibleDeals.filter(
-      (d: any) => d.is_next_action_today || d.is_next_action_overdue || d.is_missing_next_action
-    ).length;
-    const scheduledUpsellRenewalCount = visibleDeals.filter(
-      (d: any) =>
-        d.stage === "closed_won" &&
-        (Boolean(d.checkin_30d_date) || Boolean(d.upsell_60d_date) || Boolean(d.contract_end_date))
-    ).length;
-
-    const metrics = {
-      active_deals_count: activeDeals.length,
-      won_deals_count: wonDeals.length,
-      lost_deals_count: lostDeals.length,
-      total_pipeline_value: totalPipelineValue,
-      total_won_value: totalWonValue,
-      next_action_coverage_pct: nextActionCoveragePct,
-      next_action_target_pct: 95,
-      avg_days_in_stage: avgDaysInStage,
-      stalled_deals_count: stalledDealsCount,
-      waiting_legal_count: waitingLegalCount,
-      overdue_invoices_count: overdueInvoicesCount,
-      overdue_invoices_gt14_count: overdueInvoicesGt14Count,
-      today_actions_count: todayActionsCount,
-      scheduled_upsell_renewal_count: scheduledUpsellRenewalCount,
-    };
-
-    const visibleIds = new Set(visibleDeals.map((d: any) => d.id));
-    const visibleAlerts = evalResult.alerts.filter((a: any) => visibleIds.has(a.deal_id));
-
-    const humanUsers = (db.users || [])
-      .filter((u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted")
-      .map((u: any) => {
-        const s = sanitizeUser(u);
-        return {
-          user_id: s.user_id,
-          name: s.name,
-          email: s.email,
-          avatar: s.avatar || s.picture || "",
-          department: s.department || s.division || "Umum",
-          job_title: s.job_title || "",
-          org_level: s.org_level || "Staff",
-          role: s.role || "employee",
-          sales_team_role: u.sales_team_role || null,
-          sales_team_bucket: resolveSalesTeamBucket(u),
-          sales_persona: classifyUserSalesRole(u).persona,
-        };
-      });
-
-    const reportPreview = buildExecutiveSalesReportData(db, {
-      includeSections: db.sales_settings?.auto_report_schedule?.include_sections,
-      customNote: db.sales_settings?.auto_report_schedule?.custom_note,
-      senderName: reqUser.name || "Tim Sales",
-    });
-
-    res.json({
-      deals: visibleDeals,
-      metrics,
-      alerts: visibleAlerts,
-      settings: db.sales_settings,
-      stages: SALES_PIPELINE_STAGES,
-      team_members: humanUsers,
-      directory: humanUsers,
-      executive_report_preview: reportPreview.assistantReport,
-      persona: roleInfo.persona === "leader" ? "atasan" : roleInfo.persona,
-      can_manage_settings: roleInfo.canManageSettings,
-      access: {
-        persona: roleInfo.persona,
-        can_view_all: roleInfo.canViewAllDeals,
-        can_manage_settings: roleInfo.canManageSettings,
-      },
-    });
+    const payload = buildSalesOverviewForUser(db, auth.reqUser, sanitizeUser);
+    res.json(payload);
   });
 
   // POST /api/sales/deals — Create a new B2B Sales Deal & Auto-Create Card Task on Sales Pipeline Board

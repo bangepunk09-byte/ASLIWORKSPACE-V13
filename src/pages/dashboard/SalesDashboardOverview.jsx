@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   TrendingUp,
@@ -22,7 +22,7 @@ import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
 import { Avatar } from "../../components/common";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
-import SalesDealDrawer from "../sales/SalesDealDrawer";
+const SalesDealDrawer = lazy(() => import("../sales/SalesDealDrawer"));
 import {
   SALES_STAGES,
   STAGE_MAP,
@@ -39,59 +39,15 @@ import {
 
 const SALES_CACHE_KEY = "asli_sales_overview_cache_v3";
 
-export const SALES_WIDGET_KEYS = [
-  "kpi",
-  "funnel",
-  "followups",
-  "legal_invoice",
-  "pic_performance",
-  "client_lifecycle",
-];
-
-export const DEFAULT_SALES_DASHBOARD_LAYOUT = {
-  order: [...SALES_WIDGET_KEYS],
-  visible: {
-    kpi: true,
-    funnel: true,
-    followups: true,
-    legal_invoice: true,
-    pic_performance: true,
-    client_lifecycle: true,
-  },
-  density: "spacious",
-};
-
-export const SALES_DASHBOARD_WIDGET_META = {
-  kpi: {
-    title: "KPI Nilai Pipeline, Deal Aktif & Win Rate",
-    desc: "Ringkasan nilai pipeline aktif, win rate, deal tertahan, dan kepatuhan follow-up",
-    icon: TrendingUp,
-  },
-  funnel: {
-    title: "Funnel 10 Proses & Deal Tertahan SLA",
-    desc: "Distribusi deal per proses serta daftar deal yang melewati batas hari",
-    icon: BarChart3,
-  },
-  followups: {
-    title: "Daftar Follow-Up Hari Ini & Terlewat",
-    desc: "Agenda tindak lanjut prioritas lengkap dengan akses cepat WhatsApp & Email",
-    icon: CalendarClock,
-  },
-  legal_invoice: {
-    title: "Antrean Dokumen Legal & Status Invoice",
-    desc: "Pantau posisi draf NDA/PKS serta tagihan invoice menunggak atau berjalan",
-    icon: Scale,
-  },
-  pic_performance: {
-    title: "Performa & Beban Deal per PIC Sales",
-    desc: "Perbandingan jumlah deal aktif, nilai pipeline, dan win rate tiap PIC",
-    icon: Users,
-  },
-  client_lifecycle: {
-    title: "Siklus Klien Aktif, Upsell & Kontrak Berakhir",
-    desc: "Jadwal check-in 30 hari, peluang upsell 60 hari, dan pengingat perpanjangan kontrak",
-    icon: RefreshCw,
-  },
+import {
+  SALES_WIDGET_KEYS,
+  DEFAULT_SALES_DASHBOARD_LAYOUT,
+  SALES_DASHBOARD_WIDGET_META,
+} from "./salesDashboardConfig";
+export {
+  SALES_WIDGET_KEYS,
+  DEFAULT_SALES_DASHBOARD_LAYOUT,
+  SALES_DASHBOARD_WIDGET_META,
 };
 
 let SALES_OVERVIEW_MEM = null;
@@ -170,6 +126,12 @@ export default function SalesDashboardOverview({
   useEffect(() => {
     if (!subscribe) return;
     return subscribe((msg) => {
+      if (msg?.type === "bootstrap:dashboard" && msg.sales_overview && Array.isArray(msg.sales_overview.deals)) {
+        writeCachedOverview(msg.sales_overview);
+        setOverview(msg.sales_overview);
+        setLoading(false);
+        return;
+      }
       if (
         msg?.type === "sales:changed" ||
         msg?.type === "tasks:changed" ||
@@ -720,7 +682,9 @@ export default function SalesDashboardOverview({
                       }`}
                     >
                       {d.next_action_date
-                        ? `${formatShortDateId(d.next_action_date)} · ${formatRelativeDayLabel(d.next_action_date)}`
+                        ? `${formatShortDateId(d.next_action_date)} · ${formatRelativeDayLabel(
+                            d.next_action_days_from_today ?? daysUntilIso(d.next_action_date)
+                          )}`
                         : "Belum dijadwalkan"}
                     </p>
                     <p className="text-[11px] text-sub">PIC {d.sales_owner_name || "-"}</p>
@@ -1096,27 +1060,31 @@ export default function SalesDashboardOverview({
       )}
 
       {/* Direct Deal Detail / Create Drawer on Dashboard */}
-      <SalesDealDrawer
-        open={Boolean(selectedDealId) || Boolean(createOpen)}
-        deal={selectedDealId ? selectedDeal : null}
-        directory={directory}
-        me={me}
-        canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
-        onClose={() => {
-          setSelectedDealId(null);
-          onCreateOpenChange?.(false);
-        }}
-        onSaved={() => {
-          setSelectedDealId(null);
-          onCreateOpenChange?.(false);
-          handleDealSaved();
-        }}
-        onDeleted={() => {
-          setSelectedDealId(null);
-          handleDealSaved();
-        }}
-        onTaskCreated={handleDealSaved}
-      />
+      {(Boolean(selectedDealId) || Boolean(createOpen)) && (
+        <Suspense fallback={null}>
+          <SalesDealDrawer
+            open={Boolean(selectedDealId) || Boolean(createOpen)}
+            deal={selectedDealId ? selectedDeal : null}
+            directory={directory}
+            me={me}
+            canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
+            onClose={() => {
+              setSelectedDealId(null);
+              onCreateOpenChange?.(false);
+            }}
+            onSaved={() => {
+              setSelectedDealId(null);
+              onCreateOpenChange?.(false);
+              handleDealSaved();
+            }}
+            onDeleted={() => {
+              setSelectedDealId(null);
+              handleDealSaved();
+            }}
+            onTaskCreated={handleDealSaved}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

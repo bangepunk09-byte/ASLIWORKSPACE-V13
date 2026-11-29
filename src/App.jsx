@@ -8,14 +8,14 @@ import { routeLoaders } from "./lib/routePreload";
 import { isValidRoomSlug, roomStorageKey } from "./lib/roomContext";
 
 import Dashboard from "./pages/Dashboard";
-import Beranda from "./pages/Beranda";
-import Employees from "./pages/Employees";
-import Messages from "./pages/Messages";
-import Tasks from "./pages/Tasks";
-import Projects from "./pages/Projects";
-import EmployeeArchives from "./pages/EmployeeArchives";
-import HRHub from "./pages/hr/HRHub";
-import SalesPipeline from "./pages/sales/SalesPipeline";
+const Beranda = lazy(routeLoaders["/beranda"]);
+const Employees = lazy(routeLoaders["/employee"]);
+const Messages = lazy(routeLoaders["/messages"]);
+const Tasks = lazy(routeLoaders["/tasks"]);
+const Projects = lazy(routeLoaders["/projects"]);
+const EmployeeArchives = lazy(routeLoaders["/archives"]);
+const HRHub = lazy(routeLoaders["/hr"]);
+const SalesPipeline = lazy(routeLoaders["/sales"]);
 
 const Login = lazy(routeLoaders["/login"]);
 const PlatformOwnerConsole = lazy(routeLoaders["/platform-owner"]);
@@ -164,23 +164,23 @@ function LazyPage({ children }) {
 
 const workspaceChildRoutes = (
   <>
-    <Route index element={<Dashboard />} />
-    <Route path="beranda" element={<Beranda />} />
-    <Route path="beranda/:pid" element={<Beranda />} />
-    <Route path="messages" element={<Messages />} />
-    <Route path="messages/:cid" element={<Messages />} />
+    <Route index element={<LazyPage><Dashboard /></LazyPage>} />
+    <Route path="beranda" element={<LazyPage><Beranda /></LazyPage>} />
+    <Route path="beranda/:pid" element={<LazyPage><Beranda /></LazyPage>} />
+    <Route path="messages" element={<LazyPage><Messages /></LazyPage>} />
+    <Route path="messages/:cid" element={<LazyPage><Messages /></LazyPage>} />
     <Route path="groups" element={<LazyPage><Groups /></LazyPage>} />
     <Route path="directory" element={<LazyPage><Directory /></LazyPage>} />
-    <Route path="employee" element={<Employees />} />
-    <Route path="hr" element={<HRHub />} />
-    <Route path="sales" element={<SalesPipeline />} />
-    <Route path="people" element={<Employees />} />
+    <Route path="employee" element={<LazyPage><Employees /></LazyPage>} />
+    <Route path="hr" element={<LazyPage><HRHub /></LazyPage>} />
+    <Route path="sales" element={<LazyPage><SalesPipeline /></LazyPage>} />
+    <Route path="people" element={<LazyPage><Employees /></LazyPage>} />
     <Route path="people/:uid" element={<LazyPage><Profile /></LazyPage>} />
     <Route path="org" element={<LazyPage><Org /></LazyPage>} />
-    <Route path="tasks" element={<Tasks />} />
+    <Route path="tasks" element={<LazyPage><Tasks /></LazyPage>} />
     <Route path="schedule" element={<LazyPage><Schedule /></LazyPage>} />
-    <Route path="projects" element={<Projects />} />
-    <Route path="projects/:pid" element={<Projects />} />
+    <Route path="projects" element={<LazyPage><Projects /></LazyPage>} />
+    <Route path="projects/:pid" element={<LazyPage><Projects /></LazyPage>} />
     <Route path="marketplace" element={<LazyPage><Marketplace /></LazyPage>} />
     <Route path="marketplace/:itemId" element={<LazyPage><Marketplace /></LazyPage>} />
     <Route

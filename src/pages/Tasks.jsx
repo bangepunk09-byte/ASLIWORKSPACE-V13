@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckSquare, Plus, Search, Download, KanbanSquare, List, GanttChart, CalendarDays, SlidersHorizontal, X, Archive, ChevronDown, Users, Printer, Upload, FileSpreadsheet } from "lucide-react";
+import { CheckSquare, Plus, Search, Download, KanbanSquare, List, GanttChart, CalendarDays, SlidersHorizontal, X, Archive, ChevronDown, Users, Printer, Upload, FileSpreadsheet, Pencil, Check } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, downloadFrom } from "../lib/api";
 import { playSound } from "../lib/sound";
 import { useApp } from "../context/AppContext";
 import { hasCompletedInitialHydrate, recordDeletedTaskIds } from "../lib/persistentMirror";
 import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
+import { roomStorageKey } from "../lib/roomContext";
 import { DEFAULT_BOARDS, TASKS_CACHE_BOX, hydrateTasksWorkspaceCache } from "../lib/bootstrapCaches";
 import { enforceTaskApprovalInvariant, mergeTasksArrayNonDestructive } from "../lib/snapshotMerge";
 import { PageHeader, AccentButton, GhostButton, PRIORITY, fmtDate } from "../components/common";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { AppSelect } from "../components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../components/ui/dialog";
 import Board from "./tasks/Board";
@@ -206,15 +208,6 @@ try {
         }
       }
     }
-    if (!GLOBAL_PROJECTS_CACHE) {
-      const rawProjects = localStorage.getItem("circle_projects_cache") || localStorage.getItem("circle_cache_projects");
-      if (rawProjects) {
-        const parsedProjects = JSON.parse(rawProjects);
-        if (Array.isArray(parsedProjects)) {
-          GLOBAL_PROJECTS_CACHE = Object.fromEntries(parsedProjects.map((p) => [p.id, p]));
-        }
-      }
-    }
   }
 } catch {}
 
@@ -257,7 +250,22 @@ export function TaskWorkspace({ projectId, compactHeader }) {
     return "";
   });
   const [editBoard, setEditBoard] = useState(null);
+  const [boardMenuOpen, setBoardMenuOpen] = useState(false);
   const [managingMembersBoard, setManagingMembersBoard] = useState(null);
+
+  const canEditBoardItem = useCallback((b) => {
+    if (!b?.id) return false;
+    const isOfficialDiv = String(b.id).startsWith("brd_div_");
+    if (isOfficialDiv) {
+      if (isAdmin || isManager) return true;
+      const lvl = String(me?.org_level || "").trim().toLowerCase();
+      return (
+        ["c level", "direktur", "manager", "lead"].includes(lvl) &&
+        String(me?.department || "").trim().toLowerCase() === String(b.department || "").trim().toLowerCase()
+      );
+    }
+    return Boolean(isBoardCollaborative(b) || isAdmin || isManager || b.created_by === me?.user_id);
+  }, [isAdmin, isManager, me?.org_level, me?.department, me?.user_id]);
   const [tasks, setTasks] = useState(() => {
     if (Array.isArray(ctxTasks) && ctxTasks.length > 0) {
       GLOBAL_TASKS_CACHE = ctxTasks;
@@ -358,11 +366,9 @@ export function TaskWorkspace({ projectId, compactHeader }) {
   };
 
   const [projects, setProjects] = useState(() => {
-    if (GLOBAL_PROJECTS_CACHE && Object.keys(GLOBAL_PROJECTS_CACHE).length > 0) {
-      return GLOBAL_PROJECTS_CACHE;
-    }
     try {
-      const saved = localStorage.getItem("circle_projects_cache") || localStorage.getItem("circle_cache_projects");
+      const uid = me?.user_id;
+      const saved = uid ? localStorage.getItem(roomStorageKey(`circle_projects_cache_${uid}`)) : null;
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
@@ -632,14 +638,16 @@ export function TaskWorkspace({ projectId, compactHeader }) {
   }, [isArchiveMode, projectId, load]);
 
   useEffect(() => {
-    if (Object.keys(projects).length > 0) return;
+    if (!me?.user_id) return;
     api.get("/projects").then((r) => {
       if (Array.isArray(r.data)) {
-        setProjects(Object.fromEntries(r.data.map((p) => [p.id, p])));
-        scheduleJsonStorageWrite("circle_projects_cache", r.data);
+        const map = Object.fromEntries(r.data.map((p) => [p.id, p]));
+        GLOBAL_PROJECTS_CACHE = map;
+        setProjects(map);
+        scheduleJsonStorageWrite(roomStorageKey(`circle_projects_cache_${me.user_id}`), r.data);
       }
     }).catch(() => {});
-  }, []);
+  }, [me?.user_id]);
 
   useEffect(() => subscribe((e) => {
     if (e.type === "tasks:deleted" && (e.id || Array.isArray(e.ids))) {
@@ -881,8 +889,12 @@ export function TaskWorkspace({ projectId, compactHeader }) {
             load();
             api.get("/projects").then((r) => {
               if (Array.isArray(r.data)) {
-                setProjects(Object.fromEntries(r.data.map((p) => [p.id, p])));
-                scheduleJsonStorageWrite("circle_projects_cache", r.data);
+                const map = Object.fromEntries(r.data.map((p) => [p.id, p]));
+                GLOBAL_PROJECTS_CACHE = map;
+                setProjects(map);
+                if (me?.user_id) {
+                  scheduleJsonStorageWrite(roomStorageKey(`circle_projects_cache_${me.user_id}`), r.data);
+                }
               }
             }).catch(() => {});
             if (b?.id && !editBoard?.id) {
@@ -916,34 +928,113 @@ export function TaskWorkspace({ projectId, compactHeader }) {
             : boards;
           const divisionBoards = displayedBoards.filter((b) => !isBoardCollaborative(b));
           const projectBoards = displayedBoards.filter((b) => isBoardCollaborative(b));
+          const allBoardsLabel = projectId ? t("tasks_all_project_boards", "Semua Board Proyek") : t("tasks_all_boards", "Semua Board");
+          const currentLabel = currentBoard ? `${currentBoard.name} · ${currentBoard.task_count || 0}` : allBoardsLabel;
+
+          const renderBoardOption = (b, isProjectBoard = false) => {
+            const selected = boardId === b.id;
+            const editable = canEditBoardItem(b);
+            return (
+              <div
+                key={b.id}
+                className={`group/row flex items-center gap-1 rounded-xl transition-colors duration-75 ${
+                  selected
+                    ? "bg-brand/10 text-brand font-semibold hover:bg-brand/15"
+                    : "text-ink font-medium hover:bg-surface2"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    pickBoard(b.id);
+                    setBoardMenuOpen(false);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 pr-1 text-left text-xs sm:text-sm outline-none cursor-pointer"
+                  data-testid={`board-option-${b.id}`}
+                >
+                  <span className="truncate">
+                    {b.name}
+                    {isProjectBoard ? ` · ${t("board_project_tag", "Proyek")}` : ""} · {b.task_count || 0}
+                  </span>
+                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-brand ml-auto" />}
+                </button>
+                {editable && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setBoardMenuOpen(false);
+                      setEditBoard(b);
+                    }}
+                    className="mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface hover:text-brand transition-colors cursor-pointer"
+                    title={`Edit nama board "${b.name}"`}
+                    aria-label={`Edit nama board ${b.name}`}
+                    data-testid={`board-option-edit-${b.id}`}
+                  >
+                    <Pencil size={13} />
+                  </button>
+                )}
+              </div>
+            );
+          };
+
           return (
             <div className="flex flex-wrap items-center gap-2 min-w-0 sm:contents">
-              <AppSelect
-                value={boardId}
-                onChange={(e) => pickBoard(e.target.value)}
-                className="h-10 w-full sm:w-auto sm:max-w-[230px] rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs hover:bg-surface2"
-                data-testid="board-dropdown-select"
-              >
-                <option value="">{projectId ? t("tasks_all_project_boards", "Semua Board Proyek") : t("tasks_all_boards", "Semua Board")}</option>
-                {divisionBoards.length > 0 && (
-                  <optgroup label={t("board_group_divisi", "Board Divisi")}>
-                    {divisionBoards.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} · {b.task_count || 0}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {projectBoards.length > 0 && (
-                  <optgroup label={t("board_group_proyek", "Proyek / Kolaborasi")}>
-                    {projectBoards.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name} · {t("board_project_tag", "Proyek")} · {b.task_count || 0}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </AppSelect>
+              <Popover open={boardMenuOpen} onOpenChange={setBoardMenuOpen}>
+                <PopoverTrigger asChild>
+                  <button
+                    type="button"
+                    className="group inline-flex h-10 w-full sm:w-48 shrink-0 min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 cursor-pointer"
+                    data-testid="board-dropdown-select"
+                  >
+                    <span className="truncate">{currentLabel}</span>
+                    <ChevronDown className="h-4 w-4 text-sub opacity-75 shrink-0 transition-transform duration-150 ease-out group-data-[state=open]:rotate-180" />
+                  </button>
+                </PopoverTrigger>
+                <PopoverContent
+                  align="start"
+                  sideOffset={6}
+                  className="z-[300] w-64 max-w-[85vw] overflow-hidden rounded-2xl border border-border bg-surface p-1.5 text-ink shadow-xl shadow-slate-900/12 dark:shadow-black/45"
+                >
+                  <div className="max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        pickBoard("");
+                        setBoardMenuOpen(false);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs sm:text-sm transition-colors cursor-pointer ${
+                        !boardId
+                          ? "bg-brand/10 text-brand font-semibold hover:bg-brand/15"
+                          : "text-ink font-medium hover:bg-surface2"
+                      }`}
+                    >
+                      <span className="truncate">{allBoardsLabel}</span>
+                      {!boardId && <Check className="h-4 w-4 shrink-0 text-brand" />}
+                    </button>
+
+                    {divisionBoards.length > 0 && (
+                      <>
+                        <div className="-mx-1 my-1 h-px bg-border/60" />
+                        <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
+                          {t("board_group_divisi", "Board Divisi")}
+                        </div>
+                        {divisionBoards.map((b) => renderBoardOption(b, false))}
+                      </>
+                    )}
+
+                    {projectBoards.length > 0 && (
+                      <>
+                        <div className="-mx-1 my-1 h-px bg-border/60" />
+                        <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
+                          {t("board_group_proyek", "Proyek / Kolaborasi")}
+                        </div>
+                        {projectBoards.map((b) => renderBoardOption(b, true))}
+                      </>
+                    )}
+                  </div>
+                </PopoverContent>
+              </Popover>
 
               <button
                 type="button"
@@ -962,17 +1053,6 @@ export function TaskWorkspace({ projectId, compactHeader }) {
               >
                 <Plus size={16} className="shrink-0" />
               </button>
-
-              {currentBoard && (isBoardCollaborative(currentBoard) || isAdmin || currentBoard.created_by === me?.user_id) && !String(currentBoard.id || "").startsWith("brd_div_") && (
-                <button
-                  type="button"
-                  onClick={() => setEditBoard(currentBoard)}
-                  className="inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-1 rounded-full border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
-                  data-testid="edit-board-btn"
-                >
-                  {t("board_manage_btn", "Atur Board")}
-                </button>
-              )}
             </div>
           );
         })()}

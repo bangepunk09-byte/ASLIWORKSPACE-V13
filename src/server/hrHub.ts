@@ -115,13 +115,79 @@ function getRecordYear(startDate?: string, createdAt?: string): number {
   return new Date().getFullYear();
 }
 
+// Count how many days of a leave request fall within a specific calendar year (Jan 1 – Dec 31).
+// Guarantees annual leave balances reset cleanly every January 1 back to the employee's base quota.
+function countDaysInCalendarYear(
+  startStr?: string,
+  endStr?: string,
+  explicitDays?: any,
+  createdAt?: string,
+  targetYear = new Date().getFullYear()
+): number {
+  const sClean = String(startStr || "").slice(0, 10);
+  const eClean = String(endStr || startStr || "").slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(sClean) && /^\d{4}-\d{2}-\d{2}$/.test(eClean)) {
+    const s = new Date(`${sClean}T00:00:00Z`);
+    const e = new Date(`${eClean}T00:00:00Z`);
+    if (!Number.isNaN(s.getTime()) && !Number.isNaN(e.getTime()) && e >= s) {
+      const yStart = new Date(Date.UTC(targetYear, 0, 1));
+      const yEnd = new Date(Date.UTC(targetYear, 11, 31));
+      const overlapStart = s > yStart ? s : yStart;
+      const overlapEnd = e < yEnd ? e : yEnd;
+      if (overlapEnd < overlapStart) return 0;
+      const overlapDays = Math.round((overlapEnd.getTime() - overlapStart.getTime()) / 86400000) + 1;
+      const totalSpanDays = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
+      const explicitNum = Number(explicitDays);
+      if (
+        s.getUTCFullYear() === targetYear &&
+        e.getUTCFullYear() === targetYear &&
+        Number.isFinite(explicitNum) &&
+        explicitNum > 0
+      ) {
+        return Math.min(365, Math.round(explicitNum));
+      }
+      if (Number.isFinite(explicitNum) && explicitNum > 0 && explicitNum < totalSpanDays) {
+        return Math.max(1, Math.min(overlapDays, Math.round((explicitNum * overlapDays) / totalSpanDays)));
+      }
+      return Math.max(1, Math.min(365, overlapDays));
+    }
+  }
+  return getRecordYear(startStr, createdAt) === targetYear
+    ? computeDaysInclusive(startStr, endStr, explicitDays)
+    : 0;
+}
+
+// Annual leave resets every January 1 back to initial annual_leave_quota (no carry-over across years).
+// Adjustments only apply to the specific calendar year they were set for.
+function getAnnualLeaveAdjustmentForYear(user: any, year: number): number {
+  const byYear =
+    user?.annual_leave_adjustments_by_year && typeof user.annual_leave_adjustments_by_year === "object"
+      ? user.annual_leave_adjustments_by_year
+      : null;
+  if (byYear && Object.prototype.hasOwnProperty.call(byYear, String(year))) {
+    const val = Number(byYear[String(year)]);
+    return Number.isFinite(val) ? Math.max(-30, Math.min(30, Math.round(val))) : 0;
+  }
+  const adjYear = Number(user?.annual_leave_adjustment_year);
+  if (Number.isFinite(adjYear) && adjYear > 2000) {
+    if (adjYear !== year) return 0;
+    const adjRaw = Number(user?.annual_leave_adjustment);
+    return Number.isFinite(adjRaw) ? Math.max(-30, Math.min(30, Math.round(adjRaw))) : 0;
+  }
+  // Legacy un-scoped adjustment only applies to the current calendar year and never carries over to new years
+  if (year === new Date().getFullYear()) {
+    const adjRaw = Number(user?.annual_leave_adjustment);
+    return Number.isFinite(adjRaw) ? Math.max(-30, Math.min(30, Math.round(adjRaw))) : 0;
+  }
+  return 0;
+}
+
 export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, year = new Date().getFullYear()) {
   ensureHrCollections(db);
   const uid = String(user?.user_id || "");
   const quotaRaw = Number(user?.annual_leave_quota);
   const annualLeaveQuota = Number.isFinite(quotaRaw) && quotaRaw >= 0 ? Math.min(60, Math.round(quotaRaw)) : 12;
-  const adjRaw = Number(user?.annual_leave_adjustment);
-  const annualLeaveAdjustment = Number.isFinite(adjRaw) ? Math.max(-30, Math.min(30, Math.round(adjRaw))) : 0;
+  const annualLeaveAdjustment = getAnnualLeaveAdjustmentForYear(user, year);
 
   const seenKeys = new Set<string>();
   const approvedRecords: any[] = [];
@@ -137,12 +203,12 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
     const fields = appr.fields || {};
     const startDate = String(fields.start_date || fields.date_start || "").slice(0, 10);
     const endDate = String(fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    if (getRecordYear(startDate, m.created_at) !== year) continue;
+    const days = countDaysInCalendarYear(startDate, endDate, fields.duration_days ?? fields.days, m.created_at, year);
+    if (days <= 0) continue;
     const dedupKey = `msg:${m.id}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
     const leaveCategory = String(fields.leave_category || fields.category || appr.title || "Cuti Tahunan").trim();
-    const days = computeDaysInclusive(startDate, endDate, fields.duration_days ?? fields.days);
     approvedRecords.push({
       id: m.id,
       source: "form_approval",
@@ -165,14 +231,14 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
     const fields = rec.fields || {};
     const startDate = String(rec.date_start || fields.start_date || fields.date_start || "").slice(0, 10);
     const endDate = String(rec.date_end || fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    if (getRecordYear(startDate, rec.created_at) !== year) continue;
+    const days = countDaysInCalendarYear(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days, rec.created_at, year);
+    if (days <= 0) continue;
     const dedupKey = `arch:${rec.id}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
     const leaveCategory = String(
       rec.sub_category || fields.leave_category || fields.category || rec.title || "Izin"
     ).trim();
-    const days = computeDaysInclusive(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days);
     approvedRecords.push({
       id: rec.id,
       source: "employee_archive",
@@ -191,12 +257,12 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
     if (!hrRec || hrRec.user_id !== uid) continue;
     const startDate = String(hrRec.start_date || "").slice(0, 10);
     const endDate = String(hrRec.end_date || startDate || "").slice(0, 10);
-    if (getRecordYear(startDate, hrRec.created_at) !== year) continue;
+    const days = countDaysInCalendarYear(startDate, endDate, hrRec.days, hrRec.created_at, year);
+    if (days <= 0) continue;
     const dedupKey = `hr:${hrRec.id}`;
     if (seenKeys.has(dedupKey)) continue;
     seenKeys.add(dedupKey);
     const leaveCategory = String(hrRec.leave_category || "Cuti Tahunan").trim();
-    const days = computeDaysInclusive(startDate, endDate, hrRec.days);
     approvedRecords.push({
       id: hrRec.id,
       source: "hr_manual",
@@ -247,6 +313,9 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
 
   return {
     year,
+    reset_policy: "annual_jan_1",
+    reset_date: `${year}-01-01`,
+    next_reset_date: `${year + 1}-01-01`,
     annual_leave_quota: annualLeaveQuota,
     annual_leave_adjustment: annualLeaveAdjustment,
     annual_leave_effective_quota: effectiveQuota,
@@ -284,13 +353,13 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const fields = appr.fields || {};
     const startDate = String(fields.start_date || fields.date_start || "").slice(0, 10);
     const endDate = String(fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    if (getRecordYear(startDate, m.created_at) !== year) continue;
+    const days = countDaysInCalendarYear(startDate, endDate, fields.duration_days ?? fields.days, m.created_at, year);
+    if (days <= 0) continue;
     const bucket = ensureBucket(uid);
     const dedupKey = `msg:${m.id}`;
     if (bucket.seenKeys.has(dedupKey)) continue;
     bucket.seenKeys.add(dedupKey);
     const leaveCategory = String(fields.leave_category || fields.category || appr.title || "Cuti Tahunan").trim();
-    const days = computeDaysInclusive(startDate, endDate, fields.duration_days ?? fields.days);
     bucket.records.push({
       id: m.id,
       source: "form_approval",
@@ -312,7 +381,8 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const fields = rec.fields || {};
     const startDate = String(rec.date_start || fields.start_date || fields.date_start || "").slice(0, 10);
     const endDate = String(rec.date_end || fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    if (getRecordYear(startDate, rec.created_at) !== year) continue;
+    const days = countDaysInCalendarYear(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days, rec.created_at, year);
+    if (days <= 0) continue;
     const bucket = ensureBucket(uid);
     if (rec.message_id && bucket.seenKeys.has(`msg:${rec.message_id}`)) continue;
     const dedupKey = `arch:${rec.id}`;
@@ -321,7 +391,6 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const leaveCategory = String(
       rec.sub_category || fields.leave_category || fields.category || rec.title || "Izin"
     ).trim();
-    const days = computeDaysInclusive(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days);
     bucket.records.push({
       id: rec.id,
       source: "employee_archive",
@@ -340,13 +409,13 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const uid = String(hrRec.user_id);
     const startDate = String(hrRec.start_date || "").slice(0, 10);
     const endDate = String(hrRec.end_date || startDate || "").slice(0, 10);
-    if (getRecordYear(startDate, hrRec.created_at) !== year) continue;
+    const days = countDaysInCalendarYear(startDate, endDate, hrRec.days, hrRec.created_at, year);
+    if (days <= 0) continue;
     const bucket = ensureBucket(uid);
     const dedupKey = `hr:${hrRec.id}`;
     if (bucket.seenKeys.has(dedupKey)) continue;
     bucket.seenKeys.add(dedupKey);
     const leaveCategory = String(hrRec.leave_category || "Cuti Tahunan").trim();
-    const days = computeDaysInclusive(startDate, endDate, hrRec.days);
     bucket.records.push({
       id: hrRec.id,
       source: "hr_manual",
@@ -365,8 +434,7 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const uid = String(user?.user_id || "");
     const quotaRaw = Number(user?.annual_leave_quota);
     const annualLeaveQuota = Number.isFinite(quotaRaw) && quotaRaw >= 0 ? Math.min(60, Math.round(quotaRaw)) : 12;
-    const adjRaw = Number(user?.annual_leave_adjustment);
-    const annualLeaveAdjustment = Number.isFinite(adjRaw) ? Math.max(-30, Math.min(30, Math.round(adjRaw))) : 0;
+    const annualLeaveAdjustment = getAnnualLeaveAdjustmentForYear(user, year);
 
     const approvedRecords = byUser.get(uid)?.records || [];
     let annualLeaveUsed = 0;
@@ -407,6 +475,9 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
 
     result.set(uid, {
       year,
+      reset_policy: "annual_jan_1",
+      reset_date: `${year}-01-01`,
+      next_reset_date: `${year + 1}-01-01`,
       annual_leave_quota: annualLeaveQuota,
       annual_leave_adjustment: annualLeaveAdjustment,
       annual_leave_effective_quota: effectiveQuota,
@@ -1030,10 +1101,22 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       }
       target.annual_leave_quota = Math.round(q);
     }
+    const targetYearRaw = Number(body.year);
+    const targetLeaveYear = Number.isFinite(targetYearRaw) && targetYearRaw >= 2020 && targetYearRaw <= 2100
+      ? Math.round(targetYearRaw)
+      : new Date().getFullYear();
     if (body.annual_leave_adjustment !== undefined) {
       const adj = Number(body.annual_leave_adjustment);
       if (Number.isFinite(adj)) {
-        target.annual_leave_adjustment = Math.max(-30, Math.min(30, Math.round(adj)));
+        const clampedAdj = Math.max(-30, Math.min(30, Math.round(adj)));
+        if (!target.annual_leave_adjustments_by_year || typeof target.annual_leave_adjustments_by_year !== "object") {
+          target.annual_leave_adjustments_by_year = {};
+        }
+        target.annual_leave_adjustments_by_year[String(targetLeaveYear)] = clampedAdj;
+        target.annual_leave_adjustment_year = targetLeaveYear;
+        if (targetLeaveYear === new Date().getFullYear()) {
+          target.annual_leave_adjustment = clampedAdj;
+        }
       }
     }
     if (body.employee_id !== undefined) target.employee_id = String(body.employee_id || "").trim();
@@ -1086,15 +1169,16 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       ? computeDaysRemaining(target.contract_end)
       : null;
 
+    const updatedLeaveStats = computeEmployeeLeaveStats(db, target, targetLeaveYear);
     res.json({
       ...safeUpdated,
       contract_start: target.contract_start,
       contract_end: target.contract_end,
       contract_days_remaining: daysRemaining,
       annual_leave_quota: target.annual_leave_quota,
-      annual_leave_adjustment: target.annual_leave_adjustment,
+      annual_leave_adjustment: updatedLeaveStats.annual_leave_adjustment,
       hr_notes: target.hr_notes || "",
-      leave_stats: computeEmployeeLeaveStats(db, target),
+      leave_stats: updatedLeaveStats,
     });
   });
 

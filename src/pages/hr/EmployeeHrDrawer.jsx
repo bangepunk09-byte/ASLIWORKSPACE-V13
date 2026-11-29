@@ -105,7 +105,7 @@ export default function EmployeeHrDrawer({
         custom_location: employee.custom_location || "",
         manager_id: employee.manager_id || "",
         annual_leave_quota: Number(employee.annual_leave_quota ?? 12),
-        annual_leave_adjustment: Number(employee.annual_leave_adjustment ?? 0),
+        annual_leave_adjustment: Number(employee.leave_stats?.annual_leave_adjustment ?? 0),
         hr_notes: employee.hr_notes || "",
       });
     } else {
@@ -133,7 +133,7 @@ export default function EmployeeHrDrawer({
         hr_notes: "",
       });
     }
-  }, [open, mode, employee, divisions]);
+  }, [open, mode, employee, divisions, activeYear]);
 
   const needsContractPeriod = isContractOrProbation(form.employment_status);
 
@@ -161,6 +161,7 @@ export default function EmployeeHrDrawer({
         contract_end: needsContractPeriod ? form.contract_end : null,
         annual_leave_quota: Math.max(0, Number(form.annual_leave_quota) || 0),
         annual_leave_adjustment: Number(form.annual_leave_adjustment) || 0,
+        year: activeYear,
         manager_id: form.manager_id || null,
       };
       if (!canEditRole) {
@@ -513,7 +514,9 @@ export default function EmployeeHrDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Penyesuaian Carry-Over (+/- Hari)</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      Penyesuaian Tahun {activeYear} (+/- Hari)
+                    </label>
                     <input
                       type="number"
                       min={-30}
@@ -570,7 +573,7 @@ export default function EmployeeHrDrawer({
                   )}
                 </div>
                 <p className="text-[11px] text-sub">
-                  Hanya kategori <strong>Cuti Tahunan</strong> yang mengurangi sisa jatah cuti di atas. Izin Sakit, Keperluan Keluarga, dan WFH tercatat pada statistik izin tahunan tanpa memotong cuti.
+                  Hanya kategori <strong>Cuti Tahunan</strong> yang mengurangi sisa jatah cuti di atas. Izin Sakit, Keperluan Keluarga, dan WFH tercatat pada statistik izin tahunan tanpa memotong cuti. Jatah cuti tahunan <strong>selalu reset otomatis ke kuota awal setiap tanggal 1 Januari</strong> tanpa carry-over dari tahun sebelumnya.
                 </p>
               </div>
 
@@ -616,7 +619,9 @@ export default function EmployeeHrDrawer({
                     {stats.annual_leave_remaining}
                     <span className="text-xs font-medium text-sub"> / {stats.annual_leave_effective_quota} hr</span>
                   </p>
-                  <p className="text-[10px] text-sub mt-0.5 tabular-nums">Terpakai {stats.annual_leave_used} hari</p>
+                  <p className="text-[10px] text-sub mt-0.5 tabular-nums">
+                    Terpakai {stats.annual_leave_used} hr · Reset 1 Jan {activeYear + 1}
+                  </p>
                 </div>
                 <div className="rounded-xl border border-border bg-surface2/50 p-3">
                   <p className="text-[11px] text-sub">Izin Non-Cuti</p>

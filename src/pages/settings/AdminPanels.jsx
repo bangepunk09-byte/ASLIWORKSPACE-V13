@@ -2351,6 +2351,235 @@ export function DivisionsAdmin() {
   );
 }
 
+export function BoardsNameAdmin() {
+  const { boards: ctxBoards, reloadTasks } = useApp();
+  const [boards, setBoards] = useState(() => (Array.isArray(ctxBoards) ? ctxBoards : []));
+  const [drafts, setDrafts] = useState({});
+  const [loading, setLoading] = useState(() => !Array.isArray(ctxBoards) || ctxBoards.length === 0);
+  const [savingId, setSavingId] = useState(null);
+
+  const syncDraftsFromList = (list) => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      list.forEach((b) => {
+        if (b?.id) next[b.id] = b.name || "";
+      });
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    if (Array.isArray(ctxBoards) && ctxBoards.length > 0) {
+      setBoards(ctxBoards);
+      setDrafts((prev) => {
+        const next = { ...prev };
+        ctxBoards.forEach((b) => {
+          if (b?.id && next[b.id] === undefined) next[b.id] = b.name || "";
+        });
+        return next;
+      });
+      setLoading(false);
+    }
+  }, [ctxBoards]);
+
+  const fetchBoards = async () => {
+    try {
+      const { data } = await api.get("/boards?all=1");
+      const list = Array.isArray(data) ? data.filter((b) => b && b.id !== "brd_1") : [];
+      setBoards(list);
+      syncDraftsFromList(list);
+    } catch (e) {
+      toast.error(errMsg(e, "Gagal memuat daftar board."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchBoards();
+  }, []);
+
+  const divisionBoards = useMemo(
+    () => boards.filter((b) => String(b?.id || "").startsWith("brd_div_")),
+    [boards]
+  );
+  const projectBoards = useMemo(
+    () => boards.filter((b) => !String(b?.id || "").startsWith("brd_div_")),
+    [boards]
+  );
+
+  const isSalesPipelineBoard = (b) =>
+    b?.id === "board_sales_pipeline" ||
+    b?.system_key === "sales_pipeline" ||
+    Boolean(b?.is_protected);
+
+  const handleSaveName = async (b) => {
+    const nextName = String(drafts[b.id] ?? "").trim();
+    if (!nextName) {
+      toast.error("Nama board tidak boleh kosong.");
+      return;
+    }
+    if (nextName === String(b.name || "").trim()) return;
+    setSavingId(b.id);
+    try {
+      const { data } = await api.patch(`/boards/${b.id}`, { name: nextName });
+      setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...(data || {}), name: nextName } : x)));
+      setDrafts((prev) => ({ ...prev, [b.id]: nextName }));
+      toast.success(`Nama board diubah menjadi "${nextName}"`);
+      reloadTasks?.({ silent: true });
+    } catch (e) {
+      toast.error(errMsg(e, "Gagal mengubah nama board."));
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleResetDivisionName = async (b) => {
+    setSavingId(b.id);
+    try {
+      const { data } = await api.patch(`/boards/${b.id}`, { reset_name: true });
+      const resetName = data?.name || b.department || b.name;
+      setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...(data || {}), name: resetName, custom_name_set: false } : x)));
+      setDrafts((prev) => ({ ...prev, [b.id]: resetName }));
+      toast.success(`Nama board dikembalikan ke "${resetName}"`);
+      reloadTasks?.({ silent: true });
+    } catch (e) {
+      toast.error(errMsg(e, "Gagal mereset nama board."));
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const renderRow = (b, isDiv) => {
+    const val = drafts[b.id] ?? b.name ?? "";
+    const isDirty = val.trim() !== String(b.name || "").trim() && val.trim().length > 0;
+    const isProtected = isSalesPipelineBoard(b);
+    const canReset = isDiv && b.department && String(b.name || "").trim() !== String(b.department || "").trim();
+    const busy = savingId === b.id;
+
+    return (
+      <div
+        key={b.id}
+        className="flex flex-col sm:flex-row sm:items-center gap-2 rounded-xl border border-border bg-surface2/60 px-3 py-2"
+        data-testid={`board-name-row-${b.id}`}
+      >
+        <div className="flex items-center gap-2.5 flex-1 min-w-0">
+          <span
+            className="h-3 w-3 shrink-0 rounded-full ring-2 ring-surface"
+            style={{ backgroundColor: b.color || "#3B82F6" }}
+          />
+          <input
+            value={val}
+            onChange={(e) => setDrafts((prev) => ({ ...prev, [b.id]: e.target.value }))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && isDirty && !busy) {
+                e.preventDefault();
+                handleSaveName(b);
+              }
+            }}
+            placeholder="Nama board..."
+            className="h-8 flex-1 min-w-0 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-brand"
+            data-testid={`board-name-input-${b.id}`}
+          />
+        </div>
+        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+          {isDiv ? (
+            <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">
+              Divisi: {b.department || "Umum"}
+            </span>
+          ) : isProtected ? (
+            <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+              <Lock size={10} />
+              Bawaan Sales Pipeline
+            </span>
+          ) : (
+            <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">
+              Proyek & Kolaborasi
+            </span>
+          )}
+          {canReset && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => handleResetDivisionName(b)}
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2 text-[11px] font-semibold text-sub hover:text-ink disabled:opacity-50 cursor-pointer"
+              title={`Kembalikan ke nama divisi (${b.department})`}
+              data-testid={`board-name-reset-${b.id}`}
+            >
+              <RotateCcw size={12} />
+              <span className="hidden sm:inline">Reset</span>
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={!isDirty || busy}
+            onClick={() => handleSaveName(b)}
+            className={`inline-flex h-8 items-center gap-1 rounded-lg px-3 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              isDirty
+                ? "btn-accent"
+                : "border border-border bg-surface text-sub opacity-50 cursor-not-allowed"
+            }`}
+            data-testid={`board-name-save-${b.id}`}
+          >
+            <Check size={12} />
+            <span>{busy ? "Menyimpan..." : "Simpan"}</span>
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <Card title="Pengaturan Nama Board" testid="boards-name-admin">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-xs text-sub">
+          Atur nama tampilan untuk setiap board divisi maupun board proyek/kolaborasi. Nama proyek yang terhubung otomatis ikut diperbarui.
+        </p>
+        <button
+          type="button"
+          onClick={fetchBoards}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer"
+        >
+          <RefreshCw size={12} />
+          <span>Muat Ulang</span>
+        </button>
+      </div>
+
+      {loading ? (
+        <div className="py-6 text-center text-xs text-sub">Memuat daftar board...</div>
+      ) : (
+        <div className="space-y-5">
+          <div>
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-sub">
+              Board Divisi ({divisionBoards.length})
+            </p>
+            <div className="space-y-2">
+              {divisionBoards.length > 0 ? (
+                divisionBoards.map((b) => renderRow(b, true))
+              ) : (
+                <p className="text-xs text-sub py-2">Belum ada board divisi.</p>
+              )}
+            </div>
+          </div>
+
+          <div className="border-t border-border pt-4">
+            <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-sub">
+              Board Proyek & Kolaborasi ({projectBoards.length})
+            </p>
+            <div className="space-y-2">
+              {projectBoards.length > 0 ? (
+                projectBoards.map((b) => renderRow(b, false))
+              ) : (
+                <p className="text-xs text-sub py-2">Belum ada board proyek atau kolaborasi.</p>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function ColorSwatch({ value, onSave, testid }) {
   const [c, setC] = useState(value);
   const timer = useRef(null);
