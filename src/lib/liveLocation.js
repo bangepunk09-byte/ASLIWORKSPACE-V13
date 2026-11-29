@@ -20,12 +20,18 @@ function mapGeolocationError(err) {
 function getCurrentBrowserPosition(options = {}) {
   return new Promise((resolve, reject) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
-      reject(new Error("Browser tidak mendukung pelacakan lokasi GPS."));
+      const error = new Error("Browser tidak mendukung pelacakan lokasi GPS.");
+      error.code = 0;
+      reject(error);
       return;
     }
     navigator.geolocation.getCurrentPosition(
       resolve,
-      (err) => reject(new Error(mapGeolocationError(err))),
+      (err) => {
+        const mapped = new Error(mapGeolocationError(err));
+        mapped.code = err?.code ?? 0;
+        reject(mapped);
+      },
       {
         enableHighAccuracy: true,
         timeout: 10000,
@@ -34,6 +40,59 @@ function getCurrentBrowserPosition(options = {}) {
       }
     );
   });
+}
+
+export async function getGeolocationPermissionState() {
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
+    return "unsupported";
+  }
+  if (!navigator.permissions?.query) {
+    return "prompt";
+  }
+  try {
+    const perm = await navigator.permissions.query({ name: "geolocation" });
+    if (perm?.state === "granted" || perm?.state === "denied" || perm?.state === "prompt") {
+      return perm.state;
+    }
+  } catch {
+    // Safari / older WebViews may throw on permissions.query({ name: 'geolocation' })
+  }
+  return "prompt";
+}
+
+export function subscribeGeolocationPermissionChange(onChange) {
+  if (typeof navigator === "undefined" || !navigator.permissions?.query) {
+    return () => {};
+  }
+  let permObj = null;
+  let active = true;
+  const handler = () => {
+    if (active && permObj?.state) {
+      onChange(permObj.state);
+    }
+  };
+  navigator.permissions
+    .query({ name: "geolocation" })
+    .then((perm) => {
+      if (!active || !perm) return;
+      permObj = perm;
+      if (typeof perm.addEventListener === "function") {
+        perm.addEventListener("change", handler);
+      } else {
+        perm.onchange = handler;
+      }
+    })
+    .catch(() => {});
+  return () => {
+    active = false;
+    if (permObj) {
+      if (typeof permObj.removeEventListener === "function") {
+        permObj.removeEventListener("change", handler);
+      } else if (permObj.onchange === handler) {
+        permObj.onchange = null;
+      }
+    }
+  };
 }
 
 export async function detectAndSyncLiveLocation(options = {}) {
@@ -69,7 +128,7 @@ export async function trackUserLiveLocation(userId) {
 export async function autoSyncLocationIfGranted(user, { force = false } = {}) {
   const uid = user?.user_id;
   if (!uid || user?.share_location === false) return null;
-  if (typeof navigator === "undefined" || !navigator.geolocation || !navigator.permissions?.query) {
+  if (typeof navigator === "undefined" || !navigator.geolocation) {
     return null;
   }
   const now = Date.now();
@@ -78,8 +137,8 @@ export async function autoSyncLocationIfGranted(user, { force = false } = {}) {
     return null;
   }
   try {
-    const perm = await navigator.permissions.query({ name: "geolocation" });
-    if (perm?.state !== "granted") return null;
+    const state = await getGeolocationPermissionState();
+    if (state !== "granted") return null;
     lastAutoSyncByUser.set(uid, now);
     return await detectAndSyncLiveLocation({
       enableHighAccuracy: Boolean(force),
@@ -88,6 +147,65 @@ export async function autoSyncLocationIfGranted(user, { force = false } = {}) {
     });
   } catch {
     return null;
+  }
+}
+
+export async function autoActivateLocationOnOpen(user, { force = false, allowAutoPrompt = true } = {}) {
+  const uid = user?.user_id;
+  if (!uid || user?.share_location === false) {
+    return { status: "disabled", data: null };
+  }
+  const state = await getGeolocationPermissionState();
+  if (state === "unsupported") {
+    return { status: "unsupported", data: null };
+  }
+  if (state === "denied") {
+    return { status: "denied", data: null };
+  }
+
+  const now = Date.now();
+  const lastAt = lastAutoSyncByUser.get(uid) || 0;
+  if (state === "granted") {
+    if (!force && now - lastAt < AUTO_SYNC_MIN_INTERVAL_MS) {
+      return { status: "granted", data: null };
+    }
+    try {
+      lastAutoSyncByUser.set(uid, now);
+      const data = await detectAndSyncLiveLocation({
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: force ? 0 : 60000,
+      });
+      return { status: "granted", data };
+    } catch (err) {
+      if (err?.code === 1) return { status: "denied", data: null, error: err?.message };
+      return { status: "granted", data: null, error: err?.message };
+    }
+  }
+
+  // state === "prompt": automatically request GPS permission on open if allowed
+  if (!allowAutoPrompt) {
+    return { status: "needs_gesture", data: null };
+  }
+  try {
+    lastAutoSyncByUser.set(uid, now);
+    const data = await detectAndSyncLiveLocation({
+      enableHighAccuracy: true,
+      timeout: 12000,
+      maximumAge: 60000,
+    });
+    return { status: "granted", data };
+  } catch (err) {
+    if (err?.code === 1) {
+      const recheck = await getGeolocationPermissionState();
+      return {
+        status: recheck === "denied" ? "denied" : "needs_gesture",
+        data: null,
+        error: err?.message,
+      };
+    }
+    // Timeout / Safari user-gesture requirement / GPS hardware off
+    return { status: "needs_gesture", data: null, error: err?.message };
   }
 }
 

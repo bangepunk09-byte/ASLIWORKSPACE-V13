@@ -31,6 +31,7 @@ import { NotificationRail } from "./NotificationPanel";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet";
 import { isSoundEnabled, setSoundEnabled, playSound } from "../lib/sound";
 import TopNotificationPopup from "./TopNotificationPopup";
+import GpsAutoActivatePrompt from "./GpsAutoActivatePrompt";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
@@ -775,6 +776,7 @@ export default function Shell() {
   return (
     <>
       <TopNotificationPopup notif={topNotif} onClose={closeTopNotif} />
+      <GpsAutoActivatePrompt />
       <OfflineIndicator />
       <div aria-hidden="true" className="md:hidden fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top,0px)] bg-surface pointer-events-none" />
       <div

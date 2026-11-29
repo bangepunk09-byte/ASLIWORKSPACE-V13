@@ -43,7 +43,13 @@ import {
 import { setTopQuickActionNotifActive } from "../lib/sonnerCompat";
 import { hasTopNotifQuickAction } from "../components/TopNotificationPopup";
 import { enforceTaskApprovalInvariant, mergeTasksArrayNonDestructive } from "../lib/snapshotMerge";
-import { autoSyncLocationIfGranted } from "../lib/liveLocation";
+import {
+  autoActivateLocationOnOpen,
+  detectAndSyncLiveLocation,
+  formatRadiusMeters,
+  resolveRadiusMeters,
+  subscribeGeolocationPermissionChange,
+} from "../lib/liveLocation";
 
 const prefetchMarketplaceStateLazy = (uid) =>
   import("../pages/marketplace/marketplaceStore")
@@ -1709,13 +1715,12 @@ export function AppProvider({ children }) {
     return () => clearTimeout(timer);
   }, [me?.user_id, canAccessSales]);
 
-  // Quietly keep live GPS location fresh when browser geolocation permission is already granted
-  useEffect(() => {
-    if (!me?.user_id || me?.share_location === false) return;
-    let cancelled = false;
-    const syncOnce = async (force = false) => {
-      const res = await autoSyncLocationIfGranted(meRef.current, { force });
-      if (cancelled || !res?.live_location) return;
+  const [gpsStatus, setGpsStatus] = useState("idle");
+  const [gpsActivating, setGpsActivating] = useState(false);
+
+  const applySyncedLiveLocation = useCallback(
+    (res) => {
+      if (!res?.live_location) return;
       const uid = meRef.current?.user_id;
       if (!uid) return;
       const patch = {
@@ -1730,19 +1735,101 @@ export function AppProvider({ children }) {
         scheduleJsonStorageWrite(roomStorageKey("circle_users_cache"), next);
         return next;
       });
+    },
+    [setSession]
+  );
+
+  const activateLiveGpsNow = useCallback(async () => {
+    if (!meRef.current?.user_id) return null;
+    setGpsActivating(true);
+    try {
+      const res = await detectAndSyncLiveLocation({
+        enableHighAccuracy: true,
+        timeout: 12000,
+        maximumAge: 0,
+      });
+      if (res?.live_location) {
+        applySyncedLiveLocation(res);
+        setGpsStatus("granted");
+        toast.success(
+          `GPS aktif · ${res.live_location.label || "Lokasi terdeteksi"} (${formatRadiusMeters(resolveRadiusMeters(res.live_location))})`
+        );
+      }
+      return res;
+    } catch (err) {
+      if (err?.code === 1) {
+        setGpsStatus("denied");
+      } else {
+        setGpsStatus("needs_gesture");
+      }
+      toast.error(err?.message || "Gagal mengaktifkan lokasi GPS.");
+      return null;
+    } finally {
+      setGpsActivating(false);
+    }
+  }, [applySyncedLiveLocation]);
+
+  // Automatically activate & sync live GPS location as soon as the user opens the app
+  useEffect(() => {
+    if (!me?.user_id || me?.share_location === false) {
+      setGpsStatus("idle");
+      return;
+    }
+    let cancelled = false;
+    const uid = me.user_id;
+    const autoPromptKey = `circle_gps_auto_prompted_${uid}`;
+
+    const runOpenSync = async ({ force = false, allowAutoPrompt = false } = {}) => {
+      const result = await autoActivateLocationOnOpen(meRef.current, { force, allowAutoPrompt });
+      if (cancelled || !result) return;
+      if (result.data?.live_location) {
+        applySyncedLiveLocation(result.data);
+      }
+      if (result.status && result.status !== "disabled") {
+        setGpsStatus(result.status);
+      }
     };
+
     const initTimer = setTimeout(() => {
-      syncOnce(false);
-    }, 2500);
+      let alreadyAutoPrompted = false;
+      try {
+        alreadyAutoPrompted = sessionStorage.getItem(autoPromptKey) === "1";
+        if (!alreadyAutoPrompted) sessionStorage.setItem(autoPromptKey, "1");
+      } catch {}
+      runOpenSync({ force: false, allowAutoPrompt: !alreadyAutoPrompted });
+    }, 350);
+
     const interval = setInterval(() => {
-      syncOnce(true);
+      runOpenSync({ force: true, allowAutoPrompt: false });
     }, 10 * 60 * 1000);
+
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        runOpenSync({ force: false, allowAutoPrompt: false });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    const unsubPerm = subscribeGeolocationPermissionChange((nextState) => {
+      if (cancelled) return;
+      if (nextState === "granted") {
+        setGpsStatus("granted");
+        runOpenSync({ force: true, allowAutoPrompt: false });
+      } else if (nextState === "denied") {
+        setGpsStatus("denied");
+      } else if (nextState === "prompt") {
+        setGpsStatus("needs_gesture");
+      }
+    });
+
     return () => {
       cancelled = true;
       clearTimeout(initTimer);
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+      unsubPerm();
     };
-  }, [me?.user_id, me?.share_location, setSession]);
+  }, [me?.user_id, me?.share_location, applySyncedLiveLocation]);
 
   const value = useMemo(() => {
     return {
@@ -1782,8 +1869,11 @@ export function AppProvider({ children }) {
       cloudSyncStatus,
       syncCloudNow,
       connectCloudGoogle,
+      gpsStatus,
+      gpsActivating,
+      activateLiveGpsNow,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }
