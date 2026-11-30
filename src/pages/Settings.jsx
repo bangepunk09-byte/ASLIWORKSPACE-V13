@@ -1105,7 +1105,7 @@ export default function Settings() {
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="settings-page">
+    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="settings-page">
       <PageHeader icon={Cog} title={t("settings_title", "Pengaturan")} subtitle={t("settings_subtitle", "Sesuaikan tampilan ASLIWORKSPACE dan kelola workspace Anda.")} />
       <div className="flex w-full min-w-0 flex-col gap-4 sm:gap-6 lg:flex-row">
         <nav className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 lg:w-56 lg:shrink-0 lg:flex-col lg:pb-0">

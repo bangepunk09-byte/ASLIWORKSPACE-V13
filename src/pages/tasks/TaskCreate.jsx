@@ -11,6 +11,8 @@ import { inp, UserSelect, MultiUserSelect, PrioritySelect, StatusSelect, LabelPi
 import { getBoardAssigneeScope, getHumanUsers, isBoardCollaborative } from "./boardScope";
 import { CheckpointPresetBar } from "./Checkpoints";
 import { playSound } from "../../lib/sound";
+import SmartLinkChip from "../../components/SmartLinkChip";
+import { formatSmartLinkMarkdown, normalizeExplicitLinkInput, parseLinkEntry, resolveSmartLinkMeta } from "../../lib/smartLinks";
 
 const todayYmd = () => {
   const d = new Date();
@@ -580,14 +582,98 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
 
             <Row label={tr("task_field_brand", "IP / Brand")}><LabelPicker value={f.label_ids} onChange={set("label_ids")} testid="task-label-picker" /></Row>
             <Row label={tr("task_field_item_type", "Jenis Item")}><ItemPicker value={f.item_type} onChange={set("item_type")} testid="task-item-picker" /></Row>
-            <Row label={tr("task_field_link_url", "Link File / Folder")}><input value={f.link_url} onChange={set("link_url")} placeholder="https://…" className={inp} data-testid="task-link-input" /></Row>
+            <Row label={tr("task_field_link_url", "Preview")}>
+              <div className="space-y-1.5">
+                <input value={f.link_url} onChange={set("link_url")} placeholder="https://…" className={inp} data-testid="task-link-input" />
+                {normalizeExplicitLinkInput(f.link_url) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <SmartLinkChip href={normalizeExplicitLinkInput(f.link_url)} autoResolve />
+                    <a
+                      href={normalizeExplicitLinkInput(f.link_url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-semibold text-brand hover:bg-brand/10 transition-colors"
+                    >
+                      Buka Preview ↗
+                    </a>
+                  </div>
+                )}
+              </div>
+            </Row>
             <Row label={tr("task_field_attachments", "Lampiran")}><div className="space-y-2"><AttachmentList items={f.attachments} onRemove={(a) => setAtt((x) => x.filter((y) => y.id !== a.id))} /><button type="button" onClick={pick} className="flex items-center gap-1.5 text-sm font-semibold text-brand" data-testid="task-add-attachment-btn"><Paperclip size={14} />{tr("task_add_attachment_btn", "Tambah gambar atau dokumen")}</button>{input}</div></Row>
             {!more ? <button type="button" onClick={() => setMore(true)} className="text-sm font-semibold text-sub hover:text-ink" data-testid="task-more-fields-btn">{tr("task_more_fields_btn", "+ Field lainnya")}</button> : <>
               <Row label={tr("task_field_collaborators", "Kolaborator")}><div className="flex flex-wrap gap-1">{humanUsers.map((u) => { const on = f.collaborator_ids.includes(u.user_id); return <button type="button" key={u.user_id} onClick={() => set("collaborator_ids")(on ? f.collaborator_ids.filter((x) => x !== u.user_id) : [...f.collaborator_ids, u.user_id])} className={`rounded-full border px-2.5 py-1 text-xs ${on ? "border-[var(--c-accent)] bg-soft-red" : ""}`}>{u.name.split(" ")[0]}</button>; })}</div></Row>
               <Row label={tr("task_field_checklist", "Checklist")}><ListEditor items={f.checklist} onChange={set("checklist")} placeholder={tr("task_checklist_add_ph", "Tambah item checklist")} testid="task-checklist-editor" /></Row>
               <Row label={tr("task_field_subtasks", "Subtugas")}><ListEditor items={f.subtasks} onChange={set("subtasks")} field="title" placeholder={tr("task_subtasks_add_ph", "Tambah subtugas")} testid="task-subtasks-editor" /></Row>
-              <Row label={tr("task_field_ref_links", "Link Referensi")}><div>{f.links.map((l, i) => <div key={`${l}-${i}`} className="flex items-center gap-2 py-0.5 text-sm"><Link2 size={13} className="text-sub" /><a href={l} target="_blank" rel="noreferrer" className="flex-1 truncate font-medium text-[#E11D48] dark:text-[#FF5364] underline hover:opacity-80">{l}</a><button type="button" onClick={() => set("links")(f.links.filter((x) => x !== l))} aria-label="Hapus link"><X size={13} /></button></div>)}
-                <div className="flex gap-1"><input value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://…" className={inp} data-testid="task-link-input" /><button type="button" onClick={() => { if (/^https?:\/\//.test(link)) { set("links")([...f.links, link]); setLink(""); } else toast.error(tr("task_invalid_url_err", "Masukkan URL yang valid")); }} className="rounded-xl border px-3 text-sm" data-testid="task-add-link-btn">{tr("task_add_link_btn", "Tambah")}</button></div></div></Row>
+              <Row label={tr("task_field_ref_links", "Link Referensi")}>
+                <div className="space-y-2">
+                  {f.links.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {f.links.map((l, i) => {
+                        const parsed = parseLinkEntry(l);
+                        if (!parsed) return null;
+                        return (
+                          <SmartLinkChip
+                            key={`${l}-${i}`}
+                            href={parsed.href}
+                            label={parsed.isCustomLabel ? parsed.label : undefined}
+                            provider={parsed.provider}
+                            editable
+                            onRename={(nextLabel) => {
+                              const nextList = f.links.map((item, idx) =>
+                                idx === i ? formatSmartLinkMarkdown(nextLabel, parsed.href) : item
+                              );
+                              set("links")(nextList);
+                            }}
+                            onRemove={() => set("links")(f.links.filter((_, idx) => idx !== i))}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                  <div className="flex gap-1">
+                    <input
+                      value={link}
+                      onChange={(e) => setLink(e.target.value)}
+                      onKeyDown={async (e) => {
+                        if (e.key === "Tab" && /^https?:\/\//i.test(link.trim())) {
+                          e.preventDefault();
+                          const url = link.trim();
+                          const resolved = await resolveSmartLinkMeta(url);
+                          set("links")([...f.links, formatSmartLinkMarkdown(resolved.displayTitle, url)]);
+                          setLink("");
+                        } else if (e.key === "Enter" && /^https?:\/\//i.test(link.trim())) {
+                          e.preventDefault();
+                          const url = link.trim();
+                          const resolved = await resolveSmartLinkMeta(url);
+                          set("links")([...f.links, formatSmartLinkMarkdown(resolved.displayTitle, url)]);
+                          setLink("");
+                        }
+                      }}
+                      placeholder="Tempel link lalu tekan Tab / klik Tambah…"
+                      className={inp}
+                      data-testid="task-link-input"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const trimmed = link.trim();
+                        if (/^https?:\/\//i.test(trimmed)) {
+                          const resolved = await resolveSmartLinkMeta(trimmed);
+                          set("links")([...f.links, formatSmartLinkMarkdown(resolved.displayTitle, trimmed)]);
+                          setLink("");
+                        } else {
+                          toast.error(tr("task_invalid_url_err", "Masukkan URL yang valid"));
+                        }
+                      }}
+                      className="rounded-xl border px-3 text-sm font-semibold hover:bg-surface2 cursor-pointer"
+                      data-testid="task-add-link-btn"
+                    >
+                      {tr("task_add_link_btn", "Tambah")}
+                    </button>
+                  </div>
+                </div>
+              </Row>
               <Row label={tr("task_field_estimate", "Estimasi Durasi")}><input value={f.estimate} onChange={set("estimate")} placeholder={tr("task_estimate_ph", "mis. 4 jam, 2 hari")} className={inp} /></Row>
               <Row label={tr("task_field_card_color", "Warna Kartu")}><ColorPicker value={f.card_color} onChange={set("card_color")} style={f.card_style} onStyle={set("card_style")} /></Row>
               {(ws?.task_fields || []).map((cf) => <Row key={cf.key} label={cf.name}><input value={f.custom[cf.key] || ""} onChange={(e) => set("custom")({ ...f.custom, [cf.key]: e.target.value })} className={inp} /></Row>)}

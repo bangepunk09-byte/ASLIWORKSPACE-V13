@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   TrendingUp,
@@ -35,9 +35,10 @@ import {
   formatRelativeDayLabel,
   buildSalesWhatsAppUrl,
   buildSalesMailtoUrl,
+  readCachedSalesOverview as readCachedOverview,
+  writeCachedSalesOverview as writeCachedOverview,
+  getInitialSalesOverview,
 } from "../../lib/salesUtils";
-
-const SALES_CACHE_KEY = "asli_sales_overview_cache_v3";
 
 import {
   SALES_WIDGET_KEYS,
@@ -49,34 +50,6 @@ export {
   DEFAULT_SALES_DASHBOARD_LAYOUT,
   SALES_DASHBOARD_WIDGET_META,
 };
-
-let SALES_OVERVIEW_MEM = null;
-
-function readCachedOverview() {
-  if (SALES_OVERVIEW_MEM) return SALES_OVERVIEW_MEM;
-  try {
-    const raw = localStorage.getItem(SALES_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.deals)) {
-      SALES_OVERVIEW_MEM = parsed;
-      return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return null;
-}
-
-function writeCachedOverview(data) {
-  if (!data || !Array.isArray(data.deals)) return;
-  SALES_OVERVIEW_MEM = data;
-  try {
-    localStorage.setItem(SALES_CACHE_KEY, JSON.stringify(data));
-  } catch {
-    // ignore storage errors
-  }
-}
 
 function daysUntilIso(isoDate) {
   if (!isoDate) return null;
@@ -96,9 +69,10 @@ export default function SalesDashboardOverview({
   const { me, users, subscribe, reloadTasks } = useApp();
   const navigate = useNavigate();
 
-  const [overview, setOverview] = useState(() => readCachedOverview());
-  const [loading, setLoading] = useState(() => !readCachedOverview());
+  const [overview, setOverview] = useState(() => getInitialSalesOverview(users));
+  const [loading, setLoading] = useState(false);
   const [selectedDealId, setSelectedDealId] = useState(null);
+  const lastBootstrapSalesAtRef = useRef(0);
 
   const loadOverview = useCallback(async ({ silent = false, bypassCache = false } = {}) => {
     const cached = readCachedOverview();
@@ -120,13 +94,22 @@ export default function SalesDashboardOverview({
   }, []);
 
   useEffect(() => {
-    loadOverview({ silent: Boolean(readCachedOverview()), bypassCache: false });
+    const cached = readCachedOverview();
+    if (cached) {
+      setOverview((prev) => (prev === cached ? prev : cached));
+    }
+    const timer = setTimeout(() => {
+      if (Date.now() - lastBootstrapSalesAtRef.current < 8000) return;
+      loadOverview({ silent: true, bypassCache: false });
+    }, 1400);
+    return () => clearTimeout(timer);
   }, [loadOverview]);
 
   useEffect(() => {
     if (!subscribe) return;
     return subscribe((msg) => {
       if (msg?.type === "bootstrap:dashboard" && msg.sales_overview && Array.isArray(msg.sales_overview.deals)) {
+        lastBootstrapSalesAtRef.current = Date.now();
         writeCachedOverview(msg.sales_overview);
         setOverview(msg.sales_overview);
         setLoading(false);
@@ -205,12 +188,15 @@ export default function SalesDashboardOverview({
       activeDeals.length > 0 ? Math.round((withNextAction / activeDeals.length) * 100) : 100;
 
     const funnelStages = SALES_STAGES.map((st) => {
-      const stageDeals = deals.filter((d) => d.stage === st.key);
+      const stageDeals = deals
+        .filter((d) => d.stage === st.key)
+        .sort((a, b) => Number(b.deal_value || 0) - Number(a.deal_value || 0));
       const value = stageDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
       return {
         ...st,
         count: stageDeals.length,
         value,
+        deals: stageDeals,
       };
     });
     const maxStageCount = Math.max(1, ...funnelStages.map((s) => s.count));
@@ -393,9 +379,11 @@ export default function SalesDashboardOverview({
           <p className="mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums">
             {formatCompactIdr(computed.totalPipelineValue)}
           </p>
-          <p className="mt-1.5 text-xs text-sub tabular-nums">
-            {computed.activeDeals.length} deal aktif · Rata-rata {computed.avgDaysInStage} hari/proses
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-sub tabular-nums">
+            <span className="whitespace-nowrap">{computed.activeDeals.length} deal aktif</span>
+            <span>·</span>
+            <span className="whitespace-nowrap">Rata-rata {computed.avgDaysInStage}h/proses</span>
+          </div>
         </button>
 
         <button
@@ -481,17 +469,17 @@ export default function SalesDashboardOverview({
       className="grid grid-cols-1 gap-5 lg:grid-cols-12"
       data-testid="sales-widget-funnel"
     >
-      {/* Left: 10-Process Funnel */}
+      {/* Left: 10-Process List with Client Chips */}
       <div
         className={`lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-3">
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-bold text-ink">
               Funnel 10 Proses Pipeline
             </h3>
             <p className="text-xs text-sub mt-0.5">
-              Klik baris proses untuk melihat daftar deal terkait di Sales Pipeline
+              Klik baris proses untuk buka papan, atau klik nama klien untuk detail deal
             </p>
           </div>
           <Link
@@ -502,31 +490,87 @@ export default function SalesDashboardOverview({
           </Link>
         </div>
 
-        <div className="space-y-2.5">
+        <div className="divide-y divide-slate-100/80 dark:divide-slate-800/70">
           {computed.funnelStages.map((st) => {
-            const widthPct =
-              st.count > 0 ? Math.max(10, Math.round((st.count / computed.maxStageCount) * 100)) : 0;
+            const hasDeals = st.count > 0;
             return (
-              <button
+              <div
                 key={st.key}
-                type="button"
+                role="button"
+                tabIndex={0}
                 onClick={() => navigate(`/sales?stage=${st.key}`)}
-                className="group w-full flex items-center gap-3 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/60 cursor-pointer"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    navigate(`/sales?stage=${st.key}`);
+                  }
+                }}
+                className="group flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 py-2.5 first:pt-1 last:pb-1 px-2 -mx-2 rounded-xl transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/50 cursor-pointer text-left"
               >
-                <span className="w-36 sm:w-44 shrink-0 text-xs font-semibold text-ink truncate">
-                  {st.order}. {st.shortLabel || st.label}
-                </span>
-                <div className="flex-1 h-2.5 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-200 ${st.dotClass || "bg-brand"}`}
-                    style={{ width: `${widthPct}%` }}
+                <div className="flex items-center gap-2 sm:w-32 md:w-36 shrink-0 min-w-0">
+                  <span
+                    className={`h-2 w-2 rounded-full shrink-0 ${
+                      hasDeals ? st.dotClass || "bg-brand" : "bg-slate-300 dark:bg-slate-600"
+                    }`}
                   />
+                  <span
+                    className={`text-xs font-semibold truncate ${
+                      hasDeals ? "text-ink" : "text-slate-400 dark:text-slate-500"
+                    }`}
+                  >
+                    {st.order}. {st.shortLabel || st.label}
+                  </span>
                 </div>
-                <div className="w-28 sm:w-36 shrink-0 text-right text-xs tabular-nums">
-                  <span className="font-bold text-ink">{st.count} deal</span>
-                  <span className="text-sub"> · {st.value > 0 ? formatCompactIdr(st.value) : "Rp 0"}</span>
+
+                <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 pl-4 sm:pl-0">
+                  {hasDeals ? (
+                    <>
+                      {st.deals.slice(0, 4).map((d) => (
+                        <button
+                          key={d.id}
+                          type="button"
+                          title={`${d.company_name} · ${formatCompactIdr(d.deal_value)}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedDealId(d.id);
+                          }}
+                          className="inline-flex max-w-[180px] items-center rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-ink shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-colors hover:border-brand/50 hover:text-brand cursor-pointer"
+                        >
+                          <span className="truncate">{d.company_name}</span>
+                        </button>
+                      ))}
+                      {st.deals.length > 4 && (
+                        <span className="text-[11px] font-semibold text-sub px-1">
+                          +{st.deals.length - 4} lainnya
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-xs text-slate-300 dark:text-slate-700 select-none">
+                      —
+                    </span>
+                  )}
                 </div>
-              </button>
+
+                <div className="flex items-center justify-end gap-2 shrink-0 text-xs tabular-nums pl-4 sm:pl-0">
+                  <span
+                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${
+                      hasDeals
+                        ? "bg-slate-100 text-ink dark:bg-slate-800 dark:text-slate-200"
+                        : "text-slate-400 dark:text-slate-600 font-medium"
+                    }`}
+                  >
+                    {st.count} klien
+                  </span>
+                  <span
+                    className={`whitespace-nowrap text-right min-w-[62px] ${
+                      hasDeals ? "font-semibold text-ink" : "text-slate-400 dark:text-slate-600"
+                    }`}
+                  >
+                    {st.value > 0 ? formatCompactIdr(st.value) : "Rp 0"}
+                  </span>
+                </div>
+              </div>
             );
           })}
         </div>
@@ -587,10 +631,10 @@ export default function SalesDashboardOverview({
                       )}
                     </div>
                     <div className="text-right shrink-0 tabular-nums">
-                      <p className="text-xs font-bold text-rose-600 dark:text-rose-400">
+                      <p className="text-xs font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap">
                         {d.days_in_stage}h · batas {d.stage_max_days}h
                       </p>
-                      <p className="text-[11px] font-semibold text-sub mt-0.5">
+                      <p className="text-[11px] font-semibold text-sub mt-0.5 whitespace-nowrap">
                         {formatCompactIdr(d.deal_value)}
                       </p>
                     </div>

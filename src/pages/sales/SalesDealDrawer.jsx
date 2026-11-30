@@ -27,6 +27,8 @@ import {
 } from "../../components/ui/sheet";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
+import { MentionText } from "../../components/common";
+import { SmartTextarea } from "../../components/SmartLinkPrompt";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import {
   SALES_STAGES,
@@ -54,6 +56,7 @@ const EMPTY_FORM = {
   sales_owner_id: "",
   product_interest: "",
   deal_value: "",
+  expected_close_date: addDaysIsoDate(30),
   stage: "lead",
   stage_entered_at: new Date().toISOString().slice(0, 10),
   stage_override_note: "",
@@ -177,6 +180,9 @@ export default function SalesDealDrawer({
         sales_owner_id: deal.sales_owner_id || me?.user_id || "",
         product_interest: deal.product_interest || "",
         deal_value: deal.deal_value ?? "",
+        expected_close_date: deal.expected_close_date
+          ? String(deal.expected_close_date).slice(0, 10)
+          : addDaysIsoDate(30),
         stage: deal.stage || "lead",
         stage_entered_at: (deal.stage_entered_at || new Date().toISOString()).slice(0, 10),
         stage_override_note: "",
@@ -232,6 +238,7 @@ export default function SalesDealDrawer({
         legal_pic_id: legalTeam.length === 1 ? legalTeam[0].user_id : "",
         finance_pic_id: financeTeam.length === 1 ? financeTeam[0].user_id : "",
         stage_entered_at: new Date().toISOString().slice(0, 10),
+        expected_close_date: addDaysIsoDate(30),
         next_action_date: addDaysIsoDate(2),
       });
     }
@@ -399,11 +406,11 @@ export default function SalesDealDrawer({
     <Sheet open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
       <SheetContent
         side="right"
-        className="flex w-full flex-col overflow-hidden bg-surface p-0 sm:max-w-xl"
+        className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-xl"
       >
-        {/* Compact Header */}
-        <SheetHeader className="shrink-0 border-b border-border bg-surface2/40 px-5 py-3.5 text-left">
-          <div className="flex flex-wrap items-center gap-1.5 pr-7">
+        {/* Balanced Header */}
+        <SheetHeader className="shrink-0 space-y-0 border-b border-border bg-surface2/35 px-5 py-4 text-left">
+          <div className="flex flex-wrap items-center gap-1.5 pr-8">
             <span
               className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-bold ${stageMeta.badgeClass}`}
             >
@@ -422,45 +429,45 @@ export default function SalesDealDrawer({
               </span>
             )}
           </div>
-          <SheetTitle className="mt-1 truncate text-base font-extrabold text-ink">
+          <SheetTitle className="mt-2 truncate text-base font-extrabold text-ink">
             {isCreate ? "Tambah Deal Klien Baru" : form.company_name || "Detail Deal Klien"}
           </SheetTitle>
           {isCreate ? (
             <SheetDescription className="sr-only">Tambah Deal Klien Baru</SheetDescription>
           ) : (
-            <SheetDescription className="truncate text-xs text-sub">
+            <SheetDescription className="mt-0.5 truncate text-xs text-sub">
               {`${form.product_interest || "Solusi B2B"} · Nilai ${formatIdrCurrency(form.deal_value || 0)}`}
             </SheetDescription>
           )}
 
           {/* Direct 1-Click Action Strip (Only shown for existing deals so Create Drawer stays clean & compact) */}
           {!isCreate && (
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <a
                   href={waUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100"
                 >
                   <MessageCircle className="h-3 w-3" />
                   WhatsApp PIC
                 </a>
                 <a
                   href={mailUrl}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100"
                 >
                   <Send className="h-3 w-3" />
                   Email
                 </a>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   disabled={creatingTaskKind === "followup"}
                   onClick={() => handleCreateOneClickTask("followup")}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-bold text-ink transition hover:bg-surface2 disabled:opacity-50"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-bold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
                 >
                   <ListTodo className="h-3 w-3 text-brand" />
                   {creatingTaskKind === "followup" ? "Membuat..." : "Update Card Tugas"}
@@ -469,7 +476,7 @@ export default function SalesDealDrawer({
                   <Link
                     to={`/tasks?task=${linkedTaskList[0].id}`}
                     onClick={() => onClose?.()}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-brand/25 bg-brand/10 px-2 text-[11px] font-bold text-brand transition hover:bg-brand/15"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-brand/25 bg-brand/10 px-2.5 text-[11px] font-bold text-brand transition hover:bg-brand/15"
                     title="Buka langsung Card Tugas di Task Management"
                   >
                     {linkedTaskList[0].key}
@@ -481,9 +488,9 @@ export default function SalesDealDrawer({
           )}
         </SheetHeader>
 
-        {/* Compact Single-Line Segmented Sub-Tabs (never wraps or stacks) */}
-        <div className="shrink-0 border-b border-border bg-surface px-5 py-2">
-          <div className="grid grid-cols-4 gap-1 rounded-xl bg-surface2/70 p-1">
+        {/* Symmetrical Single-Line Segmented Sub-Tabs (no outline border) */}
+        <div className="shrink-0 border-b border-border bg-surface px-5 py-2.5">
+          <div className="flex items-center justify-between gap-1 rounded-xl bg-surface2/70 p-1">
             {[
               { id: "utama", label: "Info & Follow-Up", icon: Briefcase },
               { id: "legal", label: "Legal NDA/PKS", icon: Scale },
@@ -497,14 +504,14 @@ export default function SalesDealDrawer({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex h-8 items-center justify-center gap-1 rounded-lg px-2 text-[11px] font-bold whitespace-nowrap transition ${
+                  className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
                     active
                       ? "bg-surface text-brand shadow-2xs"
                       : "text-sub hover:text-ink"
                   }`}
                 >
-                  <Icon className="h-3 w-3 shrink-0" />
-                  <span className="truncate">{t.label}</span>
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t.label}</span>
                 </button>
               );
             })}
@@ -513,47 +520,17 @@ export default function SalesDealDrawer({
 
         {/* Flex-Column Form with Independent Scroll Body & Flush Bottom Footer */}
         <form onSubmit={handleSave} className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 space-y-3 overflow-y-auto px-5 py-3.5">
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {activeTab === "utama" && (
-            <div className="space-y-3">
-              {/* Compact Auto-Sync to Task Card Bar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/20 bg-brand/5 px-3 py-2">
-                <div className="flex items-center gap-2">
-                  <ListTodo className="h-3.5 w-3.5 shrink-0 text-brand" />
-                  <span className="text-[11px] font-bold text-ink">
-                    Sinkron otomatis ke Card Tugas Sales Pipeline
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-3 text-[11px]">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-ink">
-                    <input
-                      type="checkbox"
-                      checked={form.sync_task}
-                      onChange={(e) => setField("sync_task", e.target.checked)}
-                      className="h-3.5 w-3.5 rounded-sm border-border text-brand"
-                    />
-                    Buat/Update Task
-                  </label>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-medium text-sub hover:text-ink">
-                    <input
-                      type="checkbox"
-                      checked={form.open_task_after_save}
-                      onChange={(e) => setField("open_task_after_save", e.target.checked)}
-                      className="h-3.5 w-3.5 rounded-sm border-border text-brand"
-                    />
-                    Buka Task
-                  </label>
-                </div>
-              </div>
-
+            <div className="space-y-4">
               {/* Section 1: Data Klien & Nilai Deal */}
-              <div className="rounded-2xl border border-border bg-surface2/25 p-3.5 space-y-2.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-extrabold tracking-wider text-sub uppercase">
+              <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
+                <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
                   <Building2 className="h-3.5 w-3.5 text-brand" />
                   1. Informasi Perusahaan & PIC Klien
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       Nama Perusahaan Klien <span className="text-rose-500">*</span>
@@ -652,6 +629,17 @@ export default function SalesDealDrawer({
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
+                      Target Tanggal / Bulan Closing
+                    </label>
+                    <DatePicker
+                      value={form.expected_close_date}
+                      onChange={(v) => setField("expected_close_date", v)}
+                      className={dateCls}
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-sub">
                       Tanggal Masuk Proses Ini
                     </label>
                     <DatePicker
@@ -713,11 +701,11 @@ export default function SalesDealDrawer({
                       <label className="mb-1 block text-xs font-bold text-rose-800">
                         Alasan Batal / Closed Lost (Wajib Diisi) <span className="text-rose-600">*</span>
                       </label>
-                      <textarea
+                      <SmartTextarea
                         rows={2}
                         required
                         value={form.lost_reason}
-                        onChange={(e) => setField("lost_reason", e.target.value)}
+                        onChangeText={(val) => setField("lost_reason", val)}
                         placeholder="Jelaskan alasan klien menunda atau membatalkan deal ini..."
                         className={`${areaCls} border-rose-200 bg-white`}
                       />
@@ -860,10 +848,10 @@ export default function SalesDealDrawer({
                   <label className="mb-1 block text-xs font-semibold text-sub">
                     Catatan Update Terakhir
                   </label>
-                  <textarea
+                  <SmartTextarea
                     rows={2}
                     value={form.last_note}
-                    onChange={(e) => setField("last_note", e.target.value)}
+                    onChangeText={(val) => setField("last_note", val)}
                     placeholder="Catat hasil diskusi atau progres terbaru dengan klien..."
                     className={areaCls}
                   />
@@ -1157,10 +1145,10 @@ export default function SalesDealDrawer({
                   <label className="mb-1 block text-xs font-semibold text-sub">
                     Catatan Penagihan Finance
                   </label>
-                  <textarea
+                  <SmartTextarea
                     rows={2}
                     value={form.invoice_note}
-                    onChange={(e) => setField("invoice_note", e.target.value)}
+                    onChangeText={(val) => setField("invoice_note", val)}
                     placeholder="Contoh: Invoice sudah diterima AP klien, menunggu jadwal pencairan Jumat & bukti potong PPh 23..."
                     className={areaCls}
                   />
@@ -1227,10 +1215,10 @@ export default function SalesDealDrawer({
                   <label className="mb-1 block text-xs font-semibold text-sub">
                     Catatan Potensi Upsell / Cross-Sell
                   </label>
-                  <textarea
+                  <SmartTextarea
                     rows={2}
                     value={form.upsell_potential_note}
-                    onChange={(e) => setField("upsell_potential_note", e.target.value)}
+                    onChangeText={(val) => setField("upsell_potential_note", val)}
                     placeholder="Contoh: Potensi tambah kuota verifikasi 100.000 hit/bulan & modul Digital Signature..."
                     className={areaCls}
                   />
@@ -1277,19 +1265,35 @@ export default function SalesDealDrawer({
 
                   {linkedTaskList.length > 0 ? (
                     <div className="flex flex-wrap gap-2">
-                      {linkedTaskList.map((t) => (
-                        <Link
-                          key={t.id}
-                          to={`/tasks?task=${t.id}`}
-                          onClick={() => onClose?.()}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-1.5 text-xs font-bold text-ink hover:border-brand hover:text-brand"
-                        >
-                          <ListTodo className="h-3.5 w-3.5 text-brand" />
-                          <span>{t.key}</span>
-                          {t.title && <span className="max-w-[180px] truncate text-sub">· {t.title}</span>}
-                          <ArrowUpRight className="h-3 w-3 text-sub" />
-                        </Link>
-                      ))}
+                      {linkedTaskList.map((t) => {
+                        const isDone = t.status === "done";
+                        return (
+                          <Link
+                            key={t.id}
+                            to={`/tasks?task=${t.id}`}
+                            onClick={() => onClose?.()}
+                            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                              isDone
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                                : "border-border bg-surface text-ink hover:border-brand hover:text-brand"
+                            }`}
+                          >
+                            {isDone ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <ListTodo className="h-3.5 w-3.5 text-brand" />
+                            )}
+                            <span>{t.key}</span>
+                            {isDone && (
+                              <span className="rounded-sm bg-emerald-100 px-1 py-0.2 text-[10px] font-bold text-emerald-700">
+                                Selesai
+                              </span>
+                            )}
+                            {t.title && <span className="max-w-[180px] truncate text-sub">· {t.title}</span>}
+                            <ArrowUpRight className="h-3 w-3 text-sub" />
+                          </Link>
+                        );
+                      })}
                     </div>
                   ) : (
                     <p className="text-xs text-sub">
@@ -1297,8 +1301,36 @@ export default function SalesDealDrawer({
                     </p>
                   )}
 
+                  {Array.isArray(deal?.activity_logs) && deal.activity_logs.length > 0 && (
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <span className="block text-[11px] font-extrabold tracking-wider text-sub uppercase">
+                        Riwayat Log Follow-Up & Sinkronisasi Task
+                      </span>
+                      <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
+                        {deal.activity_logs.slice(0, 12).map((act, idx) => (
+                          <div
+                            key={act.id || idx}
+                            className="rounded-xl border border-border bg-surface px-3 py-2 text-xs"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="font-medium leading-snug text-ink">
+                                <MentionText text={act.text} />
+                              </p>
+                              <span className="shrink-0 text-[10px] font-semibold text-sub tabular-nums">
+                                {formatShortDateId(act.created_at)}
+                              </span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {Array.isArray(deal?.stage_history) && deal.stage_history.length > 0 && (
                     <div className="space-y-1.5 border-t border-border pt-2.5">
+                      <span className="block text-[11px] font-extrabold tracking-wider text-sub uppercase">
+                        Riwayat Perpindahan Proses
+                      </span>
                       {deal.stage_history.slice(0, 5).map((h, i) => (
                         <div key={i} className="flex items-start justify-between gap-2 text-xs">
                           <span className="font-medium text-ink">
@@ -1321,32 +1353,32 @@ export default function SalesDealDrawer({
           </div>
 
           {/* Flush Bottom Action Bar with zero gap below */}
-          <div className="shrink-0 flex items-center justify-between gap-2 border-t border-border bg-surface px-5 py-3">
+          <div className="shrink-0 flex items-center justify-between gap-3 border-t border-border bg-surface px-5 py-3.5">
             <div>
               {!isCreate && canDelete && (
                 <button
                   type="button"
                   disabled={deleting}
                   onClick={handleDelete}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                   {deleting ? "Menghapus..." : "Hapus"}
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink"
+                className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90 disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90 disabled:opacity-50 cursor-pointer"
               >
                 <Save className="h-3.5 w-3.5" />
                 {saving

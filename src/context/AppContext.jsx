@@ -22,6 +22,7 @@ import {
 } from "../lib/workspaceCaches";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
 import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
+import { writeCachedSalesOverview } from "../lib/salesUtils";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
 import { setCachedDriveShortcuts } from "../data/initialDriveShortcuts";
 import { showSystemNotification, syncPushSubscription, syncAppBadge } from "../lib/systemNotifications";
@@ -502,21 +503,34 @@ export function AppProvider({ children }) {
         if (Array.isArray(bootData.groups)) {
           hydrateGroupsCache(bootData.groups, currentUid);
         }
+        if (bootData.prefs && typeof bootData.prefs === "object") {
+          setSession((s) =>
+            s
+              ? {
+                  ...s,
+                  prefs: { ...(s.prefs || {}), ...bootData.prefs },
+                }
+              : s
+          );
+          scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs", rid), bootData.prefs);
+        }
         if (Array.isArray(bootData.meetings)) {
           scheduleJsonStorageWrite(roomStorageKey(`circle_meetings_cache_${currentUid}`, rid), bootData.meetings);
           scheduleJsonStorageWrite(roomStorageKey("circle_meetings_cache", rid), bootData.meetings);
         }
         if (Array.isArray(bootData.notes)) {
+          scheduleJsonStorageWrite(`circle_notes_cache_${currentUid}`, bootData.notes);
           scheduleJsonStorageWrite(roomStorageKey(`circle_sticky_notes_v1_${currentUid}`, rid), bootData.notes);
           scheduleJsonStorageWrite(roomStorageKey("circle_sticky_notes_v1", rid), bootData.notes);
         }
         if (Array.isArray(bootData.projects)) {
+          scheduleJsonStorageWrite("circle_projects_cache", bootData.projects);
           if (currentUid) {
             scheduleJsonStorageWrite(roomStorageKey(`circle_projects_cache_${currentUid}`, rid), bootData.projects);
           }
         }
         if (bootData.sales_overview && Array.isArray(bootData.sales_overview.deals)) {
-          scheduleJsonStorageWrite("asli_sales_overview_cache_v3", bootData.sales_overview);
+          writeCachedSalesOverview(bootData.sales_overview);
         }
         if (bootData.stats_team && typeof bootData.stats_team === "object") {
           hydrateTeamStatsCache(currentUid, bootData.stats_team, "default", "7d");
@@ -530,6 +544,7 @@ export function AppProvider({ children }) {
             meetings: bootData.meetings,
             notes: bootData.notes,
             projects: bootData.projects,
+            boards: bootData.boards,
             sales_overview: bootData.sales_overview,
             stats_team: bootData.stats_team,
             drive_shortcuts: bootData.drive_shortcuts,
@@ -636,16 +651,6 @@ export function AppProvider({ children }) {
   }, [setSession]);
 
   const lastFreshLoginAtRef = useRef(0);
-
-  // Verify any cached session on mount / user switch so removed users are immediately returned to onboarding
-  useEffect(() => {
-    if (me?.user_id) {
-      if (Date.now() - lastFreshLoginAtRef.current < 15000) {
-        return;
-      }
-      checkAuth();
-    }
-  }, [me?.user_id, currentRoomSlug, checkAuth]);
 
   // Listen for 401 session revocation / expiration from API interceptor (attempt auto-hydrate & session-recover before kicking out)
   useEffect(() => {

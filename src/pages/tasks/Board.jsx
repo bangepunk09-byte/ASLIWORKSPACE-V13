@@ -424,9 +424,9 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
   }, []);
 
   return (
-    <div className="w-full min-w-0 space-y-4">
+    <div className="w-full min-w-0">
       {/* Mobile Status Quick-Jump Strip */}
-      <div className="md:hidden flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+      <div className="md:hidden mb-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
         {statuses.map((s, idx) => {
           const count = tasks.filter((t) => {
             if (t.status === s.key) return true;
@@ -455,7 +455,7 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
       </div>
 
       <div
-        className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 md:grid md:overflow-visible md:gap-3.5 md:[grid-template-columns:repeat(var(--cols),minmax(0,1fr))]"
+        className="flex overflow-x-auto snap-x snap-mandatory gap-3 pb-2 -mx-3 px-3 sm:mx-0 sm:px-0 md:grid md:overflow-visible md:gap-4 md:[grid-template-columns:repeat(var(--cols),minmax(0,1fr))]"
         style={{ "--cols": statuses.length }}
         data-testid="task-board"
       >
@@ -481,7 +481,7 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
               }
             }}
             onDrop={(e) => drop(e, s.key)}
-            className={`flex w-[84vw] max-w-[330px] shrink-0 snap-center md:w-auto min-w-0 flex-col rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 border transition-[transform,box-shadow,border-color] duration-150 ease-out ${
+            className={`flex w-[84vw] max-w-[330px] shrink-0 snap-center md:w-auto md:max-w-none min-w-0 flex-col rounded-2xl sm:rounded-3xl p-2.5 sm:p-3 border transition-[transform,box-shadow,border-color] duration-150 ease-out ${
               isColumnOver
                 ? "border-brand scale-[1.01] shadow-lg"
                 : "border-transparent scale-100 shadow-none"

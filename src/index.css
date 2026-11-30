@@ -387,6 +387,63 @@ html, body, *, *::before, *::after {
 .rich ol { list-style: decimal; padding-left: 1.4rem; }
 .rich a { color: #E11D48; font-weight: 500; text-decoration: underline; cursor: pointer; }
 .dark .rich a { color: #FF5364; }
+.rich a.smart-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  margin: 1px 2px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.45;
+  text-decoration: none;
+  box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+  vertical-align: baseline;
+  max-width: 100%;
+}
+.rich a.smart-link-chip:hover {
+  border-color: rgba(225, 29, 72, 0.45);
+  background: rgba(225, 29, 72, 0.06);
+  color: #E11D48;
+}
+.dark .rich a.smart-link-chip {
+  border-color: #334155;
+  background: #1e293b;
+  color: #f1f5f9;
+}
+.dark .rich a.smart-link-chip:hover {
+  border-color: rgba(255, 83, 100, 0.55);
+  background: rgba(255, 83, 100, 0.12);
+  color: #FF5364;
+}
+.rich a.smart-link-chip::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #E11D48;
+  flex-shrink: 0;
+}
+.rich a.smart-link-chip[data-provider="google_slides"]::before { background: #f59e0b; }
+.rich a.smart-link-chip[data-provider="google_docs"]::before { background: #0284c7; }
+.rich a.smart-link-chip[data-provider="google_sheets"]::before { background: #059669; }
+.rich a.smart-link-chip[data-provider="google_forms"]::before { background: #7c3aed; }
+.rich a.smart-link-chip[data-provider="google_drive"]::before { background: #2563eb; }
+.rich a.smart-link-chip[data-provider="figma"]::before { background: #ec4899; }
+.rich a.smart-link-chip[data-provider="youtube"]::before { background: #dc2626; }
+.rich a.smart-link-chip[data-provider="github"]::before { background: #475569; }
+.rich a.smart-link-chip::after {
+  content: "↗";
+  font-size: 10px;
+  opacity: 0.55;
+  margin-left: 1px;
+  flex-shrink: 0;
+}
 .rich img { display: inline-block; vertical-align: top; max-width: 100%; height: auto; border-radius: 12px; margin: 4px 6px 4px 0; cursor: pointer; transition: box-shadow 120ms ease; }
 .rich p { margin: .2rem 0; }
 .rich ul.checklist { list-style: none; padding-left: .2rem; }
@@ -499,4 +556,14 @@ html, body, *, *::before, *::after {
     box-shadow: none !important;
   }
 }
+
+.expandable-page-container {
+  max-width: 72rem;
+  transition: max-width 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: max-width;
+}
+.expandable-page-container[data-wide="true"] {
+  max-width: 100%;
+}
+
 

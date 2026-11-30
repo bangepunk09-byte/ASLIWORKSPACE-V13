@@ -1281,15 +1281,19 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
   }
 
   useEffect(() => {
-    if (boards.length > 0) return;
-    api.get("/boards")
-      .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          setBoards(res.data);
-          scheduleJsonStorageWrite("circle_boards_cache", res.data);
-        }
-      })
-      .catch(() => {});
+    if (boards.length > 0) return undefined;
+    const timer = setTimeout(() => {
+      if (boardsRef.current.length > 0 || Date.now() - lastBootstrapStatsAtRef.current < 8000) return;
+      api.get("/boards")
+        .then((res) => {
+          if (Array.isArray(res.data) && res.data.length > 0) {
+            setBoards(res.data);
+            scheduleJsonStorageWrite("circle_boards_cache", res.data);
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [me?.user_id]);
 
   const prevUserIdRef = useRef(me?.user_id);
@@ -1360,10 +1364,23 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
       .catch(() => {});
   }, [anchor, range, selectedBoardId, me?.user_id]);
 
+  const initialMountRef = useRef(true);
   useEffect(() => {
-    if (!selectedBoardId && range === "7d" && Date.now() - lastBootstrapStatsAtRef.current < 4000) {
-      return undefined;
+    if (!selectedBoardId && range === "7d") {
+      if (Date.now() - lastBootstrapStatsAtRef.current < 8000) {
+        initialMountRef.current = false;
+        return undefined;
+      }
+      if (initialMountRef.current) {
+        initialMountRef.current = false;
+        const timer = setTimeout(() => {
+          if (Date.now() - lastBootstrapStatsAtRef.current < 8000) return;
+          load(range, selectedBoardId);
+        }, 1500);
+        return () => clearTimeout(timer);
+      }
     }
+    initialMountRef.current = false;
     load(range, selectedBoardId);
     return () => {
       if (abortRef.current) {
@@ -1390,16 +1407,20 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
   }, [tasks.length, users.length, boards.length, me?.user_id, selectedBoardId, range]);
 
   useEffect(() => {
-    if (!showBottleneck) return;
-    if (Object.keys(projectsMap).length > 0) return;
-    api.get("/projects")
-      .then((res) => {
-        if (Array.isArray(res.data)) {
-          setProjectsMap(Object.fromEntries(res.data.map((p) => [p.id, p])));
-          scheduleJsonStorageWrite("circle_projects_cache", res.data);
-        }
-      })
-      .catch(() => {});
+    if (!showBottleneck) return undefined;
+    if (Object.keys(projectsMap).length > 0) return undefined;
+    const timer = setTimeout(() => {
+      if (Date.now() - lastBootstrapStatsAtRef.current < 8000) return;
+      api.get("/projects")
+        .then((res) => {
+          if (Array.isArray(res.data)) {
+            setProjectsMap(Object.fromEntries(res.data.map((p) => [p.id, p])));
+            scheduleJsonStorageWrite("circle_projects_cache", res.data);
+          }
+        })
+        .catch(() => {});
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [showBottleneck]);
 
   useEffect(() => {
@@ -1428,8 +1449,13 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
             }
           }
         }
+        if (Array.isArray(evt.boards) && evt.boards.length > 0) {
+          setBoards(evt.boards);
+          scheduleJsonStorageWrite("circle_boards_cache", evt.boards);
+        }
         if (Array.isArray(evt.projects)) {
           setProjectsMap(Object.fromEntries(evt.projects.map((p) => [p.id, p])));
+          scheduleJsonStorageWrite("circle_projects_cache", evt.projects);
         }
         return;
       }

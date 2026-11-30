@@ -31,6 +31,7 @@ import {
   evaluateSalesPipelineReminders,
   canAccessSalesPipelineServer,
   buildSalesOverviewForUser,
+  syncSalesDealOnTaskStatusChange,
 } from './src/server/salesPipeline.js';
 import {
   getMasterKey,
@@ -10971,15 +10972,8 @@ async function startServer() {
       });
     }
 
-    if (t.sales_deal_id && Array.isArray(db.sales_deals)) {
-      const linkedDeal = db.sales_deals.find((d: any) => d && d.id === t.sales_deal_id);
-      if (linkedDeal && t.status === "done" && oldStatus !== "done") {
-        linkedDeal.updated_at = new Date().toISOString();
-        linkedDeal.last_followup_at = linkedDeal.updated_at;
-        if (!linkedDeal.last_note || !String(linkedDeal.last_note).includes(t.title)) {
-          linkedDeal.last_note = `Task selesai: ${t.title}${linkedDeal.last_note ? ` · ${linkedDeal.last_note}` : ""}`;
-        }
-      }
+    if ((t.status === "done" && oldStatus !== "done") || (t.status !== "done" && oldStatus === "done")) {
+      syncSalesDealOnTaskStatusChange(db, t, user, t.status === "done", broadcast);
     }
 
     saveDbToFile(true);
@@ -14926,7 +14920,20 @@ async function startServer() {
   // with 1 single compressed roundtrip + weak ETag (304 Not Modified) + revision-keyed RAM cache.
   app.get("/api/bootstrap", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    if (!reqUser?.user_id) {
+      const token = extractAuthToken(req);
+      const tokenPayload = verifySessionToken(token, MASTER_KEY);
+      const headerProfile = decodeUserProfileHeader(req);
+      const candUid = tokenPayload?.uid || headerProfile?.user_id;
+      const candEmail = tokenPayload?.email || headerProfile?.email;
+      const wasRemoved = Boolean(
+        (candUid || candEmail) && isUserExplicitlyDeleted(candUid, candEmail)
+      );
+      return res.status(401).json({
+        detail: "Unauthorized",
+        ...(wasRemoved ? { was_removed: true, revoked: true } : {}),
+      });
+    }
     const uid = reqUser.user_id;
 
     setUserOnlineStatus(uid, true);
@@ -15134,6 +15141,7 @@ async function startServer() {
     const payloadJson = JSON.stringify({
       rev,
       workspace: db.workspace,
+      prefs: db.prefs?.[uid] || { theme_mode: "light" },
       users: sanitizeUsersList(db.users),
       labels: db.labels || [],
       notifications: {
@@ -16942,6 +16950,10 @@ async function startServer() {
             : `meng-approve tambahan (${count} orang) tugas ${task.number_str}`,
           created_at: nowIso
         });
+
+        if (!wasAlreadyDone) {
+          syncSalesDealOnTaskStatusChange(db, task, actor, true, broadcast);
+        }
       } else {
         task.approvals.status = "partial";
         if (!Array.isArray(task.checkpoints) || task.checkpoints.length === 0) {
@@ -20318,6 +20330,251 @@ async function startServer() {
     saveDbToFile(true);
     broadcast({ type: "instagram_tracker:changed", accounts: hydrated });
     res.json({ accounts: hydrated });
+  });
+
+  // ── Smart Link Metadata Resolver (Tab-to-Chip title fetcher) ──────────────
+  const linkResolveCache = new Map<
+    string,
+    {
+      url: string;
+      title: string;
+      displayTitle: string;
+      provider: string;
+      providerLabel: string;
+      isPrivateFallback: boolean;
+      cachedAt: number;
+    }
+  >();
+  const LINK_RESOLVE_TTL_MS = 30 * 60 * 1000;
+
+  function isPrivateOrBlockedHostname(hostname: string): boolean {
+    const h = String(hostname || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+    if (!h) return true;
+    if (
+      h === "localhost" ||
+      h === "0.0.0.0" ||
+      h === "::1" ||
+      h.endsWith(".local") ||
+      h.endsWith(".internal") ||
+      h.endsWith(".localhost")
+    ) {
+      return true;
+    }
+    const ipv4Match = h.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (ipv4Match) {
+      const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
+      if (a === 10 || a === 127 || a === 0) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+    }
+    if (h.startsWith("fc") || h.startsWith("fd") || h.startsWith("fe80:")) return true;
+    return false;
+  }
+
+  function detectServerLinkProvider(rawUrl: string) {
+    try {
+      const u = new URL(rawUrl);
+      const host = u.hostname.toLowerCase().replace(/^www\./, "");
+      const pathLower = (u.pathname || "").toLowerCase();
+
+      if (host === "docs.google.com") {
+        if (pathLower.includes("/presentation")) return { provider: "google_slides", providerLabel: "Google Slides" };
+        if (pathLower.includes("/spreadsheets")) return { provider: "google_sheets", providerLabel: "Google Sheets" };
+        if (pathLower.includes("/document")) return { provider: "google_docs", providerLabel: "Google Docs" };
+        if (pathLower.includes("/forms")) return { provider: "google_forms", providerLabel: "Google Forms" };
+        return { provider: "google_docs", providerLabel: "Google Docs" };
+      }
+      if (host === "drive.google.com") {
+        if (pathLower.includes("/folders/")) return { provider: "google_drive", providerLabel: "Folder Google Drive" };
+        return { provider: "google_drive", providerLabel: "Google Drive" };
+      }
+      if (host.endsWith("figma.com")) return { provider: "figma", providerLabel: "Figma" };
+      if (host.endsWith("notion.so") || host.endsWith("notion.site")) return { provider: "notion", providerLabel: "Notion" };
+      if (host.endsWith("github.com")) return { provider: "github", providerLabel: "GitHub" };
+      if (host.endsWith("youtube.com") || host === "youtu.be") return { provider: "youtube", providerLabel: "YouTube" };
+      if (host.endsWith("loom.com")) return { provider: "loom", providerLabel: "Loom" };
+      if (host.endsWith("canva.com")) return { provider: "canva", providerLabel: "Canva" };
+      if (host.endsWith("miro.com")) return { provider: "miro", providerLabel: "Miro" };
+      if (host.endsWith("trello.com")) return { provider: "trello", providerLabel: "Trello" };
+
+      const lastSeg = (u.pathname || "").split("/").filter(Boolean).pop() || "";
+      const decodedSeg = decodeURIComponent(lastSeg).trim();
+      if (/\.(pdf|docx?|xlsx?|pptx?|csv|zip|rar|png|jpe?g|webp|svg|mp4)$/i.test(decodedSeg)) {
+        const ext = decodedSeg.split(".").pop()?.toLowerCase() || "file";
+        return {
+          provider: ext === "pdf" ? "pdf" : "file",
+          providerLabel: decodedSeg,
+        };
+      }
+
+      return { provider: "web", providerLabel: host || "Link" };
+    } catch {
+      return { provider: "web", providerLabel: "Link" };
+    }
+  }
+
+  function cleanFetchedPageTitle(rawTitle: string, provider: string): { title: string; isGenericOrPrivate: boolean } {
+    const cleaned = decodeHtmlEntities(String(rawTitle || "").replace(/\s+/g, " ").trim());
+    if (!cleaned) return { title: "", isGenericOrPrivate: true };
+
+    const lower = cleaned.toLowerCase();
+    const blockedOrGeneric = [
+      "sign in",
+      "google accounts",
+      "accounts.google.com",
+      "you need access",
+      "request access",
+      "access denied",
+      "403 forbidden",
+      "404 not found",
+      "page not found",
+      "just a moment",
+      "attention required",
+      "google docs",
+      "google slides",
+      "google sheets",
+      "google forms",
+      "google drive",
+      "google drive: sign-in",
+      "google docs: sign-in",
+      "google slides: sign-in",
+      "google sheets: sign-in",
+    ];
+    if (blockedOrGeneric.some((b) => lower === b || lower.startsWith(`${b} -`) || lower.startsWith(`${b}:`))) {
+      return { title: "", isGenericOrPrivate: true };
+    }
+
+    let stripped = cleaned;
+    if (provider.startsWith("google_")) {
+      stripped = stripped
+        .replace(/\s*[-–|]\s*Google\s+(Slides|Docs|Sheets|Forms|Drive)\s*$/i, "")
+        .trim();
+    } else if (provider === "figma") {
+      stripped = stripped.replace(/\s*[–-]\s*Figma\s*$/i, "").trim();
+    } else if (provider === "youtube") {
+      stripped = stripped.replace(/\s*-\s*YouTube\s*$/i, "").trim();
+    }
+
+    if (!stripped) return { title: "", isGenericOrPrivate: true };
+    return {
+      title: stripped.slice(0, 120),
+      isGenericOrPrivate: false,
+    };
+  }
+
+  app.post("/api/links/resolve", async (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+
+    const rawUrl = String(req.body?.url || "").trim();
+    if (!rawUrl || rawUrl.length > 2048) {
+      return res.status(400).json({ detail: "URL tidak valid" });
+    }
+
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl);
+    } catch {
+      return res.status(400).json({ detail: "Format URL tidak valid" });
+    }
+    if (!["http:", "https:"].includes(parsed.protocol) || isPrivateOrBlockedHostname(parsed.hostname)) {
+      return res.status(400).json({ detail: "URL tidak diizinkan" });
+    }
+
+    const normalizedUrl = parsed.toString();
+    const cached = linkResolveCache.get(normalizedUrl);
+    if (cached && Date.now() - cached.cachedAt < LINK_RESOLVE_TTL_MS) {
+      return res.json(cached);
+    }
+
+    const { provider, providerLabel } = detectServerLinkProvider(normalizedUrl);
+    let title = "";
+    let isPrivateFallback = false;
+
+    try {
+      const upstream = await fetch(normalizedUrl, {
+        method: "GET",
+        redirect: "follow",
+        signal: AbortSignal.timeout(3500),
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
+        },
+      });
+
+      const finalUrl = upstream.url || normalizedUrl;
+      const finalHost = (() => {
+        try {
+          return new URL(finalUrl).hostname.toLowerCase();
+        } catch {
+          return "";
+        }
+      })();
+
+      if (finalHost.includes("accounts.google.com") || upstream.status === 401 || upstream.status === 403) {
+        isPrivateFallback = true;
+      } else {
+        const contentDisp = upstream.headers.get("content-disposition") || "";
+        const cdMatch = contentDisp.match(/filename\*?=(?:UTF-8''|")?([^";\r\n]+)/i);
+        if (cdMatch && cdMatch[1]) {
+          try {
+            title = decodeURIComponent(cdMatch[1].replace(/["']/g, "").trim()).slice(0, 120);
+          } catch {
+            title = cdMatch[1].replace(/["']/g, "").trim().slice(0, 120);
+          }
+        }
+
+        const ct = (upstream.headers.get("content-type") || "").toLowerCase();
+        if (!title && (ct.includes("text/html") || ct.includes("application/xhtml"))) {
+          const reader = upstream.body?.getReader?.();
+          let htmlChunk = "";
+          if (reader) {
+            const decoder = new TextDecoder("utf-8", { fatal: false });
+            let totalBytes = 0;
+            while (totalBytes < 96 * 1024) {
+              const { value, done } = await reader.read();
+              if (done || !value) break;
+              totalBytes += value.byteLength;
+              htmlChunk += decoder.decode(value, { stream: true });
+              if (/<\/head>/i.test(htmlChunk)) break;
+            }
+            try { await reader.cancel(); } catch {}
+          } else {
+            htmlChunk = (await upstream.text()).slice(0, 96 * 1024);
+          }
+
+          const meta = extractOgMetaFromHtml(htmlChunk);
+          const titleTagMatch = htmlChunk.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          const candidateTitle = meta.ogTitle || meta.twTitle || (titleTagMatch ? titleTagMatch[1] : "");
+          const cleanedResult = cleanFetchedPageTitle(candidateTitle, provider);
+          title = cleanedResult.title;
+          isPrivateFallback = cleanedResult.isGenericOrPrivate;
+        }
+      }
+    } catch {
+      isPrivateFallback = provider.startsWith("google_") || provider === "notion" || provider === "figma";
+    }
+
+    const displayTitle = title || providerLabel;
+    const payload = {
+      url: normalizedUrl,
+      title,
+      displayTitle,
+      provider,
+      providerLabel,
+      isPrivateFallback: !title && (isPrivateFallback || provider.startsWith("google_")),
+      cachedAt: Date.now(),
+    };
+
+    if (linkResolveCache.size > 500) {
+      const oldestKey = linkResolveCache.keys().next().value;
+      if (oldestKey) linkResolveCache.delete(oldestKey);
+    }
+    linkResolveCache.set(normalizedUrl, payload);
+    return res.json(payload);
   });
 
   app.post("/api/instagram-tracker", async (req, res) => {

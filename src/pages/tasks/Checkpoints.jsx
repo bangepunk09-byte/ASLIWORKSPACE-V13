@@ -8,6 +8,7 @@ import { Avatar, rel, MentionText } from "../../components/common";
 import { DatePicker } from "../../components/ui/date-picker";
 import { UserSelect } from "./fields";
 import { playSound } from "../../lib/sound";
+import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
 import { syncWorkspaceMirror, getLocalDeletedCheckpointTemplateIds, recordDeletedCheckpointTemplateIds } from "../../lib/persistentMirror";
 
 export function extractCommentMentions(text, explicitIds = [], users = []) {
@@ -69,6 +70,7 @@ export function CommentMentionInput({
   const [mentionStart, setMentionStart] = useState(-1);
   const [activeIndex, setActiveIndex] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const smartLinkPrompt = useSmartLinkPrompt(value, onChange);
 
   const humanUsers = (Array.isArray(users) ? users : []).filter(
     (u) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
@@ -186,6 +188,9 @@ export function CommentMentionInput({
         return;
       }
     }
+    if (smartLinkPrompt.handleSmartKeyDown(e)) {
+      return;
+    }
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && onSubmit) {
       e.preventDefault();
       onSubmit();
@@ -255,6 +260,7 @@ export function CommentMentionInput({
           ref={textareaRef}
           value={value}
           onChange={handleTextChange}
+          onPaste={smartLinkPrompt.handlePasteText}
           onKeyDown={handleKeyDown}
           placeholder={resolvedPlaceholder}
           className={textareaClassName}
@@ -262,6 +268,15 @@ export function CommentMentionInput({
         />
         {rightSlot}
       </div>
+
+      <SmartLinkTabPrompt
+        pending={smartLinkPrompt.pending}
+        onConvert={(lbl) => smartLinkPrompt.convertPending(lbl)}
+        onDismiss={smartLinkPrompt.dismissPending}
+        onRenamePending={smartLinkPrompt.renamePending}
+        className="mt-1.5"
+      />
+      <DraftSmartChipsBar text={value} onChangeText={onChange} className="mt-1.5" />
 
       {/* Helper bar: @ Tag Nama button + tagged users notification preview */}
       <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">

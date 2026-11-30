@@ -457,7 +457,7 @@ export default function Projects() {
             text={t("projects_empty_sub", "Hanya proyek yang Anda ikuti atau proyek bawaan fitur aktif yang ditampilkan di sini.")}
           />
         ) : (
-          <div className="grid grid-cols-1 gap-3.5 sm:gap-4 sm:grid-cols-2 xl:grid-cols-3 min-w-0 items-stretch">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0 items-stretch">
             {list.map((p, i) => {
               const taskDone = p.task_done || 0;
               const taskTotal = p.task_total || 0;

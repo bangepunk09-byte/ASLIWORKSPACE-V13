@@ -314,6 +314,8 @@ export function upsertSalesDealTask(
     note?: string;
     actorId?: string;
     docType?: "nda" | "pks";
+    reopenIfDone?: boolean;
+    completedNote?: string;
   } = {}
 ): any {
   const { db, broadcast } = deps;
@@ -375,6 +377,8 @@ export function upsertSalesDealTask(
     .join("");
 
   if (existingTask) {
+    const prevTitle = existingTask.title;
+    const prevDeadline = existingTask.deadline;
     existingTask.title = title;
     existingTask.deadline = deadline;
     existingTask.description = descHtml;
@@ -382,9 +386,57 @@ export function upsertSalesDealTask(
       existingTask.assignee_ids = assigneeIds;
       existingTask.assignee_id = assigneeIds[0];
     }
+
+    const shouldReopen =
+      opts.reopenIfDone ||
+      (existingTask.status === "done" && (prevTitle !== title || prevDeadline !== deadline));
+
+    if (shouldReopen) {
+      existingTask.status = "todo";
+      existingTask.progress = 0;
+      existingTask.completed_at = null;
+      existingTask.completed_by = null;
+      existingTask.deadline_compliance =
+        deadline && new Date() > new Date(deadline) ? "Overdue" : "In Progress";
+      if (Array.isArray(existingTask.checkpoints)) {
+        existingTask.checkpoints = existingTask.checkpoints.map((cp: any) =>
+          cp && typeof cp === "object"
+            ? { ...cp, done: false, done_at: null, done_by: null }
+            : cp
+        );
+      }
+      if (existingTask.approvals || existingTask.approval) {
+        const resetApp = {
+          needed: 2,
+          approved_by: [],
+          status: "pending",
+          revised_by: null,
+          revision_note: "",
+        };
+        existingTask.approvals = resetApp;
+        existingTask.approval = resetApp;
+      }
+      const actEntry = {
+        id: `act_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        actor_id: opts.actorId || deal.sales_owner_id || "user_admin1",
+        action: opts.completedNote
+          ? `mencatat hasil follow-up ("${opts.completedNote}") & menjadwalkan tindak lanjut berikutnya: "${title}"`
+          : `menjadwalkan tindak lanjut berikutnya di Sales Pipeline: "${title}" (Target: ${formatShortDateNatural(deadline)})`,
+        task_id: existingTask.id,
+        task_title: existingTask.title,
+        created_at: nowIso,
+      };
+      existingTask.activity = Array.isArray(existingTask.activity) ? existingTask.activity : [];
+      existingTask.activity.unshift(actEntry);
+      if (Array.isArray(db.activity)) {
+        db.activity.unshift(actEntry);
+      }
+    }
+
     existingTask.updated_at = nowIso;
     deal.linked_tasks[keyField] = existingTask.key || existingTask.number_str || "Task";
-    broadcast?.({ type: "tasks:changed" });
+    deal.linked_tasks[`${kind}_task_done`] = existingTask.status === "done";
+    broadcast?.({ type: "tasks:changed", task: existingTask });
     return { task: existingTask, created: false };
   }
 
@@ -419,9 +471,87 @@ export function upsertSalesDealTask(
   db.tasks.unshift(newTask);
   deal.linked_tasks[idField] = newTask.id;
   deal.linked_tasks[keyField] = newTask.key;
+  deal.linked_tasks[`${kind}_task_done`] = false;
   broadcast?.({ type: "tasks:changed" });
   broadcast?.({ type: "boards:changed" });
   return { task: newTask, created: true };
+}
+
+export function syncSalesDealOnTaskStatusChange(
+  db: Record<string, any>,
+  task: any,
+  actorUser: any,
+  isDone: boolean,
+  broadcast?: (payload: any) => void
+) {
+  if (!task || !Array.isArray(db.sales_deals)) return null;
+  const linkedDeal = db.sales_deals.find((d: any) => {
+    if (!d) return false;
+    if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
+    const lt = d.linked_tasks;
+    if (!lt || typeof lt !== "object") return false;
+    return (
+      lt.next_action_task_id === task.id ||
+      lt.legal_task_id === task.id ||
+      lt.finance_task_id === task.id ||
+      lt.escalation_task_id === task.id
+    );
+  });
+  if (!linkedDeal) return null;
+
+  const nowIso = new Date().toISOString();
+  const today = todayIso();
+  const actorId = actorUser?.user_id || task.completed_by || linkedDeal.sales_owner_id || "user_admin1";
+  const actorName = actorUser?.name || "Tim";
+  const taskKey = task.key || task.number_str || "Task";
+
+  if (!linkedDeal.linked_tasks || typeof linkedDeal.linked_tasks !== "object") {
+    linkedDeal.linked_tasks = {};
+  }
+  for (const k of ["next_action", "legal", "finance", "escalation"]) {
+    if (linkedDeal.linked_tasks[`${k}_task_id`] === task.id) {
+      linkedDeal.linked_tasks[`${k}_task_done`] = isDone;
+    }
+  }
+
+  if (!Array.isArray(linkedDeal.activity_logs)) {
+    linkedDeal.activity_logs = [];
+  }
+
+  if (isDone) {
+    linkedDeal.updated_at = nowIso;
+    linkedDeal.last_contact_at = today;
+    linkedDeal.last_followup_at = nowIso;
+    const summaryText = `Card Tugas ${taskKey} ("${task.title}") diselesaikan di Menu Tugas oleh ${actorName}.`;
+    linkedDeal.activity_logs.unshift({
+      id: `act_tsync_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "task_completed",
+      text: summaryText,
+      task_id: task.id,
+      task_key: taskKey,
+      actor_id: actorId,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+    if (!linkedDeal.last_note || !String(linkedDeal.last_note).includes(taskKey)) {
+      linkedDeal.last_note = `✓ ${taskKey} selesai (${formatShortDateNatural(today)}): ${task.title}`;
+    }
+  } else {
+    linkedDeal.updated_at = nowIso;
+    linkedDeal.activity_logs.unshift({
+      id: `act_tsync_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "task_reopened",
+      text: `Card Tugas ${taskKey} ("${task.title}") dibuka kembali di Menu Tugas oleh ${actorName}.`,
+      task_id: task.id,
+      task_key: taskKey,
+      actor_id: actorId,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+  }
+
+  broadcast?.({ type: "sales:changed", deal_id: linkedDeal.id });
+  return linkedDeal;
 }
 
 function ensureSalesCollections(db: Record<string, any>) {
@@ -1165,6 +1295,26 @@ function ensureSalesCollections(db: Record<string, any>) {
     d.last_note = normalizeInternalText(d.last_note);
     d.bottleneck_note = normalizeInternalText(d.bottleneck_note);
     d.next_action = normalizeInternalText(d.next_action);
+    if (!d.expected_close_date) {
+      const today = todayIso();
+      const defaultOffset =
+        d.stage === "po_invoice"
+          ? 7
+          : d.stage === "pks"
+          ? 14
+          : d.stage === "proposal_negotiation"
+          ? 25
+          : d.stage === "poc"
+          ? 35
+          : d.stage === "nda"
+          ? 45
+          : d.stage === "closed_won"
+          ? -300
+          : d.stage === "closed_lost"
+          ? 90
+          : 60;
+      d.expected_close_date = addDaysIso(today, defaultOffset);
+    }
     if (d.legal_tracker?.nda) {
       d.legal_tracker.nda.notes = normalizeInternalText(d.legal_tracker.nda.notes);
     }
@@ -1495,11 +1645,18 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     // Flat reminder fields
     remind_before_days: Number(deal.reminder_config?.remind_before_days ?? deal.remind_before_days ?? 0),
     repeat_every_days: Number(deal.reminder_config?.repeat_every_days ?? deal.repeat_every_days ?? 0),
-    // Task links (both map & list + primary task shortcut)
+    // Expected close date & month for forecasting
+    expected_close_date: deal.expected_close_date || "",
+    expected_close_month: deal.expected_close_date ? String(deal.expected_close_date).slice(0, 7) : "",
+    // Task links (both map & list + primary task shortcut + two-way done state)
     linked_tasks: rawLinked,
     linked_task_list: linkedTaskList,
     primary_task_id: linkedTaskList[0]?.id || rawLinked.next_action_task_id || null,
     primary_task_key: linkedTaskList[0]?.key || rawLinked.next_action_task_key || null,
+    primary_task_status: linkedTaskList[0]?.status || (rawLinked.next_action_task_done ? "done" : "todo"),
+    primary_task_done: Boolean(
+      linkedTaskList[0] ? linkedTaskList[0].status === "done" : rawLinked.next_action_task_done
+    ),
   };
 }
 
@@ -3295,6 +3452,10 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         body.last_contact_at && ISO_DATE_RE.test(String(body.last_contact_at).slice(0, 10))
           ? String(body.last_contact_at).slice(0, 10)
           : today,
+      expected_close_date:
+        body.expected_close_date && ISO_DATE_RE.test(String(body.expected_close_date).slice(0, 10))
+          ? String(body.expected_close_date).slice(0, 10)
+          : addDaysIso(today, 30),
       next_action: nextAction,
       next_action_date: nextActionDate,
       reminder_config: {
@@ -3546,7 +3707,13 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (body.is_nurture !== undefined || body.in_nurture !== undefined) {
       deal.is_nurture = Boolean(body.is_nurture ?? body.in_nurture);
     }
-    for (const df of ["stage_entered_at", "last_contact_at", "next_action_date", "recheck_date"]) {
+    for (const df of [
+      "stage_entered_at",
+      "last_contact_at",
+      "next_action_date",
+      "recheck_date",
+      "expected_close_date",
+    ]) {
       if (body[df] !== undefined) {
         const val = String(body[df] || "").slice(0, 10);
         deal[df] = ISO_DATE_RE.test(val) ? val : null;
@@ -3562,6 +3729,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         type: body.activity_type || "followup",
         text: String(body.activity_note).trim(),
         actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Tim Sales",
         created_at: nowIso,
       });
       deal.last_contact_at = today;
@@ -3578,10 +3746,120 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         deadline: deal.next_action_date || today,
         assigneeIds: [deal.sales_owner_id || reqUser.user_id],
         actorId: reqUser.user_id,
+        reopenIfDone: Boolean(body.reopen_task_if_done),
       });
     }
 
     deal.updated_at = nowIso;
+    saveDbToFile(false);
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+
+    const decorated = decorateSalesDeal(deal, db);
+    res.json({
+      ...decorated,
+      deal: decorated,
+      task: syncedTaskResult?.task || null,
+    });
+  });
+
+  // POST /api/sales/deals/:id/quick-followup — 1-Click Complete Current Follow-Up, Log Outcome, & Schedule Next Follow-Up (Two-Way Task Sync)
+  app.post("/api/sales/deals/:id/quick-followup", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    if (!deal) {
+      return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+    }
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const nowIso = new Date().toISOString();
+    const today = todayIso();
+
+    const completedAction = String(body.completed_action || deal.next_action || "Follow-up klien").trim();
+    const outcomeNote = String(body.outcome_note || "").trim();
+    const nextAction = String(body.next_action || "").trim();
+    const nextActionDateRaw = String(body.next_action_date || "").slice(0, 10);
+    const nextActionDate = ISO_DATE_RE.test(nextActionDateRaw)
+      ? nextActionDateRaw
+      : addDaysIso(today, 3);
+
+    if (!outcomeNote) {
+      return res.status(400).json({ detail: "Hasil follow-up wajib diisi singkat." });
+    }
+    if (!nextAction) {
+      return res.status(400).json({ detail: "Rencana follow-up berikutnya wajib diisi." });
+    }
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+
+    // Optional stage transition during quick follow-up
+    if (
+      body.next_stage &&
+      body.next_stage !== deal.stage &&
+      SALES_PIPELINE_STAGES.some((s) => s.id === body.next_stage)
+    ) {
+      const prevStage = deal.stage;
+      const nextStage = String(body.next_stage);
+      const daysSpent = daysElapsedSince(deal.stage_entered_at || deal.created_at);
+      deal.stage = nextStage;
+      deal.stage_entered_at = today;
+      if (nextStage !== "lead") deal.is_nurture = false;
+      if (!Array.isArray(deal.stage_history)) deal.stage_history = [];
+      deal.stage_history.unshift({
+        from_stage: prevStage,
+        to_stage: nextStage,
+        days_in_prev_stage: daysSpent,
+        changed_by: reqUser.user_id,
+        changed_at: nowIso,
+        note: outcomeNote,
+      });
+    }
+
+    if (body.bottleneck_type !== undefined) {
+      deal.bottleneck_type = String(body.bottleneck_type || "none");
+    }
+
+    // Record completed follow-up in deal.activity_logs
+    deal.activity_logs.unshift({
+      id: `act_qf_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "followup_completed",
+      completed_action: completedAction,
+      outcome_note: outcomeNote,
+      next_action: nextAction,
+      next_action_date: nextActionDate,
+      text: `Selesai follow-up ("${completedAction}") — Hasil: ${outcomeNote}. Lanjut: ${nextAction} (${formatShortDateNatural(nextActionDate)}).`,
+      actor_id: reqUser.user_id,
+      actor_name: reqUser.name || "Tim Sales",
+      created_at: nowIso,
+    });
+
+    deal.last_contact_at = today;
+    deal.last_note = outcomeNote;
+    deal.next_action = nextAction;
+    deal.next_action_date = nextActionDate;
+    if (deal.reminder_config && typeof deal.reminder_config === "object") {
+      deal.reminder_config.custom_reminder_date = nextActionDate;
+    }
+
+    // Sync & reopen/update the linked Card Tugas (TSK-xxx) to Todo with the new next_action & deadline
+    const syncedTaskResult = upsertSalesDealTask(deps, deal, "next_action", {
+      title: `${nextAction} — ${deal.company_name}`,
+      deadline: nextActionDate,
+      assigneeIds: [deal.sales_owner_id || reqUser.user_id],
+      note: `Hasil follow-up sebelumnya (${formatShortDateNatural(today)}): ${outcomeNote}`,
+      actorId: reqUser.user_id,
+      reopenIfDone: true,
+      completedNote: outcomeNote,
+    });
+
+    deal.updated_at = nowIso;
+    createAuditLog?.(
+      reqUser.user_id,
+      `mencatat hasil follow-up & menjadwalkan langkah berikutnya untuk ${deal.company_name}`
+    );
     saveDbToFile(false);
     broadcast({ type: "sales:changed", deal_id: deal.id });
 

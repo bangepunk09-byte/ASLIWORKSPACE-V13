@@ -7,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/pop
 import { Avatar } from "../../components/common";
 import { playSound } from "../../lib/sound";
 import { fetchCircleCatalog } from "./CircleFeatureHub";
+import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
 
 export const EMOJIS = "😀 😄 😂 🥹 😊 😍 🤩 😎 🤔 😅 😴 😭 😡 👍 👎 👏 🙌 🙏 💪 👀 🔥 ✨ 🎉 💯 ✅ ❌ ❤️ 💙 💜 💚 💛 🧡 ☕ 🍜 🚀 💡 📌 📎 📅 ⏰ 🎨 🎬 📸 📣 🤝 🌿 ⭕".split(" ");
 
@@ -419,6 +420,12 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1));
   const useContentEditable = isIOS;
   const circleMode = Boolean(isCircleConv || conv?.id?.startsWith("conv_circle_") || conv?.member_ids?.includes("user_circle_assistant"));
+  const smartLinkPrompt = useSmartLinkPrompt(text, (nextText) => {
+    setText(nextText);
+    if (useContentEditable && ta.current) {
+      ta.current.textContent = nextText;
+    }
+  });
 
   const getElText = (el) => {
     if (!el) return "";
@@ -745,7 +752,9 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
     if (fallbackFiles.length > 0) {
       e.preventDefault();
       addFiles(fallbackFiles);
+      return;
     }
+    smartLinkPrompt.handlePasteText(e);
   };
   const scopedHumanMembers = (conv?.member_ids || conv?.members || [])
     .map((id) => userMap[id])
@@ -811,6 +820,9 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
       if (e.key === "ArrowDown") { e.preventDefault(); setSlashIndex((i) => (i + 1) % matchingSlash.length); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); setSlashIndex((i) => (i - 1 + matchingSlash.length) % matchingSlash.length); return; }
       if (e.key === "Tab") { e.preventDefault(); pickSlashCommand(matchingSlash[slashIndex % matchingSlash.length]); return; }
+    }
+    if (smartLinkPrompt.handleSmartKeyDown(e)) {
+      return;
     }
     if (e.key === "Enter" && !e.shiftKey && !isTouch && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }
   };
@@ -905,6 +917,21 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
           ))}
         </div>
       )}
+      <SmartLinkTabPrompt
+        pending={smartLinkPrompt.pending}
+        onConvert={(lbl) => smartLinkPrompt.convertPending(lbl)}
+        onDismiss={smartLinkPrompt.dismissPending}
+        onRenamePending={smartLinkPrompt.renamePending}
+        className="mb-2"
+      />
+      <DraftSmartChipsBar
+        text={text}
+        onChangeText={(nextText) => {
+          setText(nextText);
+          if (useContentEditable && ta.current) ta.current.textContent = nextText;
+        }}
+        className="mb-2"
+      />
       <div className="flex items-end gap-1 sm:gap-1.5 rounded-2xl border bg-surface2 p-1.5">
         <div className="flex shrink-0 items-center">
           {circleMode && onOpenFeatureHub && (
@@ -1044,6 +1071,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
               e.preventDefault();
               const plain = dt?.getData("text/plain") || "";
               if (!plain) return;
+              smartLinkPrompt.triggerUrlDetect(plain);
               try {
                 document.execCommand("insertText", false, plain);
               } catch {

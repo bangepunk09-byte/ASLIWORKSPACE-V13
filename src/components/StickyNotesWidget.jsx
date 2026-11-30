@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   StickyNote,
@@ -168,14 +168,21 @@ export default function StickyNotesWidget({ densityStyles }) {
     } catch {}
   }, [uid, commitNotes]);
 
+  const lastBootstrapNotesAtRef = useRef(0);
+
   useEffect(() => {
     setNotes(readCachedNotes(uid));
-    loadNotes();
+    const timer = setTimeout(() => {
+      if (Date.now() - lastBootstrapNotesAtRef.current < 8000) return;
+      loadNotes();
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [uid, loadNotes]);
 
   useEffect(() => {
     return subscribe((evt) => {
       if (evt.type === "bootstrap:dashboard") {
+        lastBootstrapNotesAtRef.current = Date.now();
         if (Array.isArray(evt.notes)) {
           const delSet = new Set(getLocalDeletedEntityIds());
           commitNotes(evt.notes.filter((n) => n && n.id && !delSet.has(String(n.id))));

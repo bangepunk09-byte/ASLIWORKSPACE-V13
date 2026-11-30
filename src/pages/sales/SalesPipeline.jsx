@@ -20,13 +20,25 @@ import {
   ArrowUpRight,
   Send,
   FileText,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
-import { Avatar, PageHeader } from "../../components/common";
+import { Avatar, MentionText, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
+import { DatePicker } from "../../components/ui/date-picker";
+import { SmartTextarea } from "../../components/SmartLinkPrompt";
+import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "../../components/ui/dialog";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import SalesDealDrawer from "./SalesDealDrawer";
 import SalesReminderSettingsModal from "./SalesReminderSettingsModal";
@@ -38,55 +50,24 @@ import {
   LEGAL_STATUS_MAP,
   LEGAL_POSITION_MAP,
   INVOICE_STATUS_MAP,
+  FOLLOWUP_QUICK_PRESETS,
+  CLOSING_PERIOD_OPTIONS,
+  QUICK_FOLLOWUP_OUTCOMES,
+  addDaysIsoDate,
   formatIdrCurrency,
   formatCompactIdr,
   formatShortDateId,
+  formatMonthYearId,
   formatRelativeDayLabel,
+  matchesClosingPeriodFilter,
   buildSalesWhatsAppUrl,
   buildSalesMailtoUrl,
   exportSalesDealsToCsv,
   exportSalesDealsToExcel,
+  readCachedSalesOverview,
+  writeCachedSalesOverview,
+  getInitialSalesOverview,
 } from "../../lib/salesUtils";
-
-const SALES_OVERVIEW_MEM_CACHE = new Map();
-const SALES_OVERVIEW_LS_KEY = "asli_sales_overview_cache_v3";
-
-function readCachedSalesOverview() {
-  const mem = SALES_OVERVIEW_MEM_CACHE.get("latest");
-  if (mem) return mem;
-  try {
-    const raw = localStorage.getItem(SALES_OVERVIEW_LS_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.deals)) {
-      SALES_OVERVIEW_MEM_CACHE.set("latest", parsed);
-      return parsed;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return null;
-}
-
-function writeCachedSalesOverview(data) {
-  if (!data || !Array.isArray(data.deals)) return;
-  SALES_OVERVIEW_MEM_CACHE.set("latest", data);
-  try {
-    localStorage.setItem(SALES_OVERVIEW_LS_KEY, JSON.stringify(data));
-  } catch {
-    // ignore storage errors
-  }
-}
-
-const PERSONA_BADGE_MAP = {
-  sales: { label: "Divisi Sales", cls: "bg-brand/10 text-brand border-brand/20" },
-  atasan_sales: { label: "Lead / Manager Sales", cls: "bg-rose-50 text-rose-700 border-rose-200" },
-  legal: { label: "Tim Legal", cls: "bg-indigo-50 text-indigo-700 border-indigo-200" },
-  finance: { label: "Tim Finance", cls: "bg-amber-50 text-amber-700 border-amber-200" },
-  atasan: { label: "Atasan & Manajemen", cls: "bg-purple-50 text-purple-700 border-purple-200" },
-  leader: { label: "Atasan & Manajemen", cls: "bg-purple-50 text-purple-700 border-purple-200" },
-  admin: { label: "Admin Workspace", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-};
 
 const COMPACT_LEGAL_STATUS = {
   not_started: "Belum",
@@ -106,16 +87,27 @@ const COMPACT_INVOICE_STATUS = {
   overdue: "Telat",
 };
 
+const DEFAULT_PIPELINE_COL_WIDTHS = {
+  perusahaan: 185,
+  produk: 160,
+  proses: 145,
+  followup: 255,
+  legal: 145,
+  pic: 80,
+  aksi: 76,
+};
+
 export default function SalesPipeline() {
   const { me, users, canAccessSales, salesPersona, subscribe, reloadTasks } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [overview, setOverview] = useState(() => readCachedSalesOverview());
-  const [loading, setLoading] = useState(() => !readCachedSalesOverview());
+  const [overview, setOverview] = useState(() => getInitialSalesOverview(users));
+  const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [runningReminders, setRunningReminders] = useState(false);
   const [creatingTaskForDealId, setCreatingTaskForDealId] = useState(null);
   const [updatingStageDealId, setUpdatingStageDealId] = useState(null);
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_sales_wide_layout");
 
   // Primary tab: "pipeline" | "legal_invoice" | "siklus_klien"
   const [activeTab, setActiveTab] = useState("pipeline");
@@ -133,12 +125,63 @@ export default function SalesPipeline() {
   const [stageFilter, setStageFilter] = useState("ALL");
   const [ownerFilter, setOwnerFilter] = useState("ALL");
   const [bottleneckFilter, setBottleneckFilter] = useState("ALL");
+  const [closingPeriodFilter, setClosingPeriodFilter] = useState("ALL");
 
   // Modals / Drawers
   const [selectedDealId, setSelectedDealId] = useState(null);
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState("jadwal");
+
+  // 1-Click Quick Follow-Up Modal state
+  const [quickFollowupDeal, setQuickFollowupDeal] = useState(null);
+  const [quickFollowupForm, setQuickFollowupForm] = useState({
+    outcome_note: "",
+    next_action: "",
+    next_action_date: addDaysIsoDate(3),
+    next_stage: "",
+    bottleneck_type: "none",
+  });
+  const [savingQuickFollowup, setSavingQuickFollowup] = useState(false);
+
+  // Adjustable column widths for Sales Pipeline table
+  const [colWidths, setColWidths] = useState(DEFAULT_PIPELINE_COL_WIDTHS);
+  const [colWidthsCustomized, setColWidthsCustomized] = useState(false);
+
+  const startColResize = useCallback(
+    (colKey, minWidth = 72) =>
+      (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const startX = e.clientX;
+        const thEl = e.currentTarget.parentElement;
+        const startWidth = thEl ? thEl.getBoundingClientRect().width : colWidths[colKey] || 140;
+
+        const onMouseMove = (moveEvt) => {
+          const nextWidth = Math.max(minWidth, Math.round(startWidth + (moveEvt.clientX - startX)));
+          setColWidthsCustomized(true);
+          setColWidths((prev) => ({ ...prev, [colKey]: nextWidth }));
+        };
+
+        const onMouseUp = () => {
+          window.removeEventListener("mousemove", onMouseMove);
+          window.removeEventListener("mouseup", onMouseUp);
+          document.body.style.cursor = "";
+          document.body.style.userSelect = "";
+        };
+
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        window.addEventListener("mousemove", onMouseMove);
+        window.addEventListener("mouseup", onMouseUp);
+      },
+    [colWidths]
+  );
+
+  const resetColWidths = useCallback(() => {
+    setColWidths(DEFAULT_PIPELINE_COL_WIDTHS);
+    setColWidthsCustomized(false);
+  }, []);
 
   const hasSetDefaultQuickViewRef = useRef(false);
 
@@ -251,6 +294,17 @@ export default function SalesPipeline() {
     if (!subscribe || !canAccessSales) return;
     return subscribe((msg) => {
       if (
+        msg?.type === "bootstrap:dashboard" &&
+        msg.sales_overview &&
+        Array.isArray(msg.sales_overview.deals)
+      ) {
+        writeCachedSalesOverview(msg.sales_overview);
+        setOverview(msg.sales_overview);
+        setLoading(false);
+        setRefreshing(false);
+        return;
+      }
+      if (
         msg?.type === "sales:changed" ||
         msg?.type === "tasks:changed" ||
         msg?.type === "users:changed"
@@ -297,6 +351,50 @@ export default function SalesPipeline() {
       }
     );
   }, [overview]);
+
+  const kpiSummary = useMemo(() => {
+    const activeDeals = deals.filter(
+      (d) => d.stage !== "closed_won" && d.stage !== "closed_lost"
+    );
+    const wonDeals = deals.filter((d) => d.stage === "closed_won");
+    const lostDeals = deals.filter((d) => d.stage === "closed_lost");
+    const closedTotal = wonDeals.length + lostDeals.length;
+    const winRatePct = closedTotal > 0 ? Math.round((wonDeals.length / closedTotal) * 100) : 0;
+    const totalPipelineValue = activeDeals.reduce(
+      (acc, d) => acc + Number(d.deal_value || 0),
+      0
+    );
+    const totalWonValue = wonDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+    const stalledDeals = activeDeals.filter((d) => d.is_stalled || d.is_aging_breached);
+    const stalledValue = stalledDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+    const avgDaysInStage =
+      activeDeals.length > 0
+        ? Math.round(
+            activeDeals.reduce((acc, d) => acc + Number(d.days_in_stage || 0), 0) /
+              activeDeals.length
+          )
+        : 0;
+    const withNextAction = activeDeals.filter((d) => d.has_next_action).length;
+    const coveragePct =
+      activeDeals.length > 0 ? Math.round((withNextAction / activeDeals.length) * 100) : 100;
+    const urgentFollowups = activeDeals.filter(
+      (d) => d.is_next_action_overdue || d.is_next_action_today || d.is_missing_next_action
+    ).length;
+
+    return {
+      activeCount: activeDeals.length,
+      wonCount: wonDeals.length,
+      lostCount: lostDeals.length,
+      winRatePct,
+      totalPipelineValue,
+      totalWonValue,
+      stalledCount: stalledDeals.length,
+      stalledValue,
+      avgDaysInStage,
+      coveragePct,
+      urgentFollowups,
+    };
+  }, [deals]);
 
   const salesOwnersList = useMemo(() => {
     const map = new Map();
@@ -362,6 +460,9 @@ export default function SalesPipeline() {
       if (stageFilter !== "ALL" && d.stage !== stageFilter) return false;
       if (ownerFilter !== "ALL" && d.sales_owner_id !== ownerFilter) return false;
       if (bottleneckFilter !== "ALL" && d.bottleneck_type !== bottleneckFilter) return false;
+      if (closingPeriodFilter !== "ALL" && !matchesClosingPeriodFilter(d, closingPeriodFilter)) {
+        return false;
+      }
 
       if (!q) return true;
       return (
@@ -373,7 +474,15 @@ export default function SalesPipeline() {
         String(d.invoice_number || "").toLowerCase().includes(q)
       );
     });
-  }, [deals, quickView, stageFilter, ownerFilter, bottleneckFilter, search]);
+  }, [deals, quickView, stageFilter, ownerFilter, bottleneckFilter, closingPeriodFilter, search]);
+
+  const filteredForecastSummary = useMemo(() => {
+    const activeList = filteredDeals.filter(
+      (d) => d.stage !== "closed_won" && d.stage !== "closed_lost"
+    );
+    const totalVal = activeList.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+    return { count: activeList.length, totalVal };
+  }, [filteredDeals]);
 
   const legalAndInvoiceDeals = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -555,6 +664,79 @@ export default function SalesPipeline() {
     }
   };
 
+  const openQuickFollowupModal = (dealObj, e) => {
+    e?.stopPropagation?.();
+    if (!dealObj) return;
+    setQuickFollowupDeal(dealObj);
+    setQuickFollowupForm({
+      outcome_note: dealObj.primary_task_done
+        ? `Card Tugas ${dealObj.primary_task_key || ""} selesai dikerjakan.`
+        : "",
+      next_action: "",
+      next_action_date: addDaysIsoDate(3),
+      next_stage: dealObj.stage || "lead",
+      bottleneck_type: dealObj.bottleneck_type || "none",
+    });
+  };
+
+  const handleSaveQuickFollowup = async (e) => {
+    e?.preventDefault?.();
+    if (!quickFollowupDeal?.id) return;
+    if (!String(quickFollowupForm.outcome_note || "").trim()) {
+      toast.error("Hasil follow-up wajib diisi singkat");
+      return;
+    }
+    if (!String(quickFollowupForm.next_action || "").trim()) {
+      toast.error("Rencana follow-up berikutnya wajib diisi");
+      return;
+    }
+
+    setSavingQuickFollowup(true);
+    try {
+      const { data } = await api.post(
+        `/sales/deals/${quickFollowupDeal.id}/quick-followup`,
+        {
+          completed_action: quickFollowupDeal.next_action,
+          outcome_note: quickFollowupForm.outcome_note,
+          next_action: quickFollowupForm.next_action,
+          next_action_date: quickFollowupForm.next_action_date,
+          next_stage: quickFollowupForm.next_stage,
+          bottleneck_type: quickFollowupForm.bottleneck_type,
+        }
+      );
+      invalidateApiGetCache("/sales");
+      const updatedDeal = data?.deal || data;
+      if (updatedDeal?.id) {
+        updateOverviewState((prev) => {
+          if (!prev || !Array.isArray(prev.deals)) return prev;
+          return {
+            ...prev,
+            deals: prev.deals.map((d) =>
+              d.id === updatedDeal.id ? { ...d, ...updatedDeal } : d
+            ),
+          };
+        });
+      }
+      const taskKey =
+        data?.task?.key ||
+        updatedDeal?.primary_task_key ||
+        quickFollowupDeal.primary_task_key ||
+        "Task";
+      toast.success(
+        `Follow-up tercatat & Card Tugas (${taskKey}) otomatis diperbarui untuk jadwal berikutnya`
+      );
+      setQuickFollowupDeal(null);
+      loadOverview({ silent: true, bypassCache: true });
+      reloadTasks?.();
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail || err?.message || "Gagal menyimpan hasil follow-up"
+      );
+    } finally {
+      setSavingQuickFollowup(false);
+    }
+  };
+
   if (!canAccessSales) {
     return (
       <div className="mx-auto max-w-3xl p-8 text-center">
@@ -571,31 +753,25 @@ export default function SalesPipeline() {
     );
   }
 
-  const personaKey = overview?.persona || salesPersona || "sales";
-  const personaBadge = PERSONA_BADGE_MAP[personaKey] || PERSONA_BADGE_MAP.sales;
   const coverageHealthy =
-    metrics.next_action_coverage_pct >= (metrics.next_action_target_pct || 95);
+    kpiSummary.coveragePct >= (metrics.next_action_target_pct || 95);
   const dark =
     typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
       data-testid="sales-pipeline-page"
     >
       <PageHeader
         icon={TrendingUp}
         title="Sales Pipeline"
-        badge={
-          <span
-            className={`inline-flex items-center rounded-lg border px-2.5 py-0.5 text-xs font-bold ${personaBadge.cls}`}
-          >
-            {personaBadge.label}
-          </span>
-        }
         subtitle="Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Atasan."
+        wideActions
         actions={
-          <div className="flex shrink-0 flex-nowrap items-center gap-2 whitespace-nowrap">
+          <div className="flex shrink-0 flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 whitespace-nowrap">
             <button
               type="button"
               onClick={() => openSettingsModal("report")}
@@ -631,6 +807,22 @@ export default function SalesPipeline() {
 
             <button
               type="button"
+              onClick={toggleWideLayout}
+              title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+              aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+              aria-pressed={wideLayout}
+              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
+                wideLayout
+                  ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
+                  : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
+              }`}
+              data-testid="sales-expand-width-btn"
+            >
+              {wideLayout ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+            </button>
+
+            <button
+              type="button"
               onClick={() => loadOverview({ silent: true })}
               className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
               title="Sinkronisasi Data Pipeline"
@@ -651,99 +843,126 @@ export default function SalesPipeline() {
         }
       />
 
-      {/* 4 Separated KPI Cards matching HRHub.jsx */}
+      {/* 4 KPI Cards — Unified with SalesDashboardOverview.jsx */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-3xl border border-border bg-surface p-5 shadow-xs">
-          <div className="flex items-center justify-between text-sub">
-            <span className="text-xs font-semibold">Rencana Follow-Up Terisi</span>
-            <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full ${
-                coverageHealthy
-                  ? "bg-emerald-500/10 text-emerald-600"
-                  : "bg-amber-500/10 text-amber-600"
-              }`}
-            >
-              <CheckCircle2 className="h-4 w-4" />
-            </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("pipeline");
+            setQuickView("all");
+            setStageFilter("ALL");
+          }}
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Pipeline Aktif</span>
+            <TrendingUp size={15} className="text-brand shrink-0" />
           </div>
-          <div
-            className={`mt-3 text-3xl font-extrabold tracking-tight tabular-nums ${
-              coverageHealthy ? "text-ink" : "text-amber-600"
-            }`}
-          >
-            {metrics.next_action_coverage_pct}%
+          <p className="mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums">
+            {formatCompactIdr(kpiSummary.totalPipelineValue)}
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-sub tabular-nums">
+            <span className="whitespace-nowrap">{kpiSummary.activeCount} deal aktif</span>
+            <span>·</span>
+            <span className="whitespace-nowrap">Rata-rata {kpiSummary.avgDaysInStage}h/proses</span>
           </div>
-          <div className="mt-1 text-xs text-sub">
-            Target {metrics.next_action_target_pct || 95}% · {metrics.today_actions_count} perlu dikejar hari ini
-          </div>
-        </div>
+        </button>
 
-        <div className="rounded-3xl border border-border bg-surface p-5 shadow-xs">
-          <div className="flex items-center justify-between text-sub">
-            <span className="text-xs font-semibold">
-              Pipeline Aktif ({metrics.active_deals_count} Deal)
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("pipeline");
+            setQuickView("all");
+            setStageFilter("closed_won");
+          }}
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Closed Won & Win Rate</span>
+            <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+          </div>
+          <div className="mt-2.5 flex items-baseline gap-2.5">
+            <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {kpiSummary.winRatePct}%
             </span>
-            <div className="flex h-8 w-8 items-center justify-center rounded-full bg-brand/10 text-brand">
-              <TrendingUp className="h-4 w-4" />
-            </div>
+            <span className="text-xs font-bold text-ink tabular-nums whitespace-nowrap">
+              {formatCompactIdr(kpiSummary.totalWonValue)}
+            </span>
           </div>
-          <div className="mt-3 text-3xl font-extrabold tracking-tight text-ink tabular-nums">
-            {formatCompactIdr(metrics.total_pipeline_value)}
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-sub tabular-nums">
+            <span className="whitespace-nowrap">{kpiSummary.wonCount} deal berhasil</span>
+            <span>·</span>
+            <span className="whitespace-nowrap">{kpiSummary.lostCount} batal</span>
           </div>
-          <div className="mt-1 text-xs text-sub">
-            Rata-rata {metrics.avg_days_in_stage} hari/proses · Won {formatCompactIdr(metrics.total_won_value)}
-          </div>
-        </div>
+        </button>
 
-        <div className="rounded-3xl border border-border bg-surface p-5 shadow-xs">
-          <div className="flex items-center justify-between text-sub">
-            <span className="text-xs font-semibold">Deal Tertahan & Antrean Legal</span>
-            <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full ${
-                metrics.stalled_deals_count > 0
-                  ? "bg-rose-500/10 text-rose-600"
-                  : "bg-indigo-500/10 text-indigo-600"
-              }`}
-            >
-              <Scale className="h-4 w-4" />
-            </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("pipeline");
+            setQuickView("stalled");
+            setStageFilter("ALL");
+          }}
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Deal Tertahan SLA</span>
+            <AlertTriangle
+              size={15}
+              className={
+                kpiSummary.stalledCount > 0 ? "text-rose-600 shrink-0" : "text-emerald-600 shrink-0"
+              }
+            />
           </div>
-          <div
-            className={`mt-3 text-3xl font-extrabold tracking-tight tabular-nums ${
-              metrics.stalled_deals_count > 0 ? "text-rose-600" : "text-ink"
+          <p
+            className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+              kpiSummary.stalledCount > 0
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-emerald-600 dark:text-emerald-400"
             }`}
           >
-            {metrics.stalled_deals_count}
-          </div>
-          <div className="mt-1 text-xs text-sub">
-            {metrics.waiting_legal_count} dokumen NDA/PKS sedang diproses Legal
-          </div>
-        </div>
+            {kpiSummary.stalledCount} Deal
+          </p>
+          <p className="mt-1.5 text-xs text-sub tabular-nums whitespace-nowrap">
+            {kpiSummary.stalledCount > 0
+              ? `Nilai tertahan ${formatCompactIdr(kpiSummary.stalledValue)}`
+              : "Seluruh deal berjalan sesuai SLA"}
+          </p>
+        </button>
 
-        <div className="rounded-3xl border border-border bg-surface p-5 shadow-xs">
-          <div className="flex items-center justify-between text-sub">
-            <span className="text-xs font-semibold">Tagihan Telat & Siklus Klien</span>
-            <div
-              className={`flex h-8 w-8 items-center justify-center rounded-full ${
-                metrics.overdue_invoices_count > 0
-                  ? "bg-amber-500/10 text-amber-600"
-                  : "bg-emerald-500/10 text-emerald-600"
-              }`}
-            >
-              <RupiahReceiptIcon size={16} className="h-4 w-4" />
-            </div>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab("pipeline");
+            setQuickView("today_followup");
+            setStageFilter("ALL");
+          }}
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+        >
+          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
+            <span>Kepatuhan Follow-Up</span>
+            <CalendarClock
+              size={15}
+              className={coverageHealthy ? "text-emerald-600 shrink-0" : "text-amber-600 shrink-0"}
+            />
           </div>
-          <div
-            className={`mt-3 text-3xl font-extrabold tracking-tight tabular-nums ${
-              metrics.overdue_invoices_count > 0 ? "text-amber-600" : "text-ink"
+          <p
+            className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+              coverageHealthy ? "text-ink" : "text-amber-600 dark:text-amber-400"
             }`}
           >
-            {metrics.overdue_invoices_count}
+            {kpiSummary.coveragePct}%
+          </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-sub tabular-nums">
+            <span className="whitespace-nowrap">
+              Target {metrics.next_action_target_pct || 95}%
+            </span>
+            <span>·</span>
+            <span className="whitespace-nowrap">
+              {kpiSummary.urgentFollowups} agenda prioritas hari ini
+            </span>
           </div>
-          <div className="mt-1 text-xs text-sub">
-            {metrics.overdue_invoices_gt14_count} telat &gt;14 hari · {metrics.scheduled_upsell_renewal_count} jadwal upsell/renewal
-          </div>
-        </div>
+        </button>
       </div>
 
       {/* Direct Follow-Up & Bottleneck Reminder Strip */}
@@ -816,7 +1035,7 @@ export default function SalesPipeline() {
                       {badgeText}
                     </span>
                   </button>
-                  <div className="flex items-center gap-0.5 border-l border-border pl-1.5">
+                  <div className="flex items-center border-l border-border pl-1.5">
                     <a
                       href={waHref}
                       target="_blank"
@@ -824,38 +1043,8 @@ export default function SalesPipeline() {
                       title="Kirim pesan follow-up WhatsApp"
                       className="rounded-md p-1 text-emerald-600 transition hover:bg-emerald-50"
                     >
-                      <MessageCircle className="h-3 w-3" />
+                      <MessageCircle className="h-3.5 w-3.5" />
                     </a>
-                    {d.primary_task_id ? (
-                      <Link
-                        to={`/tasks?task=${d.primary_task_id}`}
-                        title={`Buka Card Tugas ${d.primary_task_key || ""}`}
-                        className="rounded-md p-1 text-brand transition hover:bg-brand/10"
-                      >
-                        <ListTodo className="h-3 w-3" />
-                      </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={(e) =>
-                          handleOneClickCreateTask(
-                            d.id,
-                            d.is_invoice_overdue
-                              ? "finance_invoice"
-                              : d.is_waiting_legal
-                                ? d.pks_status !== "not_started" && d.pks_status !== "signed"
-                                  ? "legal_pks"
-                                  : "legal_nda"
-                                : "followup",
-                            e
-                          )
-                        }
-                        title="Buat Card Tugas"
-                        className="rounded-md p-1 text-brand transition hover:bg-brand/10"
-                      >
-                        <ListTodo className="h-3 w-3" />
-                      </button>
-                    )}
                   </div>
                 </div>
               );
@@ -1074,22 +1263,138 @@ export default function SalesPipeline() {
                   })),
                 ]}
               />
+
+              <AppSelect
+                value={closingPeriodFilter}
+                onValueChange={setClosingPeriodFilter}
+                placeholder="Semua Target Closing"
+                className="h-9 w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                options={CLOSING_PERIOD_OPTIONS}
+              />
+
+              {closingPeriodFilter !== "ALL" && (
+                <div className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 text-xs font-bold text-emerald-800">
+                  <span>Est. Closing ({filteredForecastSummary.count} Deal):</span>
+                  <span className="tabular-nums">
+                    {formatCompactIdr(filteredForecastSummary.totalVal)}
+                  </span>
+                </div>
+              )}
+
+              {viewMode === "table" && colWidthsCustomized && (
+                <button
+                  type="button"
+                  onClick={resetColWidths}
+                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
+                  title="Kembalikan lebar kolom tabel ke ukuran standar"
+                >
+                  Reset Kolom
+                </button>
+              )}
             </div>
           </div>
 
-          {/* VIEW 1A: COMPACT TABLE — ZERO HORIZONTAL SCROLL, ZERO TRUNCATION & NO COMPANY AVATAR */}
+          {/* VIEW 1A: COMPACT TABLE — ADJUSTABLE COLUMNS, ZERO TRUNCATION & CLEAN SPACING */}
           {viewMode === "table" ? (
-            <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
-              <table className="w-full table-fixed text-left text-xs">
+            <div className="overflow-x-auto rounded-2xl border border-border bg-surface shadow-xs">
+              <table
+                className="w-full table-fixed text-left text-xs"
+                style={
+                  colWidthsCustomized
+                    ? {
+                        minWidth: Object.values(colWidths).reduce((acc, w) => acc + w, 0),
+                      }
+                    : undefined
+                }
+              >
                 <thead>
-                  <tr className="border-b border-border bg-surface2/60 text-[10px] font-extrabold tracking-wider text-sub uppercase">
-                    <th className="w-[17.5%] px-3 py-2.5">Perusahaan & PIC Klien</th>
-                    <th className="w-[15%] px-2 py-2.5">Produk & Nilai Deal</th>
-                    <th className="w-[14.5%] px-2 py-2.5">Proses & Durasi</th>
-                    <th className="w-[23.5%] px-2 py-2.5">Rencana Follow-Up & Task</th>
-                    <th className="w-[13%] px-2 py-2.5">Legal & Tagihan</th>
-                    <th className="w-[8%] px-2 py-2.5">PIC</th>
-                    <th className="w-[8.5%] px-2.5 py-2.5 text-right">Aksi</th>
+                  <tr className="border-b border-border bg-surface2/60 text-[10px] font-extrabold tracking-wider text-sub uppercase select-none">
+                    <th
+                      style={{
+                        width: colWidthsCustomized ? `${colWidths.perusahaan}px` : "18%",
+                      }}
+                      className="group/th relative py-3.5 pr-3 pl-4"
+                    >
+                      <span>Perusahaan & PIC Klien</span>
+                      <div
+                        onMouseDown={startColResize("perusahaan", 140)}
+                        title="Geser untuk menyesuaikan lebar kolom"
+                        className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
+                      />
+                    </th>
+                    <th
+                      style={{
+                        width: colWidthsCustomized ? `${colWidths.produk}px` : "15%",
+                      }}
+                      className="group/th relative px-3 py-3.5"
+                    >
+                      <span>Produk & Nilai Deal</span>
+                      <div
+                        onMouseDown={startColResize("produk", 125)}
+                        title="Geser untuk menyesuaikan lebar kolom"
+                        className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
+                      />
+                    </th>
+                    <th
+                      style={{
+                        width: colWidthsCustomized ? `${colWidths.proses}px` : "15.5%",
+                      }}
+                      className="group/th relative px-3 py-3.5"
+                    >
+                      <span>Proses & Durasi</span>
+                      <div
+                        onMouseDown={startColResize("proses", 135)}
+                        title="Geser untuk menyesuaikan lebar kolom"
+                        className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
+                      />
+                    </th>
+                    <th
+                      style={{
+                        width: colWidthsCustomized ? `${colWidths.followup}px` : "23%",
+                      }}
+                      className="group/th relative px-3 py-3.5"
+                    >
+                      <span>Rencana Follow-Up & Task</span>
+                      <div
+                        onMouseDown={startColResize("followup", 170)}
+                        title="Geser untuk menyesuaikan lebar kolom"
+                        className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
+                      />
+                    </th>
+                    <th
+                      style={{
+                        width: colWidthsCustomized ? `${colWidths.legal}px` : "13%",
+                      }}
+                      className="group/th relative px-3 py-3.5"
+                    >
+                      <span>Legal & Tagihan</span>
+                      <div
+                        onMouseDown={startColResize("legal", 115)}
+                        title="Geser untuk menyesuaikan lebar kolom"
+                        className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
+                      />
+                    </th>
+                    <th
+                      style={{
+                        width: colWidthsCustomized ? `${colWidths.pic}px` : "7.5%",
+                      }}
+                      className="group/th relative px-2.5 py-3.5"
+                    >
+                      <span>PIC</span>
+                      <div
+                        onMouseDown={startColResize("pic", 70)}
+                        title="Geser untuk menyesuaikan lebar kolom"
+                        className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
+                      />
+                    </th>
+                    <th
+                      style={{
+                        width: colWidthsCustomized ? `${colWidths.aksi}px` : "8%",
+                      }}
+                      className="py-3.5 pr-4 pl-2 text-right"
+                    >
+                      Aksi
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -1123,10 +1428,10 @@ export default function SalesPipeline() {
                         <tr
                           key={d.id}
                           onClick={() => setSelectedDealId(d.id)}
-                          className="group cursor-pointer align-middle transition hover:bg-surface2/50"
+                          className="group cursor-pointer align-top transition hover:bg-surface2/50"
                         >
-                          {/* 1. Perusahaan & PIC Klien (Full Text, Zero Ellipsis, No Company Avatar) */}
-                          <td className="px-3 py-2.5">
+                          {/* 1. Perusahaan & PIC Klien */}
+                          <td className="py-3.5 pr-3 pl-4">
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <p className="whitespace-normal break-words font-bold leading-snug text-ink group-hover:text-brand">
@@ -1138,38 +1443,45 @@ export default function SalesPipeline() {
                                   </span>
                                 )}
                               </div>
-                              <p className="mt-0.5 whitespace-normal break-words text-[11px] leading-snug text-sub">
+                              <p className="mt-1 whitespace-normal break-words text-[11px] leading-snug text-sub">
                                 {d.client_pic_name || "—"}
                               </p>
                             </div>
                           </td>
 
-                          {/* 2. Produk & Nilai Deal (Full Text, Zero Ellipsis) */}
-                          <td className="px-2 py-2.5">
+                          {/* 2. Produk & Nilai Deal + Target Bulan Closing */}
+                          <td className="px-3 py-3.5">
                             <p className="font-bold text-ink tabular-nums">
                               {formatIdrCurrency(d.deal_value)}
                             </p>
-                            <p className="mt-0.5 whitespace-normal break-words text-[11px] leading-snug text-sub">
+                            <p className="mt-1 whitespace-normal break-words text-[11px] leading-snug text-sub">
                               {d.product_interest}
                             </p>
+                            {d.expected_close_date &&
+                              d.stage !== "closed_won" &&
+                              d.stage !== "closed_lost" && (
+                                <span className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-border bg-surface2/70 px-1.5 py-0.5 text-[10px] font-semibold text-sub tabular-nums">
+                                  Target: {formatMonthYearId(d.expected_close_date)}
+                                </span>
+                              )}
                           </td>
 
                           {/* 3. Direct Stage Switcher + Compact Single-Line Aging (Full Concise Stage Label) */}
                           <td
-                            className="px-2 py-2.5"
+                            className="px-3 py-3.5"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <AppSelect
                               value={d.stage}
                               disabled={updatingStageDealId === d.id}
                               onValueChange={(nextStage) => handleQuickStageChange(d, nextStage)}
-                              className={`h-7 w-full rounded-xl border px-2 text-[11px] font-bold ${st.badgeClass}`}
+                              className={`h-7 w-full gap-1 rounded-xl border px-2 text-[11px] sm:text-[11px] font-bold [&_svg]:h-3 [&_svg]:w-3 ${st.badgeClass}`}
                               options={SALES_STAGES.map((s) => ({
                                 value: s.key,
-                                label: `${s.order}. ${s.label}`,
+                                label: `${s.order}. ${s.shortLabel || s.label}`,
                               }))}
                             />
-                            <div className="mt-1 flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px] tabular-nums">
                               <span
                                 className={
                                   d.is_aging_breached
@@ -1187,57 +1499,104 @@ export default function SalesPipeline() {
                             </div>
                           </td>
 
-                          {/* 4. Next Action + Tanggal + Linked Card Task + Bottleneck (Full Text, Zero Ellipsis) */}
-                          <td className="px-2 py-2.5">
+                          {/* 4. Next Action + Tanggal + Linked Card Task (Two-Way Sync) + 1-Click Quick Follow-Up + Bottleneck */}
+                          <td className="px-3 py-3.5">
                             {d.is_missing_next_action ? (
-                              <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
-                                <AlertTriangle className="h-3 w-3 shrink-0" />
-                                Wajib isi follow-up!
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
+                                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                                  Wajib isi follow-up!
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={(e) => openQuickFollowupModal(d, e)}
+                                  className="inline-flex items-center gap-0.5 rounded-sm border border-brand/30 bg-brand/10 px-1.5 py-0.2 text-[10px] font-bold text-brand transition hover:bg-brand/15 cursor-pointer"
+                                >
+                                  + Jadwalkan Follow-Up
+                                </button>
+                              </div>
                             ) : (
                               <div className="min-w-0">
                                 <p className="whitespace-normal break-words font-semibold leading-snug text-ink">
                                   {d.next_action || "—"}
                                 </p>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[10px]">
+                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px]">
                                   <span
                                     className={`font-bold tabular-nums ${
-                                      nextActionUrgent
-                                        ? "text-rose-600"
-                                        : d.is_next_action_today
-                                          ? "text-amber-600"
-                                          : "text-sub"
+                                      d.primary_task_done
+                                        ? "text-emerald-700"
+                                        : nextActionUrgent
+                                          ? "text-rose-600"
+                                          : d.is_next_action_today
+                                            ? "text-amber-600"
+                                            : "text-sub"
                                     }`}
                                   >
                                     {formatShortDateId(d.next_action_date)} ·{" "}
-                                    {formatRelativeDayLabel(d.next_action_days_from_today)}
+                                    {d.primary_task_done
+                                      ? "Task Selesai"
+                                      : formatRelativeDayLabel(d.next_action_days_from_today)}
                                   </span>
-                                  {d.primary_task_id && (
+
+                                  {d.primary_task_id ? (
                                     <Link
                                       to={`/tasks?task=${d.primary_task_id}`}
                                       onClick={(e) => e.stopPropagation()}
-                                      className="inline-flex items-center gap-0.5 rounded-sm border border-brand/25 bg-brand/10 px-1.5 py-0.2 text-[10px] font-bold text-brand hover:bg-brand/15"
-                                      title="Buka Card Tugas di Board Sales Pipeline"
+                                      className={`inline-flex items-center gap-0.5 rounded-sm border px-1.5 py-0.2 text-[10px] font-bold transition ${
+                                        d.primary_task_done
+                                          ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                          : "border-brand/25 bg-brand/10 text-brand hover:bg-brand/15"
+                                      }`}
+                                      title={
+                                        d.primary_task_done
+                                          ? "Card Tugas sudah selesai di Menu Tugas — klik untuk melihat"
+                                          : "Buka Card Tugas di Board Sales Pipeline"
+                                      }
                                     >
-                                      {d.primary_task_key || "Task"}
+                                      {d.primary_task_done
+                                        ? `✓ ${d.primary_task_key || "Task"} Selesai`
+                                        : d.primary_task_key || "Task"}
                                     </Link>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      disabled={creatingTaskForDealId === `${d.id}:followup`}
+                                      onClick={(e) => handleOneClickCreateTask(d.id, "followup", e)}
+                                      className="inline-flex items-center gap-0.5 rounded-sm border border-border bg-surface2/80 px-1.5 py-0.2 text-[10px] font-bold text-sub transition hover:border-brand/30 hover:bg-brand/10 hover:text-brand cursor-pointer"
+                                      title="Buat Card Tugas Follow-Up"
+                                    >
+                                      + Buat Task
+                                    </button>
                                   )}
+
+                                  <button
+                                    type="button"
+                                    onClick={(e) => openQuickFollowupModal(d, e)}
+                                    className={`inline-flex items-center gap-0.5 rounded-sm border px-1.5 py-0.2 text-[10px] font-bold transition cursor-pointer ${
+                                      d.primary_task_done
+                                        ? "border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                                        : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                    }`}
+                                    title="Catat hasil follow-up & langsung jadwalkan langkah berikutnya"
+                                  >
+                                    {d.primary_task_done ? "Jadwalkan Lanjut →" : "✓ Selesai / Catat"}
+                                  </button>
                                 </div>
                               </div>
                             )}
                             {d.bottleneck_type && d.bottleneck_type !== "none" && (
-                              <p className="mt-0.5 whitespace-normal break-words text-[10px] font-semibold leading-snug text-amber-700">
+                              <p className="mt-1 whitespace-normal break-words text-[10px] font-semibold leading-snug text-amber-700">
                                 Hambatan: {bn?.label || d.bottleneck_type}
                               </p>
                             )}
                           </td>
 
                           {/* 5. Compact Legal & Tagihan Badges */}
-                          <td className="px-2 py-2.5">
-                            <div className="flex flex-col gap-1">
+                          <td className="px-3 py-3.5">
+                            <div className="flex flex-col gap-1.5">
                               {hasNda && (
                                 <span
-                                  className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold leading-tight ${
+                                  className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold leading-tight ${
                                     d.nda_status === "signed"
                                       ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                                       : "border-indigo-200 bg-indigo-50 text-indigo-800"
@@ -1249,7 +1608,7 @@ export default function SalesPipeline() {
                               )}
                               {hasPks && (
                                 <span
-                                  className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold leading-tight ${
+                                  className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold leading-tight ${
                                     d.pks_status === "signed"
                                       ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                                       : "border-purple-200 bg-purple-50 text-purple-800"
@@ -1261,7 +1620,7 @@ export default function SalesPipeline() {
                               )}
                               {hasInv && (
                                 <span
-                                  className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold leading-tight ${
+                                  className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold leading-tight ${
                                     d.is_invoice_overdue
                                       ? "border-rose-200 bg-rose-50 font-bold text-rose-700"
                                       : d.invoice_status === "paid"
@@ -1281,7 +1640,7 @@ export default function SalesPipeline() {
                           </td>
 
                           {/* 6. PIC Sales */}
-                          <td className="px-2 py-2.5">
+                          <td className="px-2.5 py-3.5">
                             <div
                               className="flex items-center gap-1.5"
                               title={d.sales_owner_name || "PIC Sales"}
@@ -1291,7 +1650,7 @@ export default function SalesPipeline() {
                                   name: d.sales_owner_name || "Sales",
                                   avatar: d.sales_owner_avatar,
                                 }}
-                                size={20}
+                                size={22}
                               />
                               <span className="whitespace-normal break-words text-[11px] font-semibold leading-tight text-ink">
                                 {ownerFirstName}
@@ -1299,12 +1658,12 @@ export default function SalesPipeline() {
                             </div>
                           </td>
 
-                          {/* 7. Tindakan Cepat (WA, Email, Task) — All 3 Buttons Fit 100% Without Clipping */}
+                          {/* 7. Tindakan Cepat (WA & Email) — Clean 2-Button Layout With Breathing Room */}
                           <td
-                            className="px-2.5 py-2.5 text-right"
+                            className="py-3.5 pr-4 pl-2 text-right"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <div className="inline-flex items-center justify-end gap-1">
+                            <div className="inline-flex items-center justify-end gap-1.5">
                               <a
                                 href={waUrl}
                                 target="_blank"
@@ -1321,25 +1680,6 @@ export default function SalesPipeline() {
                               >
                                 <Mail className="h-3.5 w-3.5" />
                               </a>
-                              {d.primary_task_id ? (
-                                <Link
-                                  to={`/tasks?task=${d.primary_task_id}`}
-                                  title={`Buka Card Tugas ${d.primary_task_key || ""}`}
-                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-brand/25 bg-brand/10 text-brand transition hover:bg-brand/15"
-                                >
-                                  <ListTodo className="h-3.5 w-3.5" />
-                                </Link>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={creatingTaskForDealId === `${d.id}:followup`}
-                                  onClick={(e) => handleOneClickCreateTask(d.id, "followup", e)}
-                                  title="Buat Card Tugas di Board Sales Pipeline"
-                                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-sub transition hover:bg-surface2 hover:text-brand"
-                                >
-                                  <ListTodo className="h-3.5 w-3.5" />
-                                </button>
-                              )}
                             </div>
                           </td>
                         </tr>
@@ -1583,20 +1923,26 @@ export default function SalesPipeline() {
                                 </div>
                               </div>
 
-                              {/* Footer: Card Task Chip + Owner Avatar matching TaskCard */}
+                              {/* Footer: Card Task Chip + Quick Follow-Up + Owner Avatar matching TaskCard */}
                               <div
                                 className="flex items-center justify-between pt-1"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <div className="flex items-center gap-2 text-[12px] font-medium text-[#64748B] dark:text-slate-400">
+                                <div className="flex flex-wrap items-center gap-1.5 text-[12px] font-medium text-[#64748B] dark:text-slate-400">
                                   {d.primary_task_id ? (
                                     <Link
                                       to={`/tasks?task=${d.primary_task_id}`}
-                                      className="inline-flex items-center gap-1 rounded-lg border border-brand/25 bg-brand/10 px-2 py-0.5 text-[11px] font-bold text-brand hover:bg-brand/15"
+                                      className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${
+                                        d.primary_task_done
+                                          ? "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                          : "border-brand/25 bg-brand/10 text-brand hover:bg-brand/15"
+                                      }`}
                                       title="Buka Card Tugas di Task Management"
                                     >
                                       <ListTodo className="h-3 w-3" />
-                                      {d.primary_task_key || "Task"}
+                                      {d.primary_task_done
+                                        ? `✓ ${d.primary_task_key || "Task"}`
+                                        : d.primary_task_key || "Task"}
                                     </Link>
                                   ) : (
                                     <button
@@ -1610,6 +1956,14 @@ export default function SalesPipeline() {
                                       + Buat Task
                                     </button>
                                   )}
+                                  <button
+                                    type="button"
+                                    onClick={(e) => openQuickFollowupModal(d, e)}
+                                    className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
+                                    title="Catat hasil follow-up & jadwalkan langkah berikutnya"
+                                  >
+                                    ✓ Catat
+                                  </button>
                                 </div>
 
                                 <div
@@ -1867,7 +2221,13 @@ export default function SalesPipeline() {
                           )}
                         </td>
                         <td className="max-w-[220px] px-4 py-3">
-                          <p className="truncate text-ink">{d.invoice_note || d.last_note || "—"}</p>
+                          <p className="truncate text-ink">
+                            {d.invoice_note || d.last_note ? (
+                              <MentionText text={d.invoice_note || d.last_note} />
+                            ) : (
+                              "—"
+                            )}
+                          </p>
                           <p className="text-[11px] text-sub">
                             PIC Finance: {d.finance_pic_name || "Tim Finance"}
                           </p>
@@ -2001,11 +2361,15 @@ export default function SalesPipeline() {
                         )}
                       </td>
                       <td className="max-w-[260px] px-4 py-3">
-                        <p className="line-clamp-2 text-ink">
-                          {d.stage === "closed_lost"
-                            ? `Alasan batal: ${d.lost_reason || "—"}`
-                            : d.upsell_potential_note || d.last_note || "—"}
-                        </p>
+                        <div className="line-clamp-2 text-ink">
+                          {d.stage === "closed_lost" ? (
+                            <>Alasan batal: {d.lost_reason ? <MentionText text={d.lost_reason} /> : "—"}</>
+                          ) : d.upsell_potential_note || d.last_note ? (
+                            <MentionText text={d.upsell_potential_note || d.last_note} />
+                          ) : (
+                            "—"
+                          )}
+                        </div>
                       </td>
                       <td
                         className="px-4 py-3 text-right"
@@ -2124,6 +2488,168 @@ export default function SalesPipeline() {
         }}
         onRunRemindersNow={handleRunRemindersNow}
       />
+
+      {/* 1-Click Quick Follow-Up Completion & Next Schedule Modal */}
+      <Dialog
+        open={Boolean(quickFollowupDeal)}
+        onOpenChange={(nextOpen) => !nextOpen && setQuickFollowupDeal(null)}
+      >
+        <DialogContent className="max-w-lg rounded-2xl border border-border bg-surface p-0 overflow-hidden">
+          <DialogHeader className="border-b border-border bg-surface2/40 px-5 py-4 text-left">
+            <div className="flex items-center gap-2 pr-8">
+              <span className="inline-flex h-6 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-bold text-emerald-700">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Catat Hasil & Jadwalkan Lanjut
+              </span>
+              {quickFollowupDeal?.primary_task_key && (
+                <span className="rounded-md border border-brand/25 bg-brand/10 px-2 py-0.5 text-[11px] font-bold text-brand">
+                  Sinkron {quickFollowupDeal.primary_task_key}
+                </span>
+              )}
+            </div>
+            <DialogTitle className="mt-1.5 text-base font-extrabold text-ink">
+              {quickFollowupDeal?.company_name || "Follow-Up Klien"}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-sub">
+              Agenda sebelumnya:{" "}
+              <strong className="text-ink">
+                {quickFollowupDeal?.next_action || "Follow-up proses berjalan"}
+              </strong>
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleSaveQuickFollowup} className="space-y-4 px-5 py-4">
+            {/* 1. Hasil Follow-Up Saat Ini + Quick Chips */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold text-ink">
+                1. Hasil Follow-Up yang Baru Selesai <span className="text-rose-500">*</span>
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_FOLLOWUP_OUTCOMES.map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={() =>
+                      setQuickFollowupForm((prev) => ({
+                        ...prev,
+                        outcome_note: item.outcome,
+                        next_action: prev.next_action || item.suggestedNext,
+                        next_action_date: addDaysIsoDate(item.addDays),
+                      }))
+                    }
+                    className="rounded-lg border border-border bg-surface2/70 px-2.5 py-1 text-[11px] font-semibold text-sub transition hover:border-brand/40 hover:bg-brand/10 hover:text-brand cursor-pointer text-left"
+                  >
+                    + {item.label}
+                  </button>
+                ))}
+              </div>
+              <SmartTextarea
+                rows={2}
+                required
+                value={quickFollowupForm.outcome_note}
+                onChangeText={(val) =>
+                  setQuickFollowupForm((prev) => ({ ...prev, outcome_note: val }))
+                }
+                placeholder="Tulis singkat hasil komunikasi dengan PIC klien..."
+                className="w-full rounded-xl border border-border bg-surface p-2.5 text-xs font-medium text-ink outline-none transition focus:border-brand"
+              />
+            </div>
+
+            {/* 2. Rencana Follow-Up Berikutnya & Target Tanggal */}
+            <div className="space-y-2.5 rounded-xl border border-border bg-surface2/30 p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <label className="text-xs font-bold text-ink">
+                  2. Langkah Follow-Up Berikutnya (Next Action) <span className="text-rose-500">*</span>
+                </label>
+                <div className="flex flex-wrap items-center gap-1">
+                  {FOLLOWUP_QUICK_PRESETS.slice(1, 7).map((preset) => {
+                    const iso = addDaysIsoDate(preset.addDays);
+                    const active = quickFollowupForm.next_action_date === iso;
+                    return (
+                      <button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          setQuickFollowupForm((prev) => ({ ...prev, next_action_date: iso }))
+                        }
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
+                          active
+                            ? "bg-brand text-white"
+                            : "border border-border bg-surface text-sub hover:text-ink"
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <input
+                type="text"
+                required
+                value={quickFollowupForm.next_action}
+                onChange={(e) =>
+                  setQuickFollowupForm((prev) => ({ ...prev, next_action: e.target.value }))
+                }
+                placeholder="Contoh: Follow up hasil review draf PKS & jadwalkan tanda tangan"
+                className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
+              />
+
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-sub">
+                    Target Tanggal Follow-Up
+                  </label>
+                  <DatePicker
+                    value={quickFollowupForm.next_action_date}
+                    onChange={(v) =>
+                      setQuickFollowupForm((prev) => ({ ...prev, next_action_date: v }))
+                    }
+                    className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-sub">
+                    Proses Pipeline
+                  </label>
+                  <AppSelect
+                    value={quickFollowupForm.next_stage}
+                    onValueChange={(v) =>
+                      setQuickFollowupForm((prev) => ({ ...prev, next_stage: v }))
+                    }
+                    className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                    options={SALES_STAGES.map((s) => ({
+                      value: s.key,
+                      label: `${s.order}. ${s.label}`,
+                    }))}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-border pt-3">
+              <button
+                type="button"
+                onClick={() => setQuickFollowupDeal(null)}
+                className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={savingQuickFollowup}
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90 disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {savingQuickFollowup
+                  ? "Menyimpan..."
+                  : "Simpan & Sinkronkan Card Tugas"}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

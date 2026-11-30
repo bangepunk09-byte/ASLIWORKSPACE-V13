@@ -8,6 +8,8 @@ import { useApp } from "../context/AppContext";
 import { fileUrl } from "../lib/api";
 import { getProfileCompletion } from "../lib/profileCompletion";
 import { isImageFailed, isImageLoaded, markImageFailed, markImageLoaded, optimizeAvatarUrl } from "../lib/imagePreloader";
+import SmartLinkChip from "./SmartLinkChip";
+import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken } from "../lib/smartLinks";
 
 const GRADS = ["from-[#FF8A9A] to-[#FF5364]", "from-[#8FB8FF] to-[#5B7CFA]", "from-[#C3A6FF] to-[#8B5CF6]", "from-[#7FE0B0] to-[#22A06B]", "from-[#FFD27A] to-[#F59E0B]", "from-[#7FD8E0] to-[#0EA5A4]"];
 const hash = (s = "") => [...s].reduce((a, c) => a + c.charCodeAt(0), 0);
@@ -554,11 +556,15 @@ export const rel = (iso) => {
   return Number.isNaN(d.getTime()) ? "" : formatDistanceToNowStrict(d, { addSuffix: true, locale: localeId });
 };
 
-export function PageHeader({ title, subtitle, actions, icon: Icon, badge }) {
+export function PageHeader({ title, subtitle, actions, icon: Icon, badge, wideActions = false }) {
   const isMultilineTitle = typeof title === "string" && title.includes("\n");
   const isMultilineSubtitle = typeof subtitle === "string" && subtitle.includes("\n");
   return (
-    <div className="mb-4 sm:mb-6 flex w-full max-w-full min-w-0 flex-col gap-2.5 sm:gap-3 lg:flex-row lg:items-center lg:justify-between border-b border-slate-200/70 dark:border-slate-800/80 pb-3 lg:border-b-0 lg:pb-0">
+    <div
+      className={`mb-4 sm:mb-6 flex w-full max-w-full min-w-0 flex-col gap-3 sm:gap-3.5 ${
+        wideActions ? "xl:flex-row xl:items-center xl:justify-between" : "lg:flex-row lg:items-center lg:justify-between"
+      } border-b border-slate-200/70 dark:border-slate-800/80 pb-3.5 lg:border-b-0 lg:pb-0`}
+    >
       <div className="flex flex-1 items-center gap-3 min-w-0">
         {Icon && (
           <span className="flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-2xl tint-accent shadow-2xs">
@@ -580,7 +586,11 @@ export function PageHeader({ title, subtitle, actions, icon: Icon, badge }) {
         </div>
       </div>
       {actions && (
-        <div className="flex flex-nowrap items-center gap-2 shrink-0 overflow-x-auto no-scrollbar max-w-full pb-0.5 lg:pb-0">
+        <div
+          className={`flex items-center gap-2.5 shrink-0 max-w-full pb-0.5 lg:pb-0 ${
+            wideActions ? "flex-wrap sm:flex-nowrap overflow-x-auto no-scrollbar" : "flex-nowrap overflow-x-auto no-scrollbar"
+          }`}
+        >
           {actions}
         </div>
       )}
@@ -785,11 +795,22 @@ export const MentionText = memo(function MentionText({
   const { pattern: mentionPattern, resolve } = buildMentionMatcher(userMap, mentionIds);
   const allMentionPattern = "(?<![\\p{L}\\p{N}._])@semua(?![\\p{L}\\p{N}_])";
   const combinedMention = mentionPattern ? `${allMentionPattern}|${mentionPattern}` : allMentionPattern;
-  const urlPattern = "(?:https?:\\/\\/|www\\.)[^\\s<>]+";
-  const rx = new RegExp(`(${combinedMention}|${urlPattern})`, "giu");
+  const rx = new RegExp(`(${combinedMention}|${SMART_LINK_OR_URL_RX_SRC})`, "giu");
 
   return str.split(rx).map((part, i) => {
     if (!part) return null;
+    const smartLink = part.startsWith("[") ? parseSmartLinkToken(part) : null;
+    if (smartLink) {
+      return (
+        <SmartLinkChip
+          key={i}
+          href={smartLink.href}
+          label={smartLink.label}
+          provider={smartLink.provider}
+          className="mx-0.5"
+        />
+      );
+    }
     if (/^(?:https?:\/\/|www\.)/i.test(part)) {
       const mUrl = part.match(/^(.*?)([.,;:!?)\]]*)$/);
       const rawUrl = mUrl?.[1] || part;

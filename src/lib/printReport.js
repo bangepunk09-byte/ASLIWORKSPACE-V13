@@ -392,7 +392,7 @@ export async function downloadTaskDetailPDF({ task, userMap = {}, labelMap = {},
       ["Brand", brandNames],
       ["Jenis Item", task.item_type || "—"],
       ["Deadline", task.deadline ? fmtDate(task.deadline, "d MMM yyyy HH:mm") : "—"],
-      ["Link File/Folder", task.link_url || "—"]
+      ["Preview", task.link_url || "—"]
     ],
     theme: "grid",
     styles: { font: "helvetica", fontSize: 9, cellPadding: 2.5 },

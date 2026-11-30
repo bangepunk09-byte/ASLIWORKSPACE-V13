@@ -164,7 +164,7 @@ function LazyPage({ children }) {
 
 const workspaceChildRoutes = (
   <>
-    <Route index element={<LazyPage><Dashboard /></LazyPage>} />
+    <Route index element={<Dashboard />} />
     <Route path="beranda" element={<LazyPage><Beranda /></LazyPage>} />
     <Route path="beranda/:pid" element={<LazyPage><Beranda /></LazyPage>} />
     <Route path="messages" element={<LazyPage><Messages /></LazyPage>} />
@@ -204,22 +204,8 @@ function Router() {
   if (location.hash?.includes("session_id=")) return <AuthCallback />;
   return (
     <Routes>
-      <Route
-        path="/login"
-        element={
-          <Suspense fallback={<Spinner label={t("err_loading_page", "Memuat halaman")} />}>
-            <Login />
-          </Suspense>
-        }
-      />
-      <Route
-        path="/w/:slug/login"
-        element={
-          <Suspense fallback={<Spinner label={t("err_loading_page", "Memuat halaman")} />}>
-            <Login />
-          </Suspense>
-        }
-      />
+      <Route path="/login" element={<Login />} />
+      <Route path="/w/:slug/login" element={<Login />} />
       <Route
         path="/platform-owner"
         element={

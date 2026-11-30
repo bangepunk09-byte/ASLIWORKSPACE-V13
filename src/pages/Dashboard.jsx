@@ -368,9 +368,9 @@ export default function Dashboard() {
       setMeetings([]);
     }
     const timer = setTimeout(() => {
-      if (Date.now() - lastBootstrapMeetingsAtRef.current < 4000 && hasCachedMeetings) return;
+      if (Date.now() - lastBootstrapMeetingsAtRef.current < 8000) return;
       loadData();
-    }, hasCachedMeetings ? 450 : 120);
+    }, 1500);
     return () => clearTimeout(timer);
   }, [me?.user_id]);
 

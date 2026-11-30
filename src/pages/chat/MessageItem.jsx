@@ -15,6 +15,8 @@ import ApprovalRequestCard from "./ApprovalRequestCard";
 import AssistantReportCard, { detectAssistantReport } from "./AssistantReportCard";
 import TaskAssignmentApprovalCard from "./TaskAssignmentApprovalCard";
 import { StickerTile } from "./Composer";
+import SmartLinkChip from "../../components/SmartLinkChip";
+import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken } from "../../lib/smartLinks";
 
 const STICKY_THEMES = {
   amber: {
@@ -628,7 +630,7 @@ function renderInline(text, userMap, isMine = false, mentionIds = []) {
   const allMentionPattern = "(?<![\\p{L}\\p{N}._])@semua(?![\\p{L}\\p{N}_])";
   const combinedMention = mentionPattern ? `${allMentionPattern}|${mentionPattern}` : allMentionPattern;
   const rx = new RegExp(
-    `(\\*\\*[^*\\n]+\\*\\*|\`[^\`\\n]+\`|_[^_\\n]+_|(?:https?:\\/\\/|www\\.)[^\\s<>]+|${combinedMention})`,
+    `(\\*\\*[^*\\n]+\\*\\*|\`[^\`\\n]+\`|_[^_\\n]+_|${SMART_LINK_OR_URL_RX_SRC}|${combinedMention})`,
     "giu"
   );
   const parts = normalized.split(rx);
@@ -645,6 +647,19 @@ function renderInline(text, userMap, isMine = false, mentionIds = []) {
     }
     if (p.startsWith("_") && p.endsWith("_") && p.length > 3) {
       return <em key={i} className="italic opacity-90">{p.slice(1, -1)}</em>;
+    }
+    const smartLink = p.startsWith("[") ? parseSmartLinkToken(p) : null;
+    if (smartLink) {
+      return (
+        <SmartLinkChip
+          key={i}
+          href={smartLink.href}
+          label={smartLink.label}
+          provider={smartLink.provider}
+          variant={isMine ? "mine" : "default"}
+          className="mx-0.5"
+        />
+      );
     }
     if (/^(?:https?:\/\/|www\.)/i.test(p)) {
       const mUrl = p.match(/^(.*?)([.,;:!?)\]]*)$/);

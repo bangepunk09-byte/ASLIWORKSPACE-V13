@@ -23,6 +23,8 @@ import {
   Paperclip,
   Trash2,
   RefreshCw,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
@@ -48,6 +50,7 @@ import {
 } from "../../lib/hrUtils";
 import { ROLE_OPTIONS } from "../../components/common";
 import { upsertAccountInVault } from "../../lib/persistentMirror";
+import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
 
 const EmployeeHrDrawer = lazy(() => import("./EmployeeHrDrawer"));
 const CandidateMomDrawer = lazy(() => import("./CandidateMomDrawer"));
@@ -202,6 +205,7 @@ export default function HRHub() {
   const [loading, setLoading] = useState(() => initialOverview.employees.length === 0);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_hr_wide_layout");
 
   // Employee sheet filters
   const [empSearch, setEmpSearch] = useState("");
@@ -214,6 +218,114 @@ export default function HRHub() {
   const [candSearch, setCandSearch] = useState("");
   const [candStage, setCandStage] = useState("all");
   const [candDiv, setCandDiv] = useState("all");
+
+  // Adjustable / Resizable table column widths (in px)
+  const DEFAULT_EMP_COLS = useMemo(
+    () => ({
+      karyawan: 195,
+      jabatan: 185,
+      status: 120,
+      kantor: 185,
+      cuti: 84,
+      izin: 88,
+      aksi: 108,
+    }),
+    []
+  );
+  const DEFAULT_CAND_COLS = useMemo(
+    () => ({
+      kandidat: 180,
+      posisi: 175,
+      tahap: 135,
+      gaji: 140,
+      skor: 85,
+      offering: 130,
+      aksi: 195,
+    }),
+    []
+  );
+
+  const [empColWidths, setEmpColWidths] = useState(() => {
+    try {
+      const saved = localStorage.getItem("hr_emp_col_widths_v2");
+      return saved ? { ...DEFAULT_EMP_COLS, ...JSON.parse(saved) } : DEFAULT_EMP_COLS;
+    } catch {
+      return DEFAULT_EMP_COLS;
+    }
+  });
+  const [candColWidths, setCandColWidths] = useState(() => {
+    try {
+      const saved = localStorage.getItem("hr_cand_col_widths_v2");
+      return saved ? { ...DEFAULT_CAND_COLS, ...JSON.parse(saved) } : DEFAULT_CAND_COLS;
+    } catch {
+      return DEFAULT_CAND_COLS;
+    }
+  });
+  const [resizingCol, setResizingCol] = useState(null);
+
+  const startColResize = useCallback(
+    (tableKey, colKey, minWidth, e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const startX = e.clientX;
+      const currentMap = tableKey === "emp" ? empColWidths : candColWidths;
+      const startWidth = Number(currentMap[colKey] || minWidth || 100);
+      setResizingCol(`${tableKey}:${colKey}`);
+
+      const onMouseMove = (moveEvt) => {
+        const delta = moveEvt.clientX - startX;
+        const nextWidth = Math.max(minWidth || 75, Math.min(640, startWidth + delta));
+        if (tableKey === "emp") {
+          setEmpColWidths((prev) => {
+            const updated = { ...prev, [colKey]: nextWidth };
+            try {
+              localStorage.setItem("hr_emp_col_widths_v2", JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+        } else {
+          setCandColWidths((prev) => {
+            const updated = { ...prev, [colKey]: nextWidth };
+            try {
+              localStorage.setItem("hr_cand_col_widths_v2", JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+        }
+      };
+
+      const onMouseUp = () => {
+        setResizingCol(null);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+        window.removeEventListener("mousemove", onMouseMove);
+        window.removeEventListener("mouseup", onMouseUp);
+      };
+
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      window.addEventListener("mousemove", onMouseMove);
+      window.addEventListener("mouseup", onMouseUp);
+    },
+    [empColWidths, candColWidths]
+  );
+
+  const resetColWidths = useCallback(
+    (tableKey) => {
+      if (tableKey === "emp") {
+        setEmpColWidths(DEFAULT_EMP_COLS);
+        try {
+          localStorage.removeItem("hr_emp_col_widths_v2");
+        } catch {}
+      } else {
+        setCandColWidths(DEFAULT_CAND_COLS);
+        try {
+          localStorage.removeItem("hr_cand_col_widths_v2");
+        } catch {}
+      }
+    },
+    [DEFAULT_EMP_COLS, DEFAULT_CAND_COLS]
+  );
 
   // Drawers & Modals
   const [empDrawer, setEmpDrawer] = useState({ open: false, mode: "add", employee: null });
@@ -556,7 +668,9 @@ export default function HRHub() {
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
       data-testid="hr-hub-page"
     >
       <PageHeader
@@ -564,14 +678,7 @@ export default function HRHub() {
         title="HR & List Karyawan"
         subtitle="Database karyawan aktif, sisa cuti tahunan, statistik izin, pengingat kontrak, serta pipeline rekrutmen & offering gaji."
         actions={
-          <div className="flex items-center gap-2 flex-nowrap whitespace-nowrap">
-            <span
-              className="hidden md:inline-flex items-center gap-1 rounded-xl border border-border bg-surface px-2.5 h-10 text-[11px] font-semibold text-sub"
-              title={`Jatah cuti tahunan selalu reset otomatis ke kuota awal setiap 1 Januari (berikutnya: 1 Jan ${activeYear + 1}).`}
-            >
-              <CalendarDays size={13} className="text-brand" />
-              <span>Reset cuti: 1 Jan</span>
-            </span>
+          <div className="flex items-center gap-2.5 sm:gap-3 flex-nowrap whitespace-nowrap">
             <AppSelect
               value={String(activeYear)}
               onChange={(e) => setActiveYear(Number(e.target.value))}
@@ -584,12 +691,29 @@ export default function HRHub() {
             </AppSelect>
             <button
               type="button"
+              onClick={toggleWideLayout}
+              title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+              aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+              aria-pressed={wideLayout}
+              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                wideLayout
+                  ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
+                  : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
+              }`}
+              data-testid="hr-expand-width-btn"
+            >
+              {wideLayout ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            </button>
+            <button
+              type="button"
               onClick={() => loadOverview({ silent: true, forceFresh: true })}
               disabled={refreshing}
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+              title="Sinkronkan data HR"
+              aria-label="Sinkronkan data HR"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+              data-testid="hr-sync-btn"
             >
-              <RefreshCw size={14} className={refreshing ? "animate-spin text-brand" : ""} />
-              <span>Sinkron</span>
+              <RefreshCw size={15} className={refreshing ? "animate-spin text-brand" : ""} />
             </button>
             {activeTab === "employees" ? (
               <button
@@ -916,20 +1040,78 @@ export default function HRHub() {
             </button>
           </div>
 
-          {/* High-Density Spreadsheet Table */}
+          {/* High-Density Spreadsheet Table with Adjustable / Resizable Columns */}
+          <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
+            <span>Geser garis batas judul kolom untuk menyesuaikan lebar kolom.</span>
+            <button
+              type="button"
+              onClick={() => resetColWidths("emp")}
+              className="font-semibold text-sub hover:text-brand transition-colors cursor-pointer"
+              title="Kembalikan lebar kolom ke ukuran standar"
+            >
+              Reset Lebar Kolom
+            </button>
+          </div>
           <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
-            <table className="w-full min-w-[980px] border-collapse text-left text-xs">
+            <table
+              className="w-full table-fixed border-collapse text-left text-xs"
+              style={{
+                minWidth: `${Object.values(empColWidths).reduce((sum, w) => sum + Number(w || 0), 0)}px`,
+              }}
+            >
+              <colgroup>
+                <col style={{ width: `${empColWidths.karyawan}px` }} />
+                <col style={{ width: `${empColWidths.jabatan}px` }} />
+                <col style={{ width: `${empColWidths.status}px` }} />
+                <col style={{ width: `${empColWidths.kantor}px` }} />
+                <col style={{ width: `${empColWidths.cuti}px` }} />
+                <col style={{ width: `${empColWidths.izin}px` }} />
+                <col style={{ width: `${empColWidths.aksi}px` }} />
+              </colgroup>
               <thead>
-                <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub">
-                  <th className="px-4 py-2.5">Karyawan</th>
-                  <th className="px-3 py-2.5">Jabatan · Divisi · Role</th>
-                  <th className="px-3 py-2.5">Status & Kontrak</th>
-                  <th className="px-3 py-2.5">Kantor & Mode Kerja</th>
-                  <th className="px-3 py-2.5 text-right" title={`Reset otomatis ke jatah awal tiap 1 Januari`}>
-                    Sisa Cuti
-                  </th>
-                  <th className="px-3 py-2.5 text-right">Izin</th>
-                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub select-none">
+                  {[
+                    { key: "karyawan", label: "Karyawan", align: "text-left", pad: "px-3.5", minW: 150 },
+                    { key: "jabatan", label: "Jabatan · Divisi · Role", align: "text-left", pad: "px-3", minW: 150 },
+                    { key: "status", label: "Status & Kontrak", align: "text-left", pad: "px-3", minW: 115 },
+                    { key: "kantor", label: "Kantor & Mode Kerja", align: "text-left", pad: "px-3", minW: 150 },
+                    {
+                      key: "cuti",
+                      label: "Sisa Cuti",
+                      align: "text-right",
+                      pad: "px-3",
+                      minW: 85,
+                      title: "Reset otomatis ke jatah awal tiap 1 Januari",
+                    },
+                    { key: "izin", label: "Izin", align: "text-right", pad: "px-3", minW: 85 },
+                    { key: "aksi", label: "Aksi", align: "text-right", pad: "px-3.5", minW: 110 },
+                  ].map((col, idx, arr) => (
+                    <th
+                      key={col.key}
+                      title={col.title || "Geser batas kanan untuk mengatur lebar kolom"}
+                      className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
+                    >
+                      <span className="block truncate">{col.label}</span>
+                      {idx < arr.length - 1 && (
+                        <div
+                          role="separator"
+                          aria-orientation="vertical"
+                          onMouseDown={(e) => startColResize("emp", col.key, col.minW, e)}
+                          onDoubleClick={() => resetColWidths("emp")}
+                          title="Geser untuk atur lebar kolom (klik 2x untuk reset)"
+                          className={`group/resizer absolute right-0 top-0 bottom-0 z-10 w-2.5 cursor-col-resize flex items-center justify-center`}
+                        >
+                          <span
+                            className={`h-4 w-[2px] rounded-full transition-colors ${
+                              resizingCol === `emp:${col.key}`
+                                ? "bg-brand"
+                                : "bg-border/80 group-hover/resizer:bg-brand"
+                            }`}
+                          />
+                        </div>
+                      )}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -968,31 +1150,31 @@ export default function HRHub() {
                         }`}
                         data-testid={`hr-emp-row-${emp.user_id}`}
                       >
-                        <td className="px-4 py-2.5">
+                        <td className="px-3.5 py-2.5 align-middle overflow-hidden">
                           <button
                             type="button"
                             onClick={() => navigate(withRoom(`/people/${emp.user_id}`))}
-                            className="flex items-center gap-2.5 min-w-0 text-left group cursor-pointer"
-                            title="Buka profil karyawan"
+                            className="flex w-full items-center gap-2.5 min-w-0 text-left group cursor-pointer"
+                            title={`${emp.name} (${emp.email})`}
                           >
                             <Avatar user={emp} size={30} showStatus={false} />
-                            <div className="min-w-0">
-                              <p className="truncate font-semibold text-ink group-hover:text-brand transition-colors">
+                            <div className="min-w-0 flex-1">
+                              <p className="font-semibold text-ink group-hover:text-brand transition-colors break-words leading-snug">
                                 {emp.name}
                               </p>
-                              <p className="truncate text-[11px] text-sub">
+                              <p className="text-[11px] text-sub break-all leading-snug">
                                 {emp.employee_id ? `${emp.employee_id} · ` : ""}
                                 {emp.email}
                               </p>
                             </div>
                           </button>
                         </td>
-                        <td className="px-3 py-2.5">
-                          <div className="flex items-center gap-1.5 min-w-0 max-w-[230px]">
-                            <p className="font-medium text-ink truncate">{emp.job_title || "—"}</p>
+                        <td className="px-3 py-2.5 align-middle overflow-hidden">
+                          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
+                            <p className="font-medium text-ink break-words leading-snug">{emp.job_title || "—"}</p>
                             <span className="text-sub">·</span>
                             <span
-                              className={`shrink-0 text-[10.5px] font-bold ${
+                              className={`text-[10.5px] font-bold ${
                                 emp.role === "super_admin"
                                   ? "text-brand"
                                   : emp.role === "hr"
@@ -1003,21 +1185,21 @@ export default function HRHub() {
                               {roleLabel}
                             </span>
                           </div>
-                          <p className="text-[11px] text-sub truncate max-w-[230px]">
+                          <p className="text-[11px] text-sub break-words leading-snug mt-0.5">
                             {emp.department || "Umum"}
                             {emp.team ? ` (${emp.team})` : ""} · {levelLabel}
                           </p>
                         </td>
-                        <td className="px-3 py-2.5">
-                          <p className={`font-semibold ${emp.employment_status ? "text-ink" : "text-sub font-normal"}`}>
+                        <td className="px-3 py-2.5 align-middle overflow-hidden">
+                          <p className={`font-semibold leading-snug ${emp.employment_status ? "text-ink" : "text-sub font-normal"}`}>
                             {EMPLOYMENT_LABELS[emp.employment_status] || emp.employment_status || "Belum diatur"}
                           </p>
                           {isContract && (emp.contract_start || emp.contract_end) ? (
-                            <p className="text-[11px] text-sub tabular-nums">
+                            <p className="text-[11px] text-sub tabular-nums leading-snug mt-0.5">
                               {formatShortDateId(emp.contract_start)} – {formatShortDateId(emp.contract_end)}
                               {cd && (
                                 <span
-                                  className={`ml-1.5 font-bold ${
+                                  className={`ml-1 font-bold ${
                                     cd.tone === "danger"
                                       ? "text-rose-600 dark:text-rose-400"
                                       : cd.tone === "warn"
@@ -1030,14 +1212,20 @@ export default function HRHub() {
                               )}
                             </p>
                           ) : (
-                            <p className="text-[11px] text-sub tabular-nums">
+                            <p className="text-[11px] text-sub tabular-nums leading-snug mt-0.5">
                               {emp.join_date ? `Gabung ${formatShortDateId(emp.join_date)}` : "—"}
                             </p>
                           )}
                         </td>
-                        <td className="px-3 py-2.5">
-                          <div className="flex items-center gap-1.5 max-w-[210px]">
-                            <span className={`truncate ${officeCityLabel || emp.custom_location || emp.live_location?.label ? "font-medium text-ink" : "text-sub"}`}>
+                        <td className="px-3 py-2.5 align-middle overflow-hidden">
+                          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                            <span
+                              className={`break-words leading-snug ${
+                                officeCityLabel || emp.custom_location || emp.live_location?.label
+                                  ? "font-medium text-ink"
+                                  : "text-sub"
+                              }`}
+                            >
                               {primaryLocLabel}
                             </span>
                             {hasGps && (
@@ -1052,16 +1240,16 @@ export default function HRHub() {
                               </button>
                             )}
                           </div>
-                          <p className="text-[11px] text-sub truncate max-w-[210px]">
+                          <p className="text-[11px] text-sub break-words leading-snug mt-0.5">
                             {modeLabel || (emp.live_location?.label && officeCityLabel ? `GPS: ${emp.live_location.label}` : "—")}
                             {modeLabel && emp.live_location?.label && officeCityLabel ? ` · GPS: ${emp.live_location.label}` : ""}
                           </p>
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">
-                          <p className="font-bold text-ink">
+                        <td className="px-3 py-2.5 align-middle text-right tabular-nums overflow-hidden">
+                          <p className="font-bold text-ink whitespace-nowrap">
                             {rem} <span className="font-normal text-sub">/ {ls.annual_leave_effective_quota ?? 12} hr</span>
                           </p>
-                          <div className="mt-1 ml-auto h-1 w-20 rounded-full bg-surface2 overflow-hidden">
+                          <div className="mt-1 ml-auto h-1 w-full max-w-[76px] rounded-full bg-surface2 overflow-hidden">
                             <div
                               className={`h-full rounded-full ${
                                 rem <= 2 ? "bg-rose-500" : rem <= 5 ? "bg-amber-500" : "bg-emerald-500"
@@ -1070,14 +1258,14 @@ export default function HRHub() {
                             />
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">
-                          <p className="font-bold text-ink">{ls.yearly_permission_count || 0} kali</p>
-                          <p className="text-[10.5px] text-sub truncate max-w-[140px] ml-auto">
+                        <td className="px-3 py-2.5 align-middle text-right tabular-nums overflow-hidden">
+                          <p className="font-bold text-ink whitespace-nowrap">{ls.yearly_permission_count || 0} kali</p>
+                          <p className="text-[10.5px] text-sub break-words leading-snug ml-auto">
                             {izinParts.length > 0 ? izinParts.join(" · ") : "Belum ada izin"}
                           </p>
                         </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
+                        <td className="px-3.5 py-2.5 align-middle text-right overflow-hidden">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1">
                             {isContract && emp.contract_days_remaining !== null && emp.contract_days_remaining <= 30 && (
                               <button
                                 type="button"
@@ -1101,7 +1289,7 @@ export default function HRHub() {
                             <button
                               type="button"
                               onClick={() => setEmpDrawer({ open: true, mode: "edit", employee: emp })}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
                               title="Edit Data HR"
                               data-testid={`hr-emp-edit-${emp.user_id}`}
                             >
@@ -1173,18 +1361,71 @@ export default function HRHub() {
             </AppSelect>
           </div>
 
-          {/* Recruitment Table */}
+          {/* Recruitment Table with Adjustable / Resizable Columns */}
+          <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
+            <span>Geser garis batas judul kolom untuk menyesuaikan lebar kolom.</span>
+            <button
+              type="button"
+              onClick={() => resetColWidths("cand")}
+              className="font-semibold text-sub hover:text-brand transition-colors cursor-pointer"
+              title="Kembalikan lebar kolom ke ukuran standar"
+            >
+              Reset Lebar Kolom
+            </button>
+          </div>
           <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
-            <table className="w-full min-w-[1000px] border-collapse text-left text-xs">
+            <table
+              className="w-full table-fixed border-collapse text-left text-xs"
+              style={{
+                minWidth: `${Object.values(candColWidths).reduce((sum, w) => sum + Number(w || 0), 0)}px`,
+              }}
+            >
+              <colgroup>
+                <col style={{ width: `${candColWidths.kandidat}px` }} />
+                <col style={{ width: `${candColWidths.posisi}px` }} />
+                <col style={{ width: `${candColWidths.tahap}px` }} />
+                <col style={{ width: `${candColWidths.gaji}px` }} />
+                <col style={{ width: `${candColWidths.skor}px` }} />
+                <col style={{ width: `${candColWidths.offering}px` }} />
+                <col style={{ width: `${candColWidths.aksi}px` }} />
+              </colgroup>
               <thead>
-                <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub">
-                  <th className="px-4 py-2.5">Kandidat</th>
-                  <th className="px-3 py-2.5">Posisi · Skill</th>
-                  <th className="px-3 py-2.5">Tahap Pipeline</th>
-                  <th className="px-3 py-2.5 text-right">Gaji Lama / Ekspektasi</th>
-                  <th className="px-3 py-2.5 text-center">Skor MOM</th>
-                  <th className="px-3 py-2.5">Offering</th>
-                  <th className="px-4 py-2.5 text-right">Aksi</th>
+                <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub select-none">
+                  {[
+                    { key: "kandidat", label: "Kandidat", align: "text-left", pad: "px-3.5", minW: 150 },
+                    { key: "posisi", label: "Posisi · Skill", align: "text-left", pad: "px-3", minW: 150 },
+                    { key: "tahap", label: "Tahap Pipeline", align: "text-left", pad: "px-3", minW: 130 },
+                    { key: "gaji", label: "Gaji Lama / Ekspektasi", align: "text-right", pad: "px-3", minW: 130 },
+                    { key: "skor", label: "Skor MOM", align: "text-center", pad: "px-3", minW: 85 },
+                    { key: "offering", label: "Offering", align: "text-left", pad: "px-3", minW: 120 },
+                    { key: "aksi", label: "Aksi", align: "text-right", pad: "px-3.5", minW: 190 },
+                  ].map((col, idx, arr) => (
+                    <th
+                      key={col.key}
+                      title="Geser batas kanan untuk mengatur lebar kolom"
+                      className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
+                    >
+                      <span className="block truncate">{col.label}</span>
+                      {idx < arr.length - 1 && (
+                        <div
+                          role="separator"
+                          aria-orientation="vertical"
+                          onMouseDown={(e) => startColResize("cand", col.key, col.minW, e)}
+                          onDoubleClick={() => resetColWidths("cand")}
+                          title="Geser untuk atur lebar kolom (klik 2x untuk reset)"
+                          className="group/resizer absolute right-0 top-0 bottom-0 z-10 w-2.5 cursor-col-resize flex items-center justify-center"
+                        >
+                          <span
+                            className={`h-4 w-[2px] rounded-full transition-colors ${
+                              resizingCol === `cand:${col.key}`
+                                ? "bg-brand"
+                                : "bg-border/80 group-hover/resizer:bg-brand"
+                            }`}
+                          />
+                        </div>
+                      )}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -1200,9 +1441,9 @@ export default function HRHub() {
                     const avg = Number(cand.scores?.average || 0);
                     return (
                       <tr key={cand.id} className="hover:bg-surface2/45 transition-colors" data-testid={`hr-cand-row-${cand.id}`}>
-                        <td className="px-4 py-2.5">
-                          <p className="font-semibold text-ink">{cand.name}</p>
-                          <p className="text-[11px] text-sub truncate max-w-[200px]">
+                        <td className="px-3.5 py-2.5 align-middle overflow-hidden">
+                          <p className="font-semibold text-ink break-words leading-snug">{cand.name}</p>
+                          <p className="text-[11px] text-sub break-words leading-snug">
                             {cand.email || "Email belum diisi"}
                             {cand.phone ? ` · ${cand.phone}` : ""}
                           </p>
@@ -1214,32 +1455,32 @@ export default function HRHub() {
                               className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand hover:underline"
                             >
                               <Paperclip size={10} />
-                              <span className="truncate max-w-[160px]">{cand.cv_attachment.name || "CV"}</span>
+                              <span className="break-all">{cand.cv_attachment.name || "CV"}</span>
                             </a>
                           )}
                         </td>
-                        <td className="px-3 py-2.5">
-                          <p className="font-medium text-ink">
+                        <td className="px-3 py-2.5 align-middle overflow-hidden">
+                          <p className="font-medium text-ink break-words leading-snug">
                             {cand.position} · <span className="text-sub">{cand.department}</span>
                           </p>
-                          <p className="text-[11px] text-sub truncate max-w-[220px]">
+                          <p className="text-[11px] text-sub break-words leading-snug mt-0.5">
                             {Array.isArray(cand.skills) && cand.skills.length > 0
                               ? cand.skills.slice(0, 4).join(" · ")
                               : "Belum ada skill dicatat"}
                           </p>
                         </td>
-                        <td className="px-3 py-2.5">
+                        <td className="px-3 py-2.5 align-middle overflow-hidden">
                           <AppSelect
                             value={cand.stage}
                             onChange={(e) => handleStageQuickChange(cand.id, e.target.value)}
-                            className="h-8 w-32 rounded-lg border border-border bg-surface2/70 px-2.5 text-xs font-semibold text-ink"
+                            className="h-8 w-full max-w-[140px] rounded-lg border border-border bg-surface2/70 px-2.5 text-xs font-semibold text-ink"
                           >
                             {RECRUITMENT_STAGES.map((s) => (
                               <option key={s.id} value={s.id}>{s.label}</option>
                             ))}
                           </AppSelect>
                         </td>
-                        <td className="px-3 py-2.5 text-right tabular-nums">
+                        <td className="px-3 py-2.5 align-middle text-right tabular-nums overflow-hidden">
                           <p className="font-semibold text-ink">
                             {cand.expected_salary ? formatRupiah(cand.expected_salary) : "—"}
                           </p>
@@ -1247,7 +1488,7 @@ export default function HRHub() {
                             Lama: {cand.previous_salary ? formatRupiah(cand.previous_salary) : "—"}
                           </p>
                         </td>
-                        <td className="px-3 py-2.5 text-center tabular-nums">
+                        <td className="px-3 py-2.5 align-middle text-center tabular-nums overflow-hidden">
                           {avg > 0 ? (
                             <span className="inline-flex items-center gap-1 font-bold text-ink">
                               <Star size={12} className="text-amber-500 fill-amber-500" />
@@ -1257,17 +1498,17 @@ export default function HRHub() {
                             <span className="text-sub">—</span>
                           )}
                           {cand.mom?.recommendation && (
-                            <p className="text-[10px] font-semibold text-sub">{cand.mom.recommendation}</p>
+                            <p className="text-[10px] font-semibold text-sub break-words">{cand.mom.recommendation}</p>
                           )}
                         </td>
-                        <td className="px-3 py-2.5">
+                        <td className="px-3 py-2.5 align-middle overflow-hidden">
                           {latestOff ? (
                             <div className="tabular-nums">
                               <p className="font-bold text-ink">
                                 {formatRupiah(latestOff.offered_total_salary || latestOff.offered_base_salary)}
                               </p>
                               <p
-                                className={`text-[10.5px] font-semibold ${
+                                className={`text-[10.5px] font-semibold break-words ${
                                   latestOff.status === "accepted"
                                     ? "text-emerald-600 dark:text-emerald-400"
                                     : latestOff.status === "negotiating"
@@ -1287,8 +1528,8 @@ export default function HRHub() {
                             <span className="text-sub">Belum ada</span>
                           )}
                         </td>
-                        <td className="px-4 py-2.5 text-right">
-                          <div className="inline-flex items-center justify-end gap-1">
+                        <td className="px-3.5 py-2.5 align-middle text-right overflow-hidden">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1">
                             <button
                               type="button"
                               onClick={() => setCandDrawer({ open: true, candidate: cand })}
@@ -1326,7 +1567,7 @@ export default function HRHub() {
                             <button
                               type="button"
                               onClick={() => handleDeleteCandidate(cand)}
-                              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border text-sub hover:text-rose-600 cursor-pointer"
+                              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border text-sub hover:text-rose-600 cursor-pointer"
                               title="Hapus kandidat"
                             >
                               <Trash2 size={12} />

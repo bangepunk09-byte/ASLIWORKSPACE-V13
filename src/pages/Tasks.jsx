@@ -746,11 +746,11 @@ export function TaskWorkspace({ projectId, compactHeader }) {
   };
 
   return (
-    <div className="w-full min-w-0 space-y-4">
+    <div className="w-full min-w-0">
       {isSuperAdmin && (
         <>
-          <input type="file" ref={jsonInputRef} onChange={importJSONTasks} accept=".json,application/json" className="hidden" />
-          <input type="file" ref={csvInputRef} onChange={importCSVTasks} accept=".csv,text/csv" className="hidden" />
+          <input type="file" ref={jsonInputRef} onChange={importJSONTasks} accept=".json,application/json" hidden className="hidden" />
+          <input type="file" ref={csvInputRef} onChange={importCSVTasks} accept=".csv,text/csv" hidden className="hidden" />
         </>
       )}
 
@@ -846,6 +846,8 @@ export function TaskWorkspace({ projectId, compactHeader }) {
           />
         </div>
       )}
+
+      <div className="w-full min-w-0 space-y-4">
 
       {compactHeader && (
         <div className="mb-2 flex flex-nowrap items-center justify-end gap-2 overflow-x-auto no-scrollbar print:hidden">
@@ -1441,6 +1443,7 @@ export function TaskWorkspace({ projectId, compactHeader }) {
         labelMap={labelMap}
         statuses={activeStatuses}
       />
+      </div>
     </div>
   );
 }

@@ -16,7 +16,7 @@ export const COLS = [
   ["item_type", "Jenis Item", 14],
   ["title", "Judul Tugas", 22],
   ["priority", "Prioritas", 9],
-  ["link_url", "Link File/Folder", 11],
+  ["link_url", "Preview", 11],
   ["status", "Status", 11],
   ["number", "ID", 5],
   ["completed_at", "Selesai", 9],

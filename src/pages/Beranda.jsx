@@ -31,6 +31,9 @@ import { playSound } from "../lib/sound";
 import { triggerReactionEffect } from "../lib/reactionBurst";
 import PollCard from "./chat/PollCard";
 import CreatePollDialog from "./chat/CreatePollDialog";
+import SmartLinkChip from "../components/SmartLinkChip";
+import { DraftSmartChipsBar, SmartLinkTabPrompt, SmartTextarea, useSmartLinkPrompt } from "../components/SmartLinkPrompt";
+import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken } from "../lib/smartLinks";
 import {
   getPostsCache,
   setPostsCache,
@@ -88,11 +91,22 @@ function RichText({ text, mentionIds }) {
   const allMentionPattern = "(?<![\\p{L}\\p{N}._])@semua(?![\\p{L}\\p{N}_])";
   const combinedMention = mentionPattern ? `${allMentionPattern}|${mentionPattern}` : allMentionPattern;
   const tag = "(?<![\\p{L}\\p{N}_#])#[\\p{L}\\p{N}_]{1,40}";
-  const urlPattern = "(?:https?://|www\\.)[^\\s<>]+";
-  const rx = new RegExp(`(${combinedMention}|${tag}|${urlPattern})`, "giu");
+  const rx = new RegExp(`(${combinedMention}|${tag}|${SMART_LINK_OR_URL_RX_SRC})`, "giu");
   return String(text || "").split(rx).map((part, i) => {
     if (!part) return null;
     if (part.startsWith("#")) return <Link key={i} to={`/beranda?tag=${encodeURIComponent(part.slice(1).toLowerCase())}`} onClick={(e) => e.stopPropagation()} className="font-semibold text-sky-600 hover:underline dark:text-sky-400" data-testid={`hashtag-${part.slice(1).toLowerCase()}`}>{part}</Link>;
+    const smartLink = part.startsWith("[") ? parseSmartLinkToken(part) : null;
+    if (smartLink) {
+      return (
+        <SmartLinkChip
+          key={i}
+          href={smartLink.href}
+          label={smartLink.label}
+          provider={smartLink.provider}
+          className="mx-0.5"
+        />
+      );
+    }
     if (/^(?:https?:\/\/|www\.)/i.test(part)) {
       const mUrl = part.match(/^(.*?)([.,;:!?)\]]*)$/);
       const rawUrl = mUrl?.[1] || part;
@@ -342,6 +356,7 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
   const [busy, setBusy] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const fileRef = useRef(null);
+  const smartLinkPrompt = useSmartLinkPrompt(text, setText);
 
   useEffect(() => {
     if (!parentId) {
@@ -551,6 +566,7 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
             ref={ta}
             value={text}
             onChange={onChange}
+            onPaste={smartLinkPrompt.handlePasteText}
             onKeyDown={(e) => {
               if (sugg.length > 0) {
                 if (e.key === "ArrowDown") {
@@ -574,6 +590,9 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
                   return;
                 }
               }
+              if (smartLinkPrompt.handleSmartKeyDown(e, { dropdownOpen: sugg.length > 0 })) {
+                return;
+              }
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send();
             }}
             rows={parentId ? 2 : 3}
@@ -581,6 +600,15 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
             className={`w-full resize-none bg-transparent outline-none placeholder:text-sub ${compact ? "text-[14px]" : "text-[15px]"}`}
             data-testid="post-text-input"
           />
+
+          <SmartLinkTabPrompt
+            pending={smartLinkPrompt.pending}
+            onConvert={(lbl) => smartLinkPrompt.convertPending(lbl)}
+            onDismiss={smartLinkPrompt.dismissPending}
+            onRenamePending={smartLinkPrompt.renamePending}
+            className="mt-1.5"
+          />
+          <DraftSmartChipsBar text={text} onChangeText={setText} className="mt-1.5" />
 
           {detectedInlineHashtag && !topic && (
             <div className="mt-1 flex items-center gap-1.5">
@@ -1161,9 +1189,9 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply }) {
                 )}
               </div>
             )}
-            <textarea
+            <SmartTextarea
               value={editText}
-              onChange={(e) => setEditText(e.target.value)}
+              onChangeText={setEditText}
               rows={reply ? 2 : 3}
               placeholder={t("beranda_edit_placeholder", "Ubah isi postingan...")}
               className="w-full resize-none rounded-xl border bg-surface p-2.5 text-[14.5px] text-ink outline-none focus:border-brand"
@@ -2057,7 +2085,7 @@ function Thread({ pid }) {
 export default function Beranda() {
   const { pid } = useParams();
   return (
-    <div className="mx-auto w-full min-w-0 max-w-5xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="beranda-page">
+    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="beranda-page">
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px] min-w-0">
         <div className="min-w-0">{pid ? <Thread pid={pid} /> : <Feed />}</div>
         <aside className="hidden lg:block"><div className="sticky top-6"><Trending /></div></aside>

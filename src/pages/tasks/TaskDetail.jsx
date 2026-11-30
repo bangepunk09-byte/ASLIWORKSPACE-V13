@@ -18,6 +18,8 @@ import { INITIAL_TASKS } from "../../data/initialTasks";
 import PrintPreviewDialog from "../../components/PrintPreviewDialog";
 import { tryNativePrint } from "../../lib/printReport";
 import { humanizeLogAction, resolveActorName, resolveRawUserTokens } from "../../lib/logHumanizer";
+import SmartLinkChip from "../../components/SmartLinkChip";
+import { formatSmartLinkMarkdown, normalizeExplicitLinkInput, parseLinkEntry, resolveSmartLinkMeta } from "../../lib/smartLinks";
 
 function Row({ label, children }) {
   return <div className="grid w-full min-w-0 items-center gap-1 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-3"><span className="text-xs font-semibold text-sub">{label}</span><div className="min-w-0 w-full max-w-full">{children}</div></div>;
@@ -154,6 +156,8 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   const [groups, setGroups] = useState(null);
   const [approving, setApproving] = useState(false);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
+  const [refLinkDraft, setRefLinkDraft] = useState("");
+  const [previewUrlDraft, setPreviewUrlDraft] = useState("");
   const navigate = useNavigate();
 
   // Always prefer up-to-date matching state for `id`, or immediate in-memory task on first render frame
@@ -229,6 +233,10 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
       setTState(null);
     }
   }, [id]); // eslint-disable-line
+
+  useEffect(() => {
+    setPreviewUrlDraft(t?.link_url || "");
+  }, [t?.id, t?.link_url]);
 
   useEffect(() => {
     if (!id || !subscribe) return;
@@ -720,7 +728,58 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                 <Row label={tr("task_field_deadline", "Deadline")}><div className="flex flex-wrap items-center gap-2"><DateTimePicker disabled={ro} value={t.deadline ? fmtDate(t.deadline, "yyyy-MM-dd'T'HH:mm") : ""} onChange={(val) => { const v = val ? new Date(val).toISOString() : null; if (v !== t.deadline) patch({ deadline: v }); }} placeholder={tr("task_deadline_dt_ph", "Pilih deadline & jam")} className={`${inp} flex-1 min-w-[180px]`} data-testid="task-detail-deadline" />{d && <span className={`whitespace-nowrap text-xs ${d.cls}`}>{d.state === "overdue" ? tr("task_overdue_label", "Overdue") : d.state === "today" ? tr("task_today_label", "Hari Ini") : ""}</span>}</div></Row>
                 <Row label={tr("task_field_brand", "IP / Brand")}><LabelPicker value={t.label_ids} onChange={(v) => patch({ label_ids: v })} testid="task-detail-labels" /></Row>
                 <Row label={tr("task_field_item_type", "Jenis Item")}><ItemPicker value={t.item_type} onChange={(v) => patch({ item_type: v })} testid="task-detail-item" /></Row>
-                <Row label={tr("task_field_link_url", "Link File / Folder")}><input disabled={ro} defaultValue={t.link_url || ""} key={`l${t.link_url}`} onBlur={(e) => e.target.value.trim() !== (t.link_url || "") && patch({ link_url: e.target.value.trim() })} placeholder="https://…" className={inp} data-testid="task-detail-link" /></Row>
+                <Row label={tr("task_field_link_url", "Preview")}>
+                  {(() => {
+                    const activePreviewRaw = ro ? (t.link_url || "") : previewUrlDraft;
+                    const activePreviewHref = normalizeExplicitLinkInput(activePreviewRaw);
+                    const commitPreviewUrl = () => {
+                      if (ro) return;
+                      const trimmed = previewUrlDraft.trim();
+                      const normalized = trimmed ? normalizeExplicitLinkInput(trimmed) || trimmed : "";
+                      if (normalized !== (t.link_url || "")) {
+                        patch({ link_url: normalized });
+                      }
+                      setPreviewUrlDraft(normalized);
+                    };
+                    return (
+                      <div className="space-y-1.5">
+                        {!ro && (
+                          <input
+                            value={previewUrlDraft}
+                            onChange={(e) => setPreviewUrlDraft(e.target.value)}
+                            onBlur={commitPreviewUrl}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                commitPreviewUrl();
+                                e.currentTarget.blur();
+                              }
+                            }}
+                            placeholder="https://…"
+                            className={inp}
+                            data-testid="task-detail-link"
+                          />
+                        )}
+                        {activePreviewHref ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <SmartLinkChip href={activePreviewHref} autoResolve />
+                            <a
+                              href={activePreviewHref}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-surface px-2 text-[11px] font-semibold text-brand hover:bg-brand/10 transition-colors"
+                              data-testid="task-detail-preview-open"
+                            >
+                              Buka Preview ↗
+                            </a>
+                          </div>
+                        ) : ro ? (
+                          <span className="text-xs text-sub">—</span>
+                        ) : null}
+                      </div>
+                    );
+                  })()}
+                </Row>
                 <Row label={tr("task_field_board", "Board")}>
                   <Select
                     value={t.board_id || "none"}
@@ -749,7 +808,76 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                 {t.estimate && <Row label={tr("task_field_estimate_short", "Estimasi")}><span className="text-sm">{t.estimate}</span></Row>}
               </div>
               <Checkpoints t={t} ro={ro} patch={patch} reload={load} members={members} emptyMessage={assigneeScope.emptyMessage} />
-              {t.links?.length > 0 && <section><h4 className="mb-2 text-sm font-bold">{tr("task_field_ref_links", "Link Referensi")}</h4>{t.links.map((l, i) => <a key={`${l}-${i}`} href={l} target="_blank" rel="noreferrer" className="flex items-center gap-2 py-0.5 text-sm font-medium text-[#E11D48] dark:text-[#FF5364] underline hover:opacity-80"><Link2 size={13} /><span className="truncate">{l}</span></a>)}</section>}
+              {(t.links?.length > 0 || !ro) && (
+                <section>
+                  <h4 className="mb-2 text-sm font-bold">{tr("task_field_ref_links", "Link Referensi")}</h4>
+                  {t.links?.length > 0 && (
+                    <div className="mb-2 flex flex-wrap gap-1.5">
+                      {t.links.map((l, i) => {
+                        const parsed = parseLinkEntry(l);
+                        if (!parsed) return null;
+                        return (
+                          <SmartLinkChip
+                            key={`${l}-${i}`}
+                            href={parsed.href}
+                            label={parsed.isCustomLabel ? parsed.label : undefined}
+                            provider={parsed.provider}
+                            editable={!ro}
+                            onRename={(nextLabel) => {
+                              const nextLinks = t.links.map((item, idx) =>
+                                idx === i ? formatSmartLinkMarkdown(nextLabel, parsed.href) : item
+                              );
+                              patch({ links: nextLinks });
+                            }}
+                            onRemove={() => {
+                              patch({ links: t.links.filter((_, idx) => idx !== i) });
+                            }}
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                  {!ro && (
+                    <div className="flex gap-1.5">
+                      <input
+                        value={refLinkDraft}
+                        onChange={(e) => setRefLinkDraft(e.target.value)}
+                        onKeyDown={async (e) => {
+                          const trimmed = refLinkDraft.trim();
+                          if ((e.key === "Tab" || e.key === "Enter") && /^https?:\/\//i.test(trimmed)) {
+                            e.preventDefault();
+                            const resolved = await resolveSmartLinkMeta(trimmed);
+                            const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
+                            patch({ links: [...(t.links || []), entry] });
+                            setRefLinkDraft("");
+                          }
+                        }}
+                        placeholder="Tempel link lalu tekan Tab / klik Tambah…"
+                        className={inp}
+                        data-testid="task-detail-add-ref-link-input"
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const trimmed = refLinkDraft.trim();
+                          if (!/^https?:\/\//i.test(trimmed)) {
+                            toast.error(tr("task_invalid_url_err", "Masukkan URL yang valid"));
+                            return;
+                          }
+                          const resolved = await resolveSmartLinkMeta(trimmed);
+                          const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
+                          patch({ links: [...(t.links || []), entry] });
+                          setRefLinkDraft("");
+                        }}
+                        className="rounded-xl border px-3 text-xs font-semibold hover:bg-surface2 cursor-pointer shrink-0"
+                        data-testid="task-detail-add-ref-link-btn"
+                      >
+                        {tr("task_add_link_btn", "Tambah")}
+                      </button>
+                    </div>
+                  )}
+                </section>
+              )}
               <section><div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold">{tr("task_field_attachments", "Lampiran")} · {(t.attachments || []).length}</h4>{!ro && <button onClick={pick} className="flex items-center gap-1 text-xs font-semibold text-brand" data-testid="task-detail-add-attachment"><Paperclip size={12} />{tr("task_add_att_short", "Tambah")}</button>}{input}</div><AttachmentList items={t.attachments || []} onRemove={ro ? null : (a) => setAtt((x) => x.filter((y) => y.id !== a.id))} /></section>
 
               <div className="flex flex-wrap gap-2">

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import DOMPurify from "dompurify";
-import { Bold, Italic, Heading2, Heading3, List, ListOrdered, ListChecks, Link2, Image as ImageIcon, Paperclip, ExternalLink, Copy, Check, Trash2 } from "lucide-react";
+import { Bold, Italic, Heading2, Heading3, List, ListOrdered, ListChecks, Link2, Image as ImageIcon, Paperclip, ExternalLink, Copy, Check, Trash2, Pencil, RotateCcw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { fileUrl, uploadFile, errMsg } from "../lib/api";
 import { useApp } from "../context/AppContext";
+import { SmartLinkTabPrompt } from "./SmartLinkPrompt";
+import { detectSmartLinkMeta, extractPlainUrlInfo, normalizeSafeHttpUrl, resolveSmartLinkMeta, sanitizeChipLabel } from "../lib/smartLinks";
 
 const SANITIZE_CACHE = new Map();
 
@@ -11,7 +13,9 @@ export const sanitize = (html) => {
   const raw = html || "";
   if (!raw) return "";
   if (SANITIZE_CACHE.has(raw)) return SANITIZE_CACHE.get(raw);
-  const clean = DOMPurify.sanitize(raw, { ADD_ATTR: ["target", "rel", "style"] });
+  const clean = DOMPurify.sanitize(raw, {
+    ADD_ATTR: ["target", "rel", "style", "class", "data-smart-chip", "data-provider", "title"],
+  });
   if (SANITIZE_CACHE.size > 250) SANITIZE_CACHE.clear();
   SANITIZE_CACHE.set(raw, clean);
   return clean;
@@ -71,6 +75,7 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
   const popoverRef = useRef(null);
   const imgOverlayRef = useRef(null);
   const activeAnchorRef = useRef(null);
+  const pendingAnchorRef = useRef(null);
   const activeImgRef = useRef(null);
   const img = useRef(null);
   const doc = useRef(null);
@@ -78,9 +83,13 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
   const [linkBarOpen, setLinkBarOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState("");
   const [linkPopover, setLinkPopover] = useState(null);
+  const [editingPopoverLabel, setEditingPopoverLabel] = useState(false);
+  const [popoverLabelDraft, setPopoverLabelDraft] = useState("");
+  const [pendingChip, setPendingChip] = useState(null);
   const [copiedLink, setCopiedLink] = useState(false);
   const [imgOverlay, setImgOverlay] = useState(null);
 
+  const dismissedUrlsRef = useRef(new Set());
   const lastAppliedValueRef = useRef(null);
 
   useLayoutEffect(() => {
@@ -136,8 +145,13 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
       ? Math.min(targetRect.bottom - wRect.top + 6, wRect.height - 6)
       : Math.max(8, targetRect.top - wRect.top - 6);
 
+    const isChip = anchorEl.getAttribute("data-smart-chip") === "1" || anchorEl.classList?.contains("smart-link-chip");
+    const currentLabel = String(anchorEl.textContent || "").trim();
+
     return {
       url: safeUrl,
+      isChip,
+      label: currentLabel,
       top,
       left,
       placement: placeBelow ? "bottom" : "top",
@@ -257,6 +271,185 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
     activeImgRef.current = null;
     setLinkBarOpen((v) => !v);
   };
+  const findAnchorForUrl = useCallback((targetUrl) => {
+    if (pendingAnchorRef.current && ref.current?.contains(pendingAnchorRef.current)) {
+      return pendingAnchorRef.current;
+    }
+    if (!ref.current || !targetUrl) return null;
+    const anchors = Array.from(ref.current.querySelectorAll("a[href]")).reverse();
+    return (
+      anchors.find((a) => {
+        const h = a.getAttribute("href") || "";
+        return h === targetUrl || normalizeSafeHttpUrl(h) === normalizeSafeHttpUrl(targetUrl);
+      }) || null
+    );
+  }, []);
+
+  const findRawUrlTargetInEditor = useCallback(() => {
+    if (!ref.current) return null;
+    const anchors = Array.from(ref.current.querySelectorAll("a[href]")).reverse();
+    for (const a of anchors) {
+      if (a.getAttribute("data-smart-chip") === "1" || a.classList?.contains("smart-link-chip")) continue;
+      const safeHref = normalizeSafeHttpUrl(a.getAttribute("href") || "");
+      if (!safeHref || dismissedUrlsRef.current.has(safeHref)) continue;
+      const txt = String(a.textContent || "").trim();
+      if (/^https?:\/\//i.test(txt) || normalizeSafeHttpUrl(txt) === safeHref) {
+        return { href: safeHref, rawMatch: txt || safeHref, anchorEl: a };
+      }
+    }
+    const walker = document.createTreeWalker(ref.current, NodeFilter.SHOW_TEXT);
+    const textMatches = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement?.closest?.("a")) continue;
+      const info = extractPlainUrlInfo(node.nodeValue || "");
+      if (info && !dismissedUrlsRef.current.has(info.href)) {
+        textMatches.push({ href: info.href, rawMatch: info.raw, anchorEl: null });
+      }
+    }
+    return textMatches.length > 0 ? textMatches[textMatches.length - 1] : null;
+  }, []);
+
+  const activatePendingChip = useCallback((rawUrl, anchorEl = null, force = false, rawMatch = "") => {
+    const safeUrl = normalizeSafeHttpUrl(rawUrl);
+    if (!safeUrl) return;
+    if (!force && dismissedUrlsRef.current.has(safeUrl)) return;
+    if (force) dismissedUrlsRef.current.delete(safeUrl);
+    pendingAnchorRef.current = anchorEl || null;
+    const syncMeta = detectSmartLinkMeta(safeUrl);
+    setPendingChip({
+      url: safeUrl,
+      rawMatch: rawMatch || safeUrl,
+      provider: syncMeta.provider,
+      providerLabel: syncMeta.providerLabel,
+      displayTitle: syncMeta.displayTitle,
+      isPrivateFallback: syncMeta.isPrivateFallback,
+      resolving: true,
+      customLabel: "",
+    });
+    resolveSmartLinkMeta(safeUrl).then((resolved) => {
+      setPendingChip((prev) => {
+        if (!prev || prev.url !== safeUrl) return prev;
+        return {
+          ...prev,
+          provider: resolved.provider,
+          providerLabel: resolved.providerLabel,
+          displayTitle: resolved.displayTitle,
+          isPrivateFallback: resolved.isPrivateFallback,
+          resolving: false,
+        };
+      });
+    });
+  }, []);
+
+  const applyChipToAnchor = (anchorEl, rawUrl, label) => {
+    if (!anchorEl || !ref.current?.contains(anchorEl)) return false;
+    const meta = detectSmartLinkMeta(rawUrl);
+    const cleanLabel = sanitizeChipLabel(label || meta.displayTitle, meta.providerLabel);
+    anchorEl.setAttribute("href", meta.href || rawUrl);
+    anchorEl.setAttribute("target", "_blank");
+    anchorEl.setAttribute("rel", "noopener noreferrer");
+    anchorEl.setAttribute("data-smart-chip", "1");
+    anchorEl.setAttribute("data-provider", meta.provider);
+    anchorEl.setAttribute("title", meta.href || rawUrl);
+    anchorEl.className = "smart-link-chip";
+    anchorEl.textContent = cleanLabel;
+    emit();
+    onBlur?.(sanitize(ref.current.innerHTML));
+    return true;
+  };
+
+  const replacePlainTextUrlWithChip = (rawUrl, label, rawMatchHint = "") => {
+    if (!ref.current) return false;
+    const meta = detectSmartLinkMeta(rawUrl);
+    const cleanLabel = sanitizeChipLabel(label || meta.displayTitle, meta.providerLabel);
+    const candidates = Array.from(
+      new Set([rawMatchHint, rawUrl, meta.href].map((s) => String(s || "").trim()).filter(Boolean))
+    );
+
+    const walker = document.createTreeWalker(ref.current, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let n;
+    while ((n = walker.nextNode())) {
+      if (!n.parentElement?.closest?.("a")) nodes.push(n);
+    }
+
+    for (let idx = nodes.length - 1; idx >= 0; idx -= 1) {
+      const textNode = nodes[idx];
+      const val = textNode.nodeValue || "";
+      for (const cand of candidates) {
+        const pos = val.lastIndexOf(cand);
+        if (pos !== -1) {
+          const before = val.slice(0, pos);
+          const after = val.slice(pos + cand.length);
+          const parent = textNode.parentNode;
+          const anchor = document.createElement("a");
+          anchor.setAttribute("href", meta.href || rawUrl);
+          anchor.setAttribute("target", "_blank");
+          anchor.setAttribute("rel", "noopener noreferrer");
+          anchor.setAttribute("data-smart-chip", "1");
+          anchor.setAttribute("data-provider", meta.provider);
+          anchor.setAttribute("title", meta.href || rawUrl);
+          anchor.className = "smart-link-chip";
+          anchor.textContent = cleanLabel;
+
+          if (before) parent.insertBefore(document.createTextNode(before), textNode);
+          parent.insertBefore(anchor, textNode);
+          const afterNode = document.createTextNode(after ? after : "\u00A0");
+          parent.insertBefore(afterNode, textNode);
+          parent.removeChild(textNode);
+
+          try {
+            const sel = window.getSelection();
+            if (sel) {
+              const range = document.createRange();
+              range.setStart(afterNode, after ? 0 : 1);
+              range.collapse(true);
+              sel.removeAllRanges();
+              sel.addRange(range);
+            }
+          } catch {}
+
+          emit();
+          onBlur?.(sanitize(ref.current.innerHTML));
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const revertAnchorToUrl = (anchorEl) => {
+    if (!anchorEl || !ref.current?.contains(anchorEl)) return;
+    const href = anchorEl.getAttribute("href") || "";
+    anchorEl.removeAttribute("data-smart-chip");
+    anchorEl.removeAttribute("data-provider");
+    anchorEl.removeAttribute("title");
+    anchorEl.classList?.remove("smart-link-chip");
+    if (!anchorEl.className?.trim()) anchorEl.removeAttribute("class");
+    if (href) anchorEl.textContent = href;
+    emit();
+    onBlur?.(sanitize(ref.current.innerHTML));
+  };
+
+  const convertPendingChip = (overrideLabel) => {
+    if (!pendingChip?.url) return false;
+    const chosenLabel =
+      overrideLabel || pendingChip.customLabel || pendingChip.displayTitle || pendingChip.providerLabel;
+    const targetAnchor = findAnchorForUrl(pendingChip.url);
+    let converted = false;
+    if (targetAnchor) {
+      converted = applyChipToAnchor(targetAnchor, pendingChip.url, chosenLabel);
+    } else {
+      converted = replacePlainTextUrlWithChip(pendingChip.url, chosenLabel, pendingChip.rawMatch);
+    }
+    pendingAnchorRef.current = null;
+    activeAnchorRef.current = null;
+    setLinkPopover(null);
+    setPendingChip(null);
+    return converted;
+  };
+
   const applyLink = () => {
     const raw = linkUrl.trim();
     if (!raw) {
@@ -282,7 +475,11 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
         if (!a.getAttribute("rel")) a.setAttribute("rel", "noopener noreferrer");
       });
     } else {
-      document.execCommand("insertHTML", false, `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>&nbsp;`);
+      document.execCommand("insertHTML", false, `<a href="${escapeAttr(url)}" target="_blank" rel="noopener noreferrer">${escapeAttr(url)}</a>&nbsp;`);
+      requestAnimationFrame(() => {
+        const a = findAnchorForUrl(url);
+        activatePendingChip(url, a, true, url);
+      });
     }
     emit();
     onBlur?.(sanitize(ref.current.innerHTML));
@@ -328,10 +525,50 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
       return;
     }
     const t = e.clipboardData.getData("text/plain");
-    const safePasted = getSafeHref(t.trim());
-    if (/^https?:\/\/\S+$/.test(t.trim()) && safePasted) {
+    const trimmed = t.trim();
+    const safePasted = getSafeHref(trimmed);
+    if (/^https?:\/\/\S+$/i.test(trimmed) && safePasted) {
       e.preventDefault();
-      insert(`<a href="${safePasted}" target="_blank" rel="noopener noreferrer">${safePasted}</a>&nbsp;`);
+      insert(`<a href="${escapeAttr(safePasted)}" target="_blank" rel="noopener noreferrer">${escapeAttr(safePasted)}</a>&nbsp;`);
+      requestAnimationFrame(() => {
+        const anchor = findAnchorForUrl(safePasted);
+        activatePendingChip(safePasted, anchor, true, trimmed);
+      });
+      return;
+    }
+
+    // Mixed / multi-line plain text that contains one or more URLs
+    if (/https?:\/\/[^\s<>]+/i.test(t)) {
+      e.preventDefault();
+      let lastInsertedUrl = "";
+      const urlRx = /(https?:\/\/[^\s<>]+)/gi;
+      const lines = t.split(/\r?\n/);
+      const htmlLines = lines.map((line) => {
+        const tokens = line.split(urlRx);
+        return tokens
+          .map((tok) => {
+            if (!tok) return "";
+            if (/^https?:\/\//i.test(tok)) {
+              const mTrail = tok.match(/^(.*?)([.,;:!?)\]]*)$/);
+              const rawUrl = mTrail?.[1] || tok;
+              const trailing = mTrail?.[2] || "";
+              const safeUrl = getSafeHref(rawUrl);
+              if (safeUrl) {
+                lastInsertedUrl = safeUrl;
+                return `<a href="${escapeAttr(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeAttr(rawUrl)}</a>${escapeAttr(trailing)}`;
+              }
+            }
+            return escapeAttr(tok);
+          })
+          .join("");
+      });
+      insert(htmlLines.join("<br>"));
+      if (lastInsertedUrl) {
+        requestAnimationFrame(() => {
+          const anchor = findAnchorForUrl(lastInsertedUrl);
+          activatePendingChip(lastInsertedUrl, anchor, true, lastInsertedUrl);
+        });
+      }
     }
   };
   const B = ({ on, I, label }) => <button type="button" onMouseDown={(e) => { e.preventDefault(); on(); }} className="flex h-8 w-8 items-center justify-center rounded-lg text-sub hover:bg-surface hover:text-ink" aria-label={label} title={label}><I size={15} /></button>;
@@ -359,11 +596,20 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
       if (pos) {
         activeAnchorRef.current = anchorEl;
         setCopiedLink(false);
+        setEditingPopoverLabel(false);
+        setPopoverLabelDraft(pos.label || "");
         setLinkPopover(pos);
+        if (!pos.isChip && /^https?:\/\//i.test(pos.url)) {
+          activatePendingChip(pos.url, anchorEl, true);
+        } else {
+          pendingAnchorRef.current = null;
+          setPendingChip(null);
+        }
         return;
       }
     }
     activeAnchorRef.current = null;
+    setEditingPopoverLabel(false);
     setLinkPopover(null);
   };
 
@@ -501,6 +747,27 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
           <button type="button" onClick={() => setLinkBarOpen(false)} className="btn-ghost h-8 border px-2.5 text-xs font-semibold">{tr("common_cancel", "Batal")}</button>
         </div>
       )}
+      {pendingChip && (
+        <div
+          onMouseDown={(e) => {
+            if (e.target?.tagName !== "INPUT") e.preventDefault();
+          }}
+          className="border-b border-slate-200/70 dark:border-slate-800 px-2.5 py-2 bg-surface/90"
+        >
+          <SmartLinkTabPrompt
+            pending={pendingChip}
+            onConvert={(lbl) => convertPendingChip(lbl)}
+            onDismiss={() => {
+              if (pendingChip?.url) dismissedUrlsRef.current.add(pendingChip.url);
+              pendingAnchorRef.current = null;
+              setPendingChip(null);
+            }}
+            onRenamePending={(customLabel) =>
+              setPendingChip((prev) => (prev ? { ...prev, customLabel } : prev))
+            }
+          />
+        </div>
+      )}
       <div
         ref={ref}
         contentEditable
@@ -508,10 +775,37 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
         onInput={() => {
           emit();
           if (activeImgRef.current) requestAnimationFrame(() => syncImgOverlay());
+          const target = findRawUrlTargetInEditor();
+          if (target) {
+            if (!pendingChip || pendingChip.url !== target.href) {
+              activatePendingChip(target.href, target.anchorEl, false, target.rawMatch);
+            } else if (target.anchorEl && pendingAnchorRef.current !== target.anchorEl) {
+              pendingAnchorRef.current = target.anchorEl;
+            }
+          } else if (pendingChip) {
+            pendingAnchorRef.current = null;
+            setPendingChip(null);
+          }
         }}
         onBlur={handleBlur}
         onPaste={paste}
         onClick={onClick}
+        onKeyDown={(e) => {
+          if (pendingChip?.url) {
+            if (e.key === "Tab" && !e.shiftKey) {
+              e.preventDefault();
+              convertPendingChip();
+              return;
+            }
+            if (e.key === "Escape") {
+              e.preventDefault();
+              dismissedUrlsRef.current.add(pendingChip.url);
+              pendingAnchorRef.current = null;
+              setPendingChip(null);
+              return;
+            }
+          }
+        }}
         onKeyUp={handleEditorKeyUp}
         onScroll={handleEditorScroll}
         data-placeholder={resolvedPlaceholder}
@@ -523,41 +817,151 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
           ref={popoverRef}
           role="dialog"
           aria-label="Aksi link"
-          onMouseDown={(e) => e.preventDefault()}
+          onMouseDown={(e) => {
+            if (e.target?.tagName !== "INPUT") e.preventDefault();
+          }}
           style={{ top: `${linkPopover.top}px`, left: `${linkPopover.left}px` }}
-          className={`absolute z-30 flex max-w-[min(320px,calc(100%-16px))] items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs shadow-lg shadow-slate-900/12 dark:shadow-black/45 animate-popover-enter ${
+          className={`absolute z-30 flex max-w-[min(360px,calc(100%-16px))] items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs shadow-lg shadow-slate-900/12 dark:shadow-black/45 animate-popover-enter ${
             linkPopover.placement === "top" ? "-translate-y-full" : ""
           }`}
           data-testid={`${testid}-link-popover`}
         >
-          <Link2 size={13} className="shrink-0 text-rose-500" />
-          <span className="min-w-0 flex-1 truncate font-medium text-sub" title={linkPopover.url}>
-            {formatLinkLabel(linkPopover.url)}
-          </span>
-          <button
-            type="button"
-            onClick={handleCopyPopoverLink}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
-            title={tr("common_copy_link", "Salin link")}
-            aria-label={tr("common_copy_link", "Salin link")}
-            data-testid={`${testid}-link-copy`}
-          >
-            {copiedLink ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
-          </button>
-          <a
-            href={linkPopover.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => {
-              activeAnchorRef.current = null;
-              setLinkPopover(null);
-            }}
-            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-brand px-2.5 text-[11px] font-bold text-white shadow-xs hover:brightness-105 transition cursor-pointer whitespace-nowrap"
-            data-testid={`${testid}-link-open`}
-          >
-            <span>{tr("editor_open_link", "Buka Link")}</span>
-            <ExternalLink size={11} />
-          </a>
+          {editingPopoverLabel ? (
+            <div className="flex items-center gap-1 flex-1 min-w-0">
+              <input
+                type="text"
+                value={popoverLabelDraft}
+                autoFocus
+                onChange={(e) => setPopoverLabelDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    if (activeAnchorRef.current) {
+                      applyChipToAnchor(activeAnchorRef.current, linkPopover.url, popoverLabelDraft);
+                      pendingAnchorRef.current = null;
+                      setPendingChip(null);
+                      setEditingPopoverLabel(false);
+                      setLinkPopover(null);
+                    }
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setEditingPopoverLabel(false);
+                  }
+                }}
+                placeholder="Nama file / dokumen..."
+                className="h-7 flex-1 min-w-[140px] rounded-lg border bg-surface2 px-2 text-xs font-semibold text-ink outline-none focus:border-brand"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (activeAnchorRef.current) {
+                    applyChipToAnchor(activeAnchorRef.current, linkPopover.url, popoverLabelDraft);
+                    pendingAnchorRef.current = null;
+                    setPendingChip(null);
+                    setEditingPopoverLabel(false);
+                    setLinkPopover(null);
+                  }
+                }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer"
+                title="Simpan nama"
+              >
+                <Check size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingPopoverLabel(false)}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 cursor-pointer"
+                title="Batal"
+              >
+                <Trash2 size={12} className="hidden" />×
+              </button>
+            </div>
+          ) : (
+            <>
+              <Link2 size={13} className="shrink-0 text-rose-500" />
+              <span className="min-w-0 flex-1 truncate font-medium text-sub" title={linkPopover.url}>
+                {linkPopover.isChip ? linkPopover.label : formatLinkLabel(linkPopover.url)}
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const meta = detectSmartLinkMeta(linkPopover.url);
+                  const initial = linkPopover.isChip
+                    ? linkPopover.label
+                    : meta.displayTitle;
+                  setPopoverLabelDraft(initial);
+                  setEditingPopoverLabel(true);
+                }}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
+                title="Edit nama chip"
+                aria-label="Edit nama chip"
+                data-testid={`${testid}-link-rename`}
+              >
+                <Pencil size={13} />
+              </button>
+              {linkPopover.isChip ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeAnchorRef.current) {
+                      revertAnchorToUrl(activeAnchorRef.current);
+                      setLinkPopover(null);
+                    }
+                  }}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-rose-600 transition-colors cursor-pointer"
+                  title="Kembalikan ke URL penuh"
+                  aria-label="Kembalikan ke URL penuh"
+                  data-testid={`${testid}-link-revert`}
+                >
+                  <RotateCcw size={13} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const anchor = activeAnchorRef.current;
+                    if (!anchor) return;
+                    const resolved = await resolveSmartLinkMeta(linkPopover.url);
+                    applyChipToAnchor(anchor, linkPopover.url, resolved.displayTitle);
+                    pendingAnchorRef.current = null;
+                    setPendingChip(null);
+                    setLinkPopover(null);
+                  }}
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-surface2 px-2 text-[11px] font-bold text-ink hover:border-brand/50 hover:text-brand transition-colors cursor-pointer whitespace-nowrap"
+                  title="Ubah URL menjadi chip nama file"
+                  data-testid={`${testid}-link-to-chip`}
+                >
+                  <Sparkles size={11} className="text-amber-500" />
+                  <span>Chip</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCopyPopoverLink}
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
+                title={tr("common_copy_link", "Salin link")}
+                aria-label={tr("common_copy_link", "Salin link")}
+                data-testid={`${testid}-link-copy`}
+              >
+                {copiedLink ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
+              </button>
+              <a
+                href={linkPopover.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  activeAnchorRef.current = null;
+                  setLinkPopover(null);
+                }}
+                className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-brand px-2.5 text-[11px] font-bold text-white shadow-xs hover:brightness-105 transition cursor-pointer whitespace-nowrap"
+                data-testid={`${testid}-link-open`}
+              >
+                <span>{tr("editor_open_link", "Buka Link")}</span>
+                <ExternalLink size={11} />
+              </a>
+            </>
+          )}
         </div>
       )}
       {imgOverlay && (
