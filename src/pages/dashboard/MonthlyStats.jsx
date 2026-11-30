@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { TrendingUp, LineChart as LineIcon, BarChart3, Users, Filter, MessageSquare, ArrowRight, CheckCircle2, AlertTriangle, Target, GitBranch, ChevronDown, Check } from "lucide-react";
-import { ResponsiveContainer, LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { toast } from "sonner";
+
+const TeamChart = lazy(() => import("./TeamChart"));
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, invalidateApiGetCache } from "../../lib/api";
 import { getActiveRoomSlug, roomStorageKey } from "../../lib/roomContext";
@@ -628,51 +629,9 @@ const StatCard = memo(function StatCard({ label, value, note, tone, icon: Icon, 
   );
 });
 
-const CHART_MARGIN = { top: 10, right: 12, left: -18, bottom: 0 };
-const CHART_AXES = [
-  <CartesianGrid key="g" strokeDasharray="3 6" vertical={false} stroke="var(--c-border, #E5E7EB)" />,
-  <XAxis key="x" dataKey="name" tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: "var(--c-sub, #7A8194)" }} />,
-  <YAxis key="y" allowDecimals={false} tickLine={false} axisLine={false} tick={{ fontSize: 12, fill: "var(--c-sub, #7A8194)" }} />,
-  <Tooltip key="t" cursor={{ fill: "rgba(0,0,0,0.04)" }} contentStyle={{ borderRadius: 12, border: "1px solid #E5E7EB", fontSize: 12 }} />
-];
-
-const TeamChart = memo(function TeamChart({ data, type }) {
-  const safeData = data || INITIAL_DATA;
-  const rows = useMemo(
-    () =>
-      (safeData.series || []).map((s, i) => {
-        const d = new Date(`${s.start}T00:00:00`);
-        const future = s.start > safeData.today;
-        return {
-          name: safeData.range === "4w" ? `${d.getDate()} ${MON[d.getMonth()]}` : (WD_FULL[i] || s.name || s.start),
-          Selesai: future ? null : (s.done ?? s.Selesai ?? 0),
-          Overdue: future ? null : (s.overdue ?? s.Overdue ?? 0)
-        };
-      }),
-    [safeData.series, safeData.today, safeData.range]
-  );
-  const dotCfg = useMemo(() => ({ r: safeData.range === "4w" ? 2 : 3 }), [safeData.range]);
-  const maxBar = safeData.range === "4w" ? 14 : 28;
-  return (
-    <div className="h-64 sm:h-72 min-h-[260px] w-full" data-testid="team-chart">
-      <ResponsiveContainer width="100%" height={260} debounce={50}>
-        {type === "line" ? (
-          <LineChart data={rows} margin={CHART_MARGIN}>
-            {CHART_AXES}
-            <Line type="monotone" dataKey="Selesai" stroke={GREEN} strokeWidth={3} dot={dotCfg} isAnimationActive={false} />
-            <Line type="monotone" dataKey="Overdue" stroke={RED} strokeWidth={3} dot={dotCfg} isAnimationActive={false} />
-          </LineChart>
-        ) : (
-          <BarChart data={rows} margin={CHART_MARGIN}>
-            {CHART_AXES}
-            <Bar dataKey="Selesai" fill={GREEN} radius={[6, 6, 0, 0]} maxBarSize={maxBar} isAnimationActive={false} />
-            <Bar dataKey="Overdue" fill={RED} radius={[6, 6, 0, 0]} maxBarSize={maxBar} isAnimationActive={false} />
-          </BarChart>
-        )}
-      </ResponsiveContainer>
-    </div>
-  );
-});
+const ChartSkeleton = () => (
+  <div className="h-64 sm:h-72 min-h-[260px] w-full rounded-2xl bg-surface2/50 animate-pulse" aria-hidden="true" />
+);
 
 const Dot = ({ c, label }) => <span className="flex items-center gap-2 text-sm text-sub"><i className="h-3 w-3 rounded-full" style={{ background: c }} />{label}</span>;
 
@@ -834,7 +793,9 @@ function TeamPerformance({ data, anchor, setAnchor, range, setRange, scopeLabel,
           />
         </div>
         <div className="mt-4 sm:mt-5 w-full min-w-0">
-          <TeamChart data={data} type={type} />
+          <Suspense fallback={<ChartSkeleton />}>
+            <TeamChart data={data} type={type} />
+          </Suspense>
         </div>
         <div className="mt-3 sm:mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 sm:pt-4"><div className="flex flex-wrap gap-4 sm:gap-5"><Dot c={GREEN} label={tr("dash_perf_done", "Tugas Selesai")} /><Dot c={RED} label={tr("dash_perf_overdue", "Overdue")} /></div><span className="text-xs sm:text-sm text-sub">{scopeLabel ? `${tr("stats_updated_from_board", "Diperbarui otomatis dari board")} ${scopeLabel}` : tr("dash_perf_updated_note", "Diperbarui otomatis dari papan tugas")}</span></div>
       </div>
@@ -1280,16 +1241,20 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
 
   useEffect(() => {
     if (boards.length > 0) return undefined;
-    if (Date.now() - lastBootstrapStatsAtRef.current < 2500) return undefined;
-    api.get("/boards")
-      .then((res) => {
-        if (Array.isArray(res.data) && res.data.length > 0) {
-          setBoards(res.data);
-          scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), res.data);
-        }
-      })
-      .catch(() => {});
-    return undefined;
+    if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return undefined;
+    const timer = setTimeout(() => {
+      if (boardsRef.current.length > 0) return;
+      if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return;
+      api.get("/boards")
+        .then((res) => {
+          if (Array.isArray(res.data) && res.data.length > 0) {
+            setBoards(res.data);
+            scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), res.data);
+          }
+        })
+        .catch(() => {});
+    }, 1400);
+    return () => clearTimeout(timer);
   }, [me?.user_id, boards.length]);
 
   const prevUserIdRef = useRef(me?.user_id);
@@ -1361,9 +1326,24 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
       .catch(() => {});
   }, [anchor, range, selectedBoardId, me?.user_id]);
 
+  const isInitialMountStatsRef = useRef(true);
   useEffect(() => {
-    if (!selectedBoardId && range === "7d" && Date.now() - lastBootstrapStatsAtRef.current < 2500) {
+    const isInitialDefault = isInitialMountStatsRef.current && !selectedBoardId && range === "7d";
+    isInitialMountStatsRef.current = false;
+    if (!selectedBoardId && range === "7d" && Date.now() - lastBootstrapStatsAtRef.current < 4000) {
       return undefined;
+    }
+    if (isInitialDefault) {
+      const timer = setTimeout(() => {
+        if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return;
+        load(range, selectedBoardId);
+      }, 1400);
+      return () => {
+        clearTimeout(timer);
+        if (abortRef.current) {
+          try { abortRef.current.abort(); } catch {}
+        }
+      };
     }
     load(range, selectedBoardId);
     return () => {
@@ -1397,19 +1377,23 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
       projectsFetchedRef.current = true;
       return undefined;
     }
-    if (Date.now() - lastBootstrapStatsAtRef.current < 2500) return undefined;
-    projectsFetchedRef.current = true;
-    api.get("/projects")
-      .then((res) => {
-        if (Array.isArray(res.data)) {
-          setProjectsMap(Object.fromEntries(res.data.map((p) => [p.id, p])));
-          scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache"), res.data);
-        }
-      })
-      .catch(() => {
-        projectsFetchedRef.current = false;
-      });
-    return undefined;
+    if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return undefined;
+    const timer = setTimeout(() => {
+      if (projectsFetchedRef.current) return;
+      if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return;
+      projectsFetchedRef.current = true;
+      api.get("/projects")
+        .then((res) => {
+          if (Array.isArray(res.data)) {
+            setProjectsMap(Object.fromEntries(res.data.map((p) => [p.id, p])));
+            scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache"), res.data);
+          }
+        })
+        .catch(() => {
+          projectsFetchedRef.current = false;
+        });
+    }, 1500);
+    return () => clearTimeout(timer);
   }, [showBottleneck]);
 
   useEffect(() => {

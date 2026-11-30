@@ -1867,8 +1867,8 @@ export const DEFAULT_COPYWRITING = {
   sales_drawer_tab_cycle: "Siklus & Log",
   sales_drawer_sec_client: "1. Informasi Perusahaan & PIC Klien",
   sales_drawer_sec_stage: "2. Proses Pipeline Deal",
-  sales_drawer_sec_followup: "3. Rencana Follow-Up (Next Action) & Pengingat",
-  sales_drawer_sec_bottleneck: "4. Status Hambatan (Bottleneck)",
+  sales_drawer_sec_followup: "3. Rencana Follow-Up & Pengingat",
+  sales_drawer_sec_bottleneck: "4. Status Hambatan",
 
   // HR & List Karyawan
   hr_page_title: "HR & List Karyawan",

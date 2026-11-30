@@ -182,6 +182,7 @@ export default defineConfig(() => {
             (dep) =>
               !dep.includes('vendor-pdf') &&
               !dep.includes('vendor-charts') &&
+              !dep.includes('vendor-firebase') &&
               !dep.includes('html2canvas')
           ),
       },
@@ -189,17 +190,13 @@ export default defineConfig(() => {
         output: {
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return undefined;
-            if (id.includes('react-dom') || id.includes('react-router') || id.includes('/node_modules/react/') || id.includes('scheduler')) {
+            if (
+              id.includes('react-dom') ||
+              id.includes('react-router') ||
+              id.includes('/node_modules/react/') ||
+              id.includes('scheduler')
+            ) {
               return 'vendor-react';
-            }
-            if (id.includes('firebase')) {
-              return 'vendor-firebase';
-            }
-            if (id.includes('recharts') || id.includes('d3-')) {
-              return 'vendor-charts';
-            }
-            if (id.includes('jspdf') || id.includes('html2canvas')) {
-              return 'vendor-pdf';
             }
             if (id.includes('@radix-ui')) {
               return 'vendor-radix';

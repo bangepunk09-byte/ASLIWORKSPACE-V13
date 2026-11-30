@@ -1,11 +1,10 @@
-import {
-  firebaseAuth,
-  getQuotaPauseUntilTimestamp,
-  isFirestoreQuotaPaused,
-  loadLiveSyncFromFirestore,
-  saveLiveSyncToFirestore,
-  syncServerQuotaPauseUntil,
-} from './firestoreBackup';
+let firestoreBackupModulePromise: Promise<typeof import('./firestoreBackup')> | null = null;
+function loadFirestoreBackup() {
+  if (!firestoreBackupModulePromise) {
+    firestoreBackupModulePromise = import('./firestoreBackup');
+  }
+  return firestoreBackupModulePromise;
+}
 import {
   deduplicateUsersList,
   getItemId,
@@ -903,7 +902,9 @@ async function fetchPersistenceStatus(api: any, forceRefresh = false): Promise<a
       cachedPersistenceStatus = { data: res?.data, at: Date.now() };
       const serverPausedUntil = Number(res?.data?.firestore_quota_paused_until || 0);
       if (serverPausedUntil > Date.now()) {
-        syncServerQuotaPauseUntil(serverPausedUntil);
+        loadFirestoreBackup()
+          .then((fb) => fb.syncServerQuotaPauseUntil(serverPausedUntil))
+          .catch(() => {});
       }
       return res?.data;
     })
@@ -1426,13 +1427,14 @@ export async function rehydrateIfServerRestarted(api: any): Promise<boolean> {
       const idbData = idbEnv?.snapshot?.data || idbEnv?.snapshot || {};
       const liveHarvest = harvestAllLocalStorageCaches();
       const bootHarvest = getBootHarvest();
+      const fbMod = await loadFirestoreBackup().catch(() => null);
       const hasLocalData =
         (Array.isArray(idbData.tasks) && idbData.tasks.length > 0) ||
         bootHarvest.tasks.length > 0 ||
         liveHarvest.tasks.length > 0 ||
         (Array.isArray(idbData.messages) && idbData.messages.length > 3) ||
         liveHarvest.messages.length > 3 ||
-        Boolean(firebaseAuth.currentUser?.emailVerified);
+        Boolean(fbMod?.firebaseAuth?.currentUser?.emailVerified);
       if (hasLocalData) {
         initialHydrateCompleted = false;
         return await attemptAutoHydrateServer(api);
@@ -1811,9 +1813,12 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
         hasMissingSnapshotUser ||
         hasMissingSnapshotData;
 
-      if (shouldCheckCloudDuringHydrate && firebaseAuth.currentUser?.emailVerified) {
+      if (shouldCheckCloudDuringHydrate) {
         try {
-          cloudSync = await loadLiveSyncFromFirestore();
+          const fbMod = await loadFirestoreBackup();
+          if (fbMod.firebaseAuth.currentUser?.emailVerified) {
+            cloudSync = await fbMod.loadLiveSyncFromFirestore();
+          }
         } catch {}
       }
 
@@ -2006,11 +2011,13 @@ export async function syncWorkspaceMirror(
         await attemptAutoHydrateServer(api).catch(() => false);
       }
 
+      const fbMod = await loadFirestoreBackup().catch(() => null);
+
       if (!force && !manualForce && rev > 0 && rev === lastSyncedRevision) {
         if (
-          !firebaseAuth.currentUser?.emailVerified ||
+          !fbMod?.firebaseAuth?.currentUser?.emailVerified ||
           currentUploadSig === lastFirestoreUploadedSig ||
-          isFirestoreQuotaPaused()
+          fbMod.isFirestoreQuotaPaused()
         ) {
           return { pulledNewFromShared: false };
         }
@@ -2033,11 +2040,11 @@ export async function syncWorkspaceMirror(
       }
 
       const serverPausedUntil = Number(status?.firestore_quota_paused_until || 0);
-      if (serverPausedUntil > Date.now()) {
-        syncServerQuotaPauseUntil(serverPausedUntil);
+      if (serverPausedUntil > Date.now() && fbMod) {
+        fbMod.syncServerQuotaPauseUntil(serverPausedUntil);
       }
 
-      if (firebaseAuth.currentUser?.emailVerified && !isFirestoreQuotaPaused()) {
+      if (fbMod?.firebaseAuth?.currentUser?.emailVerified && !fbMod.isFirestoreQuotaPaused()) {
         const now = Date.now();
         const currentRev = Number(currentEnvelope?.revision || rev || 0);
         const latestMerged = await loadMirrorSnapshot();
@@ -2051,11 +2058,11 @@ export async function syncWorkspaceMirror(
           (meaningfulData && hasUnsyncedSig && now - lastFirestoreSyncAt >= FIRESTORE_AUTO_SYNC_INTERVAL_MS)
         ) {
           lastFirestoreSyncAt = now;
-          const result = await saveLiveSyncToFirestore(snapshotToUpload, {
+          const result = await fbMod.saveLiveSyncToFirestore(snapshotToUpload, {
             manualForce,
           }).catch(() => {
-            if (isFirestoreQuotaPaused()) {
-              const until = getQuotaPauseUntilTimestamp();
+            if (fbMod.isFirestoreQuotaPaused()) {
+              const until = fbMod.getQuotaPauseUntilTimestamp();
               if (until > Date.now()) {
                 void api?.post?.('/workspace/firestore-quota-pause', { paused_until: until }).catch(() => {});
               }

@@ -37,7 +37,7 @@ import {
   Briefcase
 } from "lucide-react";
 import StickyNotesWidget from "../components/StickyNotesWidget";
-import InstagramTrackerWidget from "../components/InstagramTrackerWidget";
+const InstagramTrackerWidget = lazy(() => import("../components/InstagramTrackerWidget"));
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl } from "../lib/api";
@@ -57,7 +57,7 @@ import {
 import { playSound } from "../lib/sound";
 
 import MonthlyStats from "./dashboard/MonthlyStats";
-import SalesDashboardOverview from "./dashboard/SalesDashboardOverview";
+const SalesDashboardOverview = lazy(() => import("./dashboard/SalesDashboardOverview"));
 
 const BackgroundEditor = lazy(() => import("./settings/BackgroundEditor"));
 const TaskCreate = lazy(() => import("./tasks/TaskCreate"));
@@ -324,10 +324,17 @@ export default function Dashboard() {
     toast.success("Tata letak dikembalikan ke pengaturan default.");
   };
 
+  const ctxTasksRef = useRef(ctxTasks);
+  ctxTasksRef.current = ctxTasks;
+  const driveShortcutsRef = useRef(driveShortcuts);
+  driveShortcutsRef.current = driveShortcuts;
+
   const loadData = useCallback(async (force = false) => {
     try {
-      const needTasks = force || !Array.isArray(ctxTasks) || ctxTasks.length === 0;
-      const needDrive = force || !Array.isArray(driveShortcuts) || driveShortcuts.length === 0;
+      const curTasks = ctxTasksRef.current;
+      const curDrive = driveShortcutsRef.current;
+      const needTasks = force || !Array.isArray(curTasks) || curTasks.length === 0;
+      const needDrive = force || !Array.isArray(curDrive) || curDrive.length === 0;
       const [tRes, mRes, dRes] = await Promise.all([
         needTasks ? api.get("/tasks") : Promise.resolve({ data: null }),
         api.get("/meetings").catch(() => ({ data: [] })),
@@ -351,30 +358,36 @@ export default function Dashboard() {
     } catch (e) {
       console.warn("Failed to load dashboard data:", e);
     }
-  }, [ctxTasks, driveShortcuts, meetingsCacheKey]);
+  }, [meetingsCacheKey]);
 
+  const prevMeetingsUidRef = useRef(me?.user_id);
   useEffect(() => {
-    try {
-      const uid = me?.user_id || "default";
-      const saved =
-        localStorage.getItem(roomStorageKey(`circle_meetings_cache_${uid}`)) ||
-        localStorage.getItem(roomStorageKey(`circle_cache_meetings_${uid}`));
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) {
-          setMeetings(parsed);
+    const uid = me?.user_id || "default";
+    if (prevMeetingsUidRef.current !== me?.user_id) {
+      prevMeetingsUidRef.current = me?.user_id;
+      try {
+        const saved =
+          localStorage.getItem(roomStorageKey(`circle_meetings_cache_${uid}`)) ||
+          localStorage.getItem(roomStorageKey(`circle_cache_meetings_${uid}`));
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed)) setMeetings(parsed);
+        } else {
+          setMeetings([]);
         }
-      } else {
+      } catch {
         setMeetings([]);
       }
-    } catch {
-      setMeetings([]);
     }
-    if (Date.now() - lastBootstrapMeetingsAtRef.current < 2500) {
+    if (Date.now() - lastBootstrapMeetingsAtRef.current < 4000) {
       return undefined;
     }
-    loadData();
-    return undefined;
+    // Coalesce with AppContext /api/bootstrap so Dashboard does not fire duplicate /tasks, /meetings, /drive-shortcuts on frame 0
+    const timer = setTimeout(() => {
+      if (Date.now() - lastBootstrapMeetingsAtRef.current < 4000) return;
+      loadData();
+    }, 1400);
+    return () => clearTimeout(timer);
   }, [me?.user_id, loadData]);
 
   useEffect(
@@ -991,12 +1004,26 @@ export default function Dashboard() {
         </div>
 
         {isSalesMode ? (
-          <SalesDashboardOverview
-            layout={salesWidgetLayout}
-            createOpen={newDealOpen}
-            onCreateOpenChange={setNewDealOpen}
-            onResetLayout={resetSalesLayout}
-          />
+          <Suspense
+            fallback={
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                </div>
+                <div className="h-64 rounded-3xl border bg-surface2/40 animate-pulse" />
+              </div>
+            }
+          >
+            <SalesDashboardOverview
+              layout={salesWidgetLayout}
+              createOpen={newDealOpen}
+              onCreateOpenChange={setNewDealOpen}
+              onResetLayout={resetSalesLayout}
+            />
+          </Suspense>
         ) : (
         <>
         {/* ============================================================ */}
@@ -1046,7 +1073,9 @@ export default function Dashboard() {
         {/* INSTAGRAM LATEST POST TRACKER (LIVE CONTENT MONITOR)         */}
         {/* ============================================================ */}
         {widgetLayout.visible.instagram_tracker !== false && (
-          <InstagramTrackerWidget densityStyles={densityStyles} />
+          <Suspense fallback={<div className="h-44 w-full rounded-3xl border bg-surface2/40 animate-pulse" />}>
+            <InstagramTrackerWidget densityStyles={densityStyles} />
+          </Suspense>
         )}
 
         {/* ============================================================ */}

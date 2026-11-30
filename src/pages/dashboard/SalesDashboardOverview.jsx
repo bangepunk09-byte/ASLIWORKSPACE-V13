@@ -102,11 +102,15 @@ export default function SalesDashboardOverview({
     const cached = readCachedOverview(currentUserId);
     setOverview((prev) => (cached ? (prev === cached ? prev : cached) : null));
     if (!cached) setLoading(true);
-    if (Date.now() - lastBootstrapSalesAtRef.current < 2500 && cached) {
+    if (Date.now() - lastBootstrapSalesAtRef.current < 4000 && cached) {
       return undefined;
     }
-    loadOverview({ silent: Boolean(cached), bypassCache: true });
-    return undefined;
+    const delayMs = cached ? 1400 : 250;
+    const timer = setTimeout(() => {
+      if (Date.now() - lastBootstrapSalesAtRef.current < 4000) return;
+      loadOverview({ silent: Boolean(cached), bypassCache: true });
+    }, delayMs);
+    return () => clearTimeout(timer);
   }, [currentUserId, loadOverview]);
 
   useEffect(() => {

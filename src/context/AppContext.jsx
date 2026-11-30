@@ -27,8 +27,32 @@ import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatus
 import { setCachedDriveShortcuts } from "../data/initialDriveShortcuts";
 import { showSystemNotification, syncPushSubscription, syncAppBadge } from "../lib/systemNotifications";
 import { attemptAutoHydrateServer, syncWorkspaceMirror, scheduleRealtimeCloudSync, upsertAccountInVault, upsertAccountsListInVault, getKnownAccountsFromVault, removeAccountFromVault, hasCompletedInitialHydrate, rehydrateIfServerRestarted, recordDeletedTaskIds, recordDeletedCheckpointTemplateIds, recordDeletedEntityIds, resetLocalMirrorAfterRestore } from "../lib/persistentMirror";
-import { firebaseAuth, subscribeFirebaseAuth, getCloudSyncStatus, subscribeCloudSyncStatus, isFirestoreQuotaPaused } from "../lib/firestoreBackup";
-import { googleBasicSignIn } from "../lib/auth";
+let firestoreBackupPromise = null;
+const loadFirestoreBackup = () => {
+  if (!firestoreBackupPromise) {
+    firestoreBackupPromise = import("../lib/firestoreBackup");
+  }
+  return firestoreBackupPromise;
+};
+let authModulePromise = null;
+const loadAuthModule = () => {
+  if (!authModulePromise) {
+    authModulePromise = import("../lib/auth");
+  }
+  return authModulePromise;
+};
+const INITIAL_CLOUD_SYNC_STATUS = {
+  firebaseConnected: false,
+  emailVerified: false,
+  userEmail: null,
+  isSharedTeamMember: false,
+  syncing: false,
+  lastSyncedAt: null,
+  lastSyncedSummary: null,
+  lastError: null,
+  lastErrorIsQuota: false,
+  quotaUpgradeUrl: null,
+};
 import {
   DEFAULT_BOARDS,
   INITIAL_UNITS,
@@ -187,7 +211,7 @@ export function AppProvider({ children }) {
   const [serverCanAccessArchives, setServerCanAccessArchives] = useState(false);
   const [themeDraft, setThemeDraft] = useState(null);
   const [topNotif, setTopNotif] = useState(null);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState(() => getCloudSyncStatus());
+  const [cloudSyncStatus, setCloudSyncStatus] = useState(INITIAL_CLOUD_SYNC_STATUS);
   const [tasks, setTasks] = useState(() => {
     try {
       const cached = localStorage.getItem(roomStorageKey("circle_tasks_cache")) || localStorage.getItem(roomStorageKey("circle_cache_tasks"));
@@ -424,15 +448,19 @@ export function AppProvider({ children }) {
 
         if (!bootData || typeof bootData !== "object") return;
 
+        const rid = getActiveRoomSlug();
+        let nextWorkspacePatch = null;
+        let nextUserPatch = null;
+        let nextPrefsPatch = null;
+
         if (bootData.workspace && typeof bootData.workspace === "object") {
-          setSession((s) => (s ? { ...s, workspace: bootData.workspace } : s));
+          nextWorkspacePatch = bootData.workspace;
           reconcileMarketplaceEnabledCache(
             currentUid,
             bootData.workspace.marketplace_enabled !== false,
             bootData.workspace.marketplace_config
           );
         }
-        const rid = getActiveRoomSlug();
         if (Array.isArray(bootData.users) && bootData.users.length > 0) {
           const syncedUsers = bootData.users.map((x) => (x.user_id === currentUid ? { ...x, online: true } : x));
           setUsers(syncedUsers);
@@ -441,10 +469,7 @@ export function AppProvider({ children }) {
           scheduleJsonStorageWrite(roomStorageKey("circle_users_cache", rid), syncedUsers);
           const syncedMe = syncedUsers.find((x) => x.user_id === currentUid);
           if (syncedMe) {
-            setSession((s) => {
-              if (!s?.user) return s;
-              return { ...s, user: { ...s.user, ...syncedMe } };
-            });
+            nextUserPatch = syncedMe;
             upsertAccountInVault(syncedMe);
           }
         } else {
@@ -505,15 +530,20 @@ export function AppProvider({ children }) {
           hydrateGroupsCache(bootData.groups, currentUid);
         }
         if (bootData.prefs && typeof bootData.prefs === "object") {
-          setSession((s) =>
-            s
-              ? {
-                  ...s,
-                  prefs: { ...(s.prefs || {}), ...bootData.prefs },
-                }
-              : s
-          );
+          nextPrefsPatch = bootData.prefs;
           scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs", rid), bootData.prefs);
+        }
+        // Apply workspace, synced user profile, and prefs in ONE batched setSession call
+        if (nextWorkspacePatch || nextUserPatch || nextPrefsPatch) {
+          setSession((s) => {
+            if (!s) return s;
+            return {
+              ...s,
+              ...(nextWorkspacePatch ? { workspace: nextWorkspacePatch } : {}),
+              ...(nextUserPatch && s.user ? { user: { ...s.user, ...nextUserPatch } } : {}),
+              ...(nextPrefsPatch ? { prefs: { ...(s.prefs || {}), ...nextPrefsPatch } } : {}),
+            };
+          });
         }
         if (Array.isArray(bootData.meetings)) {
           scheduleJsonStorageWrite(roomStorageKey(`circle_meetings_cache_${currentUid}`, rid), bootData.meetings);
@@ -775,29 +805,51 @@ export function AppProvider({ children }) {
     }
   }, [me?.user_id, session?.token, loadAll]);
 
-  // Reactive Cloud Firestore sync status + automatic persistent mirror (IndexedDB + Firestore live sync)
+  // Reactive Cloud Firestore sync status + automatic persistent mirror (deferred after first paint so 556KB Firebase SDK never delays Dashboard boot)
   useEffect(() => {
+    let cancelled = false;
     let fbSyncTimer = null;
-    const unsubStatus = subscribeCloudSyncStatus(setCloudSyncStatus);
-    const unsubFb = subscribeFirebaseAuth((fbUser) => {
-      if (fbUser?.emailVerified && me?.user_id) {
-        if (fbSyncTimer) clearTimeout(fbSyncTimer);
-        fbSyncTimer = setTimeout(async () => {
-          const restored = await attemptAutoHydrateServer(api).catch(() => false);
-          if (restored) {
-            loadAll().catch(() => {});
-          } else {
-            syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
-          }
-        }, 8000);
+    let unsubStatus = null;
+    let unsubFb = null;
+
+    const attachFirebaseListeners = () => {
+      loadFirestoreBackup()
+        .then((fb) => {
+          if (cancelled) return;
+          unsubStatus = fb.subscribeCloudSyncStatus(setCloudSyncStatus);
+          unsubFb = fb.subscribeFirebaseAuth((fbUser) => {
+            if (fbUser?.emailVerified && me?.user_id) {
+              if (fbSyncTimer) clearTimeout(fbSyncTimer);
+              fbSyncTimer = setTimeout(async () => {
+                const restored = await attemptAutoHydrateServer(api).catch(() => false);
+                if (restored) {
+                  loadAll().catch(() => {});
+                } else {
+                  syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
+                }
+              }, 8000);
+            }
+          });
+        })
+        .catch(() => {});
+    };
+
+    const bootDeferTimer = setTimeout(() => {
+      if (cancelled) return;
+      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(attachFirebaseListeners, { timeout: 2500 });
+      } else {
+        attachFirebaseListeners();
       }
-    });
+    }, 1800);
 
     if (!me?.user_id) {
       return () => {
+        cancelled = true;
+        clearTimeout(bootDeferTimer);
         if (fbSyncTimer) clearTimeout(fbSyncTimer);
-        unsubStatus();
-        unsubFb();
+        unsubStatus?.();
+        unsubFb?.();
       };
     }
 
@@ -815,9 +867,11 @@ export function AppProvider({ children }) {
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onPageHide);
     return () => {
+      cancelled = true;
+      clearTimeout(bootDeferTimer);
       if (fbSyncTimer) clearTimeout(fbSyncTimer);
-      unsubStatus();
-      unsubFb();
+      unsubStatus?.();
+      unsubFb?.();
       clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onHide);
       window.removeEventListener("pagehide", onPageHide);
@@ -825,16 +879,17 @@ export function AppProvider({ children }) {
   }, [me?.user_id, loadAll]);
 
   const syncCloudNow = useCallback(async () => {
-    if (!firebaseAuth.currentUser?.emailVerified) {
+    const fb = await loadFirestoreBackup();
+    if (!fb.firebaseAuth.currentUser?.emailVerified) {
       toast.info("Hubungkan akun Google terlebih dahulu agar Cloud Firestore aktif.");
       return false;
     }
-    if (isFirestoreQuotaPaused()) {
+    if (fb.isFirestoreQuotaPaused()) {
       toast.warning("Kuota tulis harian gratis Firestore sudah tercapai hari ini (reset besok 00:05 UTC). Data Anda tetap aman tersimpan di server & cache lokal.");
       return false;
     }
     const res = await syncWorkspaceMirror(api, true, () => loadAllRef.current?.().catch(() => {}), true);
-    const latest = getCloudSyncStatus();
+    const latest = fb.getCloudSyncStatus();
     if (latest.lastError) {
       toast.error(latest.lastError);
       return false;
@@ -850,12 +905,13 @@ export function AppProvider({ children }) {
 
   const connectCloudGoogle = useCallback(async () => {
     try {
+      const [{ googleBasicSignIn }, fb] = await Promise.all([loadAuthModule(), loadFirestoreBackup()]);
       const res = await googleBasicSignIn();
       if (res?.user) {
         await attemptAutoHydrateServer(api).catch(() => false);
         await syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {}), false).catch(() => {});
         await loadAllRef.current?.().catch(() => {});
-        if (isFirestoreQuotaPaused()) {
+        if (fb.isFirestoreQuotaPaused()) {
           toast.info(`Akun Google terhubung (${res.user.email}). Sinkronisasi Firestore dijeda hingga reset kuota besok; data aman di server lokal.`);
         } else {
           toast.success(`Cloud Firestore aktif (${res.user.email})!`);

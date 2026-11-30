@@ -15,6 +15,9 @@ import {
   History,
   Save,
   Plus,
+  Link2,
+  Clock,
+  Users,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -31,6 +34,8 @@ import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { MentionText } from "../../components/common";
 import { SmartTextarea } from "../../components/SmartLinkPrompt";
+import SmartLinkChip from "../../components/SmartLinkChip";
+import { normalizeExplicitLinkInput, normalizeSafeHttpUrl } from "../../lib/smartLinks";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import {
   SALES_STAGES,
@@ -201,6 +206,113 @@ function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, 
   };
 }
 
+function SyncedTaskPreviewField({
+  label,
+  teamLabel,
+  previewUrl,
+  taskId,
+  taskKey,
+  onCloseDrawer,
+  isCreate,
+}) {
+  const safeUrl = normalizeExplicitLinkInput(previewUrl) || normalizeSafeHttpUrl(previewUrl);
+  return (
+    <div>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <label className="text-xs font-semibold text-sub">{label}</label>
+        {!isCreate && taskId && taskKey && (
+          <Link
+            to={`/tasks?task=${taskId}`}
+            onClick={() => onCloseDrawer?.()}
+            title={`Buka card tugas ${taskKey}`}
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-sub transition hover:bg-surface2 hover:text-brand"
+          >
+            <span>{taskKey}</span>
+            <ArrowUpRight className="h-3 w-3" />
+          </Link>
+        )}
+      </div>
+      {safeUrl ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2.5">
+          <SmartLinkChip href={safeUrl} autoResolve className="min-w-0" />
+          <a
+            href={safeUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-surface2/60 px-2.5 py-1 text-[11px] font-bold text-ink transition hover:border-brand/40 hover:text-brand"
+          >
+            Buka Link
+            <ArrowUpRight className="h-3 w-3" />
+          </a>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2 rounded-xl border border-dashed border-border bg-surface/60 px-3.5 py-2.5 text-xs text-sub">
+          <Link2 className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          <span>
+            {taskId
+              ? `Belum ada link di bagian Preview card tugas ${teamLabel}`
+              : isCreate
+              ? `Otomatis tersinkronisasi dari Preview card tugas ${teamLabel} setelah deal dibuat`
+              : `Otomatis muncul saat ${teamLabel} menambahkan link di Preview card tugas`}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AutoAssignedPicField({
+  label,
+  teamLabel,
+  assigned,
+  acceptedPics = [],
+  pendingCount = 0,
+  isCreate = false,
+}) {
+  const pics = Array.isArray(acceptedPics) ? acceptedPics : [];
+  return (
+    <div>
+      <label className="mb-1.5 block text-xs font-semibold text-sub">{label}</label>
+      {pics.length > 0 ? (
+        <div className="flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-2">
+          {pics.map((pic) => (
+            <span
+              key={pic.user_id || pic.name}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700"
+            >
+              <CheckCircle2 className="h-3 w-3 shrink-0" />
+              <span>{pic.name}</span>
+            </span>
+          ))}
+          {pendingCount > 0 && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sub">
+              · {pendingCount} menunggu
+            </span>
+          )}
+        </div>
+      ) : assigned ? (
+        <div className="flex min-h-[42px] items-center gap-2 rounded-xl border border-dashed border-amber-300/80 bg-amber-50/40 px-3 py-2 text-xs font-medium text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+          <Clock className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {pendingCount > 0
+              ? `Menunggu konfirmasi ${teamLabel} · ${pendingCount} anggota diundang`
+              : `Menunggu konfirmasi ${teamLabel}`}
+          </span>
+        </div>
+      ) : (
+        <div className="flex min-h-[42px] items-center gap-2 rounded-xl border border-dashed border-border bg-surface/60 px-3 py-2 text-xs text-sub">
+          <Users className="h-3.5 w-3.5 shrink-0 opacity-60" />
+          <span>
+            {isCreate
+              ? `Otomatis terisi saat ${teamLabel} menerima penugasan`
+              : `Otomatis terisi saat ${teamLabel} klik Terima Tugas`}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function SalesDealDrawer({
   open,
   deal,
@@ -212,13 +324,14 @@ export default function SalesDealDrawer({
   onDeleted,
   onTaskCreated,
 }) {
-  const { t: tr } = useApp();
+  const { t: tr, tasks: ctxTasks = [], users: ctxUsers = [] } = useApp();
   const navigate = useNavigate();
   const isCreate = !deal?.id;
   const [activeTab, setActiveTab] = useState("utama");
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [creatingTaskKind, setCreatingTaskKind] = useState(null);
+  const [justAssignedKinds, setJustAssignedKinds] = useState({});
   const [savingBottleneck, setSavingBottleneck] = useState(false);
   const [togglingBnId, setTogglingBnId] = useState(null);
   const [deleting, setDeleting] = useState(false);
@@ -316,6 +429,7 @@ export default function SalesDealDrawer({
       activeSessionRef.current = sessionKey;
       dirtyFieldsRef.current.clear();
       setActiveTab("utama");
+      setJustAssignedKinds({});
       setForm(fresh);
       return;
     }
@@ -435,6 +549,9 @@ export default function SalesDealDrawer({
         remind_before_days: Number(form.remind_before_days || 0),
         repeat_every_days: Number(form.repeat_every_days || 0),
       };
+      // Legal & Finance PICs are auto-populated from accepted team task assignments
+      delete payload.legal_pic_id;
+      delete payload.finance_pic_id;
       const { data } = isCreate
         ? await api.post("/sales/deals", payload)
         : await api.patch(`/sales/deals/${deal.id}`, payload);
@@ -620,12 +737,18 @@ export default function SalesDealDrawer({
       toast.info("Simpan deal baru ini terlebih dahulu (otomatis membuat Card Tugas)");
       return;
     }
+    if (
+      (kind === "legal_nda" && syncedTaskPreviews.nda.assigned) ||
+      (kind === "legal_pks" && syncedTaskPreviews.pks.assigned) ||
+      (kind === "finance_invoice" && syncedTaskPreviews.invoice.assigned)
+    ) {
+      return;
+    }
     setCreatingTaskKind(kind);
     try {
       const extraPayload =
         kind === "legal_nda" || kind === "legal_pks"
           ? {
-              legal_pic_id: form.legal_pic_id,
               legal_followup_date: form.legal_followup_date,
               nda_status: form.nda_status,
               nda_draft_version: form.nda_draft_version,
@@ -638,7 +761,6 @@ export default function SalesDealDrawer({
             }
           : kind === "finance_invoice"
           ? {
-              finance_pic_id: form.finance_pic_id,
               invoice_number: form.invoice_number,
               invoice_amount: Number(form.invoice_amount || form.deal_value || 0),
               invoice_status: form.invoice_status,
@@ -654,13 +776,28 @@ export default function SalesDealDrawer({
       });
       invalidateApiGetCache("/sales");
       clearCachedSalesOverview(me?.user_id);
+
+      const isDeptBroadcast =
+        kind === "legal_nda" || kind === "legal_pks" || kind === "finance_invoice";
+      if (isDeptBroadcast) {
+        setJustAssignedKinds((prev) => ({
+          ...prev,
+          [kind]: {
+            taskId: data?.task?.id || null,
+            taskKey: data?.task?.key || data?.task?.number_str || null,
+            invitedCount: Number(data?.invited_count || 0),
+          },
+        }));
+      }
+
       const labelMap = {
         followup: "Card Tugas Follow-Up Sales",
-        legal_nda: "Card Tugas Review NDA",
-        legal_pks: "Card Tugas Review PKS",
-        finance_invoice: "Card Tugas Penagihan Invoice",
+        legal_nda: "Task NDA",
+        legal_pks: "Task PKS",
+        finance_invoice: "Task Invoice",
         manager_escalation: "Card Tugas Eskalasi Deal ke Atasan",
       };
+      const teamLabel = kind === "finance_invoice" ? "Tim Finance" : "Tim Legal";
       const defaultBoardName =
         kind === "legal_nda" || kind === "legal_pks"
           ? "Legal"
@@ -668,10 +805,22 @@ export default function SalesDealDrawer({
           ? "Finance"
           : "Sales Pipeline";
       const boardName = data?.board_name || defaultBoardName;
-      const keyStr = data?.task?.key ? ` (${data.task.key})` : "";
-      toast.success(
-        `${labelMap[kind] || "Card Tugas"}${keyStr} dikirim ke Board ${boardName} & dinotifikasikan ke PIC`
-      );
+      const keyStr = data?.task?.key ? ` ${data.task.key}` : "";
+
+      if (data?.already_assigned) {
+        toast.info(`${labelMap[kind] || "Task"}${keyStr} sudah pernah di-assign ke ${teamLabel}`);
+      } else if (isDeptBroadcast) {
+        const invitedCount = Number(data?.invited_count || 0);
+        toast.success(
+          invitedCount > 0
+            ? `${labelMap[kind]}${keyStr} berhasil di-assign ke ${teamLabel} · ${invitedCount} anggota menerima kartu konfirmasi`
+            : `${labelMap[kind]}${keyStr} berhasil dibuat di Board ${boardName}`
+        );
+      } else {
+        toast.success(
+          `${labelMap[kind] || "Card Tugas"}${keyStr} dikirim ke Board ${boardName}`
+        );
+      }
       for (const k of Object.keys(extraPayload)) {
         dirtyFieldsRef.current.delete(k);
       }
@@ -727,6 +876,167 @@ export default function SalesDealDrawer({
     return list;
   }, [deal]);
 
+  const syncedTaskPreviews = useMemo(() => {
+    const taskArr = Array.isArray(ctxTasks) ? ctxTasks : [];
+    const lt = deal?.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
+    const listArr = Array.isArray(deal?.linked_task_list) ? deal.linked_task_list : [];
+
+    const userLookup = new Map();
+    for (const u of [...(Array.isArray(ctxUsers) ? ctxUsers : []), ...(Array.isArray(directory) ? directory : [])]) {
+      if (u && u.user_id && !userLookup.has(u.user_id)) {
+        userLookup.set(u.user_id, {
+          user_id: u.user_id,
+          name: u.name || u.email || u.user_id,
+          avatar: u.avatar || u.picture || "",
+        });
+      }
+    }
+
+    const resolveOne = ({
+      kind,
+      optimisticKey,
+      primaryTaskId,
+      primaryTaskKey,
+      legacyDocType,
+      serverLink,
+      trackerFallbackLink,
+      serverAssigned,
+      serverAcceptedPics,
+      serverPendingCount,
+    }) => {
+      const listItem = listArr.find((item) => item && item.kind === kind);
+      const opt = justAssignedKinds[optimisticKey];
+      let taskId = primaryTaskId || listItem?.id || opt?.taskId || null;
+      let taskKey = primaryTaskKey || listItem?.key || opt?.taskKey || null;
+
+      let liveTask = taskId ? taskArr.find((item) => item && item.id === taskId) : null;
+      if (!liveTask && deal?.id) {
+        liveTask =
+          taskArr.find(
+            (item) => item && item.sales_deal_id === deal.id && item.sales_task_kind === kind
+          ) || null;
+      }
+      if (!liveTask && legacyDocType && lt.legal_task_id) {
+        const leg = taskArr.find((item) => item && item.id === lt.legal_task_id);
+        if (leg) {
+          const matchesLegacy =
+            legacyDocType === "pks"
+              ? leg.sales_doc_type === "pks"
+              : leg.sales_doc_type !== "pks";
+          if (matchesLegacy) liveTask = leg;
+        }
+      }
+
+      if (liveTask) {
+        taskId = liveTask.id;
+        taskKey = liveTask.key || liveTask.number_str || taskKey || "Task";
+      }
+
+      const previewUrl = liveTask
+        ? String(liveTask.link_url || "").trim()
+        : String(serverLink || listItem?.link_url || trackerFallbackLink || "").trim();
+
+      const assigned = Boolean(opt || liveTask || serverAssigned || taskId);
+
+      let acceptedPics = Array.isArray(serverAcceptedPics) ? serverAcceptedPics : [];
+      let pendingCount = Number(serverPendingCount || 0);
+
+      if (liveTask) {
+        const liveIds = Array.from(
+          new Set(
+            [
+              ...(Array.isArray(liveTask.assignee_ids) ? liveTask.assignee_ids : []),
+              ...(liveTask.assignee_id ? [liveTask.assignee_id] : []),
+            ]
+              .map((id) => String(id || "").trim())
+              .filter(Boolean)
+          )
+        );
+        acceptedPics = liveIds
+          .map((uid) => userLookup.get(uid) || serverAcceptedPics?.find((p) => p.user_id === uid))
+          .filter(Boolean);
+
+        const pendingIds = new Set(
+          (Array.isArray(liveTask.pending_assignees) ? liveTask.pending_assignees : [])
+            .filter((p) => p && p.status === "pending" && p.user_id && !liveIds.includes(String(p.user_id)))
+            .map((p) => String(p.user_id))
+        );
+        pendingCount = pendingIds.size;
+      } else if (opt && !serverAssigned) {
+        pendingCount = Math.max(pendingCount, Number(opt.invitedCount || 0));
+      }
+
+      return { previewUrl, taskId, taskKey, assigned, acceptedPics, pendingCount };
+    };
+
+    const nda = resolveOne({
+      kind: "legal_nda",
+      optimisticKey: "legal_nda",
+      primaryTaskId: deal?.nda_task_id || lt.legal_nda_task_id,
+      primaryTaskKey: deal?.nda_task_key || lt.legal_nda_task_key,
+      legacyDocType: "nda",
+      serverLink: deal?.nda_preview_link,
+      trackerFallbackLink: deal?.legal_tracker?.nda?.preview_url,
+      serverAssigned: deal?.nda_assigned,
+      serverAcceptedPics: deal?.nda_accepted_pics,
+      serverPendingCount: deal?.nda_pending_count,
+    });
+
+    const pks = resolveOne({
+      kind: "legal_pks",
+      optimisticKey: "legal_pks",
+      primaryTaskId: deal?.pks_task_id || lt.legal_pks_task_id,
+      primaryTaskKey: deal?.pks_task_key || lt.legal_pks_task_key,
+      legacyDocType: "pks",
+      serverLink: deal?.pks_preview_link,
+      trackerFallbackLink: deal?.legal_tracker?.pks?.preview_url,
+      serverAssigned: deal?.pks_assigned,
+      serverAcceptedPics: deal?.pks_accepted_pics,
+      serverPendingCount: deal?.pks_pending_count,
+    });
+
+    const invoice = resolveOne({
+      kind: "finance",
+      optimisticKey: "finance_invoice",
+      primaryTaskId: deal?.invoice_task_id || lt.finance_task_id,
+      primaryTaskKey: deal?.invoice_task_key || lt.finance_task_key,
+      legacyDocType: null,
+      serverLink: deal?.invoice_preview_link,
+      trackerFallbackLink: deal?.invoice_tracker?.preview_url,
+      serverAssigned: deal?.invoice_assigned,
+      serverAcceptedPics: deal?.invoice_accepted_pics,
+      serverPendingCount: deal?.invoice_pending_count,
+    });
+
+    const legalAcceptedMap = new Map();
+    for (const p of [...nda.acceptedPics, ...pks.acceptedPics]) {
+      if (p?.user_id && !legalAcceptedMap.has(p.user_id)) legalAcceptedMap.set(p.user_id, p);
+    }
+    const legalAcceptedPics =
+      legalAcceptedMap.size > 0
+        ? Array.from(legalAcceptedMap.values())
+        : Array.isArray(deal?.legal_accepted_pics)
+        ? deal.legal_accepted_pics
+        : [];
+    const legalAssigned = nda.assigned || pks.assigned || Boolean(deal?.legal_assigned);
+    const legalPendingCount = Math.max(
+      nda.pendingCount,
+      pks.pendingCount,
+      legalAcceptedPics.length === 0 ? Number(deal?.legal_pending_count || 0) : 0
+    );
+
+    return {
+      nda,
+      pks,
+      invoice,
+      legal: {
+        assigned: legalAssigned,
+        acceptedPics: legalAcceptedPics,
+        pendingCount: legalPendingCount,
+      },
+    };
+  }, [deal, ctxTasks, ctxUsers, directory, justAssignedKinds]);
+
   return (
     <Sheet open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
       <SheetContent
@@ -734,87 +1044,94 @@ export default function SalesDealDrawer({
         className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-xl"
       >
         {/* Balanced Header */}
-        <SheetHeader className="shrink-0 space-y-0 border-b border-border bg-surface2/35 px-5 py-4 text-left">
-          <div className="flex flex-wrap items-center gap-1.5 pr-8">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-[11px] font-bold ${stageMeta.badgeClass}`}
-            >
-              <span className={`h-1.5 w-1.5 rounded-full ${stageMeta.dotClass}`} />
-              {stageMeta.label}
-            </span>
-            {deal?.is_aging_breached && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700">
-                <AlertTriangle className="h-3 w-3" />
-                Tertahan {deal.days_in_stage}h (batas {deal.stage_max_days}h)
-              </span>
-            )}
-            {form.in_nurture && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-700">
-                Siklus Nurture
-              </span>
-            )}
-          </div>
-          <SheetTitle className="mt-2 truncate text-base font-extrabold text-ink">
-            {isCreate ? "Tambah Deal Klien Baru" : form.company_name || "Detail Deal Klien"}
-          </SheetTitle>
-          {isCreate ? (
-            <SheetDescription className="sr-only">Tambah Deal Klien Baru</SheetDescription>
-          ) : (
-            <SheetDescription className="mt-0.5 truncate text-xs text-sub">
-              {`${form.product_interest || "Solusi B2B"} · Nilai ${formatIdrCurrency(form.deal_value || 0)}`}
-            </SheetDescription>
-          )}
-
-          {/* Direct 1-Click Action Strip (Only shown for existing deals so Create Drawer stays clean & compact) */}
-          {!isCreate && (
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+        <SheetHeader className="shrink-0 space-y-0 border-b border-border bg-surface2/35 px-6 pt-6 pb-5 text-left">
+          <div className="flex flex-col gap-4">
+            <div className="flex flex-col gap-3">
+              <div className="flex flex-wrap items-center gap-2 pr-8">
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold ${stageMeta.badgeClass}`}
                 >
-                  <MessageCircle className="h-3 w-3" />
-                  WhatsApp PIC
-                </a>
-                <a
-                  href={mailUrl}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100"
-                >
-                  <Send className="h-3 w-3" />
-                  Email
-                </a>
+                  <span className={`h-1.5 w-1.5 rounded-full ${stageMeta.dotClass}`} />
+                  {String(stageMeta.label || "").replace(/\s*\([^)]*\)/g, "").trim()}
+                </span>
+                {deal?.is_aging_breached && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700">
+                    <AlertTriangle className="h-3 w-3 shrink-0" />
+                    Tertahan {deal.days_in_stage}h · Batas {deal.stage_max_days}h
+                  </span>
+                )}
+                {form.in_nurture && (
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700">
+                    Siklus Nurture
+                  </span>
+                )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  disabled={creatingTaskKind === "followup"}
-                  onClick={() => handleCreateOneClickTask("followup")}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-bold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
-                >
-                  <ListTodo className="h-3 w-3 text-brand" />
-                  {creatingTaskKind === "followup" ? "Membuat..." : "Update Card Tugas"}
-                </button>
-                {linkedTaskList.length > 0 && (
-                  <Link
-                    to={`/tasks?task=${linkedTaskList[0].id}`}
-                    onClick={() => onClose?.()}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-brand/25 bg-brand/10 px-2.5 text-[11px] font-bold text-brand transition hover:bg-brand/15"
-                    title="Buka langsung Card Tugas di Task Management"
-                  >
-                    {linkedTaskList[0].key}
-                    <ArrowUpRight className="h-3 w-3" />
-                  </Link>
+              <div className="flex flex-col gap-1.5">
+                <SheetTitle className="truncate text-[18px] font-extrabold leading-snug tracking-tight text-ink">
+                  {isCreate ? "Tambah Deal Klien Baru" : form.company_name || "Detail Deal Klien"}
+                </SheetTitle>
+                {isCreate ? (
+                  <SheetDescription className="sr-only">Tambah Deal Klien Baru</SheetDescription>
+                ) : (
+                  <SheetDescription className="truncate text-[13px] leading-relaxed text-sub">
+                    {`${form.product_interest || "Solusi B2B"} · Nilai ${formatIdrCurrency(form.deal_value || 0)}`}
+                  </SheetDescription>
                 )}
               </div>
             </div>
-          )}
+
+            {/* Direct Action Strip (Only shown for existing deals so Create Drawer stays clean & compact) */}
+            {!isCreate && (
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/70 pt-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={waUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                    WhatsApp PIC
+                  </a>
+                  <a
+                    href={mailUrl}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 transition hover:bg-sky-100"
+                  >
+                    <Send className="h-3.5 w-3.5 shrink-0" />
+                    Email
+                  </a>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={creatingTaskKind === "followup"}
+                    onClick={() => handleCreateOneClickTask("followup")}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
+                  >
+                    <ListTodo className="h-3.5 w-3.5 shrink-0 text-brand" />
+                    {creatingTaskKind === "followup" ? "Membuat..." : "Update Card Tugas"}
+                  </button>
+                  {linkedTaskList.length > 0 && (
+                    <Link
+                      to={`/tasks?task=${linkedTaskList[0].id}`}
+                      onClick={() => onClose?.()}
+                      className="inline-flex h-8 items-center gap-1 rounded-xl border border-brand/25 bg-brand/10 px-3 text-xs font-bold text-brand transition hover:bg-brand/15"
+                      title="Buka langsung Card Tugas di Task Management"
+                    >
+                      {linkedTaskList[0].key}
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                    </Link>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
         </SheetHeader>
 
         {/* Symmetrical Single-Line Segmented Sub-Tabs (no outline border) */}
-        <div className="shrink-0 border-b border-border bg-surface px-5 py-2.5">
+        <div className="shrink-0 border-b border-border bg-surface px-6 py-3">
           <div className="flex items-center justify-between gap-1 rounded-xl bg-surface2/70 p-1">
             {[
               { id: "utama", label: tr("sales_drawer_tab_info", "Info & Follow-Up"), icon: Briefcase },
@@ -845,7 +1162,7 @@ export default function SalesDealDrawer({
 
         {/* Flex-Column Form with Independent Scroll Body & Flush Bottom Footer */}
         <form onSubmit={handleSave} noValidate className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
           {activeTab === "utama" && (
             <div className="space-y-4">
               {/* Section 1: Data Klien & Nilai Deal */}
@@ -938,8 +1255,8 @@ export default function SalesDealDrawer({
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Nilai Deal (IDR) <span className="text-rose-500">*</span>
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      Nilai Deal <span className="text-rose-500">*</span>
                     </label>
                     <IdrCurrencyInput
                       value={form.deal_value}
@@ -1009,8 +1326,8 @@ export default function SalesDealDrawer({
                 {form.stage === "closed_lost" && (
                   <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-rose-800">
-                        Alasan Batal / Closed Lost (Wajib Diisi) <span className="text-rose-600">*</span>
+                      <label className="mb-1.5 block text-xs font-bold text-rose-800">
+                        Alasan Batal / Closed Lost <span className="text-rose-600">*</span>
                       </label>
                       <SmartTextarea
                         rows={2}
@@ -1023,7 +1340,7 @@ export default function SalesDealDrawer({
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
                       <span className="text-xs font-semibold text-rose-800">
-                        Jadwal Otomatis Cek Ulang (90 Hari):
+                        Jadwal Otomatis Cek Ulang:
                       </span>
                       <DatePicker
                         value={form.recheck_date}
@@ -1040,7 +1357,7 @@ export default function SalesDealDrawer({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
                     <Calendar className="h-3.5 w-3.5 text-brand" />
-                    {tr("sales_drawer_sec_followup", "3. Rencana Follow-Up (Next Action) & Pengingat")}
+                    {tr("sales_drawer_sec_followup", "3. Rencana Follow-Up & Pengingat")}
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
                     {FOLLOWUP_QUICK_PRESETS.map((preset) => {
@@ -1065,8 +1382,8 @@ export default function SalesDealDrawer({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">
-                    Apa Langkah Follow-Up Berikutnya? (Next Action) <span className="text-rose-500">*</span>
+                  <label className="mb-1.5 block text-xs font-semibold text-sub">
+                    Apa Langkah Follow-Up Berikutnya? <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -1119,16 +1436,16 @@ export default function SalesDealDrawer({
                 </div>
               </div>
 
-              {/* Section 4: Status Hambatan (Bottleneck) */}
-              <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
+              {/* Section 4: Status Hambatan */}
+              <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
                   <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-                  {tr("sales_drawer_sec_bottleneck", "4. Status Hambatan (Bottleneck)")}
+                  {tr("sales_drawer_sec_bottleneck", "4. Status Hambatan")}
                 </div>
 
                 <div className="space-y-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
                       Kategori Hambatan
                     </label>
                     <div className="flex items-center gap-2">
@@ -1156,8 +1473,8 @@ export default function SalesDealDrawer({
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Detail Hambatan (Jika Ada)
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      Detail Hambatan
                     </label>
                     <SmartTextarea
                       rows={2}
@@ -1260,25 +1577,35 @@ export default function SalesDealDrawer({
           {activeTab === "legal" && (
             <div className="space-y-4">
               {/* NDA Section */}
-              <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-extrabold text-ink">
-                    Dokumen NDA (Non-Disclosure Agreement)
+              <div className="rounded-2xl border border-border bg-surface2/30 p-5 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="min-w-0 text-sm font-extrabold text-ink">
+                    Dokumen NDA
                   </h3>
-                  {!isCreate && (
-                    <button
-                      type="button"
-                      disabled={creatingTaskKind === "legal_nda"}
-                      onClick={() => handleCreateOneClickTask("legal_nda")}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100"
-                    >
-                      <ListTodo className="h-3.5 w-3.5" />
-                      {creatingTaskKind === "legal_nda" ? "Membuat..." : "1-Klik Buat Task NDA ke Legal"}
-                    </button>
-                  )}
+                  {!isCreate &&
+                    (syncedTaskPreviews.nda.assigned ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 opacity-90 cursor-not-allowed"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        Sudah Assign ke Tim Legal
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={creatingTaskKind === "legal_nda"}
+                        onClick={() => handleCreateOneClickTask("legal_nda")}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
+                      >
+                        <ListTodo className="h-3.5 w-3.5 shrink-0" />
+                        {creatingTaskKind === "legal_nda" ? "Mengirim..." : "Klik Buat Task NDA ke Legal"}
+                      </button>
+                    ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">Status NDA</label>
                     <AppSelect
@@ -1315,6 +1642,16 @@ export default function SalesDealDrawer({
                   </div>
                 </div>
 
+                <SyncedTaskPreviewField
+                  label="Attachment Link dari Tim Legal"
+                  teamLabel="Tim Legal"
+                  previewUrl={syncedTaskPreviews.nda.previewUrl}
+                  taskId={syncedTaskPreviews.nda.taskId}
+                  taskKey={syncedTaskPreviews.nda.taskKey}
+                  onCloseDrawer={onClose}
+                  isCreate={isCreate}
+                />
+
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">Catatan Review NDA</label>
                   <input
@@ -1328,25 +1665,35 @@ export default function SalesDealDrawer({
               </div>
 
               {/* PKS Section */}
-              <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-extrabold text-ink">
-                    Dokumen PKS (Perjanjian Kerja Sama)
+              <div className="rounded-2xl border border-border bg-surface2/30 p-5 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="min-w-0 text-sm font-extrabold text-ink">
+                    Dokumen PKS
                   </h3>
-                  {!isCreate && (
-                    <button
-                      type="button"
-                      disabled={creatingTaskKind === "legal_pks"}
-                      onClick={() => handleCreateOneClickTask("legal_pks")}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-purple-200 bg-purple-50 px-3 text-xs font-bold text-purple-700 transition hover:bg-purple-100"
-                    >
-                      <ListTodo className="h-3.5 w-3.5" />
-                      {creatingTaskKind === "legal_pks" ? "Membuat..." : "1-Klik Buat Task PKS ke Legal"}
-                    </button>
-                  )}
+                  {!isCreate &&
+                    (syncedTaskPreviews.pks.assigned ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 opacity-90 cursor-not-allowed"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        Sudah Assign ke Tim Legal
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={creatingTaskKind === "legal_pks"}
+                        onClick={() => handleCreateOneClickTask("legal_pks")}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-200 bg-purple-50 px-3 text-xs font-bold text-purple-700 transition hover:bg-purple-100 disabled:opacity-60 cursor-pointer"
+                      >
+                        <ListTodo className="h-3.5 w-3.5 shrink-0" />
+                        {creatingTaskKind === "legal_pks" ? "Mengirim..." : "Klik Buat Task PKS ke Legal"}
+                      </button>
+                    ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">Status PKS</label>
                     <AppSelect
@@ -1383,6 +1730,16 @@ export default function SalesDealDrawer({
                   </div>
                 </div>
 
+                <SyncedTaskPreviewField
+                  label="Attachment Link dari Tim Legal"
+                  teamLabel="Tim Legal"
+                  previewUrl={syncedTaskPreviews.pks.previewUrl}
+                  taskId={syncedTaskPreviews.pks.taskId}
+                  taskKey={syncedTaskPreviews.pks.taskKey}
+                  onCloseDrawer={onClose}
+                  isCreate={isCreate}
+                />
+
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">Catatan Review PKS</label>
                   <input
@@ -1398,18 +1755,14 @@ export default function SalesDealDrawer({
               {/* PIC Legal & Target Follow-Up */}
               <div className="rounded-2xl border border-border bg-surface2/30 p-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      PIC Tim Legal Internal
-                    </label>
-                    <AppSelect
-                      value={form.legal_pic_id}
-                      onValueChange={(v) => setField("legal_pic_id", v)}
-                      placeholder="Pilih PIC Legal"
-                      className={selCls}
-                      groups={legalSelectGroups}
-                    />
-                  </div>
+                  <AutoAssignedPicField
+                    label="PIC Tim Legal Internal"
+                    teamLabel="Tim Legal"
+                    assigned={syncedTaskPreviews.legal.assigned}
+                    acceptedPics={syncedTaskPreviews.legal.acceptedPics}
+                    pendingCount={syncedTaskPreviews.legal.pendingCount}
+                    isCreate={isCreate}
+                  />
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       Jadwal Follow-Up Dokumen Legal
@@ -1427,29 +1780,39 @@ export default function SalesDealDrawer({
 
           {activeTab === "invoice" && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-extrabold text-ink">
-                    Detail Tagihan Invoice & Penagihan Finance
+              <div className="rounded-2xl border border-border bg-surface2/30 p-5 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="min-w-0 text-sm font-extrabold text-ink">
+                    Detail Tagihan Invoice
                   </h3>
-                  {!isCreate && (
-                    <button
-                      type="button"
-                      disabled={creatingTaskKind === "finance_invoice"}
-                      onClick={() => handleCreateOneClickTask("finance_invoice")}
-                      className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-800 transition hover:bg-amber-100"
-                    >
-                      <ListTodo className="h-3.5 w-3.5" />
-                      {creatingTaskKind === "finance_invoice"
-                        ? "Membuat..."
-                        : "1-Klik Buat Task Tagih Invoice"}
-                    </button>
-                  )}
+                  {!isCreate &&
+                    (syncedTaskPreviews.invoice.assigned ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 opacity-90 cursor-not-allowed"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        Sudah Assign ke Tim Finance
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={creatingTaskKind === "finance_invoice"}
+                        onClick={() => handleCreateOneClickTask("finance_invoice")}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-amber-300 bg-amber-50 px-3 text-xs font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60 cursor-pointer"
+                      >
+                        <ListTodo className="h-3.5 w-3.5 shrink-0" />
+                        {creatingTaskKind === "finance_invoice"
+                          ? "Mengirim..."
+                          : "Klik Buat Task Tagih Invoice"}
+                      </button>
+                    ))}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Nomor Invoice</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">Nomor Invoice</label>
                     <input
                       type="text"
                       value={form.invoice_number}
@@ -1459,7 +1822,7 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Status Tagihan</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">Status Tagihan</label>
                     <AppSelect
                       value={form.invoice_status}
                       onValueChange={(v) => setField("invoice_status", v)}
@@ -1471,8 +1834,8 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Nominal Tagihan (IDR)
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      Nominal Tagihan
                     </label>
                     <IdrCurrencyInput
                       value={form.invoice_amount}
@@ -1481,20 +1844,16 @@ export default function SalesDealDrawer({
                       className={`${inpCls} font-bold tabular-nums`}
                     />
                   </div>
+                  <AutoAssignedPicField
+                    label="PIC Tim Finance"
+                    teamLabel="Tim Finance"
+                    assigned={syncedTaskPreviews.invoice.assigned}
+                    acceptedPics={syncedTaskPreviews.invoice.acceptedPics}
+                    pendingCount={syncedTaskPreviews.invoice.pendingCount}
+                    isCreate={isCreate}
+                  />
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      PIC Tim Finance
-                    </label>
-                    <AppSelect
-                      value={form.finance_pic_id}
-                      onValueChange={(v) => setField("finance_pic_id", v)}
-                      placeholder="Pilih PIC Finance"
-                      className={selCls}
-                      groups={financeSelectGroups}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
                       Tanggal Invoice Dikirim
                     </label>
                     <DatePicker
@@ -1504,8 +1863,8 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tanggal Jatuh Tempo (Due Date)
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      Tanggal Jatuh Tempo
                     </label>
                     <DatePicker
                       value={form.invoice_due_date}
@@ -1526,6 +1885,16 @@ export default function SalesDealDrawer({
                     </div>
                   )}
                 </div>
+
+                <SyncedTaskPreviewField
+                  label="Attachment Link dari Tim Finance"
+                  teamLabel="Tim Finance"
+                  previewUrl={syncedTaskPreviews.invoice.previewUrl}
+                  taskId={syncedTaskPreviews.invoice.taskId}
+                  taskKey={syncedTaskPreviews.invoice.taskKey}
+                  onCloseDrawer={onClose}
+                  isCreate={isCreate}
+                />
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">
@@ -1562,8 +1931,8 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tanggal Berakhir Kontrak (Renewal)
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      Tanggal Berakhir Kontrak
                     </label>
                     <DatePicker
                       value={form.contract_end_date}
@@ -1572,8 +1941,8 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Jadwal Sapa Rutin (Check-In 30 Hari)
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      Jadwal Sapa Rutin
                     </label>
                     <DatePicker
                       value={form.checkin_30d_date}
@@ -1582,8 +1951,8 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Jadwal Penawaran Upsell (60 Hari)
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      Jadwal Penawaran Upsell
                     </label>
                     <DatePicker
                       value={form.upsell_60d_date}
@@ -1594,7 +1963,7 @@ export default function SalesDealDrawer({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">
+                  <label className="mb-1.5 block text-xs font-semibold text-sub">
                     Catatan Potensi Upsell / Cross-Sell
                   </label>
                   <SmartTextarea
@@ -1614,7 +1983,7 @@ export default function SalesDealDrawer({
                       onChange={(e) => setField("in_nurture", e.target.checked)}
                       className="h-4 w-4 rounded-sm border-border text-brand"
                     />
-                    Masukkan ke Daftar Siklus Nurture (Sapa Berkala)
+                    Masukkan ke Daftar Siklus Nurture
                   </label>
                   <div className="w-48">
                     <DatePicker

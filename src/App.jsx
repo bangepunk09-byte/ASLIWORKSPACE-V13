@@ -8,7 +8,7 @@ import { routeLoaders } from "./lib/routePreload";
 import { isValidRoomSlug, roomStorageKey } from "./lib/roomContext";
 
 import Dashboard from "./pages/Dashboard";
-import Login from "./pages/Login";
+const Login = lazy(routeLoaders["/login"]);
 const Beranda = lazy(routeLoaders["/beranda"]);
 const Employees = lazy(routeLoaders["/employee"]);
 const Messages = lazy(routeLoaders["/messages"]);
@@ -204,8 +204,8 @@ function Router() {
   if (location.hash?.includes("session_id=")) return <AuthCallback />;
   return (
     <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/w/:slug/login" element={<Login />} />
+      <Route path="/login" element={<LazyPage><Login /></LazyPage>} />
+      <Route path="/w/:slug/login" element={<LazyPage><Login /></LazyPage>} />
       <Route
         path="/platform-owner"
         element={

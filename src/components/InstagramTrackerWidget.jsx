@@ -262,7 +262,15 @@ export default function InstagramTrackerWidget() {
   }, [commitAccounts]);
 
   useEffect(() => {
-    loadAccounts();
+    const hasCached = readCachedAccounts().length > 0;
+    if (!hasCached) {
+      loadAccounts();
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      loadAccounts();
+    }, 900);
+    return () => clearTimeout(timer);
   }, [loadAccounts]);
 
   useEffect(() => {

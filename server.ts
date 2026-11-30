@@ -32,6 +32,8 @@ import {
   canAccessSalesPipelineServer,
   buildSalesOverviewForUser,
   syncSalesDealOnTaskStatusChange,
+  syncSalesDealOnTaskLinkChange,
+  syncSalesDealOnTaskAssignmentChange,
 } from './src/server/salesPipeline.js';
 import {
   getMasterKey,
@@ -11015,6 +11017,7 @@ async function startServer() {
     }
 
     const oldStatus = t.status;
+    const oldLinkUrl = String(t.link_url || "").trim();
 
     // Strict automatic computation of status compliance:
     const effectiveDeadline = req.body.deadline !== undefined ? req.body.deadline : t.deadline;
@@ -11123,6 +11126,13 @@ async function startServer() {
 
     if ((t.status === "done" && oldStatus !== "done") || (t.status !== "done" && oldStatus === "done")) {
       syncSalesDealOnTaskStatusChange(db, t, user, t.status === "done", broadcast);
+    }
+    const newLinkUrl = String(t.link_url || "").trim();
+    if (newLinkUrl !== oldLinkUrl) {
+      syncSalesDealOnTaskLinkChange(db, t, user, oldLinkUrl, broadcast);
+    }
+    if (req.body.assignee_ids !== undefined || req.body.assignee_id !== undefined) {
+      syncSalesDealOnTaskAssignmentChange(db, t, user, "sync", broadcast);
     }
 
     saveDbToFile(true);
@@ -11329,6 +11339,7 @@ async function startServer() {
       }
     });
 
+    syncSalesDealOnTaskAssignmentChange(db, t, curUser, decision as "accept" | "reject", broadcast);
     saveDbToFile(true);
     broadcast({ type: "tasks:changed", task: t });
     broadcast({ type: "conversations:changed" });
@@ -19437,6 +19448,7 @@ async function startServer() {
     broadcast,
     createNotification,
     normalizeEmployeeOrgLevel,
+    sendTaskAssignmentInvites,
   });
 
   // Periodic HR contract/probation expiry & Sales pipeline reminder sweep

@@ -12,6 +12,11 @@ export interface SalesPipelineDeps {
   createNotification: (payload: any) => any;
   normalizeEmployeeOrgLevel: (lvl: any) => string | null;
   createAuditLog?: (actorId: string, action: string, meta?: any) => void;
+  sendTaskAssignmentInvites?: (
+    task: any,
+    rawTargetIds: string[],
+    actor: any
+  ) => Array<{ user_id: string; name: string; invite_id: string; conversation_id: string; message_id: string }>;
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -582,6 +587,17 @@ function getActiveHumanUsers(db: Record<string, any>): any[] {
   return (db.users || []).filter(
     (u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "suspended" && u.status !== "deleted"
   );
+}
+
+function getActiveDepartmentMemberIds(
+  db: Record<string, any>,
+  kind: "legal_nda" | "legal_pks" | "finance"
+): string[] {
+  const bucket = kind === "finance" ? "finance" : "legal";
+  return getActiveHumanUsers(db)
+    .filter((u: any) => resolveSalesTeamBucket(u) === bucket)
+    .map((u: any) => String(u.user_id || "").trim())
+    .filter(Boolean);
 }
 
 function resolveDepartmentAssignees(
@@ -1194,6 +1210,8 @@ export function upsertSalesDealTask(
     completedNote?: string;
     syncStatus?: boolean;
     quickFollowupOnSameStage?: boolean;
+    leaveUnassignedForBroadcast?: boolean;
+    preserveExistingAssignees?: boolean;
   } = {}
 ): { task: any; created: boolean; prevAssigneeIds: string[]; canonicalKind: "next_action" | "legal_nda" | "legal_pks" | "finance" | "escalation"; board: any } {
   const { db, broadcast } = deps;
@@ -1272,7 +1290,12 @@ export function upsertSalesDealTask(
         addDaysIso(todayIso(), 14)
       : pickValidDate(deal.next_action_date) || todayIso());
 
-  const assigneeIds = resolveDepartmentAssignees(db, deal, canonicalKind, opts.assigneeIds);
+  const isBroadcastDeptTask =
+    Boolean(opts.leaveUnassignedForBroadcast) &&
+    (canonicalKind === "legal_nda" || canonicalKind === "legal_pks" || canonicalKind === "finance");
+  const assigneeIds = isBroadcastDeptTask
+    ? []
+    : resolveDepartmentAssignees(db, deal, canonicalKind, opts.assigneeIds);
 
   const targetStatus = mapDealProgressToTaskStatus(db, board, deal, canonicalKind, {
     docType: opts.docType || (canonicalKind === "legal_pks" ? "pks" : canonicalKind === "legal_nda" ? "nda" : undefined),
@@ -1292,7 +1315,7 @@ export function upsertSalesDealTask(
     existingTask.department = board.department || existingTask.department || "Sales";
     existingTask.sales_deal_id = deal.id;
     existingTask.sales_task_kind = canonicalKind;
-    if (assigneeIds.length > 0) {
+    if (!opts.preserveExistingAssignees && !isBroadcastDeptTask && assigneeIds.length > 0) {
       existingTask.assignee_ids = assigneeIds;
       existingTask.assignee_id = assigneeIds[0];
     }
@@ -1560,53 +1583,25 @@ function syncAutoDepartmentTasksForDeal(
   }
 
   const results: Array<{ task: any; created: boolean; board: any; canonicalKind: string }> = [];
-  const nda = deal.legal_tracker?.nda || {};
-  const pks = deal.legal_tracker?.pks || {};
-  const inv = deal.invoice_tracker || {};
-  const isClosedLost = deal.stage === "closed_lost";
-  const prev = opts.prevSnapshot || {};
+  const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
+  const hasActiveTask = (tid?: string | null) =>
+    Boolean(tid && allTasks.some((t: any) => t && t.id === tid && !t.archived));
 
-  const shouldNda =
-    deal.stage === "nda" ||
-    (!isClosedLost && Boolean(nda.status) && nda.status !== "not_started") ||
-    Boolean(deal.linked_tasks?.legal_nda_task_id) ||
-    (!isClosedLost && Boolean(String(nda.notes || "").trim()));
-
-  const shouldPks =
-    deal.stage === "pks" ||
-    (!isClosedLost && Boolean(pks.status) && pks.status !== "not_started") ||
-    Boolean(deal.linked_tasks?.legal_pks_task_id) ||
-    (!isClosedLost && Boolean(String(pks.notes || "").trim()));
-
-  const shouldFinance =
-    deal.stage === "po_invoice" ||
-    (!isClosedLost && Boolean(inv.status) && inv.status !== "not_sent") ||
-    Boolean(deal.linked_tasks?.finance_task_id) ||
-    (!isClosedLost && Boolean(String(inv.invoice_number || "").trim())) ||
-    (!isClosedLost && Boolean(String(inv.notes || "").trim()));
+  // Legal NDA, Legal PKS, and Finance Invoice tasks are only created explicitly when Sales
+  // clicks "Klik Buat Task ..." so broadcast invites are sent intentionally and never double-created.
+  // If already assigned, keep their brief & status synced while preserving accepted PIC assignees.
+  const shouldNda = hasActiveTask(deal.linked_tasks?.legal_nda_task_id);
+  const shouldPks = hasActiveTask(deal.linked_tasks?.legal_pks_task_id);
+  const shouldFinance = hasActiveTask(deal.linked_tasks?.finance_task_id);
 
   if (shouldNda) {
     const res = upsertSalesDealTask(deps, deal, "legal_nda", {
       actorId: opts.actorUser?.user_id,
       docType: "nda",
       syncStatus: true,
+      preserveExistingAssignees: true,
     });
     results.push(res);
-    const currentIds: string[] = Array.isArray(res.task?.assignee_ids) ? res.task.assignee_ids : [];
-    const newlyAddedIds = res.created
-      ? currentIds
-      : currentIds.filter((uid) => !res.prevAssigneeIds.includes(uid) && uid !== prev.legalNdaPicId);
-    if (newlyAddedIds.length > 0) {
-      notifyDepartmentTaskAssignment(deps, {
-        deal,
-        task: res.task,
-        board: res.board,
-        canonicalKind: "legal_nda",
-        recipientIds: newlyAddedIds,
-        actorUser: opts.actorUser,
-        created: res.created,
-      });
-    }
   }
 
   if (shouldPks) {
@@ -1614,46 +1609,18 @@ function syncAutoDepartmentTasksForDeal(
       actorId: opts.actorUser?.user_id,
       docType: "pks",
       syncStatus: true,
+      preserveExistingAssignees: true,
     });
     results.push(res);
-    const currentIds: string[] = Array.isArray(res.task?.assignee_ids) ? res.task.assignee_ids : [];
-    const newlyAddedIds = res.created
-      ? currentIds
-      : currentIds.filter((uid) => !res.prevAssigneeIds.includes(uid) && uid !== prev.legalPksPicId);
-    if (newlyAddedIds.length > 0) {
-      notifyDepartmentTaskAssignment(deps, {
-        deal,
-        task: res.task,
-        board: res.board,
-        canonicalKind: "legal_pks",
-        recipientIds: newlyAddedIds,
-        actorUser: opts.actorUser,
-        created: res.created,
-      });
-    }
   }
 
   if (shouldFinance) {
     const res = upsertSalesDealTask(deps, deal, "finance", {
       actorId: opts.actorUser?.user_id,
       syncStatus: true,
+      preserveExistingAssignees: true,
     });
     results.push(res);
-    const currentIds: string[] = Array.isArray(res.task?.assignee_ids) ? res.task.assignee_ids : [];
-    const newlyAddedIds = res.created
-      ? currentIds
-      : currentIds.filter((uid) => !res.prevAssigneeIds.includes(uid) && uid !== prev.financePicId);
-    if (newlyAddedIds.length > 0) {
-      notifyDepartmentTaskAssignment(deps, {
-        deal,
-        task: res.task,
-        board: res.board,
-        canonicalKind: "finance",
-        recipientIds: newlyAddedIds,
-        actorUser: opts.actorUser,
-        created: res.created,
-      });
-    }
   }
 
   return results;
@@ -1726,6 +1693,212 @@ export function syncSalesDealOnTaskStatusChange(
       id: `act_tsync_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       type: "task_reopened",
       text: `Card Tugas ${taskKey} ("${task.title}") dibuka kembali di Menu Tugas oleh ${actorName}.`,
+      task_id: task.id,
+      task_key: taskKey,
+      actor_id: actorId,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+  }
+
+  broadcast?.({ type: "sales:changed", deal_id: linkedDeal.id });
+  return linkedDeal;
+}
+
+export function syncSalesDealOnTaskLinkChange(
+  db: Record<string, any>,
+  task: any,
+  actorUser: any,
+  prevLinkUrl: string,
+  broadcast?: (payload: any) => void
+) {
+  if (!task || !Array.isArray(db.sales_deals)) return null;
+  const linkedDeal = db.sales_deals.find((d: any) => {
+    if (!d) return false;
+    if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
+    const lt = d.linked_tasks;
+    if (!lt || typeof lt !== "object") return false;
+    return (
+      lt.next_action_task_id === task.id ||
+      lt.legal_nda_task_id === task.id ||
+      lt.legal_pks_task_id === task.id ||
+      lt.legal_task_id === task.id ||
+      lt.finance_task_id === task.id ||
+      lt.escalation_task_id === task.id
+    );
+  });
+  if (!linkedDeal) return null;
+
+  const nextLink = String(task.link_url || "").trim();
+  const prevLink = String(prevLinkUrl || "").trim();
+  if (nextLink === prevLink) return linkedDeal;
+
+  const nowIso = new Date().toISOString();
+  const actorId = actorUser?.user_id || linkedDeal.sales_owner_id || "user_admin1";
+  const actorName = actorUser?.name || "Tim";
+  const taskKey = task.key || task.number_str || "Task";
+  const lt = linkedDeal.linked_tasks && typeof linkedDeal.linked_tasks === "object" ? linkedDeal.linked_tasks : {};
+
+  const isNda =
+    lt.legal_nda_task_id === task.id ||
+    task.sales_task_kind === "legal_nda" ||
+    (lt.legal_task_id === task.id && (task.sales_doc_type === "nda" || (!lt.legal_nda_task_id && task.sales_doc_type !== "pks")));
+  const isPks =
+    lt.legal_pks_task_id === task.id ||
+    task.sales_task_kind === "legal_pks" ||
+    (lt.legal_task_id === task.id && task.sales_doc_type === "pks");
+  const isFinance =
+    lt.finance_task_id === task.id ||
+    task.sales_task_kind === "finance";
+
+  const syncedTargets: string[] = [];
+
+  if (isNda) {
+    if (!linkedDeal.legal_tracker || typeof linkedDeal.legal_tracker !== "object") {
+      linkedDeal.legal_tracker = {};
+    }
+    if (!linkedDeal.legal_tracker.nda || typeof linkedDeal.legal_tracker.nda !== "object") {
+      linkedDeal.legal_tracker.nda = {};
+    }
+    linkedDeal.legal_tracker.nda.preview_url = nextLink;
+    linkedDeal.legal_tracker.nda.preview_updated_at = nowIso;
+    syncedTargets.push("NDA");
+  }
+
+  if (isPks) {
+    if (!linkedDeal.legal_tracker || typeof linkedDeal.legal_tracker !== "object") {
+      linkedDeal.legal_tracker = {};
+    }
+    if (!linkedDeal.legal_tracker.pks || typeof linkedDeal.legal_tracker.pks !== "object") {
+      linkedDeal.legal_tracker.pks = {};
+    }
+    linkedDeal.legal_tracker.pks.preview_url = nextLink;
+    linkedDeal.legal_tracker.pks.preview_updated_at = nowIso;
+    syncedTargets.push("PKS");
+  }
+
+  if (isFinance) {
+    if (!linkedDeal.invoice_tracker || typeof linkedDeal.invoice_tracker !== "object") {
+      linkedDeal.invoice_tracker = {};
+    }
+    linkedDeal.invoice_tracker.preview_url = nextLink;
+    linkedDeal.invoice_tracker.preview_updated_at = nowIso;
+    syncedTargets.push("Invoice");
+  }
+
+  linkedDeal.updated_at = nowIso;
+  if (syncedTargets.length > 0) {
+    if (!Array.isArray(linkedDeal.activity_logs)) {
+      linkedDeal.activity_logs = [];
+    }
+    const targetLabel = syncedTargets.join(" & ");
+    const summaryText = nextLink
+      ? `${actorName} melampirkan link Preview ${targetLabel} di Card Tugas ${taskKey}.`
+      : `${actorName} menghapus link Preview ${targetLabel} di Card Tugas ${taskKey}.`;
+    linkedDeal.activity_logs.unshift({
+      id: `act_tlink_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "task_preview_link",
+      text: summaryText,
+      task_id: task.id,
+      task_key: taskKey,
+      preview_url: nextLink,
+      actor_id: actorId,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+  }
+
+  broadcast?.({ type: "sales:changed", deal_id: linkedDeal.id });
+  return linkedDeal;
+}
+
+export function syncSalesDealOnTaskAssignmentChange(
+  db: Record<string, any>,
+  task: any,
+  actorUser: any,
+  decision: "accept" | "reject" | "sync",
+  broadcast?: (payload: any) => void
+) {
+  if (!task || !Array.isArray(db.sales_deals)) return null;
+  const linkedDeal = db.sales_deals.find((d: any) => {
+    if (!d) return false;
+    if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
+    const lt = d.linked_tasks;
+    if (!lt || typeof lt !== "object") return false;
+    return (
+      lt.next_action_task_id === task.id ||
+      lt.legal_nda_task_id === task.id ||
+      lt.legal_pks_task_id === task.id ||
+      lt.legal_task_id === task.id ||
+      lt.finance_task_id === task.id ||
+      lt.escalation_task_id === task.id
+    );
+  });
+  if (!linkedDeal) return null;
+
+  const nowIso = new Date().toISOString();
+  const actorId = actorUser?.user_id || linkedDeal.sales_owner_id || "user_admin1";
+  const actorName = actorUser?.name || "Anggota Tim";
+  const taskKey = task.key || task.number_str || "Task";
+  const lt = linkedDeal.linked_tasks && typeof linkedDeal.linked_tasks === "object" ? linkedDeal.linked_tasks : {};
+
+  const isNda =
+    lt.legal_nda_task_id === task.id ||
+    task.sales_task_kind === "legal_nda" ||
+    (lt.legal_task_id === task.id && (task.sales_doc_type === "nda" || (!lt.legal_nda_task_id && task.sales_doc_type !== "pks")));
+  const isPks =
+    lt.legal_pks_task_id === task.id ||
+    task.sales_task_kind === "legal_pks" ||
+    (lt.legal_task_id === task.id && task.sales_doc_type === "pks");
+  const isFinance =
+    lt.finance_task_id === task.id ||
+    task.sales_task_kind === "finance";
+
+  const activeAssigneeIds: string[] = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(task.assignee_ids) ? task.assignee_ids : []),
+        ...(task.assignee_id ? [task.assignee_id] : []),
+      ]
+        .map((id: any) => String(id || "").trim())
+        .filter(Boolean)
+    )
+  );
+
+  const targets: string[] = [];
+  if (isNda) {
+    if (!linkedDeal.legal_tracker || typeof linkedDeal.legal_tracker !== "object") linkedDeal.legal_tracker = {};
+    if (!linkedDeal.legal_tracker.nda || typeof linkedDeal.legal_tracker.nda !== "object") linkedDeal.legal_tracker.nda = {};
+    linkedDeal.legal_tracker.nda.pic_user_ids = activeAssigneeIds;
+    linkedDeal.legal_tracker.nda.pic_user_id = activeAssigneeIds[0] || "";
+    targets.push("NDA");
+  }
+  if (isPks) {
+    if (!linkedDeal.legal_tracker || typeof linkedDeal.legal_tracker !== "object") linkedDeal.legal_tracker = {};
+    if (!linkedDeal.legal_tracker.pks || typeof linkedDeal.legal_tracker.pks !== "object") linkedDeal.legal_tracker.pks = {};
+    linkedDeal.legal_tracker.pks.pic_user_ids = activeAssigneeIds;
+    linkedDeal.legal_tracker.pks.pic_user_id = activeAssigneeIds[0] || "";
+    targets.push("PKS");
+  }
+  if (isFinance) {
+    if (!linkedDeal.invoice_tracker || typeof linkedDeal.invoice_tracker !== "object") linkedDeal.invoice_tracker = {};
+    linkedDeal.invoice_tracker.pic_finance_ids = activeAssigneeIds;
+    linkedDeal.invoice_tracker.pic_finance_id = activeAssigneeIds[0] || "";
+    targets.push("Invoice");
+  }
+
+  linkedDeal.updated_at = nowIso;
+  if (targets.length > 0 && (decision === "accept" || decision === "reject")) {
+    if (!Array.isArray(linkedDeal.activity_logs)) linkedDeal.activity_logs = [];
+    const targetLabel = targets.join(" & ");
+    const summaryText =
+      decision === "accept"
+        ? `${actorName} menerima penugasan ${targetLabel} pada Card Tugas ${taskKey}.`
+        : `${actorName} menolak penugasan ${targetLabel} pada Card Tugas ${taskKey}.`;
+    linkedDeal.activity_logs.unshift({
+      id: `act_tresp_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: decision === "accept" ? "task_assignment_accepted" : "task_assignment_rejected",
+      text: summaryText,
       task_id: task.id,
       task_key: taskKey,
       actor_id: actorId,
@@ -2718,17 +2891,19 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   const recheckDaysFromToday = diffDaysFromToday(deal.recheck_date);
 
   // Verify linked tasks still exist
-  const rawLinked =
+  const origLinked =
     deal.linked_tasks && typeof deal.linked_tasks === "object" && !Array.isArray(deal.linked_tasks)
-      ? { ...deal.linked_tasks }
+      ? deal.linked_tasks
       : {};
+  const rawLinked: Record<string, any> = { ...origLinked };
   const linkedTaskList: any[] = [];
   const seenLinkedIds = new Set<string>();
   const boards = Array.isArray(db.boards) ? db.boards : [];
+  const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
   for (const k of ["next_action", "legal_nda", "legal_pks", "legal", "finance", "escalation"]) {
     const tid = rawLinked[`${k}_task_id`];
     if (tid) {
-      const found = (db.tasks || []).find((t: any) => t && t.id === tid && !t.archived);
+      const found = allTasks.find((t: any) => t && t.id === tid && !t.archived);
       if (!found) {
         rawLinked[`${k}_task_id`] = null;
         rawLinked[`${k}_task_key`] = null;
@@ -2745,6 +2920,9 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
             title: found.title,
             status: found.status,
             kind: k,
+            link_url: String(found.link_url || "").trim(),
+            assignee_ids: Array.isArray(found.assignee_ids) ? found.assignee_ids : [],
+            pending_assignees: Array.isArray(found.pending_assignees) ? found.pending_assignees : [],
             board_id: found.board_id,
             board_name: taskBoard?.name || taskBoard?.department || found.department || "",
           });
@@ -2752,6 +2930,109 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
       }
     }
   }
+
+  // Resolve live Preview attachment links & accepted/pending PICs from linked Legal (NDA / PKS) & Finance (Invoice) tasks
+  // Include archived tasks as fallback so completed/archived task links remain visible on the deal.
+  const findTaskAny = (tid?: string | null) =>
+    tid ? allTasks.find((t: any) => t && t.id === tid) || null : null;
+  const findTaskByDealKind = (kind: string) => {
+    const matches = allTasks.filter(
+      (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === kind
+    );
+    if (matches.length === 0) return null;
+    const active = matches.find((t: any) => !t.archived);
+    return active || matches[0];
+  };
+  const legacyLegalTask = findTaskAny(origLinked.legal_task_id);
+  const ndaTask =
+    findTaskAny(origLinked.legal_nda_task_id) ||
+    findTaskByDealKind("legal_nda") ||
+    (legacyLegalTask && legacyLegalTask.sales_doc_type !== "pks" ? legacyLegalTask : null);
+  const pksTask =
+    findTaskAny(origLinked.legal_pks_task_id) ||
+    findTaskByDealKind("legal_pks") ||
+    (legacyLegalTask && legacyLegalTask.sales_doc_type === "pks" ? legacyLegalTask : null);
+  const financeTask =
+    findTaskAny(origLinked.finance_task_id) ||
+    findTaskByDealKind("finance");
+
+  const ndaPreviewLink = ndaTask
+    ? String(ndaTask.link_url || "").trim()
+    : String(ndaObj.preview_url || "").trim();
+  const pksPreviewLink = pksTask
+    ? String(pksTask.link_url || "").trim()
+    : String(pksObj.preview_url || "").trim();
+  const invoicePreviewLink = financeTask
+    ? String(financeTask.link_url || "").trim()
+    : String(invObj.preview_url || "").trim();
+
+  const extractTaskPicMeta = (taskObj: any) => {
+    if (!taskObj) {
+      return {
+        assigned: false,
+        acceptedPics: [] as Array<{ user_id: string; name: string; avatar: string }>,
+        pendingPics: [] as Array<{ user_id: string; name: string }>,
+        pendingCount: 0,
+      };
+    }
+    const rawIds: string[] = Array.from(
+      new Set(
+        [
+          ...(Array.isArray(taskObj.assignee_ids) ? taskObj.assignee_ids : []),
+          ...(taskObj.assignee_id ? [taskObj.assignee_id] : []),
+        ]
+          .map((id: any) => String(id || "").trim())
+          .filter(Boolean)
+      )
+    );
+    const acceptedPics = rawIds
+      .map((uid) => {
+        const u = users.find((x: any) => x && x.user_id === uid);
+        if (!u) return null;
+        return {
+          user_id: u.user_id,
+          name: u.name || u.email || uid,
+          avatar: u.avatar || u.picture || "",
+        };
+      })
+      .filter(Boolean) as Array<{ user_id: string; name: string; avatar: string }>;
+
+    const pendingList = Array.isArray(taskObj.pending_assignees)
+      ? taskObj.pending_assignees.filter((p: any) => p && p.status === "pending" && p.user_id)
+      : [];
+    const seenPending = new Set<string>();
+    const pendingPics: Array<{ user_id: string; name: string }> = [];
+    for (const p of pendingList) {
+      const uid = String(p.user_id);
+      if (seenPending.has(uid) || rawIds.includes(uid)) continue;
+      seenPending.add(uid);
+      const u = users.find((x: any) => x && x.user_id === uid);
+      pendingPics.push({ user_id: uid, name: u?.name || p.name || "Anggota Tim" });
+    }
+    return {
+      assigned: true,
+      acceptedPics,
+      pendingPics,
+      pendingCount: pendingPics.length,
+    };
+  };
+
+  const ndaPicMeta = extractTaskPicMeta(ndaTask);
+  const pksPicMeta = extractTaskPicMeta(pksTask);
+  const financePicMeta = extractTaskPicMeta(financeTask);
+
+  // Deduplicated union of accepted PICs & pending invites across Legal NDA + PKS tasks
+  const legalAcceptedMap = new Map<string, { user_id: string; name: string; avatar: string }>();
+  for (const p of [...ndaPicMeta.acceptedPics, ...pksPicMeta.acceptedPics]) {
+    if (!legalAcceptedMap.has(p.user_id)) legalAcceptedMap.set(p.user_id, p);
+  }
+  const legalAcceptedPics = Array.from(legalAcceptedMap.values());
+  const legalPendingSet = new Set<string>();
+  for (const p of [...ndaPicMeta.pendingPics, ...pksPicMeta.pendingPics]) {
+    if (!legalAcceptedMap.has(p.user_id)) legalPendingSet.add(p.user_id);
+  }
+  const legalAssigned = ndaPicMeta.assigned || pksPicMeta.assigned;
+  const legalPendingCount = legalPendingSet.size;
 
   let healthTone: "good" | "warn" | "danger" = "good";
   let healthLabel = "Berjalan Lancar";
@@ -2776,6 +3057,18 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   }
 
   const legalPicUser = legalPksPic || legalNdaPic;
+  const resolvedLegalPicName =
+    legalAcceptedPics.length > 0
+      ? legalAcceptedPics.map((p) => p.name).join(", ")
+      : legalAssigned
+      ? "Menunggu Tim Legal"
+      : legalPicUser?.name || "Tim Legal";
+  const resolvedFinancePicName =
+    financePicMeta.acceptedPics.length > 0
+      ? financePicMeta.acceptedPics.map((p) => p.name).join(", ")
+      : financePicMeta.assigned
+      ? "Menunggu Tim Finance"
+      : financePic?.name || "Tim Finance";
 
   return {
     ...deal,
@@ -2783,14 +3076,30 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     in_nurture: inNurture,
     sales_owner_name: owner?.name || "Tim Sales",
     sales_owner_avatar: owner?.avatar || owner?.picture || "",
-    legal_nda_pic_name: legalNdaPic?.name || "Tim Legal",
-    legal_pks_pic_name: legalPksPic?.name || "Tim Legal",
-    legal_pic_id: pksObj.pic_user_id || ndaObj.pic_user_id || deal.legal_pic_id || "",
-    legal_pic_name: legalPicUser?.name || "Tim Legal",
+    legal_nda_pic_name:
+      ndaPicMeta.acceptedPics.length > 0
+        ? ndaPicMeta.acceptedPics.map((p) => p.name).join(", ")
+        : ndaPicMeta.assigned
+        ? "Menunggu Tim Legal"
+        : legalNdaPic?.name || "Tim Legal",
+    legal_pks_pic_name:
+      pksPicMeta.acceptedPics.length > 0
+        ? pksPicMeta.acceptedPics.map((p) => p.name).join(", ")
+        : pksPicMeta.assigned
+        ? "Menunggu Tim Legal"
+        : legalPksPic?.name || "Tim Legal",
+    legal_pic_id: legalAcceptedPics[0]?.user_id || pksObj.pic_user_id || ndaObj.pic_user_id || deal.legal_pic_id || "",
+    legal_pic_name: resolvedLegalPicName,
+    legal_assigned: legalAssigned,
+    legal_accepted_pics: legalAcceptedPics,
+    legal_pending_count: legalPendingCount,
     legal_followup_date:
       pksObj.custom_followup_date || ndaObj.custom_followup_date || deal.legal_followup_date || "",
-    finance_pic_id: invObj.pic_finance_id || deal.finance_pic_id || "",
-    finance_pic_name: financePic?.name || "Tim Finance",
+    finance_pic_id: financePicMeta.acceptedPics[0]?.user_id || invObj.pic_finance_id || deal.finance_pic_id || "",
+    finance_pic_name: resolvedFinancePicName,
+    finance_assigned: financePicMeta.assigned,
+    finance_accepted_pics: financePicMeta.acceptedPics,
+    finance_pending_count: financePicMeta.pendingCount,
     stage_label: STAGE_LABEL_BY_ID[deal.stage] || deal.stage,
     days_in_stage: daysInStage,
     stage_max_days: stageMaxDays,
@@ -2818,11 +3127,25 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     nda_position: ndaPosition,
     nda_updated_at: ndaObj.updated_at || "",
     nda_note: ndaNote,
+    nda_preview_link: ndaPreviewLink,
+    nda_assigned: ndaPicMeta.assigned,
+    nda_accepted_pics: ndaPicMeta.acceptedPics,
+    nda_pending_count: ndaPicMeta.pendingCount,
+    nda_task_id: ndaTask?.id || rawLinked.legal_nda_task_id || null,
+    nda_task_key: ndaTask ? ndaTask.key || ndaTask.number_str || "Task" : rawLinked.legal_nda_task_key || null,
+    nda_task_status: ndaTask?.status || null,
     pks_status: pksStatus,
     pks_draft_version: pksDraftVersion,
     pks_position: pksPosition,
     pks_updated_at: pksObj.updated_at || "",
     pks_note: pksNote,
+    pks_preview_link: pksPreviewLink,
+    pks_assigned: pksPicMeta.assigned,
+    pks_accepted_pics: pksPicMeta.acceptedPics,
+    pks_pending_count: pksPicMeta.pendingCount,
+    pks_task_id: pksTask?.id || rawLinked.legal_pks_task_id || null,
+    pks_task_key: pksTask ? pksTask.key || pksTask.number_str || "Task" : rawLinked.legal_pks_task_key || null,
+    pks_task_status: pksTask?.status || null,
     // Flat invoice fields for frontend convenience
     invoice_number: invObj.invoice_number ?? deal.invoice_number ?? "",
     invoice_amount: Number(invObj.amount ?? deal.invoice_amount ?? deal.deal_value ?? 0),
@@ -2831,6 +3154,13 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     invoice_due_date: invDueDate || "",
     invoice_paid_date: invObj.paid_date || deal.invoice_paid_date || "",
     invoice_note: invObj.notes ?? deal.invoice_note ?? "",
+    invoice_preview_link: invoicePreviewLink,
+    invoice_assigned: financePicMeta.assigned,
+    invoice_accepted_pics: financePicMeta.acceptedPics,
+    invoice_pending_count: financePicMeta.pendingCount,
+    invoice_task_id: financeTask?.id || rawLinked.finance_task_id || null,
+    invoice_task_key: financeTask ? financeTask.key || financeTask.number_str || "Task" : rawLinked.finance_task_key || null,
+    invoice_task_status: financeTask?.status || null,
     // Flat client lifecycle fields
     contract_start_date: contractStartDate || "",
     contract_end_date: contractEndDate || "",
@@ -5460,19 +5790,96 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     }
 
     const canonicalKind = resolveCanonicalTaskKind(kind, docType, deal);
+    const isTeamBroadcastKind =
+      canonicalKind === "legal_nda" || canonicalKind === "legal_pks" || canonicalKind === "finance";
+
+    // Anti-double guard for Legal NDA, Legal PKS, and Finance Invoice tasks
+    if (isTeamBroadcastKind) {
+      const idField = `${canonicalKind}_task_id`;
+      const existingId = deal.linked_tasks?.[idField];
+      const existingTask =
+        (existingId && (db.tasks || []).find((t: any) => t && t.id === existingId && !t.archived)) ||
+        (db.tasks || []).find(
+          (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived
+        ) ||
+        null;
+
+      if (existingTask) {
+        const board =
+          (db.boards || []).find((b: any) => b && b.id === existingTask.board_id) ||
+          ensureDepartmentBoard(db, canonicalKind, reqUser.user_id);
+        return res.json({
+          created: false,
+          already_assigned: true,
+          invited_count: Array.isArray(existingTask.pending_assignees)
+            ? existingTask.pending_assignees.filter((p: any) => p && p.status === "pending").length
+            : 0,
+          task: existingTask,
+          board_name: board?.name || board?.department || (canonicalKind === "finance" ? "Finance" : "Legal"),
+          deal: decorateSalesDeal(deal, db),
+        });
+      }
+    }
+
     const explicitIds = Array.isArray(body.assignee_ids) && body.assignee_ids.length > 0 ? body.assignee_ids : undefined;
 
     const result = upsertSalesDealTask(deps, deal, canonicalKind, {
       title: body.title,
       deadline: body.deadline,
-      assigneeIds: explicitIds,
+      assigneeIds: isTeamBroadcastKind ? [] : explicitIds,
       priority: body.priority,
       note: body.note,
       actorId: reqUser.user_id,
       docType,
+      leaveUnassignedForBroadcast: isTeamBroadcastKind,
     });
 
-    if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks" || canonicalKind === "finance" || canonicalKind === "escalation") {
+    let invitedCount = 0;
+    let invitedNames: string[] = [];
+
+    if (isTeamBroadcastKind) {
+      const deptMemberIds = getActiveDepartmentMemberIds(db, canonicalKind);
+      const sentInvites: Array<{ user_id: string; name: string }> = [];
+
+      if (typeof deps.sendTaskAssignmentInvites === "function" && deptMemberIds.length > 0) {
+        const otherMemberIds = deptMemberIds.filter((uid) => uid !== reqUser.user_id);
+        if (otherMemberIds.length > 0) {
+          sentInvites.push(...deps.sendTaskAssignmentInvites(result.task, otherMemberIds, reqUser));
+        }
+        // If actor is also a member of that department (e.g. testing or dual role), send via Circle Assistant
+        if (deptMemberIds.includes(reqUser.user_id)) {
+          const botActor = (db.users || []).find((u: any) => u && u.user_id === CIRCLE_BOT_ID) || {
+            user_id: CIRCLE_BOT_ID,
+            name: "Circle Assistant",
+            role: "assistant",
+          };
+          sentInvites.push(...deps.sendTaskAssignmentInvites(result.task, [reqUser.user_id], botActor));
+        }
+      }
+
+      invitedCount = sentInvites.length;
+      invitedNames = sentInvites.map((x) => x.name);
+
+      if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+      const docLabel =
+        canonicalKind === "legal_nda" ? "NDA" : canonicalKind === "legal_pks" ? "PKS" : "Invoice";
+      const teamLabel = canonicalKind === "finance" ? "Tim Finance" : "Tim Legal";
+      const taskKey = result.task?.key || result.task?.number_str || "Task";
+      deal.activity_logs.unshift({
+        id: `act_tbcast_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        type: "task_team_broadcast",
+        text:
+          invitedCount > 0
+            ? `${reqUser.name || "Tim Sales"} mengirim penugasan ${docLabel} (${taskKey}) ke ${teamLabel} (${invitedCount} anggota menerima kartu konfirmasi).`
+            : `${reqUser.name || "Tim Sales"} membuat tugas ${docLabel} (${taskKey}) di Board ${teamLabel}.`,
+        task_id: result.task?.id,
+        task_key: taskKey,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Tim Sales",
+        created_at: new Date().toISOString(),
+      });
+      broadcast({ type: "tasks:changed", task: result.task });
+    } else if (canonicalKind === "escalation") {
       const notifyIds: string[] = Array.isArray(result.task?.assignee_ids) ? result.task.assignee_ids : [];
       notifyDepartmentTaskAssignment(deps, {
         deal,
@@ -5490,6 +5897,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     res.json({
       created: result.created,
+      already_assigned: false,
+      invited_count: invitedCount,
+      invited_names: invitedNames,
       task: result.task,
       board_name: result.board?.name || result.board?.department || "Sales Pipeline",
       deal: decorateSalesDeal(deal, db),
