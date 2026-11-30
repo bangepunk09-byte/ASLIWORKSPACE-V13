@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import { api, errMsg } from "../lib/api";
 import { roomStorageKey } from "../lib/roomContext";
 import { useApp } from "../context/AppContext";
-import { PageHeader, AccentButton, AvatarStack, Labels, Spinner, Empty, fmtDate, Avatar } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { PageHeader, AccentButton, ExpandWidthButton, AvatarStack, Labels, Spinner, Empty, fmtDate, Avatar } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
@@ -253,7 +254,7 @@ function getInitialProject(pid, uid) {
   return list.find((x) => x && x.id === pid) || null;
 }
 
-function Detail({ pid }) {
+function Detail({ pid, wideLayout, toggleWideLayout }) {
   const { userMap, me, isAdmin, isManager, t: tr } = useApp();
   const uid = me?.user_id || "";
   const [p, setP] = useState(() => getInitialProject(pid, uid));
@@ -401,6 +402,7 @@ function Detail({ pid }) {
                 </button>
               )
             )}
+            <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
           </div>
         </div>
         <div className="mt-5"><div className="flex justify-between text-sm"><span className="font-semibold">{tr("projects_progress_label", "Progres")}</span><span data-testid="project-progress">{activeP.task_done || 0}/{activeP.task_total || 0} {tr("projects_tasks_unit", "tugas")} · {(activeP.task_total || 0) > 0 ? (activeP.progress || 0) : 0}%</span></div><div className="mt-2 h-2.5 rounded-full bg-surface2"><div className="h-full rounded-full bg-brand transition-all" style={{ width: `${(activeP.task_total || 0) > 0 ? (activeP.progress || 0) : 0}%` }} /></div></div>
@@ -414,6 +416,7 @@ function Detail({ pid }) {
 
 export default function Projects() {
   const { me, t, subscribe } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_projects_wide_layout");
   const uid = me?.user_id || "";
   const { pid } = useParams();
   const [open, setOpen] = useState(false);
@@ -447,9 +450,24 @@ export default function Projects() {
     });
   }, [subscribe, uid]); // eslint-disable-line
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="projects-page">
-      {pid ? <Detail pid={pid} /> : <>
-        <PageHeader icon={FolderKanban} title={t("projects_title", "Proyek")} subtitle={t("projects_subtitle", "Progres dihitung otomatis dari data tugas.")} actions={<AccentButton onClick={() => setOpen(true)} data-testid="new-project-btn"><Plus size={16} />{t("projects_new_btn", "Proyek Baru")}</AccentButton>} />
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      data-testid="projects-page"
+    >
+      {pid ? <Detail pid={pid} wideLayout={wideLayout} toggleWideLayout={toggleWideLayout} /> : <>
+        <PageHeader
+          icon={FolderKanban}
+          title={t("projects_title", "Proyek")}
+          subtitle={t("projects_subtitle", "Progres dihitung otomatis dari data tugas.")}
+          actions={
+            <div className="flex items-center gap-2">
+              <AccentButton onClick={() => setOpen(true)} data-testid="new-project-btn"><Plus size={16} />{t("projects_new_btn", "Proyek Baru")}</AccentButton>
+              <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
+            </div>
+          }
+        />
         {!list.length ? (
           <Empty
             icon={FolderKanban}

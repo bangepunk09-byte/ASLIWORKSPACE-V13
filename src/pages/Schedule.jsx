@@ -5,7 +5,8 @@ import { id as localeId } from "date-fns/locale";
 import { toast } from "sonner";
 import { api, errMsg } from "../lib/api";
 import { useApp } from "../context/AppContext";
-import { Avatar, AccentButton, GhostButton, PageHeader } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, AccentButton, GhostButton, ExpandWidthButton, PageHeader } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "../components/ui/dialog";
 import { DatePicker, TimePicker } from "../components/ui/date-picker";
 import { playSound } from "../lib/sound";
@@ -179,6 +180,7 @@ function buildGoogleCalendarTemplateUrl(m, userMap = {}) {
 
 export default function Schedule() {
   const { me, users, userMap, t, subscribe } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_schedule_wide_layout");
   const uid = me?.user_id || "default";
   const [meetings, setMeetings] = useState(() => getMeetingsCacheForUid(uid));
   const [syncingGCal, setSyncingGCal] = useState(false);
@@ -740,16 +742,24 @@ export default function Schedule() {
   const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10" data-testid="schedule-page">
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10"
+      data-testid="schedule-page"
+    >
       <PageHeader
         icon={CalendarIcon}
         title={t("schedule_title")}
         subtitle={t("schedule_subtitle")}
         actions={
-          <AccentButton onClick={() => openCreateDialog(selectedDate)} data-testid="new-meeting-btn">
-            <Plus size={16} />
-            {t("schedule_new_meeting")}
-          </AccentButton>
+          <div className="flex items-center gap-2">
+            <AccentButton onClick={() => openCreateDialog(selectedDate)} data-testid="new-meeting-btn">
+              <Plus size={16} />
+              {t("schedule_new_meeting")}
+            </AccentButton>
+            <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
+          </div>
         }
       />
 

@@ -154,7 +154,9 @@ export async function downloadTaskReportPDF({
   view = "list",
   reportMode = "checkpoint",
   userMap = {},
-  labelMap = {}
+  labelMap = {},
+  periodLabel = "",
+  periodSlug = ""
 }) {
   const { jsPDF, autoTable } = await loadPdfDeps();
   const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
@@ -168,13 +170,14 @@ export async function downloadTaskReportPDF({
 
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
-  doc.text(`Laporan Tugas — ${boardName}`, 14, 20);
+  doc.text(periodLabel ? `Laporan Tugas — ${boardName} (${periodLabel})` : `Laporan Tugas — ${boardName}`, 14, 20);
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(9);
   doc.setTextColor(71, 85, 105);
+  const periodMeta = periodLabel ? `Periode: ${periodLabel}  |  ` : "";
   doc.text(
-    `Mode: ${reportMode === "checkpoint" ? "Per Tahap PIC" : "Per Kartu Tugas"}  |  Tampilan: ${view}  |  Total: ${rows.length} baris · ${tasks.length} kartu  |  Dicetak: ${nowStr}`,
+    `${periodMeta}Mode: ${reportMode === "checkpoint" ? "Per Tahap PIC" : "Per Kartu Tugas"}  |  Tampilan: ${view}  |  Total: ${rows.length} baris · ${tasks.length} kartu  |  Dicetak: ${nowStr}`,
     14,
     26
   );
@@ -253,7 +256,7 @@ export async function downloadTaskReportPDF({
   });
 
   const slug = String(boardName || "semua-board").toLowerCase().replace(/[^a-z0-9]+/g, "-");
-  const datePart = new Date().toISOString().slice(0, 10);
+  const datePart = periodSlug || new Date().toISOString().slice(0, 10);
   doc.save(`asli-tasks-${slug}-${datePart}.pdf`);
 }
 
@@ -262,7 +265,9 @@ export function downloadTaskReportHTML({
   boardName = "Semua Board",
   reportMode = "checkpoint",
   userMap = {},
-  labelMap = {}
+  labelMap = {},
+  periodLabel = "",
+  periodSlug = ""
 }) {
   const rows = buildTaskReportRows(tasks, { userMap, labelMap, reportMode });
   const nowStr = fmtDate(new Date().toISOString(), "d MMM yyyy HH:mm");
@@ -320,9 +325,10 @@ export function downloadTaskReportHTML({
   <div class="top">
     <div>
       <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#64748b">ASLI WORKSPACE · LAPORAN TUGAS</div>
-      <h1 style="margin:4px 0 0;font-size:20px">Laporan Tugas — ${esc(boardName)}</h1>
+      <h1 style="margin:4px 0 0;font-size:20px">Laporan Tugas — ${esc(boardName)}${periodLabel ? ` (${esc(periodLabel)})` : ""}</h1>
     </div>
     <div style="text-align:right;font-size:12px;color:#475569">
+      ${periodLabel ? `<div>Periode: <b>${esc(periodLabel)}</b></div>` : ""}
       <div>Total: <b>${rows.length} baris</b> (${tasks.length} kartu)</div>
       <div>Dicetak: ${esc(nowStr)}</div>
       <button class="btn no-print" style="margin-top:8px" onclick="window.print()">Cetak Sekarang</button>
@@ -351,7 +357,8 @@ export function downloadTaskReportHTML({
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = `asli-tasks-${new Date().toISOString().slice(0, 10)}.html`;
+  const slug = String(boardName || "semua-board").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  a.download = `asli-tasks-${slug}-${periodSlug || new Date().toISOString().slice(0, 10)}.html`;
   document.body.appendChild(a);
   a.click();
   document.body.removeChild(a);

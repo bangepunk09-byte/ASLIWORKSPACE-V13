@@ -5,7 +5,8 @@ import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../lib/api";
 import { playSound } from "../lib/sound";
 import { useApp } from "../context/AppContext";
-import { PageHeader, AccentButton, Empty } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { PageHeader, AccentButton, ExpandWidthButton, Empty } from "../components/common";
 import { GroupDialog, MemberPicker } from "./chat/GroupDialog";
 import {
   upsertConversationInCache,
@@ -29,6 +30,7 @@ function getCacheKey(userId) {
 
 export default function Groups() {
   const { me, subscribe, t } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_groups_wide_layout");
   const [groups, setGroups] = useState(() => readGroupsCacheForUser(me?.user_id));
   const [open, setOpen] = useState(false);
   const [inviteGroup, setInviteGroup] = useState(null);
@@ -172,12 +174,22 @@ export default function Groups() {
   const invitedGroups = normalized.filter((g) => !g.is_member && g.has_invitation);
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="groups-page">
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      data-testid="groups-page"
+    >
       <PageHeader
         icon={Hash}
         title={t("groups_title", "Grup & Channel")}
         subtitle={t("groups_subtitle", "Daftar grup dan channel yang Anda ikuti di workspace.")}
-        actions={<AccentButton onClick={() => setOpen(true)} data-testid="create-group-btn"><Plus size={16} />{t("groups_new_btn", "Grup Baru")}</AccentButton>}
+        actions={
+          <div className="flex items-center gap-2">
+            <AccentButton onClick={() => setOpen(true)} data-testid="create-group-btn"><Plus size={16} />{t("groups_new_btn", "Grup Baru")}</AccentButton>
+            <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
+          </div>
+        }
       />
 
       {invitedGroups.length > 0 && (

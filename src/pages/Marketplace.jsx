@@ -26,7 +26,8 @@ import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl } from "../lib/api";
 import { playSound } from "../lib/sound";
-import { Avatar, PageHeader, renderFormattedCopy } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, PageHeader, ExpandWidthButton, renderFormattedCopy } from "../components/common";
 import {
   Select,
   SelectTrigger,
@@ -71,6 +72,7 @@ const SORT_OPTIONS = [
 
 export default function Marketplace() {
   const { me, ws, setSession, subscribe, t } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_marketplace_wide_layout");
   const { itemId } = useParams();
   const navigate = useNavigate();
 
@@ -564,7 +566,9 @@ export default function Marketplace() {
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
       data-testid="marketplace-page"
     >
       <PageHeader
@@ -599,6 +603,7 @@ export default function Marketplace() {
               <Plus size={16} />
               <span>{mc("sell_btn_label", "Jual Barang / Jasa")}</span>
             </button>
+            <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
           </div>
         }
       />

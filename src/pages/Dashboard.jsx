@@ -46,7 +46,8 @@ import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
 import { roomStorageKey } from "../lib/roomContext";
 import { bgLayer } from "../lib/theme";
 import { canAccessSalesPipeline } from "../lib/orgLevels";
-import { AvatarStack, AccentButton, GhostButton } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { AvatarStack, AccentButton, GhostButton, ExpandWidthButton } from "../components/common";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/sheet";
 import {
   DEFAULT_SALES_DASHBOARD_LAYOUT,
@@ -112,6 +113,7 @@ import { DriveIcon } from "../components/DriveIcon";
 
 export default function Dashboard() {
   const { me, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_dashboard_wide_layout");
   const hasSalesAccess = Boolean(canAccessSales || canAccessSalesPipeline(me));
   // Dashboard Data Caching & Hydration
   const [tasks, setTasks] = useState(() => {
@@ -866,7 +868,11 @@ export default function Dashboard() {
         <div className="absolute inset-0" style={layer.overlay} />
       </div>
 
-      <div className={`relative z-10 mx-auto w-full min-w-0 max-w-[1520px] ${densityStyles.outer}`}>
+      <div
+        ref={containerRef}
+        data-wide={wideLayout ? "true" : "false"}
+        className={`relative z-10 expandable-page-container mx-auto w-full min-w-0 ${densityStyles.outer}`}
+      >
         {/* Top Header */}
         <div className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
@@ -980,6 +986,7 @@ export default function Dashboard() {
                 </GhostButton>
               </>
             )}
+            <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
           </div>
         </div>
 

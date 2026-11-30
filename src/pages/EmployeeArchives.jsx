@@ -30,7 +30,8 @@ import { id as localeId } from "date-fns/locale";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
 import { playSound } from "../lib/sound";
-import { Avatar, Empty, ImageLightbox, PageHeader } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, Empty, ExpandWidthButton, ImageLightbox, PageHeader } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
@@ -1108,6 +1109,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
 
 export default function EmployeeArchives() {
   const { me, users, userMap, subscribe, canAccessArchives, t } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_employee_archives_wide_layout");
   const navigate = useNavigate();
 
   const initialCached = useMemo(() => readArchivesCache(me?.user_id), [me?.user_id]);
@@ -1368,7 +1370,9 @@ export default function EmployeeArchives() {
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
       data-testid="employee-archives-page"
     >
       <PageHeader
@@ -1409,6 +1413,7 @@ export default function EmployeeArchives() {
               <Plus size={16} />
               <span>{t("doc_archive_btn_create", "Arsipkan Dokumen")}</span>
             </button>
+            <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
           </div>
         }
       />

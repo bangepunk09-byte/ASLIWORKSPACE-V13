@@ -26,7 +26,8 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
-import { Avatar, PageHeader, rel, ImageLightbox, VerifiedBadge, buildMentionMatcher } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, PageHeader, ExpandWidthButton, rel, ImageLightbox, VerifiedBadge, buildMentionMatcher } from "../components/common";
 import { playSound } from "../lib/sound";
 import { triggerReactionEffect } from "../lib/reactionBurst";
 import PollCard from "./chat/PollCard";
@@ -1533,7 +1534,7 @@ function Trending({ compact }) {
   );
 }
 
-function Feed() {
+function Feed({ wideLayout, toggleWideLayout }) {
   const { me, userMap, subscribe, t } = useApp();
   const [params, setParams] = useSearchParams();
   const tag = params.get("tag") || "";
@@ -1780,7 +1781,12 @@ function Feed() {
 
   return (
     <>
-      <PageHeader icon={Newspaper} title={t("beranda_title", "Beranda")} subtitle={t("beranda_subtitle", "Tempat berbagi kabar, ide, dan obrolan santai bareng semua orang di Internal.")} />
+      <PageHeader
+        icon={Newspaper}
+        title={t("beranda_title", "Beranda")}
+        subtitle={t("beranda_subtitle", "Tempat berbagi kabar, ide, dan obrolan santai bareng semua orang di Internal.")}
+        actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
+      />
       <div className="space-y-4">
         {/* Threads-Style Custom Topic Feeds Bar */}
         <div
@@ -1966,7 +1972,7 @@ function Feed() {
   );
 }
 
-function Thread({ pid }) {
+function Thread({ pid, wideLayout, toggleWideLayout }) {
   const { me, subscribe, t: tr } = useApp();
   const navigate = useNavigate();
   const getInitialThread = (id) => {
@@ -2054,7 +2060,10 @@ function Thread({ pid }) {
   });
   return (
     <div className="space-y-4" data-testid="post-thread">
-      <button onClick={() => navigate("/beranda")} className="flex items-center gap-1.5 text-sm font-semibold text-sub hover:text-ink" data-testid="thread-back-btn"><ArrowLeft size={16} />{tr("beranda_thread_back", "Beranda")}</button>
+      <div className="flex items-center justify-between gap-2">
+        <button onClick={() => navigate("/beranda")} className="flex items-center gap-1.5 text-sm font-semibold text-sub hover:text-ink" data-testid="thread-back-btn"><ArrowLeft size={16} />{tr("beranda_thread_back", "Beranda")}</button>
+        <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
+      </div>
       <PostCard p={t} onChange={(np) => setT((prev) => { const next = { ...prev, ...np }; THREAD_CACHE[pid] = next; return next; })} onDelete={() => navigate("/beranda")} />
       <div className="card px-4" data-testid="thread-replies">
         <p className="border-b py-3 text-sm font-bold">{replies.length} {tr("beranda_replies_suffix", "balasan")}</p>
@@ -2085,10 +2094,22 @@ function Thread({ pid }) {
 
 export default function Beranda() {
   const { pid } = useParams();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_beranda_wide_layout");
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="beranda-page">
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      data-testid="beranda-page"
+    >
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px] min-w-0">
-        <div className="min-w-0">{pid ? <Thread pid={pid} /> : <Feed />}</div>
+        <div className="min-w-0">
+          {pid ? (
+            <Thread pid={pid} wideLayout={wideLayout} toggleWideLayout={toggleWideLayout} />
+          ) : (
+            <Feed wideLayout={wideLayout} toggleWideLayout={toggleWideLayout} />
+          )}
+        </div>
         <aside className="hidden lg:block"><div className="sticky top-6"><Trending /></div></aside>
       </div>
     </div>

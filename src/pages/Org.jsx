@@ -19,13 +19,16 @@ import {
   Check,
   Building2,
   UserPlus,
-  Layers
+  Layers,
+  FileSpreadsheet
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, downloadFrom } from "../lib/api";
-import { Avatar, PageHeader, GhostButton } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, PageHeader, GhostButton, ExpandWidthButton } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { AppSelect } from "../components/ui/select";
 
 import { INITIAL_UNITS, ORG_UNITS_CACHE_BOX, hydrateOrgUnitsCache } from "../lib/bootstrapCaches";
@@ -765,6 +768,7 @@ function Table({ units, humanUsers, divisions, reload, canMove }) {
 
 export default function Org() {
   const { users, ws, orgUnits: ctxOrgUnits, isAdmin, isManager, reloadUsers, reloadWs, subscribe, t } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_org_wide_layout");
   const [units, setUnits] = useState(() => {
     if (Array.isArray(ctxOrgUnits) && ctxOrgUnits.length > 0) {
       ORG_UNITS_CACHE = ctxOrgUnits;
@@ -934,7 +938,9 @@ export default function Org() {
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
       data-testid="org-page"
     >
       <PageHeader
@@ -944,34 +950,58 @@ export default function Org() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
-              <GhostButton
+              <button
+                type="button"
                 onClick={handleSyncDivisions}
                 disabled={syncing}
+                title={t("org_sync_btn", "Selaraskan Divisi")}
+                aria-label={t("org_sync_btn", "Selaraskan Divisi")}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink disabled:opacity-50 transition-colors cursor-pointer"
                 data-testid="org-sync-divisions-btn"
               >
                 <RefreshCw size={15} className={syncing ? "animate-spin" : ""} />
-                {t("org_sync_btn", "Selaraskan Divisi")}
-              </GhostButton>
+              </button>
             )}
-            {isManager && (
-              <GhostButton
-                onClick={() =>
-                  downloadFrom("/org/export", {}, "organization.csv").then(() =>
-                    toast.success("File CSV struktur organisasi berhasil diunduh")
-                  )
-                }
-                data-testid="org-export-btn"
-              >
-                <Download size={15} />
-                {t("org_export_btn", "Ekspor CSV")}
-              </GhostButton>
+            {(isManager || isAdmin) && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="group inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
+                    data-testid="org-export-import-menu-btn"
+                  >
+                    <Download size={14} className="text-sub" />
+                    <span>{t("tasks_export_import", "Ekspor / Impor")}</span>
+                    <ChevronDown size={14} className="text-sub opacity-75 shrink-0 transition-transform duration-150 ease-out group-data-[state=open]:rotate-180" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="bg-surface min-w-[200px]" align="end">
+                  {isManager && (
+                    <DropdownMenuItem
+                      onClick={() =>
+                        downloadFrom("/org/export", {}, "organization.csv").then(() =>
+                          toast.success("File CSV struktur organisasi berhasil diunduh")
+                        )
+                      }
+                      data-testid="org-export-btn"
+                    >
+                      <Download size={13} className="mr-2" /> {t("org_export_btn", "Ekspor CSV")}
+                    </DropdownMenuItem>
+                  )}
+                  {isManager && isAdmin && <div className="my-1 border-t opacity-50" />}
+                  {isAdmin && (
+                    <DropdownMenuItem
+                      onClick={() => fileRef.current?.click()}
+                      data-testid="org-import-btn"
+                    >
+                      <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("org_import_btn", "Impor CSV")}
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
             {isAdmin && (
               <>
-                <GhostButton onClick={() => fileRef.current.click()} data-testid="org-import-btn">
-                  <Upload size={15} />
-                  {t("org_import_btn", "Impor CSV")}
-                </GhostButton>
                 <input ref={fileRef} type="file" accept=".csv" hidden onChange={importCsv} />
                 <button
                   onClick={() => setDlg({ parent_id: roots[0]?.id || "" })}
@@ -983,6 +1013,7 @@ export default function Org() {
                 </button>
               </>
             )}
+            <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
           </div>
         }
       />

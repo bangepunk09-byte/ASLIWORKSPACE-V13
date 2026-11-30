@@ -8747,6 +8747,36 @@ async function startServer() {
     return count;
   }
 
+  const resolveTaskReportYearMonth = (t: any): { year: string; month: string; ym: string } | null => {
+    if (!t) return null;
+    const extractYM = (raw: any): { year: string; month: string; ym: string } | null => {
+      if (!raw) return null;
+      const s = String(raw).trim();
+      if (!s) return null;
+      const dateOnly = s.match(/^(\d{4})-(\d{2})(?:-\d{2})?$/);
+      if (dateOnly) return { year: dateOnly[1], month: dateOnly[2], ym: `${dateOnly[1]}-${dateOnly[2]}` };
+      const d = new Date(s);
+      if (!isNaN(d.getTime())) {
+        const wib = new Date(d.getTime() + 7 * 3600000);
+        const y = String(wib.getUTCFullYear());
+        const m = String(wib.getUTCMonth() + 1).padStart(2, "0");
+        return { year: y, month: m, ym: `${y}-${m}` };
+      }
+      const fallback = s.match(/^(\d{4})-(\d{2})/);
+      if (fallback) return { year: fallback[1], month: fallback[2], ym: `${fallback[1]}-${fallback[2]}` };
+      return null;
+    };
+    return (
+      extractYM(t.deadline) ||
+      extractYM(t.created_at) ||
+      extractYM(t.archived_month) ||
+      extractYM(t.archived_at) ||
+      extractYM(t.completed_at) ||
+      extractYM(t.updated_at) ||
+      null
+    );
+  };
+
   app.get("/api/tasks", (req, res) => {
     res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
     const healedOnRead = normalizeDbTasksSaklek();
@@ -8754,9 +8784,10 @@ async function startServer() {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     let list = [...db.tasks];
-    const { view, project_id, board_id, assignee_id, priority, label, department, item_type, q, month, archived } = req.query;
+    const { view, project_id, board_id, assignee_id, priority, label, department, item_type, q, month, archived, include_archived, report_year, report_month } = req.query;
 
     const isArchiveView = view === "archived" || archived === "true";
+    const includeAllArchiveStates = String(include_archived || "") === "true";
 
     const isTaskAssignedToUser = (t: any, uid: string) => {
       if (!uid) return false;
@@ -8809,9 +8840,11 @@ async function startServer() {
     if (isArchiveView) {
       list = list.filter((t: any) => t.archived === true);
     } else {
-      list = list.filter((t: any) => !t.archived);
-      if (view === "active") list = list.filter((t: any) => t.status !== "done");
-      if (view === "completed") list = list.filter((t: any) => t.status === "done");
+      if (!includeAllArchiveStates) {
+        list = list.filter((t: any) => !t.archived);
+      }
+      if (view === "active") list = list.filter((t: any) => !t.archived && t.status !== "done");
+      if (view === "completed") list = list.filter((t: any) => t.status === "done" || t.archived === true);
       if (view === "my" || view === "assigned") list = list.filter((t: any) => isTaskAssignedToUser(t, user?.user_id));
       if (view === "requested") list = list.filter((t: any) => t.created_by === user?.user_id || (Array.isArray(t.requestor_ids) && t.requestor_ids.includes(user?.user_id)));
       if (view === "today") {
@@ -8820,7 +8853,7 @@ async function startServer() {
       }
       if (view === "overdue") {
         const now = new Date();
-        list = list.filter((t: any) => t.status !== "done" && t.deadline && new Date(t.deadline) < now);
+        list = list.filter((t: any) => !t.archived && t.status !== "done" && t.deadline && new Date(t.deadline) < now);
       }
     }
 
@@ -8847,6 +8880,17 @@ async function startServer() {
     if (department) list = list.filter((t: any) => t.department === department);
     if (item_type) list = list.filter((t: any) => String(t.item_type || "").toLowerCase() === String(item_type).toLowerCase());
     if (month) list = list.filter((t: any) => (t.archived_month || (t.archived_at || t.completed_at || "").slice(0, 7)) === month);
+    if ((report_year && String(report_year) !== "all") || (report_month && String(report_month) !== "all")) {
+      const targetYear = report_year && String(report_year) !== "all" ? String(report_year) : "";
+      const targetMonth = report_month && String(report_month) !== "all" ? String(report_month).padStart(2, "0") : "";
+      list = list.filter((t: any) => {
+        const ym = resolveTaskReportYearMonth(t);
+        if (!ym) return false;
+        if (targetYear && ym.year !== targetYear) return false;
+        if (targetMonth && ym.month !== targetMonth) return false;
+        return true;
+      });
+    }
 
     if (q) {
       const query = String(q).toLowerCase();
@@ -10062,27 +10106,98 @@ async function startServer() {
     if (!user || user.role !== "super_admin") {
       return res.status(403).json({ detail: "Hanya Super Admin yang diizinkan mengekspor tugas." });
     }
-    const { board_id, assignee_id, priority, label, department, q, ids, view, archived } = req.query;
+    const {
+      project_id,
+      board_id,
+      assignee_id,
+      priority,
+      label,
+      department,
+      item_type,
+      q,
+      ids,
+      view,
+      archived,
+      include_archived,
+      report_year,
+      report_month
+    } = req.query;
     const includeArchivedOnly = view === "archived" || archived === "true";
-    let list = db.tasks.filter((t: any) => (includeArchivedOnly ? Boolean(t.archived) : !t.archived) && isTaskAccessible(t, user));
+    const includeAllArchiveStates = String(include_archived || "") === "true";
+    const isTaskAssignedExport = (t: any, uid: string) => {
+      if (!uid) return false;
+      if (t.assignee_id === uid) return true;
+      if (Array.isArray(t.assignee_ids) && t.assignee_ids.includes(uid)) return true;
+      if (Array.isArray(t.collaborator_ids) && t.collaborator_ids.includes(uid)) return true;
+      if (Array.isArray(t.checkpoints) && t.checkpoints.some((c: any) => c && c.assignee_id === uid)) return true;
+      return false;
+    };
+    let list = db.tasks.filter((t: any) => {
+      if (!isTaskAccessible(t, user)) return false;
+      if (includeArchivedOnly) return Boolean(t.archived);
+      if (includeAllArchiveStates) return true;
+      return !t.archived;
+    });
+    if (!includeArchivedOnly && view) {
+      if (view === "active") list = list.filter((t: any) => !t.archived && t.status !== "done");
+      if (view === "completed") list = list.filter((t: any) => t.status === "done" || t.archived === true);
+      if (view === "my" || view === "assigned") list = list.filter((t: any) => isTaskAssignedExport(t, user.user_id));
+      if (view === "requested") list = list.filter((t: any) => t.created_by === user.user_id || (Array.isArray(t.requestor_ids) && t.requestor_ids.includes(user.user_id)));
+      if (view === "today") {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        list = list.filter((t: any) => t.deadline && String(t.deadline).slice(0, 10) === todayStr);
+      }
+      if (view === "overdue") {
+        const now = new Date();
+        list = list.filter((t: any) => !t.archived && t.status !== "done" && t.deadline && new Date(t.deadline) < now);
+      }
+    }
     if (ids) {
       const idSet = new Set(String(ids).split(",").map((s) => s.trim()).filter(Boolean));
       list = list.filter((t: any) => idSet.has(t.id));
+    }
+    if (project_id) {
+      const linkedBoard = db.boards?.find((b: any) => b.project_id === project_id);
+      list = list.filter((t: any) => t.project_id === project_id || (linkedBoard && t.board_id === linkedBoard.id));
     }
     if (board_id) list = list.filter((t: any) => t.board_id === board_id);
     if (department) list = list.filter((t: any) => String(t.department || "").toLowerCase() === String(department).toLowerCase());
     if (priority) list = list.filter((t: any) => String(t.priority || "").toLowerCase() === String(priority).toLowerCase());
     if (label) list = list.filter((t: any) => (t.label_ids || []).includes(label));
-    if (assignee_id) list = list.filter((t: any) => t.assignee_id === assignee_id || (Array.isArray(t.assignee_ids) && t.assignee_ids.includes(assignee_id)));
+    if (item_type) list = list.filter((t: any) => String(t.item_type || "").toLowerCase() === String(item_type).toLowerCase());
+    if (assignee_id) list = list.filter((t: any) => isTaskAssignedExport(t, String(assignee_id)));
     if (q) {
       const ql = String(q).toLowerCase();
-      list = list.filter((t: any) => (t.title || "").toLowerCase().includes(ql) || (t.number_str || "").toLowerCase().includes(ql));
+      list = list.filter((t: any) =>
+        (t.title || "").toLowerCase().includes(ql) ||
+        (t.description || "").toLowerCase().includes(ql) ||
+        (t.item_type || "").toLowerCase().includes(ql) ||
+        (t.number_str || "").toLowerCase().includes(ql)
+      );
     }
+    if ((report_year && String(report_year) !== "all") || (report_month && String(report_month) !== "all")) {
+      const targetYear = report_year && String(report_year) !== "all" ? String(report_year) : "";
+      const targetMonth = report_month && String(report_month) !== "all" ? String(report_month).padStart(2, "0") : "";
+      list = list.filter((t: any) => {
+        const ym = resolveTaskReportYearMonth(t);
+        if (!ym) return false;
+        if (targetYear && ym.year !== targetYear) return false;
+        if (targetMonth && ym.month !== targetMonth) return false;
+        return true;
+      });
+    }
+
+    const periodSuffix =
+      report_year && String(report_year) !== "all"
+        ? report_month && String(report_month) !== "all"
+          ? `-${String(report_year)}-${String(report_month).padStart(2, "0")}`
+          : `-${String(report_year)}`
+        : "";
 
     res.setHeader("X-Record-Count", list.length);
     if (req.query.format === "json") {
       res.setHeader("Content-Type", "application/json");
-      res.setHeader("Content-Disposition", 'attachment; filename="asli-tasks.json"');
+      res.setHeader("Content-Disposition", `attachment; filename="asli-tasks${periodSuffix}.json"`);
       return res.send(JSON.stringify(list, null, 2));
     }
     const getUserNames = (uIds: any[]) => (uIds || []).map((uid) => db.users.find((u: any) => u.user_id === uid)?.name || uid).filter(Boolean).join("; ");
@@ -10124,7 +10239,7 @@ async function startServer() {
       ].map(esc).join(",");
     }).join("\n");
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
-    res.setHeader("Content-Disposition", 'attachment; filename="asli-tasks.csv"');
+    res.setHeader("Content-Disposition", `attachment; filename="asli-tasks${periodSuffix}.csv"`);
     res.send(headers + rows);
   });
 

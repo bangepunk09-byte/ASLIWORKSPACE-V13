@@ -10,7 +10,8 @@ import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
 import { roomStorageKey } from "../lib/roomContext";
 import { DEFAULT_BOARDS, TASKS_CACHE_BOX, hydrateTasksWorkspaceCache } from "../lib/bootstrapCaches";
 import { enforceTaskApprovalInvariant, mergeTasksArrayNonDestructive } from "../lib/snapshotMerge";
-import { PageHeader, AccentButton, GhostButton, PRIORITY, fmtDate } from "../components/common";
+import { PageHeader, AccentButton, GhostButton, ExpandWidthButton, PRIORITY, fmtDate } from "../components/common";
+import { readStoredWideLayout, runSmoothExpandTransition } from "../lib/useSmoothExpandWidth";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { AppSelect } from "../components/ui/select";
@@ -31,6 +32,50 @@ import { tryNativePrint } from "../lib/printReport";
 export const SAVED_VIEWS = [["all", "Semua Tugas"], ["active", "Aktif"], ["my", "Tugas Saya"], ["requested", "Request Saya"], ["assigned", "Ditugaskan ke Saya"], ["today", "Deadline Hari Ini"], ["upcoming", "Mendatang"], ["overdue", "Overdue"], ["issues", "Ada Kendala"], ["completed", "Selesai"], ["archived", "Arsip"]];
 const VIEWS = [["board", "Board", KanbanSquare], ["list", "List", List], ["timeline", "Timeline", GanttChart], ["calendar", "Calendar", CalendarDays]];
 const sel = "h-10 rounded-full border bg-surface text-sm font-medium text-ink shadow-sm transition-colors duration-120 hover:bg-surface2 focus:border-brand outline-none cursor-pointer";
+
+const REPORT_MONTH_NAMES = {
+  "01": "Januari", "02": "Februari", "03": "Maret", "04": "April",
+  "05": "Mei", "06": "Juni", "07": "Juli", "08": "Agustus",
+  "09": "September", "10": "Oktober", "11": "November", "12": "Desember"
+};
+
+function getCurrentWibPeriod() {
+  const wib = new Date(Date.now() + 7 * 3600000);
+  return {
+    year: String(wib.getUTCFullYear()),
+    month: String(wib.getUTCMonth() + 1).padStart(2, "0")
+  };
+}
+
+function resolveTaskReportYearMonth(t) {
+  if (!t) return null;
+  const extractYM = (raw) => {
+    if (!raw) return null;
+    const s = String(raw).trim();
+    if (!s) return null;
+    const dateOnly = s.match(/^(\d{4})-(\d{2})(?:-\d{2})?$/);
+    if (dateOnly) return { year: dateOnly[1], month: dateOnly[2], ym: `${dateOnly[1]}-${dateOnly[2]}` };
+    const d = new Date(s);
+    if (!isNaN(d.getTime())) {
+      const wib = new Date(d.getTime() + 7 * 3600000);
+      const y = String(wib.getUTCFullYear());
+      const m = String(wib.getUTCMonth() + 1).padStart(2, "0");
+      return { year: y, month: m, ym: `${y}-${m}` };
+    }
+    const fallback = s.match(/^(\d{4})-(\d{2})/);
+    if (fallback) return { year: fallback[1], month: fallback[2], ym: `${fallback[1]}-${fallback[2]}` };
+    return null;
+  };
+  return (
+    extractYM(t.deadline) ||
+    extractYM(t.created_at) ||
+    extractYM(t.archived_month) ||
+    extractYM(t.archived_at) ||
+    extractYM(t.completed_at) ||
+    extractYM(t.updated_at) ||
+    null
+  );
+}
 
 import { INITIAL_TASKS } from "../data/initialTasks";
 
@@ -183,9 +228,27 @@ export function parseCSV(text) {
 }
 
 let GLOBAL_TASKS_CACHE = TASKS_CACHE_BOX.tasks;
+let GLOBAL_ARCHIVED_TASKS_CACHE = null;
 let GLOBAL_BOARDS_CACHE = TASKS_CACHE_BOX.boards;
 let GLOBAL_ALL_BOARDS_CACHE = TASKS_CACHE_BOX.allBoards;
 let GLOBAL_PROJECTS_CACHE = TASKS_CACHE_BOX.projects;
+
+function readArchivedTasksCache() {
+  if (Array.isArray(GLOBAL_ARCHIVED_TASKS_CACHE)) return GLOBAL_ARCHIVED_TASKS_CACHE;
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(roomStorageKey("circle_archived_tasks_cache"));
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          GLOBAL_ARCHIVED_TASKS_CACHE = parsed.map((t) => enforceTaskApprovalInvariant(t));
+          return GLOBAL_ARCHIVED_TASKS_CACHE;
+        }
+      }
+    }
+  } catch {}
+  return [];
+}
 
 try {
   if (typeof localStorage !== "undefined") {
@@ -211,7 +274,31 @@ try {
   }
 } catch {}
 
-export function TaskWorkspace({ projectId, compactHeader }) {
+function IsolatedExpandWidthButton({ containerRef, storageKey }) {
+  const [wide, setWide] = useState(() => readStoredWideLayout(storageKey));
+  const timerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleToggle = useCallback(() => {
+    const nextWide = !wide;
+    runSmoothExpandTransition({
+      el: containerRef?.current,
+      storageKey,
+      nextWide,
+      timerRef,
+    });
+    setWide(nextWide);
+  }, [containerRef, storageKey, wide]);
+
+  return <ExpandWidthButton wideLayout={wide} onToggle={handleToggle} />;
+}
+
+export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, expandStorageKey }) {
   const { me, isAdmin, isManager, users, userMap, labels, labelMap, statuses, getStatusesForDivision, subscribe, prefs, savePrefs, ws, t, tasks: ctxTasks, boards: ctxBoards } = useApp();
   const [params, setParams] = useSearchParams();
   const [boards, setBoards] = useState(() => {
@@ -388,6 +475,12 @@ export function TaskWorkspace({ projectId, compactHeader }) {
   const [create, setCreate] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
   const [reportMode, setReportMode] = useState("checkpoint");
+  const currentPeriod = useMemo(() => getCurrentWibPeriod(), []);
+  const [reportYear, setReportYear] = useState(() => getCurrentWibPeriod().year);
+  const [reportMonth, setReportMonth] = useState(() => getCurrentWibPeriod().month);
+  const [archivedTasks, setArchivedTasks] = useState(() => (projectId ? [] : readArchivedTasksCache()));
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const archivedLoadSeqRef = useRef(0);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
   const handlePrint = () => {
     if (!tryNativePrint()) {
@@ -395,12 +488,15 @@ export function TaskWorkspace({ projectId, compactHeader }) {
     }
   };
   const openId = params.get("task") || params.get("id");
+  const isArchiveMode = view === "archive" || saved === "archived";
+  const isListReportMode = view === "list" && !isArchiveMode;
   const query = useCallback(() => ({
     view: saved,
     ...Object.fromEntries(Object.entries(f).filter(([, v]) => v)),
     ...(projectId ? { project_id: projectId } : {}),
-    ...(boardId ? { board_id: boardId } : {})
-  }), [saved, f, projectId, boardId]);
+    ...(boardId ? { board_id: boardId } : {}),
+    ...(isListReportMode ? { include_archived: "true", report_year: reportYear, report_month: reportMonth } : {})
+  }), [saved, f, projectId, boardId, isListReportMode, reportYear, reportMonth]);
   useEffect(() => {
     if (Array.isArray(ctxBoards) && ctxBoards.length > 0) {
       GLOBAL_BOARDS_CACHE = ctxBoards;
@@ -476,12 +572,13 @@ export function TaskWorkspace({ projectId, compactHeader }) {
   const shouldShowTask = useCallback((t) => {
     if (!t || !t.id) return false;
     const isArchive = view === "archive" || saved === "archived";
+    const includeArchivedInList = view === "list" && !isArchive;
     if (isArchive) {
       if (!t.archived) return false;
     } else {
-      if (t.archived) return false;
-      if (saved === "active" && t.status === "done") return false;
-      if (saved === "completed" && t.status !== "done") return false;
+      if (!includeArchivedInList && t.archived) return false;
+      if (saved === "active" && (t.archived || t.status === "done")) return false;
+      if (saved === "completed" && t.status !== "done" && !t.archived) return false;
       if ((saved === "my" || saved === "assigned") && !isTaskAssignedToMe(t, me?.user_id)) return false;
       if (saved === "requested" && t.created_by !== me?.user_id && !(Array.isArray(t.requestor_ids) && t.requestor_ids.includes(me?.user_id))) return false;
       if (saved === "today") {
@@ -489,7 +586,7 @@ export function TaskWorkspace({ projectId, compactHeader }) {
         if (!t.deadline || String(t.deadline).slice(0, 10) !== todayStr) return false;
       }
       if (saved === "overdue") {
-        if (t.status === "done" || !t.deadline || new Date(t.deadline) >= new Date()) return false;
+        if (t.archived || t.status === "done" || !t.deadline || new Date(t.deadline) >= new Date()) return false;
       }
     }
     if (projectId) {
@@ -564,7 +661,6 @@ export function TaskWorkspace({ projectId, compactHeader }) {
     setParams(params);
   };
   const newTask = (extra = {}) => setCreate({ board_id: boardId || "", project_id: projectId || "", ...extra });
-  const isArchiveMode = view === "archive" || saved === "archived";
 
   useEffect(() => {
     if (isArchiveMode) return;
@@ -574,11 +670,35 @@ export function TaskWorkspace({ projectId, compactHeader }) {
     }
   }, [ctxTasks, isArchiveMode]);
 
+  const loadArchived = useCallback((opts = {}) => {
+    const seq = ++archivedLoadSeqRef.current;
+    if (!opts.silent && (!Array.isArray(GLOBAL_ARCHIVED_TASKS_CACHE) || GLOBAL_ARCHIVED_TASKS_CACHE.length === 0)) {
+      setArchivedLoading(true);
+    }
+    const reqParams = { view: "archived", ...(projectId ? { project_id: projectId } : {}) };
+    return api.get("/tasks", { params: reqParams }).then((r) => {
+      if (seq !== archivedLoadSeqRef.current) return;
+      if (Array.isArray(r.data)) {
+        const normalized = r.data.map((t) => enforceTaskApprovalInvariant(t));
+        setArchivedTasks(normalized);
+        if (!projectId) {
+          GLOBAL_ARCHIVED_TASKS_CACHE = normalized;
+          scheduleJsonStorageWrite(roomStorageKey("circle_archived_tasks_cache"), normalized);
+        }
+      }
+    }).catch(() => {}).finally(() => {
+      if (seq === archivedLoadSeqRef.current) setArchivedLoading(false);
+    });
+  }, [projectId]);
+
   const load = useCallback((opts = {}) => {
     const seq = ++loadSeqRef.current;
     const reqParams = opts.archiveOnly
       ? { view: "archived", ...(projectId ? { project_id: projectId } : {}) }
       : (projectId ? { project_id: projectId } : {});
+    if (isListReportMode && !opts.archiveOnly) {
+      loadArchived();
+    }
     return api.get("/tasks", { params: reqParams }).then((r) => {
       if (seq !== loadSeqRef.current) return;
       if (Array.isArray(r.data)) {
@@ -593,13 +713,21 @@ export function TaskWorkspace({ projectId, compactHeader }) {
         }
       }
     }).catch(() => {});
-  }, [projectId]);
+  }, [projectId, isListReportMode, loadArchived]);
 
   const updateTaskLocally = useCallback((taskId, patch) => {
     setTasks((prev) => {
-      const next = prev.map((t) =>
-        t.id === taskId ? enforceTaskApprovalInvariant({ ...t, ...patch }) : t
-      );
+      const exists = prev.some((t) => t.id === taskId);
+      let next;
+      if (patch && patch.archived === true && !isArchiveMode) {
+        next = prev.filter((t) => t.id !== taskId);
+      } else if (exists) {
+        next = prev.map((t) =>
+          t.id === taskId ? enforceTaskApprovalInvariant({ ...t, ...patch }) : t
+        );
+      } else {
+        return prev;
+      }
       if (!isArchiveMode && !projectId) {
         GLOBAL_TASKS_CACHE = next;
         scheduleJsonStorageWrite("circle_tasks_cache", next);
@@ -607,10 +735,45 @@ export function TaskWorkspace({ projectId, compactHeader }) {
       }
       return next;
     });
+    setArchivedTasks((prev) => {
+      const exists = prev.some((t) => t.id === taskId);
+      if (patch && patch.archived === false) {
+        return prev.filter((t) => t.id !== taskId);
+      }
+      if (!exists) return prev;
+      return prev.map((t) =>
+        t.id === taskId ? enforceTaskApprovalInvariant({ ...t, ...patch }) : t
+      );
+    });
   }, [isArchiveMode, projectId]);
 
   const upsertTaskImmediately = useCallback((taskObj) => {
     if (!taskObj?.id) return;
+    if (taskObj.archived === true && !isArchiveMode) {
+      setTasks((prev) => {
+        const next = (Array.isArray(prev) ? prev : []).filter((x) => x.id !== taskObj.id);
+        if (!projectId) {
+          GLOBAL_TASKS_CACHE = next;
+          scheduleJsonStorageWrite("circle_tasks_cache", next);
+          scheduleJsonStorageWrite("circle_cache_tasks", next);
+        }
+        return next;
+      });
+      setArchivedTasks((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        const existing = list.find((x) => x.id === taskObj.id);
+        const mergedTask = existing
+          ? (mergeTasksArrayNonDestructive([existing], [taskObj])[0] || enforceTaskApprovalInvariant(taskObj))
+          : enforceTaskApprovalInvariant(taskObj);
+        return existing
+          ? list.map((x) => (x.id === mergedTask.id ? mergedTask : x))
+          : [mergedTask, ...list];
+      });
+      return;
+    }
+    if (taskObj.archived === false) {
+      setArchivedTasks((prev) => (Array.isArray(prev) ? prev.filter((x) => x.id !== taskObj.id) : prev));
+    }
     setTasks((prev) => {
       const list = Array.isArray(prev) ? prev : [];
       const existing = list.find((x) => x.id === taskObj.id);
@@ -638,6 +801,18 @@ export function TaskWorkspace({ projectId, compactHeader }) {
   }, [isArchiveMode, projectId, load]);
 
   useEffect(() => {
+    if (isListReportMode) {
+      loadArchived({ silent: archivedTasks.length > 0 });
+      return;
+    }
+    // Prefetch archived tasks silently in the background so switching to List view is instantaneous
+    const timer = setTimeout(() => {
+      loadArchived({ silent: true });
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [isListReportMode, loadArchived]); // eslint-disable-line
+
+  useEffect(() => {
     if (!me?.user_id) return;
     api.get("/projects").then((r) => {
       if (Array.isArray(r.data)) {
@@ -655,6 +830,7 @@ export function TaskWorkspace({ projectId, compactHeader }) {
       recordDeletedTaskIds(delList);
       const delSet = new Set(delList.map(String));
       setTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
+      setArchivedTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
       return;
     }
     if (e.type !== "tasks:changed") return;
@@ -663,6 +839,7 @@ export function TaskWorkspace({ projectId, compactHeader }) {
       recordDeletedTaskIds(delList);
       const delSet = new Set(delList.map(String));
       setTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
+      setArchivedTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
       return;
     }
     if (e.task?.id) {
@@ -670,7 +847,8 @@ export function TaskWorkspace({ projectId, compactHeader }) {
       return;
     }
     load({ archiveOnly: isArchiveMode });
-  }), [subscribe, load, upsertTaskImmediately, isArchiveMode]);
+    if (isListReportMode) loadArchived();
+  }), [subscribe, load, loadArchived, upsertTaskImmediately, isArchiveMode, isListReportMode]);
   const open = useCallback((id) => {
     if (!id) return;
     setParams((prev) => {
@@ -699,17 +877,92 @@ export function TaskWorkspace({ projectId, compactHeader }) {
     }
     savePrefs({ task_view: v }).catch(() => {});
   };
+  const listPeriodLabel = useMemo(() => {
+    if (!isListReportMode) return "";
+    if (reportMonth === "all") return `${t("tasks_period_all_months", "Semua Bulan")} ${reportYear}`;
+    return `${REPORT_MONTH_NAMES[reportMonth] || reportMonth} ${reportYear}`;
+  }, [isListReportMode, reportMonth, reportYear, t]);
+
+  const listPeriodSlug = useMemo(() => {
+    if (!isListReportMode) return "";
+    return reportMonth === "all" ? reportYear : `${reportYear}-${reportMonth}`;
+  }, [isListReportMode, reportMonth, reportYear]);
+
   const exp = async (format, ids) => {
     if (!isSuperAdmin) return toast.error(t("tasks_export_only_admin", "Hanya Super Admin yang dapat mengekspor tugas."));
     try {
-      const res = await downloadFrom("/tasks/export", { ...query(), format, ...(ids ? { ids: ids.join(",") } : {}) }, `asli-tasks.${format}`);
+      const fileName = listPeriodSlug ? `asli-tasks-${listPeriodSlug}.${format}` : `asli-tasks.${format}`;
+      const res = await downloadFrom("/tasks/export", { ...query(), format, ...(ids ? { ids: ids.join(",") } : {}) }, fileName);
       const count = res.headers["x-record-count"];
       toast.success(count ? `Berhasil mengekspor ${count} tugas` : "Ekspor tugas berhasil");
     } catch (e) { toast.error(errMsg(e, t("tasks_export_err", "Ekspor gagal"))); }
   };
   const bulk = async (patch) => { try { const { data } = await api.post("/tasks/bulk", { ids: selected, patch }); toast.success(`${data.updated} tugas diperbarui`); setSelected([]); load(); } catch (e) { toast.error(errMsg(e)); } };
   const depts = [...new Set(users.map((u) => u.department).filter(Boolean))];
-  const visibleTasks = useMemo(() => tasks.filter(shouldShowTask), [tasks, shouldShowTask]);
+
+  const listCombinedTasks = useMemo(() => {
+    if (!isListReportMode) return tasks;
+    const byId = new Map();
+    (Array.isArray(archivedTasks) ? archivedTasks : []).forEach((item) => {
+      if (item?.id) byId.set(item.id, item);
+    });
+    (Array.isArray(tasks) ? tasks : []).forEach((item) => {
+      if (item?.id) byId.set(item.id, item);
+    });
+    return Array.from(byId.values());
+  }, [isListReportMode, tasks, archivedTasks]);
+
+  const listBaseTasks = useMemo(() => {
+    if (!isListReportMode) return [];
+    return listCombinedTasks.filter(shouldShowTask);
+  }, [isListReportMode, listCombinedTasks, shouldShowTask]);
+
+  const { availableReportYears, yearCounts, monthCounts } = useMemo(() => {
+    const yearsSet = new Set([currentPeriod.year, String(Number(currentPeriod.year) - 1)]);
+    const yCounts = {};
+    const mCounts = {};
+    listBaseTasks.forEach((taskItem) => {
+      const ym = resolveTaskReportYearMonth(taskItem);
+      if (!ym) return;
+      yearsSet.add(ym.year);
+      yCounts[ym.year] = (yCounts[ym.year] || 0) + 1;
+      if (ym.year === reportYear) {
+        mCounts[ym.month] = (mCounts[ym.month] || 0) + 1;
+      }
+    });
+    const sortedYears = Array.from(yearsSet).sort((a, b) => Number(b) - Number(a));
+    return { availableReportYears: sortedYears, yearCounts: yCounts, monthCounts: mCounts };
+  }, [listBaseTasks, currentPeriod.year, reportYear]);
+
+  const visibleTasks = useMemo(() => {
+    if (!isListReportMode) return tasks.filter(shouldShowTask);
+    return listBaseTasks.filter((taskItem) => {
+      const ym = resolveTaskReportYearMonth(taskItem);
+      if (!ym) return false;
+      if (reportYear && reportYear !== "all" && ym.year !== reportYear) return false;
+      if (reportMonth && reportMonth !== "all" && ym.month !== reportMonth) return false;
+      return true;
+    });
+  }, [isListReportMode, tasks, listBaseTasks, shouldShowTask, reportYear, reportMonth]);
+
+  const handleReportMonthChange = useCallback((m) => {
+    setReportMonth(m);
+    setSelected([]);
+  }, []);
+
+  const handleReportYearChange = useCallback((y) => {
+    setReportYear(y);
+    setSelected([]);
+  }, []);
+
+  const handleResetToCurrentPeriod = useCallback(() => {
+    setReportYear(currentPeriod.year);
+    setReportMonth(currentPeriod.month);
+    setSelected([]);
+  }, [currentPeriod.year, currentPeriod.month]);
+
+  const isCurrentPeriod = reportYear === currentPeriod.year && reportMonth === currentPeriod.month;
+
   const active = Object.values(f).filter(Boolean).length;
   const activeMoreView = MORE_SAVED_VIEWS.find(([k]) => k === saved);
   const filteredAssigneeUser = f.assignee_id ? userMap?.[f.assignee_id] : null;
@@ -721,7 +974,11 @@ export function TaskWorkspace({ projectId, compactHeader }) {
     () => (getStatusesForDivision ? getStatusesForDivision(activeDivisionName) : statuses),
     [getStatusesForDivision, activeDivisionName, statuses]
   );
-  const activeTaskObj = useMemo(() => (openId ? tasks.find((x) => x.id === openId) || null : null), [openId, tasks]);
+  const activeTaskObj = useMemo(() => {
+    if (!openId) return null;
+    const pool = isListReportMode ? listCombinedTasks : tasks;
+    return pool.find((x) => x.id === openId) || null;
+  }, [openId, isListReportMode, listCombinedTasks, tasks]);
   const handleInviteBoard = useCallback(() => {
     if (activeBoardObj) setManagingMembersBoard(activeBoardObj);
     else if (boards.length > 0) setManagingMembersBoard(boards[0]);
@@ -759,9 +1016,14 @@ export function TaskWorkspace({ projectId, compactHeader }) {
         <div className="flex items-end justify-between">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">{t("tasks_print_report_eyebrow", "ASLI WORKSPACE · LAPORAN TUGAS")}</p>
-            <h1 className="text-2xl font-extrabold text-slate-900">{t("tasks_print_report_title", "Laporan Tugas")} — {activeBoardName}</h1>
+            <h1 className="text-2xl font-extrabold text-slate-900">
+              {t("tasks_print_report_title", "Laporan Tugas")} — {activeBoardName}{listPeriodLabel ? ` (${listPeriodLabel})` : ""}
+            </h1>
           </div>
           <div className="text-right text-xs text-slate-600">
+            {listPeriodLabel && (
+              <p>{t("tasks_period_label", "Periode:")} <b>{listPeriodLabel}</b></p>
+            )}
             <p>{t("tasks_print_view_label", "Tampilan:")} <b className="capitalize">{view}</b> · {t("tasks_print_total_label", "Total:")} <b>{visibleTasks.length} {t("tasks_tasks_unit", "tugas")}</b></p>
             <p>{t("tasks_print_printed_label", "Dicetak:")} {fmtDate(new Date().toISOString(), "d MMM yyyy HH:mm")}</p>
           </div>
@@ -818,29 +1080,35 @@ export function TaskWorkspace({ projectId, compactHeader }) {
                   </DropdownMenu>
                 )}
 
-                <GhostButton
+                <button
+                  type="button"
                   onClick={handlePrint}
-                  className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold border bg-surface text-sub hover:text-ink hover:bg-surface2"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
                   title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
+                  aria-label={t("tasks_print", "Cetak / PDF")}
                   data-testid="print-tasks-btn"
                 >
-                  <Printer size={14} />
-                  <span>{t("tasks_print", "Cetak / PDF")}</span>
-                </GhostButton>
+                  <Printer size={15} />
+                </button>
 
                 <button
                   type="button"
                   onClick={() => switchView("archive")}
-                  className={`inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-full px-4 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer ${
+                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-120 cursor-pointer ${
                     view === "archive" || saved === "archived"
                       ? "bg-brand text-white shadow-xs"
-                      : "border bg-surface text-sub hover:text-ink hover:bg-surface2"
+                      : "border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
                   }`}
+                  title={t("tasks_archive", "Arsip")}
+                  aria-label={t("tasks_archive", "Arsip")}
                   data-testid="archive-header-btn"
                 >
-                  <Archive size={14} />
-                  <span>{t("tasks_archive", "Arsip")}</span>
+                  <Archive size={15} />
                 </button>
+
+                {expandContainerRef && expandStorageKey && (
+                  <IsolatedExpandWidthButton containerRef={expandContainerRef} storageKey={expandStorageKey} />
+                )}
               </div>
             }
           />
@@ -864,20 +1132,29 @@ export function TaskWorkspace({ projectId, compactHeader }) {
               </GhostButton>
             </>
           )}
-          <GhostButton onClick={handlePrint} className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold border" data-testid="print-tasks-btn">
-            <Printer size={14} /> {t("tasks_print", "Cetak / PDF")}
-          </GhostButton>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
+            title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
+            aria-label={t("tasks_print", "Cetak / PDF")}
+            data-testid="print-tasks-btn"
+          >
+            <Printer size={15} />
+          </button>
           <button
             type="button"
             onClick={() => switchView("archive")}
-            className={`inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-2 rounded-full px-4 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer ${
+            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-120 cursor-pointer ${
               view === "archive" || saved === "archived"
                 ? "bg-brand text-white shadow-xs"
-                : "border bg-surface text-sub hover:text-ink hover:bg-surface2"
+                : "border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
             }`}
+            title={t("tasks_archive", "Arsip")}
+            aria-label={t("tasks_archive", "Arsip")}
             data-testid="archive-header-btn"
           >
-            <Archive size={14} /> {t("tasks_archive", "Arsip")}
+            <Archive size={15} />
           </button>
         </div>
       )}
@@ -1082,19 +1359,18 @@ export function TaskWorkspace({ projectId, compactHeader }) {
               playSound("click");
               setShowFilters(!showFilters);
             }}
-            className={`inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors duration-120 shadow-xs cursor-pointer ${
+            className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors duration-120 shadow-xs cursor-pointer ${
               showFilters || active > 0
                 ? "bg-brand text-white border-transparent"
                 : "bg-surface text-sub hover:text-ink hover:bg-surface2"
             }`}
+            title={t("tasks_filter", "Filter")}
+            aria-label={t("tasks_filter", "Filter")}
             data-testid="mobile-filters-btn"
           >
-            <SlidersHorizontal size={14} className="shrink-0" />
-            <span>{t("tasks_filter", "Filter")}</span>
+            <SlidersHorizontal size={15} className="shrink-0" />
             {active > 0 && (
-              <span className={`flex h-5 min-w-[20px] items-center justify-center rounded-full px-1.5 text-[11px] font-extrabold ${
-                showFilters || active > 0 ? "bg-white text-brand" : "bg-brand text-white"
-              }`}>
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-brand border border-brand/30 shadow-xs">
                 {active}
               </span>
             )}
@@ -1338,7 +1614,35 @@ export function TaskWorkspace({ projectId, compactHeader }) {
               onMoveTask={updateTaskLocally}
             />
           )
-          : view === "list" ? <ListView tasks={visibleTasks} projects={projects} boards={boards} statuses={activeStatuses} projectId={projectId} onOpen={open} selected={selected} setSelected={setSelected} reload={load} onPatchTask={updateTaskLocally} groupBy={groupBy} boardId={boardId} reportMode={reportMode} onReportModeChange={setReportMode} />
+          : view === "list" ? (
+            <ListView
+              tasks={visibleTasks}
+              projects={projects}
+              boards={boards}
+              statuses={activeStatuses}
+              projectId={projectId}
+              onOpen={open}
+              selected={selected}
+              setSelected={setSelected}
+              reload={load}
+              onPatchTask={updateTaskLocally}
+              groupBy={groupBy}
+              boardId={boardId}
+              reportMode={reportMode}
+              onReportModeChange={setReportMode}
+              reportMonth={reportMonth}
+              reportYear={reportYear}
+              onReportMonthChange={handleReportMonthChange}
+              onReportYearChange={handleReportYearChange}
+              availableReportYears={availableReportYears}
+              monthCounts={monthCounts}
+              yearCounts={yearCounts}
+              periodLabel={listPeriodLabel}
+              isCurrentPeriod={isCurrentPeriod}
+              onResetToCurrentPeriod={handleResetToCurrentPeriod}
+              archivedLoading={archivedLoading}
+            />
+          )
           : view === "timeline" ? <Timeline tasks={visibleTasks} onOpen={open} onPatchTask={updateTaskLocally} reload={load} initialFilterMode={urlBottleneckParam ? "bottleneck" : "all"} /> : <Calendar tasks={visibleTasks} onOpen={open} />}
         </div>
 
@@ -1442,6 +1746,8 @@ export function TaskWorkspace({ projectId, compactHeader }) {
         userMap={userMap}
         labelMap={labelMap}
         statuses={activeStatuses}
+        periodLabel={listPeriodLabel}
+        periodSlug={listPeriodSlug}
       />
       </div>
     </div>
@@ -1449,5 +1755,16 @@ export function TaskWorkspace({ projectId, compactHeader }) {
 }
 
 export default function Tasks() {
-  return <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade print:max-w-none print:p-0" data-testid="tasks-page"><TaskWorkspace /></div>;
+  const containerRef = useRef(null);
+  const currentWide = readStoredWideLayout("circle_tasks_wide_layout");
+  return (
+    <div
+      ref={containerRef}
+      data-wide={currentWide ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade print:max-w-none print:p-0"
+      data-testid="tasks-page"
+    >
+      <TaskWorkspace expandContainerRef={containerRef} expandStorageKey="circle_tasks_wide_layout" />
+    </div>
+  );
 }

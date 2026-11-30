@@ -1,18 +1,79 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 
 const COLLAPSED_MAX_PX = 1152; // 72rem (max-w-6xl)
-const EXPAND_DURATION_MS = 380;
+const EXPAND_DURATION_MS = 240;
+
+export function readStoredWideLayout(storageKey) {
+  try {
+    return localStorage.getItem(storageKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function runSmoothExpandTransition({ el, storageKey, nextWide, timerRef }) {
+  try {
+    localStorage.setItem(storageKey, nextWide ? "1" : "0");
+  } catch {}
+
+  if (!el) return;
+
+  if (timerRef?.current) {
+    clearTimeout(timerRef.current);
+    timerRef.current = null;
+  }
+
+  const parentW = Math.round(el.parentElement?.clientWidth || window.innerWidth || COLLAPSED_MAX_PX);
+  const currentW = Math.round(el.getBoundingClientRect().width || Math.min(COLLAPSED_MAX_PX, parentW));
+  const targetW = nextWide ? Math.max(currentW, parentW) : Math.min(COLLAPSED_MAX_PX, parentW);
+
+  if (Math.abs(targetW - currentW) < 2) {
+    el.dataset.wide = nextWide ? "true" : "false";
+    el.style.maxWidth = "";
+    delete el.dataset.resizing;
+    return;
+  }
+
+  el.dataset.resizing = "true";
+  el.style.maxWidth = `${currentW}px`;
+  void el.offsetWidth;
+
+  requestAnimationFrame(() => {
+    if (!el.isConnected) return;
+    el.dataset.wide = nextWide ? "true" : "false";
+    el.style.maxWidth = `${targetW}px`;
+  });
+
+  const cleanup = () => {
+    if (timerRef?.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+    if (el.isConnected) {
+      el.style.maxWidth = "";
+      delete el.dataset.resizing;
+    }
+  };
+
+  const onEnd = (ev) => {
+    if (ev.target === el && ev.propertyName === "max-width") {
+      el.removeEventListener("transitionend", onEnd);
+      cleanup();
+    }
+  };
+  el.addEventListener("transitionend", onEnd);
+  if (timerRef) {
+    timerRef.current = setTimeout(() => {
+      el.removeEventListener("transitionend", onEnd);
+      cleanup();
+    }, EXPAND_DURATION_MS + 60);
+  }
+}
 
 export function useSmoothExpandWidth(storageKey) {
   const containerRef = useRef(null);
   const timerRef = useRef(null);
-  const [wideLayout, setWideLayout] = useState(() => {
-    try {
-      return localStorage.getItem(storageKey) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [wideLayout, setWideLayout] = useState(() => readStoredWideLayout(storageKey));
 
   useEffect(() => {
     return () => {
@@ -21,65 +82,16 @@ export function useSmoothExpandWidth(storageKey) {
   }, []);
 
   const toggleWideLayout = useCallback(() => {
-    const el = containerRef.current;
     const nextWide = !wideLayout;
-
-    try {
-      localStorage.setItem(storageKey, nextWide ? "1" : "0");
-    } catch {}
-
-    if (!el) {
+    runSmoothExpandTransition({
+      el: containerRef.current,
+      storageKey,
+      nextWide,
+      timerRef,
+    });
+    startTransition(() => {
       setWideLayout(nextWide);
-      return;
-    }
-
-    if (timerRef.current) {
-      clearTimeout(timerRef.current);
-      timerRef.current = null;
-    }
-
-    const parentW = Math.round(el.parentElement?.clientWidth || window.innerWidth || COLLAPSED_MAX_PX);
-    const currentW = Math.round(el.getBoundingClientRect().width || Math.min(COLLAPSED_MAX_PX, parentW));
-
-    if (nextWide) {
-      el.style.maxWidth = `${currentW}px`;
-      void el.offsetWidth;
-      setWideLayout(true);
-      requestAnimationFrame(() => {
-        if (!containerRef.current) return;
-        containerRef.current.style.maxWidth = `${Math.max(currentW, parentW)}px`;
-      });
-    } else {
-      el.style.maxWidth = `${currentW}px`;
-      void el.offsetWidth;
-      setWideLayout(false);
-      requestAnimationFrame(() => {
-        if (!containerRef.current) return;
-        containerRef.current.style.maxWidth = `${Math.min(COLLAPSED_MAX_PX, parentW)}px`;
-      });
-    }
-
-    const cleanup = () => {
-      if (timerRef.current) {
-        clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
-      if (containerRef.current) {
-        containerRef.current.style.maxWidth = "";
-      }
-    };
-
-    const onEnd = (ev) => {
-      if (ev.target === el && ev.propertyName === "max-width") {
-        el.removeEventListener("transitionend", onEnd);
-        cleanup();
-      }
-    };
-    el.addEventListener("transitionend", onEnd);
-    timerRef.current = setTimeout(() => {
-      el.removeEventListener("transitionend", onEnd);
-      cleanup();
-    }, EXPAND_DURATION_MS + 60);
+    });
   }, [storageKey, wideLayout]);
 
   return { containerRef, wideLayout, toggleWideLayout };

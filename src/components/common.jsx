@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { format, formatDistanceToNowStrict, isToday, isPast, differenceInHours } from "date-fns";
 import { id as localeId } from "date-fns/locale";
-import { X, Download, ZoomIn, ZoomOut } from "lucide-react";
+import { X, Download, ZoomIn, ZoomOut, Maximize2, Minimize2 } from "lucide-react";
 import { useApp } from "../context/AppContext";
 import { fileUrl } from "../lib/api";
 import { getProfileCompletion } from "../lib/profileCompletion";
@@ -626,6 +626,26 @@ export function AccentButton({ children, className = "", ...p }) {
 }
 export function GhostButton({ children, className = "", ...p }) {
   return <button className={`btn-ghost inline-flex h-10 items-center justify-center gap-2 border bg-surface px-4 text-sm font-semibold disabled:opacity-50 ${className}`} {...p}>{children}</button>;
+}
+
+export function ExpandWidthButton({ wideLayout, onToggle, className = "", testid = "expand-width-btn" }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+      aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+      aria-pressed={wideLayout}
+      data-testid={testid}
+      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+        wideLayout
+          ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
+          : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
+      } ${className}`}
+    >
+      {wideLayout ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+    </button>
+  );
 }
 
 export const ROLE_OPTIONS = [

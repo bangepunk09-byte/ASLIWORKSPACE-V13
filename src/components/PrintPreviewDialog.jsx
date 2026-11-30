@@ -22,7 +22,9 @@ export default function PrintPreviewDialog({
   reportMode = "checkpoint",
   userMap = {},
   labelMap = {},
-  statuses = []
+  statuses = [],
+  periodLabel = "",
+  periodSlug = ""
 }) {
   const { t } = useApp() || {};
   const tr = t || ((_k, fb) => fb || _k);
@@ -34,7 +36,7 @@ export default function PrintPreviewDialog({
       if (mode === "detail" && task) {
         await downloadTaskDetailPDF({ task, userMap, labelMap, statuses, boardName });
       } else {
-        await downloadTaskReportPDF({ tasks, boardName, view, reportMode, userMap, labelMap });
+        await downloadTaskReportPDF({ tasks, boardName, view, reportMode, userMap, labelMap, periodLabel, periodSlug });
       }
       toast.success("File PDF berhasil diunduh dan siap dicetak!");
     } catch (e) {
@@ -49,7 +51,9 @@ export default function PrintPreviewDialog({
         boardName,
         reportMode: mode === "detail" ? "checkpoint" : reportMode,
         userMap,
-        labelMap
+        labelMap,
+        periodLabel,
+        periodSlug
       });
       toast.success("File HTML siap cetak diunduh! Buka file lalu tekan Print.");
     } catch (e) {
@@ -87,10 +91,17 @@ export default function PrintPreviewDialog({
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{tr("print_kicker", "ASLI WORKSPACE · LAPORAN TUGAS")}</p>
                 <h2 className="text-xl font-extrabold text-slate-900">
-                  {mode === "detail" ? `${task?.number_str || ""} — ${task?.title || ""}` : `${tr("print_report_title", "Laporan Tugas")} — ${boardName}`}
+                  {mode === "detail"
+                    ? `${task?.number_str || ""} — ${task?.title || ""}`
+                    : `${tr("print_report_title", "Laporan Tugas")} — ${boardName}${periodLabel ? ` (${periodLabel})` : ""}`}
                 </h2>
               </div>
               <div className="text-right text-xs text-slate-600">
+                {mode === "list" && periodLabel && (
+                  <p>
+                    {tr("tasks_period_label", "Periode:")} <b>{periodLabel}</b>
+                  </p>
+                )}
                 {mode === "list" && (
                   <p>
                     {tr("print_mode_label", "Mode:")} <b>{reportMode === "checkpoint" ? tr("tasks_report_checkpoint", "Per Tahap PIC") : tr("tasks_report_card", "Per Kartu Tugas")}</b> · {tr("print_total_label", "Total:")} <b>{rows.length} {tr("print_rows_unit", "baris")}</b>

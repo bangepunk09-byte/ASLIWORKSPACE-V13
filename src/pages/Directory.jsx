@@ -36,7 +36,8 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
-import { Avatar, AvatarStack, PageHeader, Empty, AccentButton, GhostButton } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, AvatarStack, PageHeader, Empty, AccentButton, GhostButton, ExpandWidthButton } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import {
@@ -1011,6 +1012,7 @@ export function GoogleDriveBrowserDialog({ open, onOpenChange, onSelectDriveFold
 
 export default function Directory() {
   const { users, me, subscribe, t } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_directory_wide_layout");
 
   // 0ms Instant Hydrated Drive Shortcuts State
   const [shortcuts, setShortcuts] = useState(() => getCachedDriveShortcuts());
@@ -1164,13 +1166,16 @@ export default function Directory() {
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
       data-testid="directory-page"
     >
       <PageHeader
         icon={HardDrive}
         title={t("directory_title", "Direktori Drive")}
         subtitle={`${accessibleShortcutsCount} ${t("directory_shortcuts_unit", "shortcut folder Google Drive")} · ${t("directory_subtitle", "Terhubung langsung ke Google Drive & otomatis tampil di Dashboard sesuai hak akses member.")}`}
+        actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
       />
 
       {/* 1 Line Toolbar on Desktop, Structured 2-Row Grid on Mobile:

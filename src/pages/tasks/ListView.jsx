@@ -1,13 +1,20 @@
-import { memo, useCallback, useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown, Eye, EyeOff, Plus, ArrowUpDown, Pencil, Maximize2, Link2, Layers, LayoutList } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown, Eye, EyeOff, Plus, ArrowUpDown, Pencil, Maximize2, Link2, Layers, LayoutList, Calendar, Check } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { PRIORITY, fmtDate, Avatar, AvatarStack, getTaskCompliance, getTaskComplianceDetail } from "../../components/common";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { TaskCard } from "./Board";
 import { ItemPicker, ItemChip, getItemMeta, itemStyle } from "./fields";
 import { getBoardAssigneeScope } from "./boardScope";
+
+const MONTH_OPTIONS = [
+  ["01", "Januari"], ["02", "Februari"], ["03", "Maret"], ["04", "April"],
+  ["05", "Mei"], ["06", "Juni"], ["07", "Juli"], ["08", "Agustus"],
+  ["09", "September"], ["10", "Oktober"], ["11", "November"], ["12", "Desember"]
+];
 
 export const COLS = [
   ["requestor_id", "Requestor", 11],
@@ -93,8 +100,106 @@ function getCheckpointComplianceDetail(cp, taskItem) {
     : `Tahap "${cp.title}" sedang dikerjakan dalam tenggat waktu`;
 }
 
-function LinkCell({ t, patch }) {
-  const { t: tr } = useApp();
+function LazyPopover({
+  triggerClassName,
+  triggerStyle,
+  triggerTitle,
+  triggerTestId,
+  triggerChildren,
+  contentClassName,
+  align = "start",
+  renderContent
+}) {
+  const [mounted, setMounted] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  if (!mounted) {
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          setMounted(true);
+          setOpen(true);
+        }}
+        className={triggerClassName}
+        style={triggerStyle}
+        title={triggerTitle}
+        data-testid={triggerTestId}
+      >
+        {triggerChildren}
+      </button>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={triggerClassName}
+          style={triggerStyle}
+          title={triggerTitle}
+          data-testid={triggerTestId}
+        >
+          {triggerChildren}
+        </button>
+      </PopoverTrigger>
+      {open && (
+        <PopoverContent className={contentClassName} align={align}>
+          {renderContent(() => setOpen(false))}
+        </PopoverContent>
+      )}
+    </Popover>
+  );
+}
+
+function LazyItemPickerCell({ value, onChange, testid, itemMeta, itemBtnStyle }) {
+  const [mounted, setMounted] = useState(false);
+  const triggerClass = `flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none transition-colors duration-100 hover:opacity-90 border ${
+    itemMeta ? "" : "border-transparent bg-surface2 text-sub hover:bg-surface2/80 font-medium"
+  }`;
+  const inner = (
+    <>
+      <span className="truncate flex-1 text-left">{itemMeta?.name || value || "-"}</span>
+      <ChevronDown size={11} className={`shrink-0 print:hidden ${itemMeta ? "opacity-75" : "opacity-40"}`} />
+    </>
+  );
+
+  if (!mounted) {
+    return (
+      <button
+        type="button"
+        onClick={() => setMounted(true)}
+        className={triggerClass}
+        style={itemBtnStyle}
+        data-testid={testid}
+      >
+        {inner}
+      </button>
+    );
+  }
+
+  return (
+    <ItemPicker
+      defaultOpen
+      value={value}
+      onChange={onChange}
+      testid={testid}
+      trigger={
+        <button
+          type="button"
+          className={triggerClass}
+          style={itemBtnStyle}
+          data-testid={testid}
+        >
+          {inner}
+        </button>
+      }
+    />
+  );
+}
+
+function LinkCell({ t, patch, tr }) {
   const [edit, setEdit] = useState(false);
   const v = t.link_url || "";
   if (edit || !v) {
@@ -128,8 +233,7 @@ function LinkCell({ t, patch }) {
   );
 }
 
-function TitleCell({ row, patch, onOpen }) {
-  const { t } = useApp();
+function TitleCell({ row, patch, onOpen, t }) {
   const [editing, setEditing] = useState(false);
   const taskItem = row.task;
   const cp = row.cp;
@@ -191,8 +295,23 @@ function TitleCell({ row, patch, onOpen }) {
   );
 }
 
-const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignUsers, patch, onOpen }) {
-  const { userMap, statuses: wsStatuses, allStatuses, getStatusesForDivision, labels, labelMap, ws, t } = useApp();
+const Cell = memo(function Cell({
+  k,
+  row,
+  projects,
+  assigneeScope,
+  scopedAssignUsers,
+  patch,
+  onOpen,
+  userMap,
+  wsStatuses,
+  allStatuses,
+  getStatusesForDivision,
+  labels,
+  labelMap,
+  ws,
+  t
+}) {
   const taskItem = row.task;
   const cp = row.cp;
   const statuses = getStatusesForDivision ? getStatusesForDivision(taskItem?.department) : wsStatuses;
@@ -201,13 +320,11 @@ const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignU
     case "requestor_id": {
       const reqUids = getReqIds(taskItem);
       return (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none"
-              data-testid={`sheet-requestor-${taskItem.id}`}
-            >
+        <LazyPopover
+          triggerClassName="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none"
+          triggerTestId={`sheet-requestor-${taskItem.id}`}
+          triggerChildren={
+            <>
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 {reqUids.length > 0 ? (
                   <>
@@ -221,34 +338,37 @@ const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignU
                 )}
               </div>
               <ChevronDown size={11} className="shrink-0 opacity-40 print:hidden" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-64 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none" align="start">
-            <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_requestor", "Pilih Requestor")} · {reqUids.length}</p>
-            <p className="px-2 pb-1 text-[10px] text-sub truncate">{assigneeScope.scopeLabel}</p>
-            <div className="max-h-56 overflow-y-auto space-y-0.5">
-              {scopedAssignUsers.map((u) => {
-                const on = reqUids.includes(u.user_id);
-                return (
-                  <button
-                    key={u.user_id}
-                    type="button"
-                    onClick={() => {
-                      const next = on ? reqUids.filter((id) => id !== u.user_id) : [...reqUids, u.user_id];
-                      patch(taskItem, { requestor_ids: next, requestor_id: next[0] || null });
-                    }}
-                    className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
-                      on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
-                    }`}
-                  >
-                    <span className="truncate">{u.name}</span>
-                    {on && <span className="text-brand font-bold text-xs">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </PopoverContent>
-        </Popover>
+            </>
+          }
+          contentClassName="w-64 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none"
+          renderContent={() => (
+            <>
+              <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_requestor", "Pilih Requestor")} · {reqUids.length}</p>
+              <p className="px-2 pb-1 text-[10px] text-sub truncate">{assigneeScope.scopeLabel}</p>
+              <div className="max-h-56 overflow-y-auto space-y-0.5">
+                {scopedAssignUsers.map((u) => {
+                  const on = reqUids.includes(u.user_id);
+                  return (
+                    <button
+                      key={u.user_id}
+                      type="button"
+                      onClick={() => {
+                        const next = on ? reqUids.filter((id) => id !== u.user_id) : [...reqUids, u.user_id];
+                        patch(taskItem, { requestor_ids: next, requestor_id: next[0] || null });
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
+                        on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                      }`}
+                    >
+                      <span className="truncate">{u.name}</span>
+                      {on && <span className="text-brand font-bold text-xs">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        />
       );
     }
     case "assignee_id": {
@@ -258,14 +378,12 @@ const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignU
         const cpUser = cpUid ? userMap[cpUid] : null;
         const isInherited = !cp.assignee_id && !cp.unassigned && effUids.length > 0;
         return (
-          <Popover>
-            <PopoverTrigger asChild>
-              <button
-                type="button"
-                className="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none"
-                title={`PIC Tahap ${row.cpIndex + 1}: ${cp.title}${isInherited ? " · Otomatis dari Assignee" : ""}`}
-                data-testid={`sheet-name-${row.rowKey}`}
-              >
+          <LazyPopover
+            triggerClassName="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none"
+            triggerTitle={`PIC Tahap ${row.cpIndex + 1}: ${cp.title}${isInherited ? " · Otomatis dari Assignee" : ""}`}
+            triggerTestId={`sheet-name-${row.rowKey}`}
+            triggerChildren={
+              <>
                 <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   {effUids.length > 1 && isInherited ? (
                     <>
@@ -284,74 +402,75 @@ const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignU
                   )}
                 </div>
                 <ChevronDown size={11} className="shrink-0 opacity-40 print:hidden" />
-              </button>
-            </PopoverTrigger>
-            <PopoverContent className="w-64 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none" align="start">
-              <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider truncate">
-                {t("table_pic_stage_prefix", "PIC Tahap")} {row.cpIndex + 1}: {cp.title}
-              </p>
-              <p className="px-2 pb-1 text-[10px] text-sub truncate">{assigneeScope.scopeLabel}</p>
-              <div className="max-h-56 overflow-y-auto space-y-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const updatedCps = (taskItem.checkpoints || []).map((c, idx) =>
-                      (c.id && cp.id ? c.id === cp.id : idx === row.cpIndex) ? { ...c, assignee_id: null, unassigned: true } : c
-                    );
-                    patch(taskItem, { checkpoints: updatedCps });
-                  }}
-                  className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
-                    !cpUid ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-sub"
-                  }`}
-                >
-                  <span>- {t("table_unassigned", "Belum Ditugaskan")}</span>
-                  {!cpUid && <span className="text-brand font-bold text-xs">✓</span>}
-                </button>
-                {scopedAssignUsers.length === 0 ? (
-                  <p className="px-2 py-2 text-[11px] text-sub text-center">{assigneeScope.emptyMessage}</p>
-                ) : (
-                  scopedAssignUsers.map((u) => {
-                    const on = cpUid === u.user_id;
-                    return (
-                      <button
-                        key={u.user_id}
-                        type="button"
-                        onClick={() => {
-                          const updatedCps = (taskItem.checkpoints || []).map((c, idx) =>
-                            (c.id && cp.id ? c.id === cp.id : idx === row.cpIndex) ? { ...c, assignee_id: u.user_id, unassigned: false } : c
-                          );
-                          const patchBody = { checkpoints: updatedCps };
-                          if (getAssigneeIds(taskItem).length === 0) {
-                            patchBody.assignee_ids = [u.user_id];
-                            patchBody.assignee_id = u.user_id;
-                          }
-                          patch(taskItem, patchBody);
-                        }}
-                        className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
-                          on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
-                        }`}
-                      >
-                        <span className="truncate">{u.name}</span>
-                        {on && <span className="text-brand font-bold text-xs">✓</span>}
-                      </button>
-                    );
-                  })
-                )}
-              </div>
-            </PopoverContent>
-          </Popover>
+              </>
+            }
+            contentClassName="w-64 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none"
+            renderContent={() => (
+              <>
+                <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider truncate">
+                  {t("table_pic_stage_prefix", "PIC Tahap")} {row.cpIndex + 1}: {cp.title}
+                </p>
+                <p className="px-2 pb-1 text-[10px] text-sub truncate">{assigneeScope.scopeLabel}</p>
+                <div className="max-h-56 overflow-y-auto space-y-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updatedCps = (taskItem.checkpoints || []).map((c, idx) =>
+                        (c.id && cp.id ? c.id === cp.id : idx === row.cpIndex) ? { ...c, assignee_id: null, unassigned: true } : c
+                      );
+                      patch(taskItem, { checkpoints: updatedCps });
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
+                      !cpUid ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-sub"
+                    }`}
+                  >
+                    <span>- {t("table_unassigned", "Belum Ditugaskan")}</span>
+                    {!cpUid && <span className="text-brand font-bold text-xs">✓</span>}
+                  </button>
+                  {scopedAssignUsers.length === 0 ? (
+                    <p className="px-2 py-2 text-[11px] text-sub text-center">{assigneeScope.emptyMessage}</p>
+                  ) : (
+                    scopedAssignUsers.map((u) => {
+                      const on = cpUid === u.user_id;
+                      return (
+                        <button
+                          key={u.user_id}
+                          type="button"
+                          onClick={() => {
+                            const updatedCps = (taskItem.checkpoints || []).map((c, idx) =>
+                              (c.id && cp.id ? c.id === cp.id : idx === row.cpIndex) ? { ...c, assignee_id: u.user_id, unassigned: false } : c
+                            );
+                            const patchBody = { checkpoints: updatedCps };
+                            if (getAssigneeIds(taskItem).length === 0) {
+                              patchBody.assignee_ids = [u.user_id];
+                              patchBody.assignee_id = u.user_id;
+                            }
+                            patch(taskItem, patchBody);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
+                            on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                          }`}
+                        >
+                          <span className="truncate">{u.name}</span>
+                          {on && <span className="text-brand font-bold text-xs">✓</span>}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </>
+            )}
+          />
         );
       }
 
       const uids = getAssigneeIds(taskItem);
       return (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none focus:ring-0"
-              data-testid={`sheet-name-${taskItem.id}`}
-            >
+        <LazyPopover
+          triggerClassName="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none focus:ring-0"
+          triggerTestId={`sheet-name-${taskItem.id}`}
+          triggerChildren={
+            <>
               <div className="flex items-center gap-1.5 min-w-0 flex-1">
                 {uids.length > 0 ? (
                   <>
@@ -365,175 +484,178 @@ const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignU
                 )}
               </div>
               <ChevronDown size={11} className="shrink-0 opacity-40 print:hidden" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-64 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none" align="start">
-            <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_assignee", "Pilih Assignee")} · {uids.length}</p>
-            <p className="px-2 pb-1 text-[10px] text-sub truncate">{assigneeScope.scopeLabel}</p>
-            <div className="max-h-56 overflow-y-auto space-y-0.5">
-              {scopedAssignUsers.length === 0 ? (
-                <p className="px-2 py-2 text-[11px] text-sub text-center">{assigneeScope.emptyMessage}</p>
-              ) : (
-                scopedAssignUsers.map((u) => {
-                  const on = uids.includes(u.user_id);
-                  return (
-                    <button
-                      key={u.user_id}
-                      type="button"
-                      onClick={() => {
-                        const next = on ? uids.filter((id) => id !== u.user_id) : [...uids, u.user_id];
-                        const nextPrimary = next[0] || null;
-                        const prevPrimary = uids[0] || null;
-                        const patchBody = { assignee_ids: next, assignee_id: nextPrimary };
-                        if (Array.isArray(taskItem.checkpoints) && taskItem.checkpoints.length > 0 && nextPrimary) {
-                          patchBody.checkpoints = taskItem.checkpoints.map((c) => {
-                            if (!c || c.unassigned) return c;
-                            if (!c.assignee_id || (prevPrimary && c.assignee_id === prevPrimary && !next.includes(prevPrimary))) {
-                              return { ...c, assignee_id: nextPrimary };
-                            }
-                            return c;
-                          });
-                        }
-                        patch(taskItem, patchBody);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
-                        on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
-                      }`}
-                    >
-                      <span className="truncate">{u.name}</span>
-                      {on && <span className="text-brand font-bold text-xs">✓</span>}
-                    </button>
-                  );
-                })
-              )}
-            </div>
-          </PopoverContent>
-        </Popover>
+            </>
+          }
+          contentClassName="w-64 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none"
+          renderContent={() => (
+            <>
+              <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_assignee", "Pilih Assignee")} · {uids.length}</p>
+              <p className="px-2 pb-1 text-[10px] text-sub truncate">{assigneeScope.scopeLabel}</p>
+              <div className="max-h-56 overflow-y-auto space-y-0.5">
+                {scopedAssignUsers.length === 0 ? (
+                  <p className="px-2 py-2 text-[11px] text-sub text-center">{assigneeScope.emptyMessage}</p>
+                ) : (
+                  scopedAssignUsers.map((u) => {
+                    const on = uids.includes(u.user_id);
+                    return (
+                      <button
+                        key={u.user_id}
+                        type="button"
+                        onClick={() => {
+                          const next = on ? uids.filter((id) => id !== u.user_id) : [...uids, u.user_id];
+                          const nextPrimary = next[0] || null;
+                          const prevPrimary = uids[0] || null;
+                          const patchBody = { assignee_ids: next, assignee_id: nextPrimary };
+                          if (Array.isArray(taskItem.checkpoints) && taskItem.checkpoints.length > 0 && nextPrimary) {
+                            patchBody.checkpoints = taskItem.checkpoints.map((c) => {
+                              if (!c || c.unassigned) return c;
+                              if (!c.assignee_id || (prevPrimary && c.assignee_id === prevPrimary && !next.includes(prevPrimary))) {
+                                return { ...c, assignee_id: nextPrimary };
+                              }
+                              return c;
+                            });
+                          }
+                          patch(taskItem, patchBody);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
+                          on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                        }`}
+                      >
+                        <span className="truncate">{u.name}</span>
+                        {on && <span className="text-brand font-bold text-xs">✓</span>}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          )}
+        />
       );
     }
     case "label_ids": {
       const l = labelMap[taskItem.label_ids?.[0]];
       const set = (id) => patch(taskItem, { label_ids: id ? [id, ...(taskItem.label_ids || []).slice(1).filter((x) => x !== id)] : (taskItem.label_ids || []).slice(1) });
       return (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className={`flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none transition-colors duration-100 hover:opacity-90 ${
-                l ? "" : "bg-surface2 text-sub hover:bg-surface2/80 font-medium"
-              }`}
-              style={l ? { background: l.color, color: "#fff" } : undefined}
-              data-testid={`sheet-owner-${taskItem.id}`}
-            >
+        <LazyPopover
+          triggerClassName={`flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none transition-colors duration-100 hover:opacity-90 ${
+            l ? "" : "bg-surface2 text-sub hover:bg-surface2/80 font-medium"
+          }`}
+          triggerStyle={l ? { background: l.color, color: "#fff" } : undefined}
+          triggerTestId={`sheet-owner-${taskItem.id}`}
+          triggerChildren={
+            <>
               <span className="truncate flex-1 text-left">{l ? l.name : "-"}</span>
               <ChevronDown size={11} className={`shrink-0 print:hidden ${l ? "opacity-75 text-white" : "opacity-40"}`} />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-56 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none" align="start">
-            <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_brand", "Pilih Brand")}</p>
-            <div className="max-h-56 overflow-y-auto space-y-0.5">
-              <button
-                type="button"
-                onClick={() => set(null)}
-                className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
-                  !l ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-sub"
-                }`}
-              >
-                <span>- {t("table_no_brand", "Tanpa Brand")}</span>
-                {!l && <span className="text-brand font-bold text-xs">✓</span>}
-              </button>
-              {labels.filter((x) => !x.archived || x.id === l?.id).map((x) => {
-                const on = l?.id === x.id;
-                return (
-                  <button
-                    key={x.id}
-                    type="button"
-                    onClick={() => set(x.id)}
-                    className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
-                      on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: x.color }} />
-                      <span className="truncate">{x.name}</span>
-                    </div>
-                    {on && <span className="text-brand font-bold text-xs">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </PopoverContent>
-        </Popover>
+            </>
+          }
+          contentClassName="w-56 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none"
+          renderContent={(closePopover) => (
+            <>
+              <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_brand", "Pilih Brand")}</p>
+              <div className="max-h-56 overflow-y-auto space-y-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    set(null);
+                    closePopover();
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
+                    !l ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-sub"
+                  }`}
+                >
+                  <span>- {t("table_no_brand", "Tanpa Brand")}</span>
+                  {!l && <span className="text-brand font-bold text-xs">✓</span>}
+                </button>
+                {labels.filter((x) => !x.archived || x.id === l?.id).map((x) => {
+                  const on = l?.id === x.id;
+                  return (
+                    <button
+                      key={x.id}
+                      type="button"
+                      onClick={() => {
+                        set(x.id);
+                        closePopover();
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
+                        on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: x.color }} />
+                        <span className="truncate">{x.name}</span>
+                      </div>
+                      {on && <span className="text-brand font-bold text-xs">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        />
       );
     }
     case "item_type": {
       const itemMeta = taskItem.item_type ? getItemMeta(taskItem.item_type, ws?.item_types) : null;
       const itemBtnStyle = itemMeta ? itemStyle(itemMeta) : undefined;
       return (
-        <ItemPicker
+        <LazyItemPickerCell
           value={taskItem.item_type}
           onChange={(v) => patch(taskItem, { item_type: v })}
           testid={`sheet-item-${taskItem.id}`}
-          trigger={
-            <button
-              type="button"
-              className={`flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none transition-colors duration-100 hover:opacity-90 border ${
-                itemMeta ? "" : "border-transparent bg-surface2 text-sub hover:bg-surface2/80 font-medium"
-              }`}
-              style={itemBtnStyle}
-              data-testid={`sheet-item-${taskItem.id}`}
-            >
-              <span className="truncate flex-1 text-left">{itemMeta?.name || taskItem.item_type || "-"}</span>
-              <ChevronDown size={11} className={`shrink-0 print:hidden ${itemMeta ? "opacity-75" : "opacity-40"}`} />
-            </button>
-          }
+          itemMeta={itemMeta}
+          itemBtnStyle={itemBtnStyle}
         />
       );
     }
-    case "link_url": return <LinkCell t={taskItem} patch={patch} />;
-    case "title": return <TitleCell row={row} patch={patch} onOpen={onOpen} />;
+    case "link_url": return <LinkCell t={taskItem} patch={patch} tr={t} />;
+    case "title": return <TitleCell row={row} patch={patch} onOpen={onOpen} t={t} />;
     case "priority": {
       const pObj = PRIORITY[taskItem.priority] || PRIORITY.none;
       return (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full bg-surface2 px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none hover:bg-surface2/80 transition-colors duration-100"
-              data-testid={`list-priority-${taskItem.id}`}
-            >
+        <LazyPopover
+          triggerClassName="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full bg-surface2 px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none hover:bg-surface2/80 transition-colors duration-100"
+          triggerTestId={`list-priority-${taskItem.id}`}
+          triggerChildren={
+            <>
               <div className="flex items-center gap-1.5 min-w-0">
                 {pObj?.color ? <span className="h-2 w-2 rounded-full shrink-0" style={{ background: pObj.color }} /> : null}
                 <span className="truncate" style={pObj?.color ? { color: pObj.color } : {}}>{pObj?.name || taskItem.priority || t("table_priority_none", "Tidak Ada")}</span>
               </div>
               <ChevronDown size={11} className="shrink-0 opacity-40 print:hidden" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-48 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none" align="start">
-            <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_priority", "Pilih Prioritas")}</p>
-            <div className="space-y-0.5">
-              {Object.entries(PRIORITY).map(([p, v]) => {
-                const on = taskItem.priority === p;
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => patch(taskItem, { priority: p })}
-                    className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
-                      on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
-                    }`}
-                  >
-                    <div className="flex items-center gap-2">
-                      {v.color ? <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: v.color }} /> : <span className="h-2.5 w-2.5 rounded-full shrink-0 bg-sub/30" />}
-                      <span>{v.name}</span>
-                    </div>
-                    {on && <span className="text-brand font-bold text-xs">✓</span>}
-                  </button>
-                );
-              })}
-            </div>
-          </PopoverContent>
-        </Popover>
+            </>
+          }
+          contentClassName="w-48 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none"
+          renderContent={(closePopover) => (
+            <>
+              <p className="px-2 py-1 text-[11px] font-bold text-sub uppercase tracking-wider">{t("table_choose_priority", "Pilih Prioritas")}</p>
+              <div className="space-y-0.5">
+                {Object.entries(PRIORITY).map(([p, v]) => {
+                  const on = taskItem.priority === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => {
+                        patch(taskItem, { priority: p });
+                        closePopover();
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
+                        on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2">
+                        {v.color ? <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ background: v.color }} /> : <span className="h-2.5 w-2.5 rounded-full shrink-0 bg-sub/30" />}
+                        <span>{v.name}</span>
+                      </div>
+                      {on && <span className="text-brand font-bold text-xs">✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        />
       );
     }
     case "status":
@@ -550,20 +672,18 @@ const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignU
       const doneTimestamp = cp ? cp.done_at : (taskItem.completed_at || (isDone ? taskItem.updated_at : null));
 
       return (
-        <Popover>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              className={`flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none focus:ring-0 transition-colors duration-100 hover:opacity-90 ${
-                val === "On time"
-                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                  : val === "Overdue"
-                  ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
-                  : "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-              }`}
-              title={detail}
-              data-testid={`list-status-${row.rowKey}`}
-            >
+        <LazyPopover
+          triggerClassName={`flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none focus:ring-0 transition-colors duration-100 hover:opacity-90 ${
+            val === "On time"
+              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+              : val === "Overdue"
+              ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+              : "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+          }`}
+          triggerTitle={detail}
+          triggerTestId={`list-status-${row.rowKey}`}
+          triggerChildren={
+            <>
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
                   className={`h-2 w-2 rounded-full shrink-0 ${
@@ -573,104 +693,108 @@ const Cell = memo(function Cell({ k, row, projects, assigneeScope, scopedAssignU
                 <span className="truncate flex-1 text-left font-bold">{valLabel}</span>
               </div>
               <ChevronDown size={11} className="shrink-0 opacity-40 print:hidden" />
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-64 bg-surface p-3 shadow-xl rounded-2xl border outline-none focus:outline-none text-xs" align="start">
-            <div className="flex items-center justify-between pb-2 mb-2 border-b">
-              <span className="text-[10px] font-bold text-sub uppercase tracking-wider">
-                {cp ? `${t("table_stage_prefix", "Tahap")} ${row.cpIndex + 1}/${row.cpTotal}` : t("table_choose_status", "Status Otomatis")}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                  val === "On time"
-                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
-                    : val === "Overdue"
-                    ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
-                    : "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-                }`}
-              >
+            </>
+          }
+          contentClassName="w-64 bg-surface p-3 shadow-xl rounded-2xl border outline-none focus:outline-none text-xs"
+          renderContent={(closePopover) => (
+            <>
+              <div className="flex items-center justify-between pb-2 mb-2 border-b">
+                <span className="text-[10px] font-bold text-sub uppercase tracking-wider">
+                  {cp ? `${t("table_stage_prefix", "Tahap")} ${row.cpIndex + 1}/${row.cpTotal}` : t("table_choose_status", "Status Otomatis")}
+                </span>
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    val === "On time" ? "bg-emerald-500" : val === "Overdue" ? "bg-rose-500" : "bg-amber-500"
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                    val === "On time"
+                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      : val === "Overdue"
+                      ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                      : "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                   }`}
-                />
-                {valLabel}
-              </span>
-            </div>
-            <p className="text-sub text-[11px] mb-2.5 leading-relaxed">{detail}</p>
-            <div className="space-y-1.5 pt-1.5 text-[11px] border-t">
-              <div className="flex justify-between">
-                <span className="text-sub">{t("table_due_label", "Tenggat:")}</span>
-                <span className="font-semibold text-ink">
-                  {effectiveDeadline ? fmtDate(effectiveDeadline, cp?.deadline ? "d MMM yyyy" : "d MMM yyyy HH:mm") : t("table_no_deadline", "Tanpa Deadline")}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      val === "On time" ? "bg-emerald-500" : val === "Overdue" ? "bg-rose-500" : "bg-amber-500"
+                    }`}
+                  />
+                  {valLabel}
                 </span>
               </div>
-              <div className="flex justify-between">
-                <span className="text-sub">{t("table_completed_at_label", "Selesai pada:")}</span>
-                <span className="font-semibold text-ink">
-                  {doneTimestamp ? fmtDate(doneTimestamp, "d MMM yyyy HH:mm") : t("table_not_done_yet", "Belum selesai")}
-                </span>
+              <p className="text-sub text-[11px] mb-2.5 leading-relaxed">{detail}</p>
+              <div className="space-y-1.5 pt-1.5 text-[11px] border-t">
+                <div className="flex justify-between">
+                  <span className="text-sub">{t("table_due_label", "Tenggat:")}</span>
+                  <span className="font-semibold text-ink">
+                    {effectiveDeadline ? fmtDate(effectiveDeadline, cp?.deadline ? "d MMM yyyy" : "d MMM yyyy HH:mm") : t("table_no_deadline", "Tanpa Deadline")}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-sub">{t("table_completed_at_label", "Selesai pada:")}</span>
+                  <span className="font-semibold text-ink">
+                    {doneTimestamp ? fmtDate(doneTimestamp, "d MMM yyyy HH:mm") : t("table_not_done_yet", "Belum selesai")}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-sub">{t("table_board_status_label", "Status Board:")}</span>
+                  <span className="font-semibold text-ink">{statuses.find((s) => s.key === taskItem.status)?.name || (allStatuses || []).find((s) => s.key === taskItem.status)?.name || taskItem.status}</span>
+                </div>
               </div>
-              <div className="flex justify-between">
-                <span className="text-sub">{t("table_board_status_label", "Status Board:")}</span>
-                <span className="font-semibold text-ink">{statuses.find((s) => s.key === taskItem.status)?.name || (allStatuses || []).find((s) => s.key === taskItem.status)?.name || taskItem.status}</span>
-              </div>
-            </div>
-            {(() => {
-              const approvalCount = (taskItem.approvals?.approved_by || taskItem.approval?.approved_by || []).length;
-              const isLockedDone = approvalCount >= 2;
-              if (!cp && isDone && isLockedDone) {
+              {(() => {
+                const approvalCount = (taskItem.approvals?.approved_by || taskItem.approval?.approved_by || []).length;
+                const isLockedDone = approvalCount >= 2;
+                if (!cp && isDone && isLockedDone) {
+                  return (
+                    <div className="mt-3 pt-2 border-t text-center text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                      ✓ Terkunci saklek di Done (2/2 Approved)
+                    </div>
+                  );
+                }
                 return (
-                  <div className="mt-3 pt-2 border-t text-center text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                    ✓ Terkunci saklek di Done (2/2 Approved)
+                  <div className="mt-3 pt-2 border-t">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closePopover();
+                        if (cp) {
+                          const nextDone = !cp.done;
+                          const updatedCps = (taskItem.checkpoints || []).map((c, idx) =>
+                            (c.id && cp.id ? c.id === cp.id : idx === row.cpIndex)
+                              ? { ...c, done: nextDone, done_at: nextDone ? new Date().toISOString() : null }
+                              : c
+                          );
+                          patch(taskItem, { checkpoints: updatedCps });
+                          return;
+                        }
+                        const nextDone = !isDone;
+                        const nextCompletedAt = nextDone ? new Date().toISOString() : null;
+                        let nextCompliance = "In Progress";
+                        if (nextDone) {
+                          nextCompliance = taskItem.deadline ? (new Date(nextCompletedAt) > new Date(taskItem.deadline) ? "Overdue" : "On time") : "On time";
+                        } else {
+                          nextCompliance = (taskItem.deadline && new Date() > new Date(taskItem.deadline)) ? "Overdue" : "In Progress";
+                        }
+                        patch(taskItem, {
+                          status: nextDone ? "done" : "in_progress",
+                          completed_at: nextCompletedAt,
+                          deadline_compliance: nextCompliance,
+                          progress: nextDone ? 100 : taskItem.progress
+                        });
+                      }}
+                      className={`w-full rounded-xl py-1.5 text-center font-bold text-xs transition-colors cursor-pointer ${
+                        isDone
+                          ? "bg-surface2 hover:bg-surface2/80 text-ink"
+                          : "bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs"
+                      }`}
+                    >
+                      {cp
+                        ? (isDone ? t("table_reopen_stage", "Buka Kembali Tahap Ini") : t("table_mark_stage_done", "Tandai Tahap Selesai"))
+                        : (isDone ? t("table_reopen_task", "Buka Kembali") : t("table_mark_task_done", "Tandai Selesai"))}
+                    </button>
                   </div>
                 );
-              }
-              return (
-                <div className="mt-3 pt-2 border-t">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (cp) {
-                        const nextDone = !cp.done;
-                        const updatedCps = (taskItem.checkpoints || []).map((c, idx) =>
-                          (c.id && cp.id ? c.id === cp.id : idx === row.cpIndex)
-                            ? { ...c, done: nextDone, done_at: nextDone ? new Date().toISOString() : null }
-                            : c
-                        );
-                        patch(taskItem, { checkpoints: updatedCps });
-                        return;
-                      }
-                      const nextDone = !isDone;
-                      const nextCompletedAt = nextDone ? new Date().toISOString() : null;
-                      let nextCompliance = "In Progress";
-                      if (nextDone) {
-                        nextCompliance = taskItem.deadline ? (new Date(nextCompletedAt) > new Date(taskItem.deadline) ? "Overdue" : "On time") : "On time";
-                      } else {
-                        nextCompliance = (taskItem.deadline && new Date() > new Date(taskItem.deadline)) ? "Overdue" : "In Progress";
-                      }
-                      patch(taskItem, {
-                        status: nextDone ? "done" : "in_progress",
-                        completed_at: nextCompletedAt,
-                        deadline_compliance: nextCompliance,
-                        progress: nextDone ? 100 : taskItem.progress
-                      });
-                    }}
-                    className={`w-full rounded-xl py-1.5 text-center font-bold text-xs transition-colors cursor-pointer ${
-                      isDone
-                        ? "bg-surface2 hover:bg-surface2/80 text-ink"
-                        : "bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs"
-                    }`}
-                  >
-                    {cp
-                      ? (isDone ? t("table_reopen_stage", "Buka Kembali Tahap Ini") : t("table_mark_stage_done", "Tandai Tahap Selesai"))
-                      : (isDone ? t("table_reopen_task", "Buka Kembali") : t("table_mark_task_done", "Tandai Selesai"))}
-                  </button>
-                </div>
-              );
-            })()}
-          </PopoverContent>
-        </Popover>
+              })()}
+            </>
+          )}
+        />
       );
     }
     case "number": return <button onClick={() => onOpen(taskItem.id)} className="px-1.5 text-xs font-semibold text-sub hover:text-brand hover:underline cursor-pointer text-left" title={t("table_open_task_detail", "Buka detail tugas")}>{taskItem.number_str}</button>;
@@ -730,8 +854,193 @@ function AddRow({ span, onAdd, gkey }) {
   return <tr className="print:hidden"><td className="border-r p-0 text-center text-sub"><Plus size={13} className="mx-auto" /></td><td colSpan={span} className="p-0"><input value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} onBlur={submit} placeholder={t("table_add_row", "Tambah baris baru — ketik judul lalu Enter")} className="h-9 w-full bg-transparent px-3 text-xs outline-none placeholder:text-sub focus:bg-surface2" data-testid={`sheet-add-row-${gkey}`} /></td></tr>;
 }
 
-const ListView = memo(function ListView({ tasks, projects, boards = [], statuses: propStatuses, projectId, onOpen, selected, setSelected, reload, onPatchTask, groupBy, boardId, reportMode: controlledReportMode, onReportModeChange }) {
-  const { me, prefs, ws, statuses: wsStatuses, getStatusesForDivision, users, userMap, labelMap, t } = useApp();
+const VIRTUAL_ROW_HEIGHT = 34;
+const VIRTUAL_THRESHOLD = 36;
+const VIRTUAL_OVERSCAN = 12;
+
+function findVerticalScrollParent(el) {
+  let node = el?.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = window.getComputedStyle(node);
+    const oy = style.overflowY;
+    if (oy === "auto" || oy === "scroll" || oy === "overlay") {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return window;
+}
+
+const VirtualizedGroupBody = memo(function VirtualizedGroupBody({
+  groupKey,
+  rows,
+  visible,
+  selectedSet,
+  toggleSel,
+  scopeByKey,
+  humanUsers,
+  projects,
+  patch,
+  onOpen,
+  userMap,
+  wsStatuses,
+  allStatuses,
+  getStatusesForDivision,
+  labels,
+  labelMap,
+  ws,
+  t,
+  onAddRow
+}) {
+  const tbodyRef = useRef(null);
+  const [isPrinting, setIsPrinting] = useState(false);
+  const shouldVirtualize = !isPrinting && rows.length > VIRTUAL_THRESHOLD;
+  const [range, setRange] = useState(() => ({
+    start: 0,
+    end: Math.min(rows.length, VIRTUAL_THRESHOLD)
+  }));
+
+  useEffect(() => {
+    const onBeforePrint = () => setIsPrinting(true);
+    const onAfterPrint = () => setIsPrinting(false);
+    window.addEventListener("beforeprint", onBeforePrint);
+    window.addEventListener("afterprint", onAfterPrint);
+    return () => {
+      window.removeEventListener("beforeprint", onBeforePrint);
+      window.removeEventListener("afterprint", onAfterPrint);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!shouldVirtualize) return;
+    const tbody = tbodyRef.current;
+    if (!tbody) return;
+    const scrollParent = findVerticalScrollParent(tbody);
+    let rafId = 0;
+
+    const update = () => {
+      rafId = 0;
+      const el = tbodyRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const parentTop = scrollParent === window ? 0 : scrollParent.getBoundingClientRect().top;
+      const viewportH = scrollParent === window ? window.innerHeight : scrollParent.clientHeight;
+      const scrolledPast = Math.max(0, parentTop - rect.top);
+      const visibleBottom = Math.max(0, scrolledPast + viewportH);
+      const nextStart = Math.max(0, Math.floor(scrolledPast / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
+      const nextEnd = Math.min(rows.length, Math.ceil(visibleBottom / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN);
+      setRange((prev) => (prev.start === nextStart && prev.end === nextEnd ? prev : { start: nextStart, end: nextEnd }));
+    };
+
+    const schedule = () => {
+      if (!rafId) rafId = requestAnimationFrame(update);
+    };
+
+    update();
+    scrollParent.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule, { passive: true });
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      scrollParent.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [shouldVirtualize, rows.length]);
+
+  const startIdx = shouldVirtualize ? Math.min(range.start, rows.length) : 0;
+  const endIdx = shouldVirtualize ? Math.min(Math.max(range.end, startIdx), rows.length) : rows.length;
+  const topSpacer = shouldVirtualize ? startIdx * VIRTUAL_ROW_HEIGHT : 0;
+  const bottomSpacer = shouldVirtualize ? Math.max(0, rows.length - endIdx) * VIRTUAL_ROW_HEIGHT : 0;
+  const slice = rows.slice(startIdx, endIdx);
+
+  return (
+    <tbody ref={tbodyRef}>
+      {topSpacer > 0 && (
+        <tr aria-hidden="true" className="pointer-events-none border-0">
+          <td colSpan={visible.length + 1} className="border-0 p-0" style={{ height: topSpacer }} />
+        </tr>
+      )}
+      {slice.map((row, offset) => {
+        const i = startIdx + offset;
+        const taskItem = row.task;
+        const on = selectedSet.has(taskItem.id);
+        const sKey = `${taskItem.board_id || ""}::${taskItem.project_id || ""}::${taskItem.department || ""}`;
+        const scopeEntry = scopeByKey.get(sKey) || { assigneeScope: { scopeLabel: "", emptyMessage: "", ids: [] }, scopedAssignUsers: humanUsers };
+        return (
+          <tr key={`${groupKey}_row_${row.rowKey}`} className={`task-list-row group border-b ${on ? "bg-soft-red" : i % 2 ? "bg-[var(--s-blue)]/30" : ""} hover:bg-surface2/70`} data-testid={`task-row-${row.rowKey}`}>
+            <td className="relative border-r p-0 text-center">
+              <span className={`text-[11px] text-sub ${on ? "opacity-0 print:opacity-100" : "group-hover:opacity-0 print:group-hover:opacity-100"}`}>{i + 1}</span>
+              <input
+                type="checkbox"
+                checked={on}
+                onChange={() => toggleSel(taskItem.id)}
+                className={`absolute inset-0 m-auto h-4 w-4 accent-[var(--c-accent)] print:hidden ${on ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+                aria-label="Pilih tugas"
+                data-testid={`select-task-${row.rowKey}`}
+              />
+            </td>
+            {visible.map(([k], idx) => (
+              <td key={`${groupKey}_cell_${row.rowKey}_${k || idx}`} className="border-r px-1 py-0.5 last:border-r-0">
+                <Cell
+                  k={k}
+                  row={row}
+                  projects={projects}
+                  assigneeScope={scopeEntry.assigneeScope}
+                  scopedAssignUsers={scopeEntry.scopedAssignUsers}
+                  patch={patch}
+                  onOpen={onOpen}
+                  userMap={userMap}
+                  wsStatuses={wsStatuses}
+                  allStatuses={allStatuses}
+                  getStatusesForDivision={getStatusesForDivision}
+                  labels={labels}
+                  labelMap={labelMap}
+                  ws={ws}
+                  t={t}
+                />
+              </td>
+            ))}
+          </tr>
+        );
+      })}
+      {bottomSpacer > 0 && (
+        <tr aria-hidden="true" className="pointer-events-none border-0">
+          <td colSpan={visible.length + 1} className="border-0 p-0" style={{ height: bottomSpacer }} />
+        </tr>
+      )}
+      <AddRow span={visible.length} onAdd={onAddRow} gkey={groupKey} />
+    </tbody>
+  );
+});
+
+const ListView = memo(function ListView({
+  tasks,
+  projects,
+  boards = [],
+  statuses: propStatuses,
+  projectId,
+  onOpen,
+  selected,
+  setSelected,
+  reload,
+  onPatchTask,
+  groupBy,
+  boardId,
+  reportMode: controlledReportMode,
+  onReportModeChange,
+  reportMonth = "",
+  reportYear = "",
+  onReportMonthChange,
+  onReportYearChange,
+  availableReportYears = [],
+  monthCounts = {},
+  yearCounts = {},
+  periodLabel = "",
+  isCurrentPeriod = true,
+  onResetToCurrentPeriod,
+  archivedLoading = false
+}) {
+  const { me, prefs, ws, statuses: wsStatuses, allStatuses, getStatusesForDivision, users, userMap, labels, labelMap, t } = useApp();
+  const selectedSet = useMemo(() => new Set(selected), [selected]);
   const activeBoardForList = boards.find((b) => b.id === boardId);
   const statuses = Array.isArray(propStatuses) && propStatuses.length > 0
     ? propStatuses
@@ -944,43 +1253,164 @@ const ListView = memo(function ListView({ tasks, projects, boards = [], statuses
   };
 
   const checkpointTasksCount = tasks.filter((x) => Array.isArray(x.checkpoints) && x.checkpoints.length > 0).length;
+  const selectedMonthLabel =
+    reportMonth === "all"
+      ? t("tasks_period_all_months", "Semua Bulan")
+      : (MONTH_OPTIONS.find(([code]) => code === reportMonth)?.[1] || reportMonth);
+  const yearTotalCount = yearCounts?.[reportYear] ?? 0;
 
   return (
     <div data-testid="task-list-view">
-      {/* Report Mode Switcher: Checkpoint Stages (per PIC) vs Card Summary */}
+      {/* Report Mode Switcher + Monthly Period Filter (Bulan & Tahun) */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 print:mb-2">
-        <div className="inline-flex h-10 max-w-full items-center gap-0.5 rounded-full border bg-surface p-1 shadow-2xs print:hidden" data-testid="report-mode-switcher">
-          <button
-            type="button"
-            onClick={() => setReportMode("checkpoint")}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
-              reportMode === "checkpoint" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface2"
-            }`}
-            data-testid="report-mode-checkpoint"
-          >
-            <Layers size={14} />
-            <span className="sm:hidden">{t("tasks_report_checkpoint_short", "Per Tahap PIC")}</span>
-            <span className="hidden sm:inline">{t("tasks_report_checkpoint", "Per Tahap PIC")}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setReportMode("card")}
-            className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
-              reportMode === "card" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface2"
-            }`}
-            data-testid="report-mode-card"
-          >
-            <LayoutList size={14} />
-            <span className="sm:hidden">{t("tasks_report_card_short", "Per Card")}</span>
-            <span className="hidden sm:inline">{t("tasks_report_card", "Per Card Tugas")}</span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2 print:hidden">
+          <div className="inline-flex h-10 max-w-full items-center gap-0.5 rounded-full border bg-surface p-1 shadow-2xs" data-testid="report-mode-switcher">
+            <button
+              type="button"
+              onClick={() => setReportMode("checkpoint")}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
+                reportMode === "checkpoint" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface2"
+              }`}
+              data-testid="report-mode-checkpoint"
+            >
+              <Layers size={14} />
+              <span className="sm:hidden">{t("tasks_report_checkpoint_short", "Per Tahap PIC")}</span>
+              <span className="hidden sm:inline">{t("tasks_report_checkpoint", "Per Tahap PIC")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setReportMode("card")}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
+                reportMode === "card" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface2"
+              }`}
+              data-testid="report-mode-card"
+            >
+              <LayoutList size={14} />
+              <span className="sm:hidden">{t("tasks_report_card_short", "Per Card")}</span>
+              <span className="hidden sm:inline">{t("tasks_report_card", "Per Card Tugas")}</span>
+            </button>
+          </div>
+
+          {onReportMonthChange && onReportYearChange && (
+            <div className="inline-flex flex-wrap items-center gap-1.5" data-testid="list-period-controls">
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="group inline-flex h-10 items-center gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer"
+                    data-testid="list-month-btn"
+                  >
+                    <Calendar size={14} className="text-brand shrink-0" />
+                    <span className="text-sub font-medium">{t("tasks_period_month_label", "Bulan")}:</span>
+                    <span>{selectedMonthLabel}</span>
+                    <ChevronDown size={14} className="text-sub opacity-75 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="bg-surface w-52 max-h-80 overflow-y-auto">
+                  <DropdownMenuItem
+                    onSelect={() => onReportMonthChange("all")}
+                    className={reportMonth === "all" ? "bg-brand/10 text-brand font-semibold" : ""}
+                    data-testid="list-month-option-all"
+                  >
+                    <span className="flex-1">{t("tasks_period_all_months", "Semua Bulan")}</span>
+                    <span className="text-[11px] font-semibold text-sub tabular-nums mr-1">{yearTotalCount}</span>
+                    {reportMonth === "all" && <Check size={14} className="text-brand shrink-0" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  {MONTH_OPTIONS.map(([code, label]) => {
+                    const isActive = reportMonth === code;
+                    const count = monthCounts?.[code] ?? 0;
+                    return (
+                      <DropdownMenuItem
+                        key={code}
+                        onSelect={() => onReportMonthChange(code)}
+                        className={isActive ? "bg-brand/10 text-brand font-semibold" : ""}
+                        data-testid={`list-month-option-${code}`}
+                      >
+                        <span className="flex-1">{label}</span>
+                        <span className={`text-[11px] font-semibold tabular-nums mr-1 ${count > 0 ? "text-ink" : "text-sub/60"}`}>{count}</span>
+                        {isActive && <Check size={14} className="text-brand shrink-0" />}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="group inline-flex h-10 items-center gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+                    data-testid="list-year-btn"
+                  >
+                    <span className="text-sub font-medium">{t("tasks_period_year_label", "Tahun")}:</span>
+                    <span className="tabular-nums">{reportYear}</span>
+                    <ChevronDown size={14} className="text-sub opacity-75 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="start" className="bg-surface w-40">
+                  {(availableReportYears.length ? availableReportYears : [reportYear]).map((yr) => {
+                    const isActive = String(reportYear) === String(yr);
+                    const count = yearCounts?.[yr] ?? 0;
+                    return (
+                      <DropdownMenuItem
+                        key={yr}
+                        onSelect={() => onReportYearChange(String(yr))}
+                        className={isActive ? "bg-brand/10 text-brand font-semibold" : ""}
+                        data-testid={`list-year-option-${yr}`}
+                      >
+                        <span className="flex-1 tabular-nums">{yr}</span>
+                        <span className={`text-[11px] font-semibold tabular-nums mr-1 ${count > 0 ? "text-ink" : "text-sub/60"}`}>{count}</span>
+                        {isActive && <Check size={14} className="text-brand shrink-0" />}
+                      </DropdownMenuItem>
+                    );
+                  })}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          )}
         </div>
-        <p className="text-xs font-medium text-sub">
-          {t("table_showing_prefix", "Menampilkan")} <b className="text-ink">{expandedRows.length} {t("table_rows_unit", "baris")}</b> · {tasks.length} {t("table_card_unit", "card")}{checkpointTasksCount > 0 ? ` · ${checkpointTasksCount} ${t("table_with_checkpoint_suffix", "dengan checkpoint")}` : ""}
+
+        <p className="text-xs font-medium text-sub tabular-nums">
+          {t("table_showing_prefix", "Menampilkan")} <b className="text-ink">{expandedRows.length} {t("table_rows_unit", "baris")}</b> · {tasks.length} {t("table_card_unit", "card")}{checkpointTasksCount > 0 ? ` · ${checkpointTasksCount} ${t("table_with_checkpoint_suffix", "dengan checkpoint")}` : ""}{periodLabel ? ` · ${periodLabel}` : ""}
         </p>
       </div>
 
-      {!tasks.length && <p className="mb-3 rounded-2xl border border-dashed p-6 text-center text-sm text-sub" data-testid="task-list-empty">{t("table_empty_filtered", "Belum ada tugas yang sesuai filter.")}</p>}
+      {!tasks.length && (
+        <div className="mb-3 rounded-2xl border border-dashed p-6 text-center text-sm text-sub" data-testid="task-list-empty">
+          <p>
+            {archivedLoading
+              ? t("common_loading", "Memuat...")
+              : periodLabel
+              ? `${t("tasks_period_empty_prefix", "Belum ada tugas pada periode")} ${periodLabel}.`
+              : t("table_empty_filtered", "Belum ada tugas yang sesuai filter.")}
+          </p>
+          {!archivedLoading && periodLabel && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2 print:hidden">
+              {!isCurrentPeriod && onResetToCurrentPeriod && (
+                <button
+                  type="button"
+                  onClick={onResetToCurrentPeriod}
+                  className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+                  data-testid="list-reset-current-period-btn"
+                >
+                  {t("tasks_period_back_current", "Bulan Berjalan")}
+                </button>
+              )}
+              {reportMonth !== "all" && onReportMonthChange && (
+                <button
+                  type="button"
+                  onClick={() => onReportMonthChange("all")}
+                  className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+                  data-testid="list-show-all-months-btn"
+                >
+                  {t("tasks_period_show_all_months", "Lihat Semua Bulan")}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       <div className="space-y-5">
         {groups.map(([key, name, color, rows]) => {
           const lim = limit[key] || 200;
@@ -997,7 +1427,7 @@ const ListView = memo(function ListView({ tasks, projects, boards = [], statuses
               {!collapsed[key] && (
                 <>
                   <div className="overflow-x-auto rounded-xl border bg-surface">
-                    <table className="w-full min-w-[780px] md:min-w-0 table-fixed border-collapse text-left" data-testid={`task-sheet-${key}`}>
+                    <table className="task-list-table w-full min-w-[780px] md:min-w-0 table-fixed border-collapse text-left" data-testid={`task-sheet-${key}`}>
                       <colgroup>
                         <col key={`${key}_col_num`} style={{ width: `${(4 / total) * 100}%` }} />
                         {visible.map(([k, , w], idx) => (
@@ -1009,7 +1439,7 @@ const ListView = memo(function ListView({ tasks, projects, boards = [], statuses
                           <th className="border-b border-r p-0 text-center">
                             <input
                               type="checkbox"
-                              checked={uniqueTaskIds.length > 0 && uniqueTaskIds.every((id) => selected.includes(id))}
+                              checked={uniqueTaskIds.length > 0 && uniqueTaskIds.every((id) => selectedSet.has(id))}
                               onChange={(e) => setSelected(e.target.checked ? [...new Set([...selected, ...uniqueTaskIds])] : selected.filter((x) => !uniqueTaskIds.includes(x)))}
                               className="accent-[var(--c-accent)] print:hidden"
                               aria-label="Pilih semua"
@@ -1027,35 +1457,27 @@ const ListView = memo(function ListView({ tasks, projects, boards = [], statuses
                           ))}
                         </tr>
                       </thead>
-                      <tbody>
-                        {rows.slice(0, lim).map((row, i) => {
-                          const taskItem = row.task;
-                          const on = selected.includes(taskItem.id);
-                          const sKey = `${taskItem.board_id || ""}::${taskItem.project_id || ""}::${taskItem.department || ""}`;
-                          const scopeEntry = scopeByKey.get(sKey) || { assigneeScope: { scopeLabel: "", emptyMessage: "", ids: [] }, scopedAssignUsers: humanUsers };
-                          return (
-                            <tr key={`${key}_row_${row.rowKey}`} className={`group border-b ${on ? "bg-soft-red" : i % 2 ? "bg-[var(--s-blue)]/30" : ""} hover:bg-surface2/70`} data-testid={`task-row-${row.rowKey}`}>
-                              <td className="relative border-r p-0 text-center">
-                                <span className={`text-[11px] text-sub ${on ? "opacity-0 print:opacity-100" : "group-hover:opacity-0 print:group-hover:opacity-100"}`}>{i + 1}</span>
-                                <input
-                                  type="checkbox"
-                                  checked={on}
-                                  onChange={() => toggleSel(taskItem.id)}
-                                  className={`absolute inset-0 m-auto h-4 w-4 accent-[var(--c-accent)] print:hidden ${on ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
-                                  aria-label="Pilih tugas"
-                                  data-testid={`select-task-${row.rowKey}`}
-                                />
-                              </td>
-                              {visible.map(([k], idx) => (
-                                <td key={`${key}_cell_${row.rowKey}_${k || idx}`} className="border-r px-1 py-0.5 last:border-r-0">
-                                  <Cell k={k} row={row} projects={projects} assigneeScope={scopeEntry.assigneeScope} scopedAssignUsers={scopeEntry.scopedAssignUsers} patch={patch} onOpen={onOpen} />
-                                </td>
-                              ))}
-                            </tr>
-                          );
-                        })}
-                        <AddRow span={visible.length} onAdd={(title) => addRow(key, title)} gkey={key} />
-                      </tbody>
+                      <VirtualizedGroupBody
+                        groupKey={key}
+                        rows={rows.slice(0, lim)}
+                        visible={visible}
+                        selectedSet={selectedSet}
+                        toggleSel={toggleSel}
+                        scopeByKey={scopeByKey}
+                        humanUsers={humanUsers}
+                        projects={projects}
+                        patch={patch}
+                        onOpen={onOpen}
+                        userMap={userMap}
+                        wsStatuses={wsStatuses}
+                        allStatuses={allStatuses}
+                        getStatusesForDivision={getStatusesForDivision}
+                        labels={labels}
+                        labelMap={labelMap}
+                        ws={ws}
+                        t={t}
+                        onAddRow={(title) => addRow(key, title)}
+                      />
                     </table>
                   </div>
                   {rows.length > lim && <button onClick={() => setLimit({ ...limit, [key]: lim + 200 })} className="mt-2 text-sm font-semibold text-brand print:hidden">{t("table_show_more_prefix", "Tampilkan")} {rows.length - lim} {t("table_more_suffix", "lainnya")}</button>}

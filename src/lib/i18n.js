@@ -1929,7 +1929,14 @@ export const DEFAULT_COPYWRITING = {
   cp_edit_tpl_title: "Ubah template",
   cp_tpl_editor_title: "Ubah Template Checkpoint",
   cp_tpl_update_btn: "Simpan Perubahan",
-  task_share_sent_done_toast: "Preview tugas (Done) dikirim ke grup"
+  task_share_sent_done_toast: "Preview tugas (Done) dikirim ke grup",
+  tasks_period_month_label: "Bulan",
+  tasks_period_year_label: "Tahun",
+  tasks_period_all_months: "Semua Bulan",
+  tasks_period_label: "Periode:",
+  tasks_period_empty_prefix: "Belum ada tugas pada periode",
+  tasks_period_back_current: "Bulan Berjalan",
+  tasks_period_show_all_months: "Lihat Semua Bulan"
 };
 
 export const COPYWRITING_GROUPS = [

@@ -4,7 +4,8 @@ import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCar
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
-import { Avatar, Spinner, rel, AccentButton, GhostButton, getAvailabilityStatusMeta, VerifiedBadge, MentionText } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, Spinner, rel, AccentButton, GhostButton, ExpandWidthButton, getAvailabilityStatusMeta, VerifiedBadge, MentionText } from "../components/common";
 import { getProfileCompletion } from "../lib/profileCompletion";
 import { upsertAccountInVault, syncWorkspaceMirror } from "../lib/persistentMirror";
 import { upsertConversationInCache } from "../lib/workspaceCaches";
@@ -556,6 +557,7 @@ export default function Profile() {
   const { uid } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const { me, userMap, ws, reloadUsers, setSession, hasDeadlineToday, subscribe, t: tr } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_profile_wide_layout");
   const [rawP, setP] = useState(() => userMap?.[uid] || (uid === me?.user_id ? me : null));
   const [edit, setEdit] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
@@ -943,7 +945,12 @@ export default function Profile() {
     [Users2, tr("profile_info_division", "Divisi / Tim"), [p.division, p.team].filter(Boolean).join(" / ")],
   ].filter((x) => x[2] && canSeeField(x[3] ? fv[x[3]] : "everyone"));
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-subpage-enter" data-testid="profile-page">
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-subpage-enter"
+      data-testid="profile-page"
+    >
       <div className="card overflow-hidden">
         <div
           className="relative h-32 w-full overflow-hidden sm:h-40"
@@ -1098,6 +1105,7 @@ export default function Profile() {
                 <AccentButton onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
               </>}
               {canEdit && <GhostButton onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}
+              <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
             </div>
           </div>
         </div>

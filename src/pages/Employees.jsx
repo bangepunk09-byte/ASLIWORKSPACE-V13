@@ -5,10 +5,12 @@ import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
 import { upsertConversationInCache } from "../lib/workspaceCaches";
-import { Avatar, PageHeader, Empty, getAvailabilityStatusMeta, VerifiedBadge } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { Avatar, PageHeader, Empty, ExpandWidthButton, getAvailabilityStatusMeta, VerifiedBadge } from "../components/common";
 
 export default function Employees() {
   const { me, users, online, t } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_employees_wide_layout");
   const [q, setQ] = useState("");
   const [sel, setSel] = useState([]);
   const dmBusyRef = useRef(false);
@@ -57,13 +59,16 @@ export default function Employees() {
 
   return (
     <div
-      className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
       data-testid="employee-page"
     >
       <PageHeader
         icon={Users}
         title={t("employee_title", "Employee")}
         subtitle={`${list.length}/${humanUsers.length} · ${t("employee_subtitle", "Daftar seluruh anggota tim aktif di workspace.")}`}
+        actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
       />
 
       <div className="mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between" data-testid="division-tabs">

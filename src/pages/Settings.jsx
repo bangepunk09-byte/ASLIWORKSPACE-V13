@@ -3,7 +3,8 @@ import { Settings as Cog, Sun, Moon, Monitor, Upload, Download, RotateCcw, FileS
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, uploadFile } from "../lib/api";
-import { PageHeader, RichCopyField } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { PageHeader, ExpandWidthButton, RichCopyField } from "../components/common";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
 import { Slider } from "../components/ui/slider";
@@ -1067,6 +1068,7 @@ function CopywritingSettings() {
 
 export default function Settings() {
   const { me, isAdmin, isManager, t } = useApp();
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_settings_wide_layout");
   const isSuperAdmin = me?.role === "super_admin";
   const canEditTaskStatuses = isSuperAdmin || Boolean(String(me?.department || "").trim());
   const tabs = [
@@ -1108,8 +1110,18 @@ export default function Settings() {
   };
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-6xl overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade" data-testid="settings-page">
-      <PageHeader icon={Cog} title={t("settings_title", "Pengaturan")} subtitle={t("settings_subtitle", "Sesuaikan tampilan ASLIWORKSPACE dan kelola workspace Anda.")} />
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      data-testid="settings-page"
+    >
+      <PageHeader
+        icon={Cog}
+        title={t("settings_title", "Pengaturan")}
+        subtitle={t("settings_subtitle", "Sesuaikan tampilan ASLIWORKSPACE dan kelola workspace Anda.")}
+        actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
+      />
       <div className="flex w-full min-w-0 flex-col gap-4 sm:gap-6 lg:flex-row">
         <nav className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 lg:w-56 lg:shrink-0 lg:flex-col lg:pb-0">
           {tabs.map(([k, l]) => (

@@ -389,9 +389,9 @@ export function ItemChip({ name, small, className = "" }) {
   );
 }
 
-export function ItemPicker({ value, onChange, testid = "item-picker", trigger }) {
+export function ItemPicker({ value, onChange, testid = "item-picker", trigger, defaultOpen = false }) {
   const { ws, reloadWs, setSession, t: tr } = useApp();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const [q, setQ] = useState("");
   const [showAddForm, setShowAddForm] = useState(false);
   const [customName, setCustomName] = useState("");

@@ -559,11 +559,25 @@ html, body, *, *::before, *::after {
 
 .expandable-page-container {
   max-width: 72rem;
-  transition: max-width 380ms cubic-bezier(0.22, 1, 0.36, 1);
-  will-change: max-width;
+  transition: max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .expandable-page-container[data-wide="true"] {
   max-width: 100%;
+}
+.expandable-page-container[data-resizing="true"] {
+  pointer-events: none;
+}
+.expandable-page-container[data-resizing="true"] *,
+.expandable-page-container[data-resizing="true"] *::before,
+.expandable-page-container[data-resizing="true"] *::after {
+  transition: none !important;
+}
+
+.task-list-table td {
+  contain: layout style;
+}
+.task-list-table tbody tr.task-list-row {
+  height: 34px;
 }
 
 
