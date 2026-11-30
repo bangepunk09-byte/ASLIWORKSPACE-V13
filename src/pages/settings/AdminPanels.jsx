@@ -28,8 +28,6 @@ import {
   inferUserOrgLevel,
   canAccessHrHub,
   canAccessSalesPipeline,
-  getDefaultHrAccess,
-  getDefaultSalesPersona,
   getUserSalesPersona,
   getUserSalesTeamBucket,
 } from "../../lib/orgLevels";
@@ -886,7 +884,7 @@ export function PeopleAccess() {
       </Card>
 
       {/* Hak Akses Fitur Khusus: HR & Sales Pipeline */}
-      {(() => {
+      {isTopAdmin && (() => {
         const humanUsers = users.filter(
           (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
         );
@@ -920,7 +918,7 @@ export function PeopleAccess() {
             <div className="space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
                 <p className="text-xs text-sub leading-relaxed max-w-xl">
-                  Atur siapa saja yang dapat mengakses menu <b className="text-ink">HR & List Karyawan</b> serta <b className="text-ink">Sales Pipeline</b>. Secara default akses otomatis menyesuaikan Divisi & Level, atau ubah switch pada anggota untuk mengatur secara manual.
+                  Atur siapa saja yang di-assign untuk mengakses fitur khusus <b className="text-ink">HR & Karyawan</b> dan <b className="text-ink">Sales Pipeline</b>. Anggota baru (termasuk saat onboarding) tidak memiliki akses ke kedua fitur ini sebelum diaktifkan di sini.
                 </p>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
@@ -987,8 +985,6 @@ export function PeopleAccess() {
                   const canManageTarget = me?.role === "super_admin" || !isSuper;
                   const hasHr = canAccessHrHub(u);
                   const hasSales = canAccessSalesPipeline(u);
-                  const isManualHr = typeof u.can_access_hr === "boolean";
-                  const isManualSales = typeof u.can_access_sales === "boolean";
                   const salesPersona = getUserSalesPersona(u);
                   const lvl = inferUserOrgLevel(u, DEFAULT_ORG_LEVELS);
 
@@ -1026,7 +1022,7 @@ export function PeopleAccess() {
                               Fitur HR
                             </span>
                             <span className="block text-[10px] text-sub leading-tight mt-0.5">
-                              {isSuper ? "Super Admin" : isManualHr ? "Diatur Manual" : "Otomatis Role"}
+                              {isSuper ? "Super Admin" : hasHr ? "Di-assign" : "Tidak Di-assign"}
                             </span>
                           </div>
                           <Switch
@@ -1041,22 +1037,6 @@ export function PeopleAccess() {
                             }
                             data-testid={`toggle-hr-access-${u.user_id}`}
                           />
-                          {isManualHr && !isSuper && canManageTarget && (
-                            <button
-                              type="button"
-                              title="Kembalikan ke deteksi otomatis"
-                              onClick={() =>
-                                upd(
-                                  u.user_id,
-                                  { can_access_hr: null },
-                                  `Akses HR ${u.name} dikembalikan ke otomatis`
-                                )
-                              }
-                              className="rounded-lg p-1 text-sub hover:bg-surface hover:text-ink cursor-pointer"
-                            >
-                              <RotateCcw size={12} />
-                            </button>
-                          )}
                         </div>
 
                         {/* Toggle Akses Sales Pipeline & Override Peran Tim */}
@@ -1067,10 +1047,8 @@ export function PeopleAccess() {
                             </span>
                             <span className="block text-[10px] text-sub leading-tight mt-0.5">
                               {hasSales
-                                ? `${personaLabelMap[salesPersona] || "Aktif"} · ${u.sales_team_role && u.sales_team_role !== "auto" ? "Peran Manual" : isManualSales ? "Manual" : "Otomatis"}`
-                                : isManualSales
-                                ? "Nonaktif · Manual"
-                                : "Nonaktif · Otomatis"}
+                                ? `${personaLabelMap[salesPersona] || "Aktif"} · ${isSuper ? "Super Admin" : "Di-assign"}`
+                                : "Tidak Di-assign"}
                             </span>
                           </div>
                           {!isSuper && canManageTarget && (
@@ -1082,7 +1060,7 @@ export function PeopleAccess() {
                                   ? { sales_team_role: nextRole, can_access_sales: true }
                                   : { sales_team_role: null };
                                 const roleLabel =
-                                  SALES_TEAM_ROLE_OPTIONS.find((o) => o.value === val)?.label || "Otomatis";
+                                  SALES_TEAM_ROLE_OPTIONS.find((o) => o.value === val)?.label || "Sesuai Profil";
                                 upd(
                                   u.user_id,
                                   payload,
@@ -1101,28 +1079,14 @@ export function PeopleAccess() {
                             onCheckedChange={(checked) =>
                               upd(
                                 u.user_id,
-                                { can_access_sales: checked },
+                                checked
+                                  ? { can_access_sales: true }
+                                  : { can_access_sales: false, sales_team_role: null },
                                 `Akses Sales Pipeline untuk ${u.name} ${checked ? "diaktifkan" : "dinonaktifkan"}`
                               )
                             }
                             data-testid={`toggle-sales-access-${u.user_id}`}
                           />
-                          {(isManualSales || (u.sales_team_role && u.sales_team_role !== "auto")) && !isSuper && canManageTarget && (
-                            <button
-                              type="button"
-                              title="Kembalikan ke deteksi otomatis"
-                              onClick={() =>
-                                upd(
-                                  u.user_id,
-                                  { can_access_sales: null, sales_team_role: null },
-                                  `Akses Sales Pipeline ${u.name} dikembalikan ke otomatis`
-                                )
-                              }
-                              className="rounded-lg p-1 text-sub hover:bg-surface hover:text-ink cursor-pointer"
-                            >
-                              <RotateCcw size={12} />
-                            </button>
-                          )}
                         </div>
                       </div>
                     </div>

@@ -4,7 +4,8 @@ import { TrendingUp, LineChart as LineIcon, BarChart3, Users, Filter, MessageSqu
 import { ResponsiveContainer, LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip } from "recharts";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { api, errMsg } from "../../lib/api";
+import { api, errMsg, invalidateApiGetCache } from "../../lib/api";
+import { getActiveRoomSlug, roomStorageKey } from "../../lib/roomContext";
 import { scheduleJsonStorageWrite, upsertConversationInCache } from "../../lib/workspaceCaches";
 import {
   TEAM_STATS_MEMORY_CACHE as statsMemoryCache,
@@ -25,11 +26,6 @@ const RED = "#E5484D";
 const STATUS = { optimal: ["😄", "Optimal", "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10"], stabil: ["😐", "Stabil", "border-sky-200 bg-sky-50 text-sky-700 dark:bg-sky-500/10"], pressure: ["😰", "Under Pressure", "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-500/10"] };
 const seg = (on) => `h-9 rounded-xl px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${on ? "bg-surface text-ink shadow-sm" : "text-sub hover:text-ink"}`;
 
-const FALLBACK_PEOPLE = [
-  { user_id: "user_admin1", status: "optimal", active: 0, share: 0, day_deadlines: 0, tasks: [], more: 0 },
-  { user_id: "user_superadmin_saeful", status: "optimal", active: 0, share: 0, day_deadlines: 0, tasks: [], more: 0 }
-];
-
 const INITIAL_DATA = {
   today: new Date().toISOString().slice(0, 10),
   anchor: new Date().toISOString().slice(0, 10),
@@ -49,13 +45,13 @@ const INITIAL_DATA = {
     { start: "2026-11-07", name: "Sabtu", done: 0, overdue: 0 },
     { start: "2026-11-08", name: "Minggu", done: 0, overdue: 0 }
   ],
-  people: FALLBACK_PEOPLE
+  people: []
 };
 
 export { hydrateTeamStatsCache };
 
 function clearStatsMemoryCacheForUser(userId) {
-  const prefix = `${userId || "anon"}::`;
+  const prefix = `${getActiveRoomSlug()}::${userId || "anon"}::`;
   Object.keys(statsMemoryCache).forEach((k) => {
     if (k.startsWith(prefix)) delete statsMemoryCache[k];
   });
@@ -63,7 +59,7 @@ function clearStatsMemoryCacheForUser(userId) {
 
 function readCachedBoardsList() {
   try {
-    const raw = localStorage.getItem("circle_boards_cache");
+    const raw = localStorage.getItem(roomStorageKey("circle_boards_cache"));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -487,7 +483,7 @@ function computeInstantClientStats(
     },
     week,
     series,
-    people: scopedUsers.length > 0 || safeTasks.length > 0 || safeUsers.length > 0 ? people : FALLBACK_PEOPLE,
+    people,
   };
 }
 
@@ -1254,7 +1250,9 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
   const [data, setData] = useState(() => getCachedStats(me?.user_id, "default", "7d", tasks, users, me, boards, []));
   const [projectsMap, setProjectsMap] = useState(() => {
     try {
-      const saved = localStorage.getItem("circle_projects_cache") || localStorage.getItem("circle_cache_projects");
+      const saved =
+        localStorage.getItem(roomStorageKey("circle_projects_cache")) ||
+        localStorage.getItem(roomStorageKey("circle_cache_projects"));
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return Object.fromEntries(parsed.map((p) => [p.id, p]));
@@ -1282,19 +1280,17 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
 
   useEffect(() => {
     if (boards.length > 0) return undefined;
-    const timer = setTimeout(() => {
-      if (boardsRef.current.length > 0 || Date.now() - lastBootstrapStatsAtRef.current < 8000) return;
-      api.get("/boards")
-        .then((res) => {
-          if (Array.isArray(res.data) && res.data.length > 0) {
-            setBoards(res.data);
-            scheduleJsonStorageWrite("circle_boards_cache", res.data);
-          }
-        })
-        .catch(() => {});
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [me?.user_id]);
+    if (Date.now() - lastBootstrapStatsAtRef.current < 2500) return undefined;
+    api.get("/boards")
+      .then((res) => {
+        if (Array.isArray(res.data) && res.data.length > 0) {
+          setBoards(res.data);
+          scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), res.data);
+        }
+      })
+      .catch(() => {});
+    return undefined;
+  }, [me?.user_id, boards.length]);
 
   const prevUserIdRef = useRef(me?.user_id);
   useEffect(() => {
@@ -1341,6 +1337,7 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
     abortRef.current = controller;
     const seq = ++requestSeqRef.current;
 
+    invalidateApiGetCache("/stats/team");
     api.get("/stats/team", {
       params: {
         range: r,
@@ -1364,23 +1361,10 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
       .catch(() => {});
   }, [anchor, range, selectedBoardId, me?.user_id]);
 
-  const initialMountRef = useRef(true);
   useEffect(() => {
-    if (!selectedBoardId && range === "7d") {
-      if (Date.now() - lastBootstrapStatsAtRef.current < 8000) {
-        initialMountRef.current = false;
-        return undefined;
-      }
-      if (initialMountRef.current) {
-        initialMountRef.current = false;
-        const timer = setTimeout(() => {
-          if (Date.now() - lastBootstrapStatsAtRef.current < 8000) return;
-          load(range, selectedBoardId);
-        }, 1500);
-        return () => clearTimeout(timer);
-      }
+    if (!selectedBoardId && range === "7d" && Date.now() - lastBootstrapStatsAtRef.current < 2500) {
+      return undefined;
     }
-    initialMountRef.current = false;
     load(range, selectedBoardId);
     return () => {
       if (abortRef.current) {
@@ -1406,21 +1390,26 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
     }
   }, [tasks.length, users.length, boards.length, me?.user_id, selectedBoardId, range]);
 
+  const projectsFetchedRef = useRef(false);
   useEffect(() => {
-    if (!showBottleneck) return undefined;
-    if (Object.keys(projectsMap).length > 0) return undefined;
-    const timer = setTimeout(() => {
-      if (Date.now() - lastBootstrapStatsAtRef.current < 8000) return;
-      api.get("/projects")
-        .then((res) => {
-          if (Array.isArray(res.data)) {
-            setProjectsMap(Object.fromEntries(res.data.map((p) => [p.id, p])));
-            scheduleJsonStorageWrite("circle_projects_cache", res.data);
-          }
-        })
-        .catch(() => {});
-    }, 1500);
-    return () => clearTimeout(timer);
+    if (!showBottleneck || projectsFetchedRef.current) return undefined;
+    if (Object.keys(projectsMap).length > 0) {
+      projectsFetchedRef.current = true;
+      return undefined;
+    }
+    if (Date.now() - lastBootstrapStatsAtRef.current < 2500) return undefined;
+    projectsFetchedRef.current = true;
+    api.get("/projects")
+      .then((res) => {
+        if (Array.isArray(res.data)) {
+          setProjectsMap(Object.fromEntries(res.data.map((p) => [p.id, p])));
+          scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache"), res.data);
+        }
+      })
+      .catch(() => {
+        projectsFetchedRef.current = false;
+      });
+    return undefined;
   }, [showBottleneck]);
 
   useEffect(() => {
@@ -1451,11 +1440,11 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
         }
         if (Array.isArray(evt.boards) && evt.boards.length > 0) {
           setBoards(evt.boards);
-          scheduleJsonStorageWrite("circle_boards_cache", evt.boards);
+          scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), evt.boards);
         }
         if (Array.isArray(evt.projects)) {
           setProjectsMap(Object.fromEntries(evt.projects.map((p) => [p.id, p])));
-          scheduleJsonStorageWrite("circle_projects_cache", evt.projects);
+          scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache"), evt.projects);
         }
         return;
       }
@@ -1465,7 +1454,7 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
             .then((res) => {
               if (Array.isArray(res.data)) {
                 setBoards(res.data);
-                scheduleJsonStorageWrite("circle_boards_cache", res.data);
+                scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), res.data);
               }
             })
             .catch(() => {});

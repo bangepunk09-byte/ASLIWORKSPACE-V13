@@ -669,11 +669,12 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
           {files.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-2">
               {files.map((f) => (
-                <div key={f.id} className="relative">
-                  <img src={fileUrl(f.id)} alt={f.name} className={`${compact ? "h-16 w-16" : "h-20 w-20"} rounded-xl object-cover`} />
+                <div key={f.id} className={`relative overflow-hidden rounded-xl border ${compact ? "h-16 w-16" : "h-20 w-20"}`}>
+                  <img src={fileUrl(f.id)} alt={f.name} className="h-full w-full object-cover" />
                   <button
+                    type="button"
                     onClick={() => setFiles(files.filter((x) => x.id !== f.id))}
-                    className="absolute -right-1.5 -top-1.5 rounded-full bg-ink p-0.5 text-[var(--c-surface)]"
+                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
                     aria-label="Hapus foto"
                   >
                     <X size={11} />
@@ -1200,12 +1201,12 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply }) {
             {editFiles.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {editFiles.map((f) => (
-                  <div key={f.id} className="relative">
-                    <img src={fileUrl(f.id)} alt={f.name} className="h-16 w-16 rounded-xl object-cover border" />
+                  <div key={f.id} className="relative h-16 w-16 overflow-hidden rounded-xl border">
+                    <img src={fileUrl(f.id)} alt={f.name} className="h-full w-full object-cover" />
                     <button
                       type="button"
                       onClick={() => setEditFiles(editFiles.filter((x) => x.id !== f.id))}
-                      className="absolute -right-1.5 -top-1.5 rounded-full bg-ink p-0.5 text-[var(--c-surface)]"
+                      className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
                       aria-label="Hapus lampiran"
                     >
                       <X size={11} />
@@ -1260,13 +1261,13 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply }) {
           <>
             {p.text && <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed" data-testid={`post-text-${p.id}`}><RichText text={p.text} mentionIds={p.mention_ids} /></p>}
             {p.attachments?.length > 0 && (
-              <div className={`mt-2.5 grid w-full min-w-0 gap-1.5 ${p.attachments.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
+              <div className={`mt-2.5 grid min-w-0 gap-1.5 ${p.attachments.length > 1 ? "w-full grid-cols-2" : "w-fit max-w-full grid-cols-1"}`}>
                 {p.attachments.map((a) => (
                   <button
                     key={a.id}
                     type="button"
                     onClick={() => setLightboxImg(a)}
-                    className={`group relative overflow-hidden rounded-2xl border text-left focus:outline-none cursor-zoom-in ${p.attachments.length > 1 ? "w-full min-w-0" : "w-fit max-w-full"}`}
+                    className={`group relative block overflow-hidden rounded-2xl border text-left leading-none focus:outline-none cursor-zoom-in ${p.attachments.length > 1 ? "w-full min-w-0" : "w-fit max-w-full"}`}
                     data-testid={`post-image-${a.id}`}
                   >
                     <img
@@ -1274,7 +1275,7 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply }) {
                       alt={a.name}
                       loading="lazy"
                       decoding="async"
-                      className={`object-cover transition-transform duration-200 group-hover:scale-[1.01] ${p.attachments.length > 1 ? "aspect-square w-full" : "max-h-[420px] w-auto max-w-full"}`}
+                      className={`block transition-transform duration-200 group-hover:scale-[1.01] ${p.attachments.length > 1 ? "aspect-square w-full object-cover" : "h-auto max-h-[420px] w-auto max-w-full object-contain"}`}
                     />
                   </button>
                 ))}

@@ -60,15 +60,10 @@ export function validateContractDateRange(
 }
 
 export function canAccessHrHubServer(user: any): boolean {
-  if (!user?.user_id || user.is_bot || user.role === "assistant") return false;
+  if (!user?.user_id || user.is_bot || user.role === "assistant" || user.status === "deleted") return false;
   const role = String(user.role || "").toLowerCase();
   if (role === "super_admin") return true;
-  if (typeof user.can_access_hr === "boolean") return user.can_access_hr;
-  if (role === "hr" || role === "workspace_admin") return true;
-  const dept = String(user.department || user.division || "").toLowerCase();
-  const title = String(user.job_title || "").toLowerCase();
-  if (/\b(hr|hrd|human resource|people ops|hc|personalia)\b/i.test(`${dept} ${title}`)) return true;
-  return false;
+  return user.can_access_hr === true;
 }
 
 function ensureHrCollections(db: Record<string, any>) {
@@ -993,6 +988,8 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       created_at: nowIso,
       updated_at: nowIso,
       created_by_hr: reqUser.user_id,
+      can_access_hr: assignedRole === "super_admin",
+      can_access_sales: assignedRole === "super_admin",
     };
 
     const comp = computeProfileCompletion(newUser);
@@ -1599,6 +1596,8 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       created_at: nowIso,
       updated_at: nowIso,
       converted_from_candidate_id: cand.id,
+      can_access_hr: false,
+      can_access_sales: false,
     };
 
     const comp = computeProfileCompletion(newUser);

@@ -42,6 +42,7 @@ import {
   resolveProductImage,
   formatIDR,
 } from "./catalogAssets";
+import { IdrCurrencyInput, parseIdrDigits } from "../../components/ui/idr-currency-input";
 
 export function ProductDetailDialog({
   item,
@@ -388,8 +389,8 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
     }
     if (editingItem) {
       setTitle(editingItem.title || "");
-      setPrice(String(editingItem.price || ""));
-      setComparePrice(editingItem.compare_price ? String(editingItem.compare_price) : "");
+      setPrice(parseIdrDigits(editingItem.price ?? ""));
+      setComparePrice(editingItem.compare_price ? parseIdrDigits(editingItem.compare_price) : "");
       setCategory(editingItem.category || "Barang");
       setCondition(editingItem.condition || "Baru");
       setStock(String(editingItem.stock ?? 1));
@@ -607,27 +608,21 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="col-span-1 sm:col-span-2">
               <label className="mb-1 block text-xs font-bold text-sub">Harga Jual (Rp) *</label>
-              <input
-                type="number"
+              <IdrCurrencyInput
                 required
-                min={1000}
-                step={500}
                 value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                placeholder="150000"
-                className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm tabular-nums outline-none focus:border-brand"
+                onValueChange={setPrice}
+                placeholder="150.000"
+                className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm font-bold tabular-nums outline-none focus:border-brand"
                 data-testid="listing-price-input"
               />
             </div>
             <div>
               <label className="mb-1 block text-xs font-bold text-sub">Harga Coret</label>
-              <input
-                type="number"
-                min={0}
-                step={500}
+              <IdrCurrencyInput
                 value={comparePrice}
-                onChange={(e) => setComparePrice(e.target.value)}
-                placeholder="220000"
+                onValueChange={setComparePrice}
+                placeholder="220.000"
                 className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm tabular-nums outline-none focus:border-brand"
               />
             </div>

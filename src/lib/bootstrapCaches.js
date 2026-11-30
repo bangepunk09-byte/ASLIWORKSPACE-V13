@@ -196,8 +196,9 @@ export function isValidStats(d) {
 }
 
 export function makeStatsCacheKey(userId, boardScopeKey, rRange) {
+  const rid = getActiveRoomSlug();
   const uid = resolveActiveStatsUserId(userId);
-  return `${uid}::${boardScopeKey || "default"}::${rRange || "7d"}`;
+  return `${rid}::${uid}::${boardScopeKey || "default"}::${rRange || "7d"}`;
 }
 
 export function hydrateTeamStatsCache(userId, statsData, boardScopeKey = "default", rRange = "7d") {

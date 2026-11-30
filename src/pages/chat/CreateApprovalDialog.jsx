@@ -20,6 +20,7 @@ import { DatePicker } from "../../components/ui/date-picker";
 import { Avatar } from "../../components/common";
 import { playSound } from "../../lib/sound";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
+import { IdrCurrencyInput, formatIdrDigits } from "../../components/ui/idr-currency-input";
 
 export const APPROVAL_FORM_TYPES = [
   {
@@ -298,6 +299,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
         toast.error("Alasan kebutuhan barang wajib diisi");
         return;
       }
+      const formattedItemPrice = itemPrice ? `Rp ${formatIdrDigits(itemPrice)}` : null;
       title = `${itemName.trim()} (${itemQty || 1} ${itemUnit})`;
       fields = {
         item_name: itemName.trim(),
@@ -305,7 +307,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
         qty: Number(itemQty) || 1,
         unit: itemUnit,
         urgency: itemUrgency,
-        estimated_price: itemPrice.trim() || null,
+        estimated_price: formattedItemPrice,
         reference_link: itemLink.trim() || null,
         reason: itemReason.trim(),
       };
@@ -314,12 +316,13 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
         toast.error("Judul klaim dan nominal wajib diisi");
         return;
       }
-      title = `${reimbTitle.trim()} — ${reimbAmount.trim()}`;
+      const formattedReimbAmount = `Rp ${formatIdrDigits(reimbAmount)}`;
+      title = `${reimbTitle.trim()} — ${formattedReimbAmount}`;
       attachments = reimbFiles;
       fields = {
         claim_title: reimbTitle.trim(),
         category: reimbCategory,
-        amount: reimbAmount.trim(),
+        amount: formattedReimbAmount,
         transaction_date: reimbDate,
         reason: reimbReason.trim(),
         attachments: reimbFiles,
@@ -623,12 +626,12 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Estimasi Harga</label>
-                    <input
+                    <label className="block text-xs font-semibold text-sub mb-1">Estimasi Harga (Rp)</label>
+                    <IdrCurrencyInput
                       value={itemPrice}
-                      onChange={(e) => setItemPrice(e.target.value)}
-                      placeholder="Rp 1.500.000"
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-medium text-ink outline-none focus:border-brand"
+                      onValueChange={setItemPrice}
+                      placeholder="1.500.000"
+                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold tabular-nums text-ink outline-none focus:border-brand"
                       data-testid="item-price-input"
                     />
                   </div>
@@ -688,12 +691,12 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Nominal Klaim</label>
-                    <input
+                    <label className="block text-xs font-semibold text-sub mb-1">Nominal Klaim (Rp)</label>
+                    <IdrCurrencyInput
                       value={reimbAmount}
-                      onChange={(e) => setReimbAmount(e.target.value)}
-                      placeholder="Rp 750.000"
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold text-ink outline-none focus:border-brand"
+                      onValueChange={setReimbAmount}
+                      placeholder="750.000"
+                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold tabular-nums text-ink outline-none focus:border-brand"
                       data-testid="reimb-amount-input"
                     />
                   </div>

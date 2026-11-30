@@ -16,6 +16,7 @@ import {
   Clock,
   RotateCcw,
   LayoutGrid,
+  Flame,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
@@ -26,6 +27,7 @@ const SalesDealDrawer = lazy(() => import("../sales/SalesDealDrawer"));
 import {
   SALES_STAGES,
   STAGE_MAP,
+  isLateStageDeal,
   LEGAL_STATUS_MAP,
   LEGAL_POSITION_MAP,
   INVOICE_STATUS_MAP,
@@ -37,6 +39,7 @@ import {
   buildSalesMailtoUrl,
   readCachedSalesOverview as readCachedOverview,
   writeCachedSalesOverview as writeCachedOverview,
+  clearCachedSalesOverview,
   getInitialSalesOverview,
 } from "../../lib/salesUtils";
 
@@ -66,51 +69,52 @@ export default function SalesDashboardOverview({
   onCreateOpenChange,
   onResetLayout,
 }) {
-  const { me, users, subscribe, reloadTasks } = useApp();
+  const { me, users, subscribe, reloadTasks, t } = useApp();
   const navigate = useNavigate();
 
-  const [overview, setOverview] = useState(() => getInitialSalesOverview(users));
-  const [loading, setLoading] = useState(false);
+  const currentUserId = me?.user_id || null;
+  const [overview, setOverview] = useState(() => getInitialSalesOverview(currentUserId));
+  const [loading, setLoading] = useState(() => !readCachedOverview(currentUserId));
   const [selectedDealId, setSelectedDealId] = useState(null);
   const lastBootstrapSalesAtRef = useRef(0);
 
-  const loadOverview = useCallback(async ({ silent = false, bypassCache = false } = {}) => {
-    const cached = readCachedOverview();
+  const loadOverview = useCallback(async ({ silent = false, bypassCache = true } = {}) => {
+    const cached = readCachedOverview(currentUserId);
     if (!silent && !cached) setLoading(true);
     if (bypassCache) invalidateApiGetCache("/sales");
     try {
       const { data } = await api.get("/sales/overview");
       if (data) {
-        writeCachedOverview(data);
+        writeCachedOverview(data, currentUserId);
         setOverview(data);
       }
     } catch (err) {
+      setOverview((prev) => prev || { deals: [], metrics: {} });
       if (!silent) {
         toast.error(err?.response?.data?.detail || "Gagal memuat ringkasan Sales Pipeline");
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [currentUserId]);
 
   useEffect(() => {
-    const cached = readCachedOverview();
-    if (cached) {
-      setOverview((prev) => (prev === cached ? prev : cached));
+    const cached = readCachedOverview(currentUserId);
+    setOverview((prev) => (cached ? (prev === cached ? prev : cached) : null));
+    if (!cached) setLoading(true);
+    if (Date.now() - lastBootstrapSalesAtRef.current < 2500 && cached) {
+      return undefined;
     }
-    const timer = setTimeout(() => {
-      if (Date.now() - lastBootstrapSalesAtRef.current < 8000) return;
-      loadOverview({ silent: true, bypassCache: false });
-    }, 1400);
-    return () => clearTimeout(timer);
-  }, [loadOverview]);
+    loadOverview({ silent: Boolean(cached), bypassCache: true });
+    return undefined;
+  }, [currentUserId, loadOverview]);
 
   useEffect(() => {
     if (!subscribe) return;
     return subscribe((msg) => {
       if (msg?.type === "bootstrap:dashboard" && msg.sales_overview && Array.isArray(msg.sales_overview.deals)) {
         lastBootstrapSalesAtRef.current = Date.now();
-        writeCachedOverview(msg.sales_overview);
+        writeCachedOverview(msg.sales_overview, currentUserId);
         setOverview(msg.sales_overview);
         setLoading(false);
         return;
@@ -120,10 +124,11 @@ export default function SalesDashboardOverview({
         msg?.type === "tasks:changed" ||
         msg?.type === "users:changed"
       ) {
+        clearCachedSalesOverview(currentUserId);
         loadOverview({ silent: true, bypassCache: true });
       }
     });
-  }, [subscribe, loadOverview]);
+  }, [subscribe, loadOverview, currentUserId]);
 
   const deals = useMemo(
     () => (Array.isArray(overview?.deals) ? overview.deals : []),
@@ -163,6 +168,12 @@ export default function SalesDashboardOverview({
     const lostDeals = deals.filter((d) => d.stage === "closed_lost");
     const closedTotal = wonDeals.length + lostDeals.length;
     const winRatePct = closedTotal > 0 ? Math.round((wonDeals.length / closedTotal) * 100) : 0;
+
+    const lateStageDeals = activeDeals.filter((d) => isLateStageDeal(d));
+    const lateStageValue = lateStageDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+    const lateProposalCount = lateStageDeals.filter((d) => d.stage === "proposal_negotiation").length;
+    const latePksCount = lateStageDeals.filter((d) => d.stage === "pks").length;
+    const latePoCount = lateStageDeals.filter((d) => d.stage === "po_invoice").length;
 
     const totalPipelineValue = activeDeals.reduce(
       (acc, d) => acc + Number(d.deal_value || 0),
@@ -303,6 +314,11 @@ export default function SalesDashboardOverview({
       wonDeals,
       lostDeals,
       winRatePct,
+      lateStageDeals,
+      lateStageValue,
+      lateProposalCount,
+      latePksCount,
+      latePoCount,
       totalPipelineValue,
       totalWonValue,
       stalledDeals,
@@ -335,11 +351,12 @@ export default function SalesDashboardOverview({
   }, [layout]);
 
   const handleDealSaved = () => {
+    clearCachedSalesOverview(currentUserId);
     loadOverview({ silent: true, bypassCache: true });
     reloadTasks?.();
   };
 
-  if (loading && deals.length === 0) {
+  if (!overview || (loading && deals.length === 0)) {
     return (
       <div className="space-y-5" data-testid="sales-dashboard-loading">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -373,7 +390,7 @@ export default function SalesDashboardOverview({
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
         >
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>Pipeline Aktif</span>
+            <span>{t("sales_kpi_pipeline_title", "Pipeline Aktif")}</span>
             <TrendingUp size={15} className="text-brand shrink-0" />
           </div>
           <p className="mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums">
@@ -388,23 +405,25 @@ export default function SalesDashboardOverview({
 
         <button
           type="button"
-          onClick={() => navigate("/sales?stage=closed_won")}
+          onClick={() => navigate("/sales?quick=late_stage")}
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
         >
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>Closed Won & Win Rate</span>
-            <CheckCircle2 size={15} className="text-emerald-600 shrink-0" />
+            <span>{t("sales_kpi_late_stage_title", "Deal Tahap Akhir")}</span>
+            <Flame size={15} className="text-emerald-600 shrink-0" />
           </div>
           <div className="mt-2.5 flex items-baseline gap-2.5">
             <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
-              {computed.winRatePct}%
+              {formatCompactIdr(computed.lateStageValue)}
             </span>
-            <span className="text-xs font-bold text-ink tabular-nums">
-              {formatCompactIdr(computed.totalWonValue)}
+            <span className="text-xs font-bold text-ink tabular-nums whitespace-nowrap">
+              {computed.lateStageDeals.length} deal
             </span>
           </div>
           <p className="mt-1.5 text-xs text-sub tabular-nums">
-            {computed.wonDeals.length} deal berhasil · {computed.lostDeals.length} batal
+            {computed.lateStageDeals.length > 0
+              ? `${computed.lateProposalCount} Proposal · ${computed.latePksCount} PKS · ${computed.latePoCount} PO/Inv`
+              : t("sales_kpi_late_stage_empty", "Belum ada deal di tahap akhir")}
           </p>
         </button>
 
@@ -414,7 +433,7 @@ export default function SalesDashboardOverview({
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
         >
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>Deal Tertahan SLA</span>
+            <span>{t("sales_kpi_stalled_title", "Deal Tertahan SLA")}</span>
             <AlertTriangle
               size={15}
               className={computed.stalledDeals.length > 0 ? "text-rose-600 shrink-0" : "text-emerald-600 shrink-0"}
@@ -432,7 +451,7 @@ export default function SalesDashboardOverview({
           <p className="mt-1.5 text-xs text-sub tabular-nums">
             {computed.stalledDeals.length > 0
               ? `Nilai tertahan ${formatCompactIdr(computed.stalledValue)}`
-              : "Seluruh deal berjalan sesuai SLA"}
+              : t("sales_kpi_stalled_empty", "Seluruh deal berjalan sesuai SLA")}
           </p>
         </button>
 
@@ -442,7 +461,7 @@ export default function SalesDashboardOverview({
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
         >
           <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>Kepatuhan Follow-Up</span>
+            <span>{t("sales_kpi_followup_title", "Kepatuhan Follow-Up")}</span>
             <CalendarClock
               size={15}
               className={coverageHealthy ? "text-emerald-600 shrink-0" : "text-amber-600 shrink-0"}
@@ -476,17 +495,17 @@ export default function SalesDashboardOverview({
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-3">
           <div className="min-w-0">
             <h3 className="text-sm sm:text-base font-bold text-ink">
-              Funnel 10 Proses Pipeline
+              {t("sales_dash_funnel_title", "Funnel 10 Proses Pipeline")}
             </h3>
             <p className="text-xs text-sub mt-0.5">
-              Klik baris proses untuk buka papan, atau klik nama klien untuk detail deal
+              {t("sales_dash_funnel_subtitle", "Klik baris proses untuk buka papan, atau klik nama klien untuk detail deal")}
             </p>
           </div>
           <Link
             to="/sales"
             className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
           >
-            Buka Papan <ChevronRight size={14} />
+            {t("sales_dash_open_board", "Buka Papan")} <ChevronRight size={14} />
           </Link>
         </div>
 
@@ -584,7 +603,7 @@ export default function SalesDashboardOverview({
           <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
             <div className="min-w-0">
               <h3 className="text-sm sm:text-base font-bold text-ink">
-                Deal Tertahan Melewati SLA
+                {t("sales_dash_stalled_title", "Deal Tertahan Melewati SLA")}
               </h3>
               <p className="text-xs text-sub mt-0.5 tabular-nums">
                 {computed.stalledDeals.length} deal memerlukan perhatian segera
@@ -601,9 +620,9 @@ export default function SalesDashboardOverview({
           {computed.stalledDeals.length === 0 ? (
             <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center">
               <CheckCircle2 size={24} className="mx-auto text-emerald-600 mb-2" />
-              <p className="text-xs font-bold text-ink">Tidak ada deal tertahan</p>
+              <p className="text-xs font-bold text-ink">{t("sales_dash_stalled_empty_title", "Tidak ada deal tertahan")}</p>
               <p className="text-xs text-sub mt-1">
-                Seluruh deal aktif masih berada dalam batas durasi proses normal.
+                {t("sales_dash_stalled_empty_desc", "Seluruh deal aktif masih berada dalam batas durasi proses normal.")}
               </p>
             </div>
           ) : (
@@ -657,30 +676,30 @@ export default function SalesDashboardOverview({
       <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
         <div className="min-w-0">
           <h3 className="text-sm sm:text-base font-bold text-ink">
-            Daftar Follow-Up Hari Ini & Terlewat
+            {t("sales_dash_followup_title", "Daftar Follow-Up Hari Ini & Terlewat")}
           </h3>
           <p className="text-xs text-sub mt-0.5">
-            Prioritas tindak lanjut klien terdekat — klik baris untuk perbarui catatan & jadwal
+            {t("sales_dash_followup_subtitle", "Prioritas tindak lanjut klien terdekat — klik baris untuk perbarui catatan & jadwal")}
           </p>
         </div>
         <Link
           to="/sales?quick=today_followup"
           className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
         >
-          Lihat Semua <ChevronRight size={14} />
+          {t("dash_view_all", "Lihat Semua")} <ChevronRight size={14} />
         </Link>
       </div>
 
       {computed.followupDeals.length === 0 ? (
         <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 p-6 text-center">
           <CalendarClock size={24} className="mx-auto text-sub mb-2 opacity-60" />
-          <p className="text-xs font-bold text-ink">Belum ada jadwal follow-up aktif</p>
+          <p className="text-xs font-bold text-ink">{t("sales_dash_followup_empty", "Belum ada jadwal follow-up aktif")}</p>
           <button
             type="button"
             onClick={() => onCreateOpenChange?.(true)}
             className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white cursor-pointer"
           >
-            <Plus size={13} /> Tambah Deal Baru
+            <Plus size={13} /> {t("sales_btn_add_deal", "Tambah Deal")}
           </button>
         </div>
       ) : (
@@ -778,7 +797,7 @@ export default function SalesDashboardOverview({
           <div className="flex items-center gap-2 min-w-0">
             <Scale size={16} className="text-indigo-600 shrink-0" />
             <h3 className="text-sm sm:text-base font-bold text-ink truncate">
-              Antrean Dokumen Legal
+              {t("sales_dash_legal_title", "Antrean Dokumen Legal")}
             </h3>
           </div>
           <Link
@@ -791,7 +810,7 @@ export default function SalesDashboardOverview({
 
         {computed.legalQueue.length === 0 ? (
           <p className="py-6 text-center text-xs text-sub">
-            Tidak ada dokumen NDA atau PKS yang sedang menunggu review saat ini.
+            {t("sales_dash_legal_empty", "Tidak ada dokumen NDA atau PKS yang sedang menunggu review saat ini.")}
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -842,7 +861,7 @@ export default function SalesDashboardOverview({
           <div className="flex items-center gap-2 min-w-0">
             <RupiahReceiptIcon size={16} className="text-amber-600 shrink-0" />
             <h3 className="text-sm sm:text-base font-bold text-ink truncate">
-              Status Tagihan Invoice
+              {t("sales_dash_invoice_title", "Status Tagihan Invoice")}
             </h3>
           </div>
           <Link
@@ -855,7 +874,7 @@ export default function SalesDashboardOverview({
 
         {computed.invoiceQueue.length === 0 ? (
           <p className="py-6 text-center text-xs text-sub">
-            Tidak ada tagihan invoice tertunda atau lewat jatuh tempo saat ini.
+            {t("sales_dash_invoice_empty", "Tidak ada tagihan invoice tertunda atau lewat jatuh tempo saat ini.")}
           </p>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -909,10 +928,10 @@ export default function SalesDashboardOverview({
       <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
         <div className="min-w-0">
           <h3 className="text-sm sm:text-base font-bold text-ink">
-            Performa & Beban Deal per PIC Sales
+            {t("sales_dash_pic_title", "Performa & Beban Deal per PIC Sales")}
           </h3>
           <p className="text-xs text-sub mt-0.5">
-            Klik baris PIC untuk memfilter deal milik PIC tersebut di Sales Pipeline
+            {t("sales_dash_pic_subtitle", "Klik baris PIC untuk memfilter deal milik PIC tersebut di Sales Pipeline")}
           </p>
         </div>
         <span className="text-xs font-semibold text-sub tabular-nums shrink-0">
@@ -921,18 +940,18 @@ export default function SalesDashboardOverview({
       </div>
 
       {computed.picRows.length === 0 ? (
-        <p className="py-6 text-center text-xs text-sub">Belum ada data deal per PIC Sales.</p>
+        <p className="py-6 text-center text-xs text-sub">{t("sales_dash_pic_empty", "Belum ada data deal per PIC Sales.")}</p>
       ) : (
         <div className="overflow-x-auto -mx-2 px-2 py-1 scroll-thin">
           <table className="w-full min-w-[640px] text-left text-xs">
             <thead>
               <tr className="border-b border-slate-100 dark:border-slate-800 text-[11px] font-bold text-sub">
-                <th className="py-2.5 pl-3 pr-4 whitespace-nowrap">PIC Sales</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Deal Aktif</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Nilai Pipeline</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Tertahan SLA</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">Closed Won</th>
-                <th className="py-2.5 pl-3 pr-3 text-right whitespace-nowrap">Win Rate</th>
+                <th className="py-2.5 pl-3 pr-4 whitespace-nowrap">{t("sales_dash_pic_col_pic", "PIC Sales")}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_active", "Deal Aktif")}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_value", "Nilai Pipeline")}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_stalled", "Tertahan SLA")}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_won", "Closed Won")}</th>
+                <th className="py-2.5 pl-3 pr-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_winrate", "Win Rate")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -985,23 +1004,23 @@ export default function SalesDashboardOverview({
       <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-4">
         <div className="min-w-0">
           <h3 className="text-sm sm:text-base font-bold text-ink">
-            Siklus Klien Aktif, Upsell & Kontrak Berakhir
+            {t("sales_dash_lifecycle_title", "Siklus Klien Aktif, Upsell & Kontrak Berakhir")}
           </h3>
           <p className="text-xs text-sub mt-0.5">
-            Pantau jadwal check-in rutin 30 hari, penawaran upsell 60 hari, dan pembaruan kontrak
+            {t("sales_dash_lifecycle_subtitle", "Pantau jadwal check-in rutin 30 hari, penawaran upsell 60 hari, dan pembaruan kontrak")}
           </p>
         </div>
         <Link
           to="/sales?tab=siklus_klien"
           className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-600 hover:underline whitespace-nowrap"
         >
-          Semua Klien <ChevronRight size={14} />
+          {t("sales_dash_lifecycle_all", "Semua Klien")} <ChevronRight size={14} />
         </Link>
       </div>
 
       {computed.lifecycleDeals.length === 0 ? (
         <p className="py-6 text-center text-xs text-sub">
-          Belum ada klien Closed Won yang masuk siklus retensi & upsell.
+          {t("sales_dash_lifecycle_empty", "Belum ada klien Closed Won yang masuk siklus retensi & upsell.")}
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">

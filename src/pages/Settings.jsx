@@ -819,10 +819,11 @@ function CopywritingSettings() {
       const nextMktCfg = syncMarketplaceConfigFromCopywriting(updated, false);
       setDraft(updated);
       applyOptimisticCopywriting(updated, nextMktCfg);
-      const { data } = await api.put("/workspace", {
-        custom_copywriting: updated,
-        marketplace_config: nextMktCfg,
-      });
+      const putPayload =
+        me?.role === "super_admin"
+          ? { custom_copywriting: updated, marketplace_config: nextMktCfg }
+          : { custom_copywriting: updated };
+      const { data } = await api.put("/workspace", putPayload);
       if (data && typeof data === "object") {
         setSession((s) => (s ? { ...s, workspace: data } : s));
         reconcileMarketplaceEnabledCache(me?.user_id, data.marketplace_enabled !== false, data.marketplace_config);
@@ -845,10 +846,11 @@ function CopywritingSettings() {
       const nextMktCfg = syncMarketplaceConfigFromCopywriting(cleaned, false);
       setDraft(cleaned);
       applyOptimisticCopywriting(cleaned, nextMktCfg);
-      const { data } = await api.put("/workspace", {
-        custom_copywriting: cleaned,
-        marketplace_config: nextMktCfg,
-      });
+      const putPayload =
+        me?.role === "super_admin"
+          ? { custom_copywriting: cleaned, marketplace_config: nextMktCfg }
+          : { custom_copywriting: cleaned };
+      const { data } = await api.put("/workspace", putPayload);
       if (data && typeof data === "object") {
         setSession((s) => (s ? { ...s, workspace: data } : s));
         reconcileMarketplaceEnabledCache(me?.user_id, data.marketplace_enabled !== false, data.marketplace_config);
@@ -857,8 +859,8 @@ function CopywritingSettings() {
       }
       await savePrefs({ custom_copywriting: cleaned });
       toast.success("Copywriting berhasil disimpan ke seluruh workspace!");
-    } catch {
-      toast.error("Gagal menyimpan copywriting");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menyimpan copywriting"));
     } finally {
       setSaving(false);
     }
@@ -870,10 +872,11 @@ function CopywritingSettings() {
       setDraft({});
       setConfirmReset(false);
       applyOptimisticCopywriting({}, nextMktCfg);
-      const { data } = await api.put("/workspace", {
-        custom_copywriting: {},
-        marketplace_config: nextMktCfg,
-      });
+      const putPayload =
+        me?.role === "super_admin"
+          ? { custom_copywriting: {}, marketplace_config: nextMktCfg }
+          : { custom_copywriting: {} };
+      const { data } = await api.put("/workspace", putPayload);
       if (data && typeof data === "object") {
         setSession((s) => (s ? { ...s, workspace: data } : s));
         reconcileMarketplaceEnabledCache(me?.user_id, data.marketplace_enabled !== false, data.marketplace_config);
@@ -882,8 +885,8 @@ function CopywritingSettings() {
       }
       await savePrefs({ custom_copywriting: {} });
       toast.success("Copywriting dikembalikan ke default!");
-    } catch {
-      toast.error("Gagal mereset copywriting");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mereset copywriting"));
     }
   };
 
@@ -1024,7 +1027,7 @@ function CopywritingSettings() {
         <input
           value={searchTerm}
           onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder="Cari kata kunci atau copywriting..."
+          placeholder={`Cari dari ${allKeys.length} teks/copywriting (mis. Sales Pipeline, Dashboard, Tugas, HR, Beranda)...`}
           className="h-9 w-full rounded-xl border bg-surface2 pl-9 pr-3 text-xs outline-none focus:border-brand"
         />
       </div>
@@ -1071,7 +1074,7 @@ export default function Settings() {
     ["profile", t("settings_tab_profile", "Profil & Keamanan")],
     ["notifications", t("settings_tab_notifications", "Notifikasi & PWA")],
     ["appearance", t("settings_tab_appearance", "Tema & Tampilan")],
-    ...(isAdmin ? [["workspace", t("settings_tab_workspace", "Identitas Workspace")], ["copywriting", t("settings_tab_copywriting", "Kustomisasi Teks")], ["admin", t("settings_tab_admin", "Ringkasan Admin")], ["access", t("settings_tab_access", "Tim, Divisi & Akses")], ["backup", t("settings_tab_backup", "Backup & Restore")]] : []),
+    ...(isAdmin ? [["workspace", t("settings_tab_workspace", "Identitas Workspace")], ["copywriting", t("settings_tab_copywriting", "Copywriting & Teks")], ["admin", t("settings_tab_admin", "Ringkasan Admin")], ["access", t("settings_tab_access", "Tim, Divisi & Akses")], ["backup", t("settings_tab_backup", "Backup & Restore")]] : []),
     ...(isSuperAdmin ? [["marketplace", t("settings_tab_marketplace", "Marketplace Employee")]] : []),
     ...(isAdmin || isManager ? [["boards", t("settings_tab_boards", "Pengaturan Board")]] : []),
     ...(isManager ? [["labels", t("settings_tab_labels", "Brand & Label")]] : []),

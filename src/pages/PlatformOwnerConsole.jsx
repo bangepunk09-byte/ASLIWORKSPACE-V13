@@ -48,6 +48,7 @@ import { toast } from "sonner";
 import { api, errMsg } from "../lib/api";
 import { googleBasicSignIn } from "../lib/auth";
 import { getPlatformOwnerCachedUser, getPlatformOwnerToken, setPlatformOwnerSession } from "../lib/roomContext";
+import { IdrCurrencyInput } from "../components/ui/idr-currency-input";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
 import { PasswordStrengthMeter } from "../components/PasswordStrengthMeter";
@@ -1363,14 +1364,12 @@ export default function PlatformOwnerConsole() {
                       </label>
                       <label className="text-xs font-semibold text-sub">
                         Harga Bulanan (IDR)
-                        <input
-                          type="number"
-                          min={0}
+                        <IdrCurrencyInput
                           value={plan.monthly_price ?? 0}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             setPlansDraft((prev) =>
                               prev.map((p, i) =>
-                                i === idx ? { ...p, monthly_price: Number(e.target.value || 0) } : p
+                                i === idx ? { ...p, monthly_price: Number(val || 0) } : p
                               )
                             )
                           }
@@ -1379,14 +1378,12 @@ export default function PlatformOwnerConsole() {
                       </label>
                       <label className="text-xs font-semibold text-sub">
                         Harga Tahunan (IDR)
-                        <input
-                          type="number"
-                          min={0}
+                        <IdrCurrencyInput
                           value={plan.annual_price ?? 0}
-                          onChange={(e) =>
+                          onValueChange={(val) =>
                             setPlansDraft((prev) =>
                               prev.map((p, i) =>
-                                i === idx ? { ...p, annual_price: Number(e.target.value || 0) } : p
+                                i === idx ? { ...p, annual_price: Number(val || 0) } : p
                               )
                             )
                           }

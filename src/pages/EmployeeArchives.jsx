@@ -35,6 +35,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
 import { RupiahReceiptIcon } from "./marketplace/catalogAssets";
+import { IdrCurrencyInput, formatIdrDigits } from "../components/ui/idr-currency-input";
 import {
   canAccessEmployeeArchives,
   canViewAllArchiveDivisions,
@@ -307,13 +308,14 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
     setSaving(true);
     try {
       const emp = humanUsers.find((u) => u.user_id === employeeId);
+      const formattedAmount = amount ? `Rp ${formatIdrDigits(amount)}` : "";
       const fields =
         category === "leave"
           ? { category: subCategory, start_date: dateStart, end_date: dateEnd, duration_days: durationDays, reason: reason.trim() }
           : category === "item_request"
-          ? { category: subCategory, item_name: title.trim(), qty: Number(itemQty) || 1, unit: itemUnit, estimated_price: amount.trim() || null, reason: reason.trim() }
+          ? { category: subCategory, item_name: title.trim(), qty: Number(itemQty) || 1, unit: itemUnit, estimated_price: formattedAmount || null, reason: reason.trim() }
           : category === "reimbursement"
-          ? { category: subCategory, claim_title: title.trim(), amount: amount.trim(), transaction_date: dateStart, reason: reason.trim() }
+          ? { category: subCategory, claim_title: title.trim(), amount: formattedAmount, transaction_date: dateStart, reason: reason.trim() }
           : { category: subCategory, document_date: dateStart, reason: reason.trim() };
 
       const { data } = await api.post("/employee-archives", {
@@ -327,7 +329,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
         approver_ids: approverIds.length > 0 ? approverIds : [me?.user_id].filter(Boolean),
         date_start: dateStart,
         date_end: category === "leave" ? dateEnd : dateStart,
-        amount_label: amount.trim(),
+        amount_label: formattedAmount,
         reason: reason.trim(),
         archive_note: archiveNote.trim(),
         fields,
@@ -535,12 +537,12 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Estimasi Nilai</label>
-                    <input
+                    <label className="block text-xs font-semibold text-sub mb-1">Estimasi Nilai (Rp)</label>
+                    <IdrCurrencyInput
                       value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
-                      placeholder="Rp 2.500.000"
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-semibold text-ink outline-none focus:border-brand"
+                      onValueChange={setAmount}
+                      placeholder="2.500.000"
+                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold tabular-nums text-ink outline-none focus:border-brand"
                     />
                   </div>
                 </div>
@@ -558,13 +560,13 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-sub mb-1">
-                      {category === "reimbursement" ? "Nominal Klaim" : "Nominal (Opsional)"}
+                      {category === "reimbursement" ? "Nominal Klaim (Rp)" : "Nominal (Opsional, Rp)"}
                     </label>
-                    <input
+                    <IdrCurrencyInput
                       value={amount}
-                      onChange={(e) => setAmount(e.target.value)}
-                      placeholder="Rp 500.000"
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold text-ink outline-none focus:border-brand"
+                      onValueChange={setAmount}
+                      placeholder="500.000"
+                      className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold tabular-nums text-ink outline-none focus:border-brand"
                       data-testid="archive-amount-input"
                     />
                   </div>
@@ -1105,7 +1107,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
 }
 
 export default function EmployeeArchives() {
-  const { me, users, userMap, subscribe, canAccessArchives } = useApp();
+  const { me, users, userMap, subscribe, canAccessArchives, t } = useApp();
   const navigate = useNavigate();
 
   const initialCached = useMemo(() => readArchivesCache(me?.user_id), [me?.user_id]);
@@ -1371,7 +1373,7 @@ export default function EmployeeArchives() {
     >
       <PageHeader
         icon={Archive}
-        title="Arsip Dokumen"
+        title={t("doc_archive_page_title", "Arsip Dokumen")}
         badge={
           <>
             <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${userLevelMeta.badge}`}>
@@ -1383,7 +1385,7 @@ export default function EmployeeArchives() {
             </span>
           </>
         }
-        subtitle="Arsip terpusat surat izin, request barang, reimburse & administrasi karyawan per divisi."
+        subtitle={t("doc_archive_page_subtitle", "Arsip terpusat surat izin, request barang, reimburse & administrasi karyawan per divisi.")}
         actions={
           <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
             <button
@@ -1393,7 +1395,7 @@ export default function EmployeeArchives() {
               data-testid="archive-export-btn"
             >
               <Download size={15} className="text-sub" />
-              <span>Export CSV</span>
+              <span>{t("doc_archive_btn_export", "Export CSV")}</span>
             </button>
             <button
               type="button"
@@ -1405,7 +1407,7 @@ export default function EmployeeArchives() {
               data-testid="archive-create-btn"
             >
               <Plus size={16} />
-              <span>Arsipkan Dokumen</span>
+              <span>{t("doc_archive_btn_create", "Arsipkan Dokumen")}</span>
             </button>
           </div>
         }
@@ -1415,7 +1417,7 @@ export default function EmployeeArchives() {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-2xl border bg-surface p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">Total Terarsip</span>
+            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_total", "Total Terarsip")}</span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand/10 text-brand">
               <Archive size={16} />
             </span>
@@ -1428,7 +1430,7 @@ export default function EmployeeArchives() {
 
         <div className="rounded-2xl border bg-surface p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">Surat Izin & Cuti</span>
+            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_leave", "Surat Izin & Cuti")}</span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
               <CalendarDays size={16} />
             </span>
@@ -1439,7 +1441,7 @@ export default function EmployeeArchives() {
 
         <div className="rounded-2xl border bg-surface p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">Request Barang</span>
+            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_items", "Request Barang")}</span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
               <Package size={16} />
             </span>
@@ -1452,7 +1454,7 @@ export default function EmployeeArchives() {
 
         <div className="rounded-2xl border bg-surface p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">Reimburse & Dana</span>
+            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_reimburse", "Reimburse & Dana")}</span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400">
               <RupiahReceiptIcon size={16} />
             </span>
@@ -1469,7 +1471,7 @@ export default function EmployeeArchives() {
         <div className="flex items-center justify-between px-1">
           <span className="text-[11px] font-bold uppercase tracking-wider text-sub flex items-center gap-1.5">
             <FolderOpen size={13} className="text-brand" />
-            <span>Folder Arsip per Divisi</span>
+            <span>{t("doc_archive_folder_title", "Folder Arsip per Divisi")}</span>
           </span>
           <span className="text-[11px] text-sub">{divisions.length} divisi</span>
         </div>

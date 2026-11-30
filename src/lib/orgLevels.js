@@ -177,21 +177,15 @@ export function isHrRole(user) {
 }
 
 export function getDefaultHrAccess(user) {
-  if (!user || user.is_bot || user.role === "assistant") return false;
-  const role = String(user.role || "").toLowerCase();
-  const dept = String(user.department || "").toLowerCase();
-  const title = String(user.job_title || "").toLowerCase();
-  if (role === "hr" || role === "super_admin" || role === "workspace_admin") return true;
-  if (/\b(hr|hrd|human resource|people ops|hc|personalia)\b/i.test(`${dept} ${title}`)) return true;
-  return false;
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return false;
+  return String(user.role || "").toLowerCase() === "super_admin";
 }
 
 export function canAccessHrHub(user) {
-  if (!user || user.is_bot || user.role === "assistant") return false;
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return false;
   const role = String(user.role || "").toLowerCase();
   if (role === "super_admin") return true;
-  if (typeof user.can_access_hr === "boolean") return user.can_access_hr;
-  return getDefaultHrAccess(user);
+  return user.can_access_hr === true;
 }
 
 export function canViewAllArchiveDivisions(user) {
@@ -244,7 +238,7 @@ export function canAccessLocationTracking(user) {
 }
 
 export const SALES_TEAM_ROLE_OPTIONS = [
-  { value: "auto", label: "Otomatis" },
+  { value: "auto", label: "Sesuai Profil" },
   { value: "sales", label: "PIC Sales" },
   { value: "legal", label: "Tim Legal" },
   { value: "finance", label: "Tim Finance" },
@@ -254,11 +248,10 @@ export const SALES_TEAM_ROLE_OPTIONS = [
 
 const VALID_MANUAL_SALES_ROLES = new Set(["sales", "legal", "finance", "atasan_sales", "atasan"]);
 
-export function getDefaultSalesPersona(user) {
-  if (!user || user.is_bot || user.role === "assistant") return "none";
-  const role = String(user.role || "").toLowerCase();
-  const dept = String(user.department || user.division || "").toLowerCase();
-  const title = String(user.job_title || "").toLowerCase();
+function inferAssignedSalesPersona(user) {
+  const role = String(user?.role || "").toLowerCase();
+  const dept = String(user?.department || user?.division || "").toLowerCase();
+  const title = String(user?.job_title || "").toLowerCase();
   const combined = `${dept} ${title}`;
 
   if (role === "super_admin" || role === "workspace_admin") return "admin";
@@ -278,26 +271,24 @@ export function getDefaultSalesPersona(user) {
   if (isFinance) return "finance";
   if (isSales) return "sales";
   if (isAtasan) return "atasan";
-  return "none";
+  return "sales";
+}
+
+export function getDefaultSalesPersona(user) {
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return "none";
+  return String(user.role || "").toLowerCase() === "super_admin" ? "admin" : "none";
 }
 
 export function getUserSalesPersona(user) {
-  if (!user || user.is_bot || user.role === "assistant") return "none";
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return "none";
   const role = String(user.role || "").toLowerCase();
   if (role === "super_admin") return "admin";
   if (user.can_access_sales === false) return "none";
   const manualRole = String(user.sales_team_role || "").toLowerCase();
-  if (VALID_MANUAL_SALES_ROLES.has(manualRole)) {
-    return manualRole;
-  }
-  const def = getDefaultSalesPersona(user);
-  if (def !== "none") return def;
-  if (user.can_access_sales === true) {
-    const level = inferUserOrgLevel(user);
-    const rank = getOrgLevelRank(level);
-    return rank <= 4 ? "atasan" : "sales";
-  }
-  return "none";
+  const hasManualRole = VALID_MANUAL_SALES_ROLES.has(manualRole);
+  if (user.can_access_sales !== true && !hasManualRole) return "none";
+  if (hasManualRole) return manualRole;
+  return inferAssignedSalesPersona(user);
 }
 
 export function canAccessSalesPipeline(user) {

@@ -22,7 +22,7 @@ import {
 } from "../lib/workspaceCaches";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
 import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
-import { writeCachedSalesOverview } from "../lib/salesUtils";
+import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesUtils";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
 import { setCachedDriveShortcuts } from "../data/initialDriveShortcuts";
 import { showSystemNotification, syncPushSubscription, syncAppBadge } from "../lib/systemNotifications";
@@ -113,6 +113,7 @@ export function AppProvider({ children }) {
       lastLoadAllAtRef.current = 0;
       if (prevUid && prevUid !== nextUid) {
         clearChatCache();
+        clearCachedSalesOverview();
         try {
           [
             "circle_convs_cache",
@@ -524,13 +525,13 @@ export function AppProvider({ children }) {
           scheduleJsonStorageWrite(roomStorageKey("circle_sticky_notes_v1", rid), bootData.notes);
         }
         if (Array.isArray(bootData.projects)) {
-          scheduleJsonStorageWrite("circle_projects_cache", bootData.projects);
+          scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache", rid), bootData.projects);
           if (currentUid) {
             scheduleJsonStorageWrite(roomStorageKey(`circle_projects_cache_${currentUid}`, rid), bootData.projects);
           }
         }
         if (bootData.sales_overview && Array.isArray(bootData.sales_overview.deals)) {
-          writeCachedSalesOverview(bootData.sales_overview);
+          writeCachedSalesOverview(bootData.sales_overview, currentUid);
         }
         if (bootData.stats_team && typeof bootData.stats_team === "object") {
           hydrateTeamStatsCache(currentUid, bootData.stats_team, "default", "7d");
@@ -1630,6 +1631,7 @@ export function AppProvider({ children }) {
   const enterRoomSession = useCallback((slug, sessionPayload) => {
     const cleanSlug = switchActiveRoom(slug);
     clearChatCache();
+    clearCachedSalesOverview();
     resetAllBootstrapCaches();
     lastBootstrapEtagRef.current = null;
     lastLoadAllAtRef.current = 0;
@@ -1661,6 +1663,8 @@ export function AppProvider({ children }) {
 
   const logout = useCallback(async () => {
     await api.post("/auth/logout").catch(() => {});
+    clearCachedSalesOverview();
+    resetAllBootstrapCaches();
     setSession(null);
   }, [setSession]);
 

@@ -232,7 +232,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
             }`}
           >
             <ArrowUpDown size={14} className="shrink-0 text-brand" />
-            {!compact && <span className="truncate">Atur Urutan Menu</span>}
+            {!compact && <span className="truncate">{t("nav_reorder_menu", "Atur Urutan Menu")}</span>}
           </button>
           {orderDialogOpen && (
             <Suspense fallback={null}>

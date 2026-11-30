@@ -967,13 +967,19 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
                   <div className="flex gap-2 text-xs"><button onClick={save} className="font-semibold text-brand" data-testid="save-edit-btn">{tr("chat_msg_save_edit", "Simpan")}</button><button onClick={() => setEditing(false)} className="text-sub">{tr("chat_msg_cancel_edit", "Batal")}</button></div></div>
               ) : <div className={`${plain ? "mt-1 text-sm" : `rounded-2xl px-3.5 py-2 text-[14.5px] leading-relaxed ${bubble}`} whitespace-pre-wrap break-words`}>{renderedBody}{m.edited && <span className="ml-1 text-[10px] opacity-70">{tr("chat_msg_edited", "· diedit")}</span>}</div>)}
               {images.length > 0 && (
-                <div className={`mt-1 grid gap-1.5 ${images.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
+                <div
+                  className={`mt-1 ${
+                    images.length > 1
+                      ? "grid w-fit max-w-full grid-cols-2 gap-1.5"
+                      : "flex w-fit max-w-full flex-col"
+                  } ${isMine ? "ml-auto" : ""}`}
+                >
                   {images.map((a) => (
                     <button
                       key={a.id}
                       type="button"
                       onClick={() => setLightboxImg(a)}
-                      className="group/img relative overflow-hidden rounded-xl border text-left focus:outline-none cursor-zoom-in"
+                      className="group/img relative block w-fit max-w-full overflow-hidden rounded-xl border bg-surface text-left leading-none focus:outline-none cursor-zoom-in"
                       data-testid={`message-image-${a.id}`}
                     >
                       <img
@@ -981,7 +987,11 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
                         alt={a.name || "Photo"}
                         loading="lazy"
                         decoding="async"
-                        className={`${images.length > 1 ? "h-32 w-32 sm:h-44 sm:w-44" : "max-h-72 w-auto max-w-[min(260px,calc(100vw-7rem))] sm:max-w-[340px]"} rounded-xl object-cover transition-transform duration-200 group-hover/img:scale-[1.02]`}
+                        className={`${
+                          images.length > 1
+                            ? "block h-32 w-32 sm:h-44 sm:w-44 object-cover"
+                            : "block h-auto w-auto max-h-72 max-w-[min(260px,calc(100vw-7rem))] sm:max-w-[360px] object-contain"
+                        } transition-transform duration-200 group-hover/img:scale-[1.02]`}
                       />
                     </button>
                   ))}

@@ -172,7 +172,7 @@ const OFFER_STATUS_LABELS = {
 };
 
 export default function HRHub() {
-  const { me, ws, users: ctxUsers, boards: ctxBoards, canAccessHr, subscribe, currentRoomSlug, reloadUsers, setSession } = useApp();
+  const { me, ws, users: ctxUsers, boards: ctxBoards, canAccessHr, subscribe, currentRoomSlug, reloadUsers, setSession, t } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const roomKey = currentRoomSlug || "asli-workspace";
@@ -675,8 +675,8 @@ export default function HRHub() {
     >
       <PageHeader
         icon={UserCheck}
-        title="HR & List Karyawan"
-        subtitle="Database karyawan aktif, sisa cuti tahunan, statistik izin, pengingat kontrak, serta pipeline rekrutmen & offering gaji."
+        title={t("hr_page_title", "HR & List Karyawan")}
+        subtitle={t("hr_page_subtitle", "Database karyawan aktif, sisa cuti tahunan, statistik izin, pengingat kontrak, serta pipeline rekrutmen & offering gaji.")}
         actions={
           <div className="flex items-center gap-2.5 sm:gap-3 flex-nowrap whitespace-nowrap">
             <AppSelect
@@ -723,7 +723,7 @@ export default function HRHub() {
                 data-testid="hr-add-employee-btn"
               >
                 <Plus size={15} />
-                <span>Tambah Karyawan</span>
+                <span>{t("hr_btn_add_employee", "Tambah Karyawan")}</span>
               </button>
             ) : (
               <button
@@ -733,7 +733,7 @@ export default function HRHub() {
                 data-testid="hr-add-candidate-btn"
               >
                 <Plus size={15} />
-                <span>Tambah Kandidat / MOM</span>
+                <span>{t("hr_btn_add_candidate", "Tambah Kandidat / MOM")}</span>
               </button>
             )}
           </div>
@@ -744,7 +744,7 @@ export default function HRHub() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">Total Karyawan Aktif</p>
+            <p className="text-xs font-semibold text-sub">{t("hr_kpi_active_employees", "Total Karyawan Aktif")}</p>
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
               <Users size={15} />
             </span>
@@ -760,7 +760,7 @@ export default function HRHub() {
 
         <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">Kontrak & Probation</p>
+            <p className="text-xs font-semibold text-sub">{t("hr_kpi_contract_probation", "Kontrak & Probation")}</p>
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
               <UserCheck size={15} />
             </span>
@@ -786,7 +786,7 @@ export default function HRHub() {
           }`}
         >
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">Akhir Kontrak ≤ 30 Hari</p>
+            <p className="text-xs font-semibold text-sub">{t("hr_kpi_expiring_contract", "Akhir Kontrak ≤ 30 Hari")}</p>
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
               <AlertTriangle size={15} />
             </span>
@@ -809,7 +809,7 @@ export default function HRHub() {
           className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 text-left shadow-2xs transition-colors cursor-pointer hover:bg-surface2/40"
         >
           <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">Proses Rekrutmen Aktif</p>
+            <p className="text-xs font-semibold text-sub">{t("hr_kpi_active_recruitment", "Proses Rekrutmen Aktif")}</p>
             <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
               <Briefcase size={15} />
             </span>
@@ -833,7 +833,7 @@ export default function HRHub() {
             <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
               <AlertTriangle size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
               <span>
-                Pengingat Akhir Kontrak & Probation ({overview.contract_alerts.length} karyawan memasuki bulan terakhir)
+                {t("hr_alert_contract_title", "Pengingat Akhir Kontrak & Probation")} ({overview.contract_alerts.length} karyawan memasuki bulan terakhir)
               </span>
             </div>
             <span className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
@@ -910,7 +910,7 @@ export default function HRHub() {
             data-testid="hr-tab-employees"
           >
             <Users size={14} />
-            <span>List Karyawan ({overview.employees.length})</span>
+            <span>{t("hr_tab_employees", "List Karyawan")} ({overview.employees.length})</span>
           </button>
           <button
             type="button"
@@ -926,7 +926,7 @@ export default function HRHub() {
             data-testid="hr-tab-recruitment"
           >
             <Briefcase size={14} />
-            <span>Rekrutmen & MOM ({overview.candidates.length})</span>
+            <span>{t("hr_tab_recruitment", "Rekrutmen & MOM")} ({overview.candidates.length})</span>
           </button>
         </div>
 

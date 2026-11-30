@@ -1,3 +1,5 @@
+import { getActiveRoomSlug, roomStorageKey } from "./roomContext";
+
 export const SALES_STAGES = [
   {
     key: "lead",
@@ -123,6 +125,12 @@ export const SALES_STAGES = [
 
 export const STAGE_MAP = Object.fromEntries(SALES_STAGES.map((s) => [s.key, s]));
 
+export const LATE_STAGE_KEYS = ["proposal_negotiation", "pks", "po_invoice"];
+
+export function isLateStageDeal(deal) {
+  return LATE_STAGE_KEYS.includes(deal?.stage);
+}
+
 export const BOTTLENECK_OPTIONS = [
   { key: "none", label: "Lancar (Tanpa Hambatan)", tone: "emerald" },
   { key: "no_response", label: "Klien Belum Membalas", tone: "amber" },
@@ -143,6 +151,9 @@ export const LEGAL_STATUS_OPTIONS = [
   { key: "not_started", label: "Belum Mulai", badgeClass: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300" },
   { key: "drafting", label: "Penyusunan Draf", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
   { key: "review", label: "Proses Review", badgeClass: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" },
+  { key: "negotiation", label: "Negosiasi Klausul", badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" },
+  { key: "sent_to_client", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
+  { key: "waiting_client", label: "Menunggu Klien", badgeClass: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" },
   { key: "signed", label: "Sudah Tanda Tangan", badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" },
 ];
 
@@ -159,7 +170,9 @@ export const INVOICE_STATUS_OPTIONS = [
   { key: "not_sent", label: "Belum Dikirim", badgeClass: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300" },
   { key: "sent", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
   { key: "received_by_client", label: "Diterima Klien", badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" },
+  { key: "received", label: "Diterima Finance Klien", badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" },
   { key: "processing", label: "Sedang Diproses", badgeClass: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" },
+  { key: "partial", label: "Terbayar Sebagian", badgeClass: "bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300" },
   { key: "paid", label: "Sudah Dibayar", badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" },
   { key: "overdue", label: "Lewat Jatuh Tempo", badgeClass: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300" },
 ];
@@ -209,6 +222,23 @@ export function formatIdrCurrency(val) {
     currency: "IDR",
     maximumFractionDigits: 0,
   }).format(num);
+}
+
+export function parseIdrDigits(val) {
+  if (val === null || val === undefined || val === "") return "";
+  if (typeof val === "number") {
+    if (!Number.isFinite(val)) return "";
+    return String(Math.max(0, Math.round(val)));
+  }
+  const digits = String(val).replace(/\D+/g, "");
+  if (!digits) return "";
+  return digits.replace(/^0+(?=\d)/, "");
+}
+
+export function formatIdrDigits(val) {
+  const digits = parseIdrDigits(val);
+  if (!digits) return "";
+  return digits.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 }
 
 export function formatCompactIdr(val) {
@@ -463,17 +493,55 @@ export async function exportSalesDealsToExcel(deals = [], filename = "sales-pipe
   XLSX.writeFile(wb, filename);
 }
 
-export const SALES_OVERVIEW_CACHE_KEY = "asli_sales_overview_cache_v3";
+export const SALES_OVERVIEW_CACHE_KEY = "asli_sales_overview_cache_v4";
 let SALES_OVERVIEW_SHARED_MEM = null;
 
-export function readCachedSalesOverview() {
-  if (SALES_OVERVIEW_SHARED_MEM) return SALES_OVERVIEW_SHARED_MEM;
+function getSalesOverviewStorageKey(uid = null) {
+  const rid = getActiveRoomSlug();
+  const userScope = uid ? String(uid).trim() : "anon";
+  return roomStorageKey(`${SALES_OVERVIEW_CACHE_KEY}_${userScope}`, rid);
+}
+
+export function clearCachedSalesOverview(uid = null) {
+  SALES_OVERVIEW_SHARED_MEM = null;
+  if (typeof localStorage === "undefined") return;
   try {
-    const raw = localStorage.getItem(SALES_OVERVIEW_CACHE_KEY);
+    localStorage.removeItem("asli_sales_overview_cache_v3");
+    if (uid) {
+      localStorage.removeItem(getSalesOverviewStorageKey(uid));
+      return;
+    }
+    const keysToRemove = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.includes("asli_sales_overview_cache_")) {
+        keysToRemove.push(k);
+      }
+    }
+    keysToRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function readCachedSalesOverview(uid = null) {
+  const rid = getActiveRoomSlug();
+  const userScope = uid ? String(uid).trim() : "anon";
+  if (
+    SALES_OVERVIEW_SHARED_MEM &&
+    SALES_OVERVIEW_SHARED_MEM.room === rid &&
+    SALES_OVERVIEW_SHARED_MEM.uid === userScope
+  ) {
+    return SALES_OVERVIEW_SHARED_MEM.data;
+  }
+  try {
+    // Remove legacy un-scoped AI Studio seed/v3 cache so stale deleted deals never flash
+    localStorage.removeItem("asli_sales_overview_cache_v3");
+    const raw = localStorage.getItem(getSalesOverviewStorageKey(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && Array.isArray(parsed.deals) && parsed.deals.length > 0) {
-      SALES_OVERVIEW_SHARED_MEM = parsed;
+    if (parsed && Array.isArray(parsed.deals)) {
+      SALES_OVERVIEW_SHARED_MEM = { room: rid, uid: userScope, data: parsed };
       return parsed;
     }
   } catch {
@@ -482,11 +550,14 @@ export function readCachedSalesOverview() {
   return null;
 }
 
-export function writeCachedSalesOverview(data) {
+export function writeCachedSalesOverview(data, uid = null) {
   if (!data || !Array.isArray(data.deals)) return;
-  SALES_OVERVIEW_SHARED_MEM = data;
+  const rid = getActiveRoomSlug();
+  const userScope = uid ? String(uid).trim() : "anon";
+  SALES_OVERVIEW_SHARED_MEM = { room: rid, uid: userScope, data };
   try {
-    localStorage.setItem(SALES_OVERVIEW_CACHE_KEY, JSON.stringify(data));
+    localStorage.removeItem("asli_sales_overview_cache_v3");
+    localStorage.setItem(getSalesOverviewStorageKey(uid), JSON.stringify(data));
   } catch {
     // ignore storage errors
   }
@@ -1076,7 +1147,7 @@ export function buildInitialSalesOverviewFallback(users = []) {
   };
 }
 
-export function getInitialSalesOverview(users = []) {
-  return readCachedSalesOverview() || buildInitialSalesOverviewFallback(users);
+export function getInitialSalesOverview(uid = null) {
+  return readCachedSalesOverview(uid) || null;
 }
 

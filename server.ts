@@ -2838,8 +2838,13 @@ async function startServer() {
 
   function isTaskAccessible(t: any, user: any): boolean {
     if (!user) return false;
-    // Super Admin & Workspace Admin have unrestricted access
-    if (user.role === "super_admin" || user.role === "workspace_admin") return true;
+    // Super Admin has unrestricted access
+    if (user.role === "super_admin") return true;
+    const taskBoard = t.board_id ? db.boards?.find((b: any) => b.id === t.board_id) : null;
+    if (isProtectedSalesPipelineBoard(taskBoard)) {
+      return canAccessSalesPipelineServer(user);
+    }
+    if (user.role === "workspace_admin") return true;
 
     const userDept = String(user.department || "").trim().toLowerCase();
 
@@ -3185,6 +3190,10 @@ async function startServer() {
     "custom_fields",
     "nickname",
     "company",
+    "can_access_hr",
+    "can_access_sales",
+    "sales_team_role",
+    "can_access_archives",
   ];
 
   function buildAccountVaultEntry(user: any) {
@@ -5932,6 +5941,8 @@ async function startServer() {
         status: autoApproveNow ? "active" : "pending",
         online: autoApproveNow,
         is_demo: false,
+        can_access_hr: false,
+        can_access_sales: false,
         avatar: defaultAvatar,
         picture: defaultAvatar
       };
@@ -6252,6 +6263,8 @@ async function startServer() {
           online: isAutoApproveEligible,
           is_demo: false,
           status: isAutoApproveEligible ? "active" : "pending",
+          can_access_hr: isSuperAdminEmail,
+          can_access_sales: isSuperAdminEmail,
           avatar: avatarUrl,
           picture: avatarUrl
         };
@@ -8125,6 +8138,17 @@ async function startServer() {
         return res.status(403).json({ detail: "Manajer Divisi tidak dapat memberikan role Admin." });
       }
     }
+    if (
+      reqUser.role !== "super_admin" &&
+      reqUser.role !== "workspace_admin" &&
+      ["can_access_hr", "can_access_sales", "sales_team_role", "can_access_archives"].some(
+        (f) => safeBody[f] !== undefined
+      )
+    ) {
+      return res.status(403).json({
+        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengatur akses fitur khusus (HR & Sales Pipeline).",
+      });
+    }
     if (safeBody.status !== undefined && user.role === "super_admin" && reqUser.role !== "super_admin") {
       return res.status(403).json({ detail: "Hanya Super Admin yang dapat mengubah status akun Super Admin." });
     }
@@ -8434,6 +8458,16 @@ async function startServer() {
       status: _igStatus,
       is_verified: _igVer,
       verified_at: _igVerAt,
+      can_access_hr: _igHr,
+      can_access_sales: _igSales,
+      sales_team_role: _igSalesRole,
+      can_access_archives: _igArch,
+      can_approve: _igAppr,
+      archive_access: _igArchAcc,
+      org_level: _igOrgLvl,
+      manager_id: _igMgr,
+      org_unit_id: _igOrgUnit,
+      created_by_hr: _igHrBy,
       ...safeOnbBody
     } = req.body || {};
     if (
@@ -18862,12 +18896,17 @@ async function startServer() {
     const touchesSuperAdminOnly =
       req.body?.marketplace_enabled !== undefined ||
       req.body?.marketplace_config !== undefined ||
-      req.body?.custom_copywriting !== undefined ||
       req.body?.notification_sound_config !== undefined ||
       req.body?.sidebar_order !== undefined;
     if (touchesSuperAdminOnly && reqUser.role !== "super_admin") {
       return res.status(403).json({
-        detail: "Hanya Super Admin yang dapat mengubah copywriting, suara notifikasi kustom, urutan menu sidebar, dan pengaturan Marketplace.",
+        detail: "Hanya Super Admin yang dapat mengubah suara notifikasi kustom, urutan menu sidebar, dan pengaturan Marketplace.",
+      });
+    }
+    const touchesAdminCopywriting = req.body?.custom_copywriting !== undefined;
+    if (touchesAdminCopywriting && !["super_admin", "workspace_admin"].includes(reqUser.role)) {
+      return res.status(403).json({
+        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengubah copywriting aplikasi.",
       });
     }
     const touchesAccessPolicy =
@@ -19364,13 +19403,14 @@ async function startServer() {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const uid = actor.user_id;
-    if (req.body?.custom_copywriting !== undefined && actor.role !== "super_admin") {
+    const canEditCopywriting = ["super_admin", "workspace_admin"].includes(actor.role);
+    if (req.body?.custom_copywriting !== undefined && !canEditCopywriting) {
       return res.status(403).json({
-        detail: "Hanya Super Admin yang dapat mengubah copywriting aplikasi.",
+        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengubah copywriting aplikasi.",
       });
     }
     db.prefs[uid] = { ...(db.prefs[uid] || {}), ...req.body };
-    if (req.body?.custom_copywriting !== undefined && actor.role === "super_admin") {
+    if (req.body?.custom_copywriting !== undefined && canEditCopywriting) {
       db.workspace.custom_copywriting = req.body.custom_copywriting;
       broadcast({ type: "workspace:changed" });
     }
@@ -21450,6 +21490,8 @@ async function startServer() {
           online: isAutoApproveEligible,
           is_demo: false,
           status: isAutoApproveEligible ? "active" : "pending",
+          can_access_hr: isRoomOwner || isDefaultSuperAdmin,
+          can_access_sales: isRoomOwner || isDefaultSuperAdmin,
           avatar: resolvedPic,
           picture: resolvedPic,
         };
@@ -21795,6 +21837,8 @@ async function startServer() {
           online: isAutoApproveEligible,
           is_demo: false,
           status: isAutoApproveEligible ? "active" : "pending",
+          can_access_hr: isRoomOwner || isDefaultSuperAdmin,
+          can_access_sales: isRoomOwner || isDefaultSuperAdmin,
           avatar: resolvedPic,
           picture: resolvedPic,
         };

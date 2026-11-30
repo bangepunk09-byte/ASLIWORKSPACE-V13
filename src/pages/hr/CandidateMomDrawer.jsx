@@ -16,9 +16,9 @@ import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
+import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
 import {
   RECRUITMENT_STAGES,
-  parseCurrencyInput,
   formatRupiah,
 } from "../../lib/hrUtils";
 
@@ -409,11 +409,9 @@ export default function CandidateMomDrawer({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">Gaji Sebelumnya (Rp / bln)</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={form.previous_salary ? Number(form.previous_salary).toLocaleString("id-ID") : ""}
-                    onChange={(e) => setForm((p) => ({ ...p, previous_salary: parseCurrencyInput(e.target.value) }))}
+                  <IdrCurrencyInput
+                    value={form.previous_salary || ""}
+                    onValueChange={(val) => setForm((p) => ({ ...p, previous_salary: Number(val || 0) }))}
                     placeholder="0"
                     className={`${inp} tabular-nums font-semibold`}
                     data-testid="cand-prev-salary-input"
@@ -421,11 +419,9 @@ export default function CandidateMomDrawer({
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">Ekspektasi Gaji (Rp / bln)</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={form.expected_salary ? Number(form.expected_salary).toLocaleString("id-ID") : ""}
-                    onChange={(e) => setForm((p) => ({ ...p, expected_salary: parseCurrencyInput(e.target.value) }))}
+                  <IdrCurrencyInput
+                    value={form.expected_salary || ""}
+                    onValueChange={(val) => setForm((p) => ({ ...p, expected_salary: Number(val || 0) }))}
                     placeholder="0"
                     className={`${inp} tabular-nums font-semibold`}
                     data-testid="cand-exp-salary-input"

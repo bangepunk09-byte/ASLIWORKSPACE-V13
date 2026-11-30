@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Building2,
   Briefcase,
@@ -14,9 +14,11 @@ import {
   ArrowUpRight,
   History,
   Save,
+  Plus,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
 import {
   Sheet,
@@ -34,6 +36,7 @@ import {
   SALES_STAGES,
   STAGE_MAP,
   BOTTLENECK_OPTIONS,
+  BOTTLENECK_MAP,
   LEGAL_STATUS_OPTIONS,
   LEGAL_POSITION_OPTIONS,
   INVOICE_STATUS_OPTIONS,
@@ -42,11 +45,15 @@ import {
   REPEAT_REMINDER_OPTIONS,
   addDaysIsoDate,
   formatIdrCurrency,
+  parseIdrDigits,
+  formatIdrDigits,
   formatShortDateId,
   buildSalesWhatsAppUrl,
   buildSalesMailtoUrl,
+  clearCachedSalesOverview,
 } from "../../lib/salesUtils";
 import { partitionSalesDirectory } from "../../lib/orgLevels";
+import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
 
 const EMPTY_FORM = {
   company_name: "",
@@ -96,6 +103,7 @@ const EMPTY_FORM = {
   checkin_30d_date: "",
   upsell_60d_date: "",
   upsell_potential_note: "",
+  bottleneck_history: [],
   sync_task: true,
   open_task_after_save: false,
 };
@@ -109,6 +117,90 @@ const dateCls =
 const areaCls =
   "w-full rounded-xl border border-border bg-surface p-2.5 text-xs font-medium text-ink outline-none transition focus:border-brand";
 
+function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, allHumans }) {
+  if (deal?.id) {
+    return {
+      company_name: deal.company_name || "",
+      client_pic_name: deal.client_pic_name || "",
+      client_pic_phone: deal.client_pic_phone || "",
+      client_pic_email: deal.client_pic_email || "",
+      sales_owner_id: deal.sales_owner_id || me?.user_id || "",
+      product_interest: deal.product_interest || "",
+      deal_value:
+        deal.deal_value !== null && deal.deal_value !== undefined && deal.deal_value !== ""
+          ? parseIdrDigits(Number(deal.deal_value))
+          : "",
+      expected_close_date: deal.expected_close_date
+        ? String(deal.expected_close_date).slice(0, 10)
+        : addDaysIsoDate(30),
+      stage: deal.stage || "lead",
+      stage_entered_at: (deal.stage_entered_at || new Date().toISOString()).slice(0, 10),
+      stage_override_note: "",
+      next_action: deal.next_action || "",
+      next_action_date: deal.next_action_date ? String(deal.next_action_date).slice(0, 10) : "",
+      remind_before_days: Number(deal.remind_before_days ?? 0),
+      repeat_every_days: Number(deal.repeat_every_days ?? 0),
+      custom_reminder_note: deal.custom_reminder_note || "",
+      bottleneck_type: deal.bottleneck_type || "none",
+      bottleneck_note: deal.bottleneck_note || "",
+      bottleneck_history: Array.isArray(deal.bottleneck_history) ? deal.bottleneck_history : [],
+      last_note: deal.last_note || "",
+      lost_reason: deal.lost_reason || "",
+      in_nurture: Boolean(deal.in_nurture || deal.is_nurture),
+      recheck_date: deal.recheck_date ? String(deal.recheck_date).slice(0, 10) : "",
+      nda_status: deal.nda_status || "not_started",
+      nda_draft_version: deal.nda_draft_version || "v1.0",
+      nda_position: deal.nda_position === "client" ? "client" : "us",
+      nda_updated_at: deal.nda_updated_at ? String(deal.nda_updated_at).slice(0, 10) : "",
+      nda_note: deal.nda_note || "",
+      pks_status: deal.pks_status || "not_started",
+      pks_draft_version: deal.pks_draft_version || "v1.0",
+      pks_position: deal.pks_position === "client" ? "client" : "us",
+      pks_updated_at: deal.pks_updated_at ? String(deal.pks_updated_at).slice(0, 10) : "",
+      pks_note: deal.pks_note || "",
+      legal_pic_id: deal.legal_pic_id || (legalTeam.length === 1 ? legalTeam[0].user_id : ""),
+      legal_followup_date: deal.legal_followup_date ? String(deal.legal_followup_date).slice(0, 10) : "",
+      invoice_number: deal.invoice_number || "",
+      invoice_amount:
+        deal.invoice_amount !== null && deal.invoice_amount !== undefined && deal.invoice_amount !== ""
+          ? parseIdrDigits(Number(deal.invoice_amount))
+          : deal.deal_value !== null && deal.deal_value !== undefined && deal.deal_value !== ""
+            ? parseIdrDigits(Number(deal.deal_value))
+            : "",
+      invoice_status: deal.invoice_status || "not_sent",
+      invoice_sent_date: deal.invoice_sent_date ? String(deal.invoice_sent_date).slice(0, 10) : "",
+      invoice_due_date: deal.invoice_due_date ? String(deal.invoice_due_date).slice(0, 10) : "",
+      invoice_paid_date: deal.invoice_paid_date ? String(deal.invoice_paid_date).slice(0, 10) : "",
+      finance_pic_id: deal.finance_pic_id || (financeTeam.length === 1 ? financeTeam[0].user_id : ""),
+      invoice_note: deal.invoice_note || "",
+      contract_start_date: deal.contract_start_date ? String(deal.contract_start_date).slice(0, 10) : "",
+      contract_end_date: deal.contract_end_date ? String(deal.contract_end_date).slice(0, 10) : "",
+      checkin_30d_date: deal.checkin_30d_date ? String(deal.checkin_30d_date).slice(0, 10) : "",
+      upsell_60d_date: deal.upsell_60d_date ? String(deal.upsell_60d_date).slice(0, 10) : "",
+      upsell_potential_note: deal.upsell_potential_note || "",
+      sync_task: true,
+      open_task_after_save: false,
+    };
+  }
+
+  const meInSales = salesTeam.some((u) => u.user_id === me?.user_id);
+  const defaultSalesOwner = meInSales
+    ? me?.user_id
+    : salesTeam.length === 1
+    ? salesTeam[0].user_id
+    : me?.user_id || salesTeam[0]?.user_id || allHumans[0]?.user_id || "";
+  return {
+    ...EMPTY_FORM,
+    sales_owner_id: defaultSalesOwner,
+    legal_pic_id: legalTeam.length === 1 ? legalTeam[0].user_id : "",
+    finance_pic_id: financeTeam.length === 1 ? financeTeam[0].user_id : "",
+    stage_entered_at: new Date().toISOString().slice(0, 10),
+    expected_close_date: addDaysIsoDate(30),
+    next_action_date: addDaysIsoDate(2),
+    bottleneck_history: [],
+  };
+}
+
 export default function SalesDealDrawer({
   open,
   deal,
@@ -120,20 +212,28 @@ export default function SalesDealDrawer({
   onDeleted,
   onTaskCreated,
 }) {
+  const { t: tr } = useApp();
   const navigate = useNavigate();
   const isCreate = !deal?.id;
   const [activeTab, setActiveTab] = useState("utama");
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [creatingTaskKind, setCreatingTaskKind] = useState(null);
+  const [savingBottleneck, setSavingBottleneck] = useState(false);
+  const [togglingBnId, setTogglingBnId] = useState(null);
   const [deleting, setDeleting] = useState(false);
+
+  // Track active drawer session & user-edited fields so background WebSocket/overview
+  // refreshes never overwrite unsaved edits or kick the user back to Tab 1.
+  const activeSessionRef = useRef("__closed__");
+  const dirtyFieldsRef = useRef(new Set());
 
   const { salesTeam, legalTeam, financeTeam, allHumans } = useMemo(
     () => partitionSalesDirectory(directory),
     [directory]
   );
 
-  const buildPrioritizedGroups = (primaryTeam, primaryLabel, allList) => {
+  const buildPrioritizedGroups = (primaryTeam, primaryLabel, allList, fallbackId, fallbackName) => {
     const formatOpt = (u) => ({
       value: u.user_id,
       label: `${u.name}${u.department ? ` · ${u.department}` : ""}`,
@@ -150,114 +250,154 @@ export default function SalesDealDrawer({
         options: others.map(formatOpt),
       });
     }
+    if (fallbackId && !allList.some((u) => u.user_id === fallbackId)) {
+      groups.push({
+        label: "PIC Saat Ini",
+        options: [{ value: fallbackId, label: fallbackName || fallbackId }],
+      });
+    }
     return groups;
   };
 
   const salesSelectGroups = useMemo(
-    () => buildPrioritizedGroups(salesTeam, "Tim Sales", allHumans),
-    [salesTeam, allHumans]
+    () =>
+      buildPrioritizedGroups(
+        salesTeam,
+        "Tim Sales",
+        allHumans,
+        form.sales_owner_id,
+        deal?.sales_owner_name
+      ),
+    [salesTeam, allHumans, form.sales_owner_id, deal?.sales_owner_name]
   );
 
   const legalSelectGroups = useMemo(
-    () => buildPrioritizedGroups(legalTeam, "Tim Legal", allHumans),
-    [legalTeam, allHumans]
+    () =>
+      buildPrioritizedGroups(
+        legalTeam,
+        "Tim Legal",
+        allHumans,
+        form.legal_pic_id,
+        deal?.legal_pic_name
+      ),
+    [legalTeam, allHumans, form.legal_pic_id, deal?.legal_pic_name]
   );
 
   const financeSelectGroups = useMemo(
-    () => buildPrioritizedGroups(financeTeam, "Tim Finance", allHumans),
-    [financeTeam, allHumans]
+    () =>
+      buildPrioritizedGroups(
+        financeTeam,
+        "Tim Finance",
+        allHumans,
+        form.finance_pic_id,
+        deal?.finance_pic_name
+      ),
+    [financeTeam, allHumans, form.finance_pic_id, deal?.finance_pic_name]
   );
 
   useEffect(() => {
-    if (!open) return;
-    setActiveTab("utama");
-    if (deal?.id) {
-      setForm({
-        company_name: deal.company_name || "",
-        client_pic_name: deal.client_pic_name || "",
-        client_pic_phone: deal.client_pic_phone || "",
-        client_pic_email: deal.client_pic_email || "",
-        sales_owner_id: deal.sales_owner_id || me?.user_id || "",
-        product_interest: deal.product_interest || "",
-        deal_value: deal.deal_value ?? "",
-        expected_close_date: deal.expected_close_date
-          ? String(deal.expected_close_date).slice(0, 10)
-          : addDaysIsoDate(30),
-        stage: deal.stage || "lead",
-        stage_entered_at: (deal.stage_entered_at || new Date().toISOString()).slice(0, 10),
-        stage_override_note: "",
-        next_action: deal.next_action || "",
-        next_action_date: deal.next_action_date ? String(deal.next_action_date).slice(0, 10) : "",
-        remind_before_days: Number(deal.remind_before_days ?? 0),
-        repeat_every_days: Number(deal.repeat_every_days ?? 0),
-        custom_reminder_note: deal.custom_reminder_note || "",
-        bottleneck_type: deal.bottleneck_type || "none",
-        bottleneck_note: deal.bottleneck_note || "",
-        last_note: deal.last_note || "",
-        lost_reason: deal.lost_reason || "",
-        in_nurture: Boolean(deal.in_nurture || deal.is_nurture),
-        recheck_date: deal.recheck_date ? String(deal.recheck_date).slice(0, 10) : "",
-        nda_status: deal.nda_status || "not_started",
-        nda_draft_version: deal.nda_draft_version || "v1.0",
-        nda_position: deal.nda_position || "us",
-        nda_updated_at: deal.nda_updated_at ? String(deal.nda_updated_at).slice(0, 10) : "",
-        nda_note: deal.nda_note || "",
-        pks_status: deal.pks_status || "not_started",
-        pks_draft_version: deal.pks_draft_version || "v1.0",
-        pks_position: deal.pks_position || "us",
-        pks_updated_at: deal.pks_updated_at ? String(deal.pks_updated_at).slice(0, 10) : "",
-        pks_note: deal.pks_note || "",
-        legal_pic_id: deal.legal_pic_id || (legalTeam.length === 1 ? legalTeam[0].user_id : ""),
-        legal_followup_date: deal.legal_followup_date ? String(deal.legal_followup_date).slice(0, 10) : "",
-        invoice_number: deal.invoice_number || "",
-        invoice_amount: deal.invoice_amount ?? deal.deal_value ?? "",
-        invoice_status: deal.invoice_status || "not_sent",
-        invoice_sent_date: deal.invoice_sent_date ? String(deal.invoice_sent_date).slice(0, 10) : "",
-        invoice_due_date: deal.invoice_due_date ? String(deal.invoice_due_date).slice(0, 10) : "",
-        invoice_paid_date: deal.invoice_paid_date ? String(deal.invoice_paid_date).slice(0, 10) : "",
-        finance_pic_id: deal.finance_pic_id || (financeTeam.length === 1 ? financeTeam[0].user_id : ""),
-        invoice_note: deal.invoice_note || "",
-        contract_start_date: deal.contract_start_date ? String(deal.contract_start_date).slice(0, 10) : "",
-        contract_end_date: deal.contract_end_date ? String(deal.contract_end_date).slice(0, 10) : "",
-        checkin_30d_date: deal.checkin_30d_date ? String(deal.checkin_30d_date).slice(0, 10) : "",
-        upsell_60d_date: deal.upsell_60d_date ? String(deal.upsell_60d_date).slice(0, 10) : "",
-        upsell_potential_note: deal.upsell_potential_note || "",
-        sync_task: true,
-        open_task_after_save: false,
-      });
-    } else {
-      const meInSales = salesTeam.some((u) => u.user_id === me?.user_id);
-      const defaultSalesOwner = meInSales
-        ? me?.user_id
-        : salesTeam.length === 1
-        ? salesTeam[0].user_id
-        : me?.user_id || salesTeam[0]?.user_id || allHumans[0]?.user_id || "";
-      setForm({
-        ...EMPTY_FORM,
-        sales_owner_id: defaultSalesOwner,
-        legal_pic_id: legalTeam.length === 1 ? legalTeam[0].user_id : "",
-        finance_pic_id: financeTeam.length === 1 ? financeTeam[0].user_id : "",
-        stage_entered_at: new Date().toISOString().slice(0, 10),
-        expected_close_date: addDaysIsoDate(30),
-        next_action_date: addDaysIsoDate(2),
-      });
+    if (!open) {
+      activeSessionRef.current = "__closed__";
+      dirtyFieldsRef.current.clear();
+      return;
     }
+
+    const sessionKey = deal?.id ? String(deal.id) : "__create__";
+    const isNewSession = activeSessionRef.current !== sessionKey;
+    const fresh = buildDrawerFormFromDeal(deal, {
+      me,
+      salesTeam,
+      legalTeam,
+      financeTeam,
+      allHumans,
+    });
+
+    if (isNewSession) {
+      activeSessionRef.current = sessionKey;
+      dirtyFieldsRef.current.clear();
+      setActiveTab("utama");
+      setForm(fresh);
+      return;
+    }
+
+    // Same deal remained open while background refresh arrived:
+    // NEVER reset activeTab and NEVER overwrite any field the user touched!
+    setForm((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      const dirty = dirtyFieldsRef.current;
+
+      for (const k of Object.keys(fresh)) {
+        if (dirty.has(k)) continue;
+        if (k === "bottleneck_history") {
+          const prevStr = JSON.stringify(prev.bottleneck_history || []);
+          const nextStr = JSON.stringify(fresh.bottleneck_history || []);
+          if (prevStr !== nextStr) {
+            next.bottleneck_history = fresh.bottleneck_history;
+            changed = true;
+          }
+          continue;
+        }
+        // Fill empty defaults cleanly (e.g. directory loaded after drawer opened)
+        if (!prev[k] && fresh[k]) {
+          next[k] = fresh[k];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [open, deal, me, salesTeam, legalTeam, financeTeam, allHumans]);
 
   const stageMeta = useMemo(() => STAGE_MAP[form.stage] || SALES_STAGES[0], [form.stage]);
   const stageChanged = Boolean(deal?.id && deal.stage !== form.stage);
 
   const setField = (key, val) => {
+    dirtyFieldsRef.current.add(key);
     setForm((prev) => {
       const next = { ...prev, [key]: val };
-      if (key === "stage" && val === "closed_won") {
-        if (!next.contract_start_date) next.contract_start_date = addDaysIsoDate(0);
-        if (!next.contract_end_date) next.contract_end_date = addDaysIsoDate(365);
-        if (!next.checkin_30d_date) next.checkin_30d_date = addDaysIsoDate(30);
-        if (!next.upsell_60d_date) next.upsell_60d_date = addDaysIsoDate(60);
-      }
-      if (key === "stage" && val === "closed_lost" && !next.recheck_date) {
-        next.recheck_date = addDaysIsoDate(90);
+      if (key === "stage") {
+        if (val === "nda" && next.nda_status === "not_started") {
+          next.nda_status = "drafting";
+          dirtyFieldsRef.current.add("nda_status");
+        }
+        if (val === "pks" && next.pks_status === "not_started") {
+          next.pks_status = "drafting";
+          dirtyFieldsRef.current.add("pks_status");
+        }
+        if (val === "po_invoice" && (!next.invoice_status || next.invoice_status === "not_sent")) {
+          next.invoice_status = "sent";
+          dirtyFieldsRef.current.add("invoice_status");
+          if (!next.invoice_sent_date) {
+            next.invoice_sent_date = addDaysIsoDate(0);
+            dirtyFieldsRef.current.add("invoice_sent_date");
+          }
+          if (!next.invoice_due_date) {
+            next.invoice_due_date = addDaysIsoDate(14);
+            dirtyFieldsRef.current.add("invoice_due_date");
+          }
+        }
+        if (val === "closed_won") {
+          if (!next.contract_start_date) {
+            next.contract_start_date = addDaysIsoDate(0);
+            dirtyFieldsRef.current.add("contract_start_date");
+          }
+          if (!next.contract_end_date) {
+            next.contract_end_date = addDaysIsoDate(365);
+            dirtyFieldsRef.current.add("contract_end_date");
+          }
+          if (!next.checkin_30d_date) {
+            next.checkin_30d_date = addDaysIsoDate(30);
+            dirtyFieldsRef.current.add("checkin_30d_date");
+          }
+          if (!next.upsell_60d_date) {
+            next.upsell_60d_date = addDaysIsoDate(60);
+            dirtyFieldsRef.current.add("upsell_60d_date");
+          }
+        }
+        if (val === "closed_lost" && !next.recheck_date) {
+          next.recheck_date = addDaysIsoDate(90);
+          dirtyFieldsRef.current.add("recheck_date");
+        }
       }
       return next;
     });
@@ -299,9 +439,17 @@ export default function SalesDealDrawer({
         ? await api.post("/sales/deals", payload)
         : await api.patch(`/sales/deals/${deal.id}`, payload);
       invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
 
       const savedDeal = data?.deal || data || payload;
       const createdTask = data?.task || null;
+      const deptTasks = Array.isArray(data?.department_tasks) ? data.department_tasks : [];
+      const deptSummary =
+        deptTasks.length > 0
+          ? ` + ${deptTasks
+              .map((dt) => `${dt.key || "Task"} → Board ${dt.board_name || "Terkait"}`)
+              .join(", ")}`
+          : "";
       const taskKey =
         createdTask?.key ||
         savedDeal?.primary_task_key ||
@@ -316,12 +464,13 @@ export default function SalesDealDrawer({
       toast.success(
         isCreate
           ? taskKey
-            ? `Deal ${form.company_name} ditambahkan & otomatis dibuat Card Tugas (${taskKey}) di Board Sales Pipeline`
-            : `Deal ${form.company_name} berhasil ditambahkan ke pipeline`
+            ? `Deal ${form.company_name} ditambahkan & otomatis dibuat Card Tugas (${taskKey}) di Board Sales Pipeline${deptSummary}`
+            : `Deal ${form.company_name} berhasil ditambahkan ke pipeline${deptSummary}`
           : taskKey
-            ? `Deal ${form.company_name} & Card Tugas (${taskKey}) berhasil diperbarui`
-            : `Data deal ${form.company_name} berhasil diperbarui`
+            ? `Deal ${form.company_name} & Card Tugas (${taskKey}) berhasil diperbarui${deptSummary}`
+            : `Data deal ${form.company_name} berhasil diperbarui${deptSummary}`
       );
+      dirtyFieldsRef.current.clear();
       onSaved?.(savedDeal);
       onClose?.();
 
@@ -335,6 +484,137 @@ export default function SalesDealDrawer({
     }
   };
 
+  const handleAddBottleneckRecord = async () => {
+    const note = String(form.bottleneck_note || "").trim();
+    const bt = String(form.bottleneck_type || "none");
+    if (bt === "none" && !note) {
+      toast.error("Pilih kategori hambatan atau isi detail hambatan terlebih dahulu");
+      return;
+    }
+
+    if (isCreate || !deal?.id) {
+      const effectiveBt = bt !== "none" ? bt : "client_slow_response";
+      const newItem = {
+        id: `bn_local_${Date.now()}`,
+        stage: form.stage || "lead",
+        stage_label: stageMeta.label,
+        bottleneck_type: effectiveBt,
+        bottleneck_label: BOTTLENECK_MAP[effectiveBt]?.label || effectiveBt,
+        note,
+        solved: false,
+        created_at: new Date().toISOString(),
+        created_by: me?.user_id || "",
+        created_by_name: me?.name || "Anda",
+        solved_at: null,
+      };
+      dirtyFieldsRef.current.add("bottleneck_history");
+      setForm((prev) => ({
+        ...prev,
+        bottleneck_type: effectiveBt,
+        bottleneck_history: [newItem, ...(prev.bottleneck_history || [])],
+      }));
+      toast.success(`Catatan hambatan ditambahkan ke checklist tahap ${stageMeta.label}`);
+      return;
+    }
+
+    setSavingBottleneck(true);
+    try {
+      const { data } = await api.post(`/sales/deals/${deal.id}/bottlenecks`, {
+        stage: form.stage,
+        bottleneck_type: bt,
+        note,
+      });
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+      if (data?.deal) {
+        dirtyFieldsRef.current.delete("bottleneck_history");
+        setForm((prev) => ({
+          ...prev,
+          bottleneck_history: Array.isArray(data.deal.bottleneck_history)
+            ? data.deal.bottleneck_history
+            : prev.bottleneck_history,
+        }));
+        onSaved?.(data.deal);
+      }
+      toast.success(`Hambatan tahap ${stageMeta.label} berhasil dicatat ke checklist`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal mencatat hambatan");
+    } finally {
+      setSavingBottleneck(false);
+    }
+  };
+
+  const handleToggleBottleneckSolved = async (item) => {
+    if (!item?.id) return;
+    const nextSolved = !Boolean(item.solved);
+
+    const syncLocalFromHistory = (list) => {
+      const activeForStage = list.find((it) => it && !it.solved && it.stage === form.stage);
+      const anyActive = activeForStage || list.find((it) => it && !it.solved);
+      return {
+        bottleneck_history: list,
+        bottleneck_type: anyActive ? anyActive.bottleneck_type || "none" : "none",
+        bottleneck_note: anyActive ? anyActive.note || "" : form.bottleneck_note,
+      };
+    };
+
+    if (isCreate || !deal?.id) {
+      const nextList = (form.bottleneck_history || []).map((it) =>
+        it.id === item.id
+          ? {
+              ...it,
+              solved: nextSolved,
+              solved_at: nextSolved ? new Date().toISOString() : null,
+              solved_by_name: nextSolved ? me?.name || "Anda" : null,
+            }
+          : it
+      );
+      dirtyFieldsRef.current.add("bottleneck_history");
+      setForm((prev) => ({ ...prev, ...syncLocalFromHistory(nextList) }));
+      return;
+    }
+
+    setTogglingBnId(item.id);
+    const optimisticList = (form.bottleneck_history || []).map((it) =>
+      it.id === item.id
+        ? {
+            ...it,
+            solved: nextSolved,
+            solved_at: nextSolved ? new Date().toISOString() : null,
+            solved_by_name: nextSolved ? me?.name || "Anda" : null,
+          }
+        : it
+    );
+    setForm((prev) => ({ ...prev, ...syncLocalFromHistory(optimisticList) }));
+
+    try {
+      const { data } = await api.patch(`/sales/deals/${deal.id}/bottlenecks/${item.id}`, {
+        solved: nextSolved,
+      });
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+      if (data?.deal) {
+        dirtyFieldsRef.current.delete("bottleneck_history");
+        dirtyFieldsRef.current.delete("bottleneck_type");
+        dirtyFieldsRef.current.delete("bottleneck_note");
+        setForm((prev) => ({
+          ...prev,
+          bottleneck_history: Array.isArray(data.deal.bottleneck_history)
+            ? data.deal.bottleneck_history
+            : prev.bottleneck_history,
+          bottleneck_type: data.deal.bottleneck_type || "none",
+          bottleneck_note: data.deal.bottleneck_note || "",
+        }));
+        onSaved?.(data.deal);
+      }
+      toast.success(nextSolved ? "Hambatan ditandai selesai (Solved)" : "Hambatan dibuka kembali");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal memperbarui status hambatan");
+    } finally {
+      setTogglingBnId(null);
+    }
+  };
+
   const handleCreateOneClickTask = async (kind) => {
     if (!deal?.id) {
       toast.info("Simpan deal baru ini terlebih dahulu (otomatis membuat Card Tugas)");
@@ -342,17 +622,59 @@ export default function SalesDealDrawer({
     }
     setCreatingTaskKind(kind);
     try {
-      const { data } = await api.post(`/sales/deals/${deal.id}/create-task`, { kind });
+      const extraPayload =
+        kind === "legal_nda" || kind === "legal_pks"
+          ? {
+              legal_pic_id: form.legal_pic_id,
+              legal_followup_date: form.legal_followup_date,
+              nda_status: form.nda_status,
+              nda_draft_version: form.nda_draft_version,
+              nda_position: form.nda_position,
+              nda_note: form.nda_note,
+              pks_status: form.pks_status,
+              pks_draft_version: form.pks_draft_version,
+              pks_position: form.pks_position,
+              pks_note: form.pks_note,
+            }
+          : kind === "finance_invoice"
+          ? {
+              finance_pic_id: form.finance_pic_id,
+              invoice_number: form.invoice_number,
+              invoice_amount: Number(form.invoice_amount || form.deal_value || 0),
+              invoice_status: form.invoice_status,
+              invoice_sent_date: form.invoice_sent_date,
+              invoice_due_date: form.invoice_due_date,
+              invoice_paid_date: form.invoice_paid_date,
+              invoice_note: form.invoice_note,
+            }
+          : {};
+      const { data } = await api.post(`/sales/deals/${deal.id}/create-task`, {
+        kind,
+        ...extraPayload,
+      });
       invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
       const labelMap = {
         followup: "Card Tugas Follow-Up Sales",
-        legal_nda: "Card Tugas Review NDA untuk Tim Legal",
-        legal_pks: "Card Tugas Review PKS untuk Tim Legal",
-        finance_invoice: "Card Tugas Penagihan Invoice untuk Tim Finance",
+        legal_nda: "Card Tugas Review NDA",
+        legal_pks: "Card Tugas Review PKS",
+        finance_invoice: "Card Tugas Penagihan Invoice",
         manager_escalation: "Card Tugas Eskalasi Deal ke Atasan",
       };
+      const defaultBoardName =
+        kind === "legal_nda" || kind === "legal_pks"
+          ? "Legal"
+          : kind === "finance_invoice"
+          ? "Finance"
+          : "Sales Pipeline";
+      const boardName = data?.board_name || defaultBoardName;
       const keyStr = data?.task?.key ? ` (${data.task.key})` : "";
-      toast.success(`${labelMap[kind] || "Card Tugas"}${keyStr} berhasil dibuat di Board Sales Pipeline`);
+      toast.success(
+        `${labelMap[kind] || "Card Tugas"}${keyStr} dikirim ke Board ${boardName} & dinotifikasikan ke PIC`
+      );
+      for (const k of Object.keys(extraPayload)) {
+        dirtyFieldsRef.current.delete(k);
+      }
       onTaskCreated?.(data);
     } catch (err) {
       toast.error(err?.response?.data?.detail || err?.message || "Gagal membuat Card Tugas");
@@ -367,6 +689,7 @@ export default function SalesDealDrawer({
     try {
       await api.delete(`/sales/deals/${deal.id}`);
       invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
       toast.success(`Deal ${deal.company_name} dihapus dari pipeline`);
       onDeleted?.(deal.id);
       onClose?.();
@@ -387,6 +710,8 @@ export default function SalesDealDrawer({
     const list = [];
     for (const [k, label] of [
       ["next_action", "Follow-Up"],
+      ["legal_nda", "Legal NDA"],
+      ["legal_pks", "Legal PKS"],
       ["legal", "Legal"],
       ["finance", "Invoice"],
       ["escalation", "Eskalasi"],
@@ -492,10 +817,10 @@ export default function SalesDealDrawer({
         <div className="shrink-0 border-b border-border bg-surface px-5 py-2.5">
           <div className="flex items-center justify-between gap-1 rounded-xl bg-surface2/70 p-1">
             {[
-              { id: "utama", label: "Info & Follow-Up", icon: Briefcase },
-              { id: "legal", label: "Legal NDA/PKS", icon: Scale },
-              { id: "invoice", label: "Invoice", icon: RupiahReceiptIcon },
-              { id: "siklus", label: "Siklus & Log", icon: RefreshCw },
+              { id: "utama", label: tr("sales_drawer_tab_info", "Info & Follow-Up"), icon: Briefcase },
+              { id: "legal", label: tr("sales_drawer_tab_legal", "Legal NDA/PKS"), icon: Scale },
+              { id: "invoice", label: tr("sales_drawer_tab_invoice", "Invoice"), icon: RupiahReceiptIcon },
+              { id: "siklus", label: tr("sales_drawer_tab_cycle", "Siklus & Log"), icon: RefreshCw },
             ].map((t) => {
               const Icon = t.icon;
               const active = activeTab === t.id;
@@ -519,7 +844,7 @@ export default function SalesDealDrawer({
         </div>
 
         {/* Flex-Column Form with Independent Scroll Body & Flush Bottom Footer */}
-        <form onSubmit={handleSave} className="flex flex-1 flex-col overflow-hidden">
+        <form onSubmit={handleSave} noValidate className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {activeTab === "utama" && (
             <div className="space-y-4">
@@ -527,7 +852,7 @@ export default function SalesDealDrawer({
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
                   <Building2 className="h-3.5 w-3.5 text-brand" />
-                  1. Informasi Perusahaan & PIC Klien
+                  {tr("sales_drawer_sec_client", "1. Informasi Perusahaan & PIC Klien")}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
@@ -616,29 +941,15 @@ export default function SalesDealDrawer({
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       Nilai Deal (IDR) <span className="text-rose-500">*</span>
                     </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1000000}
+                    <IdrCurrencyInput
                       value={form.deal_value}
-                      onChange={(e) => setField("deal_value", e.target.value)}
-                      placeholder="250000000"
+                      onValueChange={(val) => setField("deal_value", val)}
+                      placeholder="10.000.000"
                       className={`${inpCls} font-bold tabular-nums`}
                     />
                   </div>
 
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      Target Tanggal / Bulan Closing
-                    </label>
-                    <DatePicker
-                      value={form.expected_close_date}
-                      onChange={(v) => setField("expected_close_date", v)}
-                      className={dateCls}
-                    />
-                  </div>
-
-                  <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       Tanggal Masuk Proses Ini
                     </label>
@@ -655,7 +966,7 @@ export default function SalesDealDrawer({
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
                   <CheckCircle2 className="h-3.5 w-3.5 text-brand" />
-                  2. Proses Pipeline Deal
+                  {tr("sales_drawer_sec_stage", "2. Proses Pipeline Deal")}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -729,7 +1040,7 @@ export default function SalesDealDrawer({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
                     <Calendar className="h-3.5 w-3.5 text-brand" />
-                    3. Rencana Follow-Up (Next Action) & Pengingat
+                    {tr("sales_drawer_sec_followup", "3. Rencana Follow-Up (Next Action) & Pengingat")}
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
                     {FOLLOWUP_QUICK_PRESETS.map((preset) => {
@@ -808,64 +1119,146 @@ export default function SalesDealDrawer({
                 </div>
               </div>
 
-              {/* Section 4: Hambatan (Bottleneck) & Catatan Terakhir */}
+              {/* Section 4: Status Hambatan (Bottleneck) */}
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
                 <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
                   <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-                  4. Status Hambatan (Bottleneck) & Catatan Terakhir
+                  {tr("sales_drawer_sec_bottleneck", "4. Status Hambatan (Bottleneck)")}
                 </div>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       Kategori Hambatan
                     </label>
-                    <AppSelect
-                      value={form.bottleneck_type}
-                      onValueChange={(v) => setField("bottleneck_type", v)}
-                      className={selCls}
-                      options={BOTTLENECK_OPTIONS.map((b) => ({
-                        value: b.key,
-                        label: b.label,
-                      }))}
-                    />
+                    <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1">
+                        <AppSelect
+                          value={form.bottleneck_type}
+                          onValueChange={(v) => setField("bottleneck_type", v)}
+                          className={selCls}
+                          options={BOTTLENECK_OPTIONS.map((b) => ({
+                            value: b.key,
+                            label: b.label,
+                          }))}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={savingBottleneck}
+                        onClick={handleAddBottleneckRecord}
+                        title="Tambah ke checklist hambatan tahap ini"
+                        aria-label="Tambah ke checklist hambatan tahap ini"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 text-amber-800 transition hover:bg-amber-100 disabled:opacity-50 cursor-pointer dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50"
+                      >
+                        <Plus className={`h-4 w-4 ${savingBottleneck ? "animate-pulse" : ""}`} />
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       Detail Hambatan (Jika Ada)
                     </label>
-                    <input
-                      type="text"
+                    <SmartTextarea
+                      rows={2}
                       value={form.bottleneck_note}
-                      onChange={(e) => setField("bottleneck_note", e.target.value)}
+                      onChangeText={(val) => setField("bottleneck_note", val)}
                       placeholder="Contoh: Menunggu revisi klausul penalti SLA dari Legal klien"
-                      className={inpCls}
+                      className={`${areaCls} min-h-[72px] resize-y`}
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">
-                    Catatan Update Terakhir
-                  </label>
-                  <SmartTextarea
-                    rows={2}
-                    value={form.last_note}
-                    onChangeText={(val) => setField("last_note", val)}
-                    placeholder="Catat hasil diskusi atau progres terbaru dengan klien..."
-                    className={areaCls}
-                  />
-                </div>
+                {Array.isArray(form.bottleneck_history) && form.bottleneck_history.length > 0 && (
+                  <div className="space-y-2 rounded-xl border border-border bg-surface p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-extrabold tracking-wider text-sub uppercase">
+                        Checklist Riwayat Hambatan Tiap Tahap
+                      </span>
+                      <span className="text-[11px] font-semibold text-sub tabular-nums">
+                        {form.bottleneck_history.filter((x) => !x.solved).length} aktif ·{" "}
+                        {form.bottleneck_history.filter((x) => x.solved).length} solved
+                      </span>
+                    </div>
+                    <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
+                      {form.bottleneck_history.map((item) => {
+                        const isSolved = Boolean(item.solved);
+                        const stMeta = STAGE_MAP[item.stage];
+                        const stLabel = item.stage_label || stMeta?.label || item.stage;
+                        const bnLabel =
+                          item.bottleneck_label ||
+                          BOTTLENECK_MAP[item.bottleneck_type]?.label ||
+                          item.bottleneck_type;
+                        return (
+                          <label
+                            key={item.id}
+                            className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 text-xs transition ${
+                              isSolved
+                                ? "border-emerald-200/70 bg-emerald-50/40 dark:border-emerald-900/40 dark:bg-emerald-950/20"
+                                : "border-amber-200/80 bg-amber-50/35 hover:border-amber-300 dark:border-amber-900/40 dark:bg-amber-950/15"
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={isSolved}
+                              disabled={togglingBnId === item.id}
+                              onChange={() => handleToggleBottleneckSolved(item)}
+                              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-border accent-emerald-600"
+                            />
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span
+                                  className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${
+                                    stMeta?.badgeClass || "border-border bg-surface2 text-sub"
+                                  }`}
+                                >
+                                  {stLabel}
+                                </span>
+                                <span
+                                  className={`font-bold ${
+                                    isSolved
+                                      ? "text-sub line-through decoration-slate-400"
+                                      : "text-ink"
+                                  }`}
+                                >
+                                  {bnLabel}
+                                </span>
+                                {isSolved && (
+                                  <span className="inline-flex items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
+                                    Solved
+                                  </span>
+                                )}
+                              </div>
+                              {item.note && (
+                                <p
+                                  className={`text-[11px] leading-snug break-words ${
+                                    isSolved
+                                      ? "text-sub line-through decoration-slate-400 opacity-80"
+                                      : "text-ink/85"
+                                  }`}
+                                >
+                                  {item.note}
+                                </p>
+                              )}
+                              <div className="flex flex-wrap items-center gap-2 text-[10px] text-sub">
+                                <span>Dicatat {formatShortDateId(item.created_at)}</span>
+                                {isSolved && item.solved_at && (
+                                  <span>· Selesai {formatShortDateId(item.solved_at)}</span>
+                                )}
+                              </div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
           {activeTab === "legal" && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs text-indigo-950">
-                <strong>Tracker Legal Terpisah:</strong> Status NDA dan PKS dipantau masing-masing beserta versi draf dan posisi dokumen terakhir (Di Internal atau Di Klien).
-              </div>
-
               {/* NDA Section */}
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1034,10 +1427,6 @@ export default function SalesDealDrawer({
 
           {activeTab === "invoice" && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs text-amber-950">
-                <strong>Jadwal Pengingat Invoice Otomatis:</strong> H-7 sebelum jatuh tempo, H-0 hari jatuh tempo, H+3 (ke Finance), H+7 (ke Sales), dan H+14 (Eskalasi ke Atasan).
-              </div>
-
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-extrabold text-ink">
@@ -1085,13 +1474,10 @@ export default function SalesDealDrawer({
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       Nominal Tagihan (IDR)
                     </label>
-                    <input
-                      type="number"
-                      min={0}
-                      step={1000000}
+                    <IdrCurrencyInput
                       value={form.invoice_amount}
-                      onChange={(e) => setField("invoice_amount", e.target.value)}
-                      placeholder={String(form.deal_value || "150000000")}
+                      onValueChange={(val) => setField("invoice_amount", val)}
+                      placeholder={formatIdrDigits(form.deal_value) || "150.000.000"}
                       className={`${inpCls} font-bold tabular-nums`}
                     />
                   </div>
@@ -1159,10 +1545,6 @@ export default function SalesDealDrawer({
 
           {activeTab === "siklus" && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-950">
-                <strong>Siklus Retensi & Pertumbuhan Klien:</strong> Check-in rutin 30 hari, penjajakan Upsell 60 hari, persiapan Renewal kontrak H-90/H-60/H-30, serta sapa ulang deal batal setelah 90 hari.
-              </div>
-
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <h3 className="text-sm font-extrabold text-ink">
                   Jadwal Check-In, Upsell & Masa Aktif Kontrak
@@ -1267,6 +1649,21 @@ export default function SalesDealDrawer({
                     <div className="flex flex-wrap gap-2">
                       {linkedTaskList.map((t) => {
                         const isDone = t.status === "done";
+                        const statusLabelMap = {
+                          todo: "To Do",
+                          in_progress: "In Progress",
+                          in_review: "In Review",
+                          done: "Selesai",
+                        };
+                        const statusBadgeClassMap = {
+                          todo: "bg-slate-100 text-slate-700",
+                          in_progress: "bg-sky-100 text-sky-700",
+                          in_review: "bg-amber-100 text-amber-700",
+                          done: "bg-emerald-100 text-emerald-700",
+                        };
+                        const stKey = isDone ? "done" : t.status || "todo";
+                        const stLabel = statusLabelMap[stKey] || stKey;
+                        const stBadgeClass = statusBadgeClassMap[stKey] || statusBadgeClassMap.todo;
                         return (
                           <Link
                             key={t.id}
@@ -1284,11 +1681,14 @@ export default function SalesDealDrawer({
                               <ListTodo className="h-3.5 w-3.5 text-brand" />
                             )}
                             <span>{t.key}</span>
-                            {isDone && (
-                              <span className="rounded-sm bg-emerald-100 px-1 py-0.2 text-[10px] font-bold text-emerald-700">
-                                Selesai
+                            {t.board_name && (
+                              <span className="rounded-sm bg-surface2 px-1.5 py-0.2 text-[10px] font-bold text-sub">
+                                {t.board_name}
                               </span>
                             )}
+                            <span className={`rounded-sm px-1.5 py-0.2 text-[10px] font-bold ${stBadgeClass}`}>
+                              {stLabel}
+                            </span>
                             {t.title && <span className="max-w-[180px] truncate text-sub">· {t.title}</span>}
                             <ArrowUpRight className="h-3 w-3 text-sub" />
                           </Link>
@@ -1299,6 +1699,72 @@ export default function SalesDealDrawer({
                     <p className="text-xs text-sub">
                       Belum ada Card Tugas terhubung. Klik Simpan untuk membuat otomatis.
                     </p>
+                  )}
+
+                  {Array.isArray(form.bottleneck_history) && form.bottleneck_history.length > 0 && (
+                    <div className="space-y-2 border-t border-border pt-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="block text-[11px] font-extrabold tracking-wider text-sub uppercase">
+                          Catatan Hambatan Tiap Tahap (Checklist)
+                        </span>
+                        <span className="text-[11px] font-semibold text-sub tabular-nums">
+                          {form.bottleneck_history.filter((x) => !x.solved).length} aktif ·{" "}
+                          {form.bottleneck_history.filter((x) => x.solved).length} solved
+                        </span>
+                      </div>
+                      <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
+                        {form.bottleneck_history.map((item) => {
+                          const isSolved = Boolean(item.solved);
+                          const stLabel =
+                            item.stage_label || STAGE_MAP[item.stage]?.label || item.stage;
+                          const bnLabel =
+                            item.bottleneck_label ||
+                            BOTTLENECK_MAP[item.bottleneck_type]?.label ||
+                            item.bottleneck_type;
+                          return (
+                            <label
+                              key={item.id}
+                              className={`flex cursor-pointer items-start gap-2 rounded-xl border px-3 py-2 text-xs transition ${
+                                isSolved
+                                  ? "border-emerald-200/70 bg-emerald-50/40 dark:border-emerald-900/40 dark:bg-emerald-950/20"
+                                  : "border-border bg-surface hover:border-amber-300"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isSolved}
+                                disabled={togglingBnId === item.id}
+                                onChange={() => handleToggleBottleneckSolved(item)}
+                                className="mt-0.5 h-3.5 w-3.5 shrink-0 cursor-pointer rounded border-border accent-emerald-600"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                                  <span
+                                    className={`font-semibold ${
+                                      isSolved ? "text-sub line-through" : "text-ink"
+                                    }`}
+                                  >
+                                    [{stLabel}] {bnLabel}
+                                  </span>
+                                  <span className="text-[10px] font-semibold text-sub tabular-nums">
+                                    {formatShortDateId(item.created_at)}
+                                  </span>
+                                </div>
+                                {item.note && (
+                                  <p
+                                    className={`mt-0.5 text-[11px] ${
+                                      isSolved ? "text-sub line-through opacity-80" : "text-sub"
+                                    }`}
+                                  >
+                                    {item.note}
+                                  </p>
+                                )}
+                              </div>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
                   )}
 
                   {Array.isArray(deal?.activity_logs) && deal.activity_logs.length > 0 && (

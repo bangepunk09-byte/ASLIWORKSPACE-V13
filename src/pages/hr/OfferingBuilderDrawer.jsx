@@ -23,6 +23,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
+import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
 import {
   EMPLOYMENT_OPTIONS,
   EMPLOYMENT_LABELS,
@@ -508,34 +509,28 @@ export default function OfferingBuilderDrawer({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">Gaji Sebelumnya</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={prevSalary ? prevSalary.toLocaleString("id-ID") : ""}
-                    onChange={(e) => setForm((p) => ({ ...p, previous_salary: parseCurrencyInput(e.target.value) }))}
+                  <IdrCurrencyInput
+                    value={prevSalary || ""}
+                    onValueChange={(val) => setForm((p) => ({ ...p, previous_salary: Number(val || 0) }))}
                     placeholder="0"
                     className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm font-semibold tabular-nums text-ink outline-none focus:border-brand"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">Ekspektasi Kandidat</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={expectedSalary ? expectedSalary.toLocaleString("id-ID") : ""}
-                    onChange={(e) => setForm((p) => ({ ...p, expected_salary: parseCurrencyInput(e.target.value) }))}
+                  <IdrCurrencyInput
+                    value={expectedSalary || ""}
+                    onValueChange={(val) => setForm((p) => ({ ...p, expected_salary: Number(val || 0) }))}
                     placeholder="0"
                     className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm font-semibold tabular-nums text-ink outline-none focus:border-brand"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-brand">Gaji Pokok Ditawarkan *</label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={baseSalary ? baseSalary.toLocaleString("id-ID") : ""}
-                    onChange={(e) =>
-                      setForm((p) => ({ ...p, offered_base_salary: parseCurrencyInput(e.target.value) }))
+                  <IdrCurrencyInput
+                    value={baseSalary || ""}
+                    onValueChange={(val) =>
+                      setForm((p) => ({ ...p, offered_base_salary: Number(val || 0) }))
                     }
                     placeholder="0"
                     className="h-10 w-full rounded-xl border border-brand/50 bg-surface px-3 text-sm font-bold tabular-nums text-ink outline-none focus:border-brand"
@@ -565,11 +560,9 @@ export default function OfferingBuilderDrawer({
                       placeholder="Nama tunjangan (mis. BPJS / Transport)"
                       className="h-9 flex-1 rounded-lg border border-border bg-surface2/70 px-3 text-xs text-ink outline-none focus:border-brand"
                     />
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={a.amount ? Number(a.amount).toLocaleString("id-ID") : ""}
-                      onChange={(e) => updateAllowance(idx, "amount", e.target.value)}
+                    <IdrCurrencyInput
+                      value={a.amount || ""}
+                      onValueChange={(val) => updateAllowance(idx, "amount", val)}
                       placeholder="Nominal Rp"
                       className="h-9 w-36 rounded-lg border border-border bg-surface2/70 px-3 text-xs font-semibold tabular-nums text-ink outline-none focus:border-brand"
                     />

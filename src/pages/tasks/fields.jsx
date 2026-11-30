@@ -807,15 +807,71 @@ export function AttachmentList({ items, onRemove }) {
   const { t: tr } = useApp();
   return (
     <div className="flex flex-wrap gap-2">
-      {items.map((a, idx) => (
-        <div key={a.id || a.key || idx} className="relative">
-          <a href={a.id ? fileUrl(a.id) : undefined} target="_blank" rel="noreferrer" className="flex h-16 items-center gap-2 rounded-xl border bg-surface2 p-1.5 pr-3 text-xs" data-testid={`attachment-${a.id || idx}`}>
-            {a.content_type?.startsWith("image/") && a.id ? <img src={fileUrl(a.id)} alt={a.name} className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={18} className="ml-1 text-brand" />}
-            <span className="max-w-[120px] truncate">{a.uploading ? tr("task_field_uploading", "Mengunggah…") : a.name}</span>
-          </a>
-          {onRemove && <button type="button" onClick={() => onRemove(a)} className="absolute -right-1.5 -top-1.5 rounded-full bg-ink p-0.5 text-[var(--c-surface)]" aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")} data-testid={`remove-attachment-${a.id || idx}`}><X size={11} /></button>}
-        </div>
-      ))}
+      {items.map((a, idx) => {
+        const isImg = Boolean(
+          a.id &&
+            (a.content_type?.startsWith("image/") ||
+              (!a.content_type && /\.(png|jpe?g|gif|webp|svg)$/i.test(a.name || "")))
+        );
+        const href = a.id ? fileUrl(a.id) : undefined;
+        return isImg ? (
+          <div
+            key={a.id || a.key || idx}
+            className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border bg-surface2"
+            title={a.name}
+          >
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              className="block h-full w-full"
+              data-testid={`attachment-${a.id || idx}`}
+            >
+              <img src={fileUrl(a.id)} alt={a.name} className="h-full w-full object-cover" />
+            </a>
+            {onRemove && (
+              <button
+                type="button"
+                onClick={() => onRemove(a)}
+                className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
+                aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")}
+                data-testid={`remove-attachment-${a.id || idx}`}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <div
+            key={a.id || a.key || idx}
+            className="flex h-14 items-center gap-2 rounded-xl border bg-surface2 px-2.5 text-xs"
+          >
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              className="flex min-w-0 items-center gap-2"
+              data-testid={`attachment-${a.id || idx}`}
+            >
+              <FileText size={18} className="shrink-0 text-brand" />
+              <span className="max-w-[140px] truncate">
+                {a.uploading ? tr("task_field_uploading", "Mengunggah…") : a.name}
+              </span>
+            </a>
+            {onRemove && (
+              <button
+                type="button"
+                onClick={() => onRemove(a)}
+                className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ink/10 text-ink transition hover:bg-rose-500 hover:text-white cursor-pointer"
+                aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")}
+                data-testid={`remove-attachment-${a.id || idx}`}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

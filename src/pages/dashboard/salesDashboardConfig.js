@@ -31,8 +31,8 @@ export const DEFAULT_SALES_DASHBOARD_LAYOUT = {
 
 export const SALES_DASHBOARD_WIDGET_META = {
   kpi: {
-    title: "KPI Nilai Pipeline, Deal Aktif & Win Rate",
-    desc: "Ringkasan nilai pipeline aktif, win rate, deal tertahan, dan kepatuhan follow-up",
+    title: "KPI Pipeline Aktif & Deal Tahap Akhir",
+    desc: "Ringkasan nilai pipeline aktif, deal tahap akhir, deal tertahan SLA, dan kepatuhan follow-up",
     icon: TrendingUp,
   },
   funnel: {

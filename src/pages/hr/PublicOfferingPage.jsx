@@ -19,9 +19,9 @@ import { toast } from "sonner";
 import {
   EMPLOYMENT_LABELS,
   formatRupiah,
-  parseCurrencyInput,
   formatShortDateId,
 } from "../../lib/hrUtils";
+import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
 
 function pctDiff(target, base) {
   if (!base || base <= 0) return null;
@@ -437,11 +437,9 @@ export default function PublicOfferingPage() {
                   </label>
                   <div className="flex items-center gap-1.5">
                     <span className="text-xs font-semibold text-slate-400">Rp</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={simAmount ? simAmount.toLocaleString("id-ID") : ""}
-                      onChange={(e) => setSimAmount(parseCurrencyInput(e.target.value))}
+                    <IdrCurrencyInput
+                      value={simAmount || ""}
+                      onValueChange={(val) => setSimAmount(Number(val || 0))}
                       className="h-9 w-40 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-right text-sm font-bold tabular-nums text-slate-900 dark:text-white outline-none focus:border-rose-500"
                       data-testid="public-offer-sim-input"
                     />

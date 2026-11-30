@@ -839,13 +839,43 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
       {reply && <div className="mb-2 flex items-center gap-2 rounded-xl bg-surface2 px-3 py-2 text-xs"><span className="flex-1 truncate">{tr("chat_composer_replying_prefix", "Membalas")} <b>{userMap[reply.sender_id]?.name}</b>: {reply.text}</span><button onClick={onCancelReply} aria-label={tr("common_cancel", "Batal")}><X size={14} /></button></div>}
       {files.length > 0 && (
         <div className="mb-2 flex gap-2 overflow-x-auto no-scrollbar" data-testid="composer-attachments">
-          {files.map((f) => (
-            <div key={f.key} className="relative flex h-16 shrink-0 items-center gap-2 rounded-xl border bg-surface2 px-2">
-              {f.preview ? <img src={f.preview} alt="" className="h-12 w-12 rounded-lg object-cover" /> : <FileText size={18} className="text-sub" />}
-              <span className="max-w-[120px] truncate text-xs">{f.uploading ? tr("chat_composer_uploading", "Mengunggah…") : f.name}</span>
-              <button onClick={() => removeQueuedFile(f)} className="absolute -right-1 -top-1 rounded-full bg-ink p-0.5 text-[var(--c-surface)]" aria-label={tr("common_delete", "Hapus")}><X size={10} /></button>
-            </div>
-          ))}
+          {files.map((f) =>
+            f.preview ? (
+              <div
+                key={f.key}
+                className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border bg-surface2"
+                title={f.name}
+              >
+                <img src={f.preview} alt={f.name || ""} className="h-full w-full object-cover" />
+                {f.uploading && (
+                  <span className="absolute inset-x-0 bottom-0 bg-slate-900/65 px-1 py-0.5 text-center text-[10px] font-medium text-white backdrop-blur-[1px]">
+                    {tr("chat_composer_uploading", "Mengunggah…")}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeQueuedFile(f)}
+                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
+                  aria-label={tr("common_delete", "Hapus")}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ) : (
+              <div key={f.key} className="relative flex h-14 shrink-0 items-center gap-2 rounded-xl border bg-surface2 px-2.5">
+                <FileText size={18} className="shrink-0 text-sub" />
+                <span className="max-w-[140px] truncate text-xs">{f.uploading ? tr("chat_composer_uploading", "Mengunggah…") : f.name}</span>
+                <button
+                  type="button"
+                  onClick={() => removeQueuedFile(f)}
+                  className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ink/10 text-ink transition hover:bg-rose-500 hover:text-white cursor-pointer"
+                  aria-label={tr("common_delete", "Hapus")}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            )
+          )}
         </div>
       )}
       {members.length > 0 && (

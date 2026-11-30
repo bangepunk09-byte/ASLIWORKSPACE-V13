@@ -43,6 +43,7 @@ import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl } from "../lib/api";
 import { hasCompletedInitialHydrate } from "../lib/persistentMirror";
 import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
+import { roomStorageKey } from "../lib/roomContext";
 import { bgLayer } from "../lib/theme";
 import { canAccessSalesPipeline } from "../lib/orgLevels";
 import { AvatarStack, AccentButton, GhostButton } from "../components/common";
@@ -101,7 +102,7 @@ const getWidgetLabels = (tr) => ({
   }
 });
 
-import { INITIAL_TASKS } from "../data/initialTasks";
+
 import {
   getCachedDriveShortcuts,
   setCachedDriveShortcuts,
@@ -116,27 +117,29 @@ export default function Dashboard() {
   const [tasks, setTasks] = useState(() => {
     if (Array.isArray(ctxTasks) && ctxTasks.length > 0) return ctxTasks;
     try {
-      const saved = localStorage.getItem("circle_cache_tasks");
+      const saved =
+        localStorage.getItem(roomStorageKey("circle_tasks_cache")) ||
+        localStorage.getItem(roomStorageKey("circle_cache_tasks"));
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
-    return INITIAL_TASKS.slice(0, 8);
+    return [];
   });
   useEffect(() => {
     if (Array.isArray(ctxTasks) && ctxTasks.length > 0) {
       setTasks(ctxTasks);
     }
   }, [ctxTasks]);
-  const meetingsCacheKey = `circle_meetings_cache_${me?.user_id || "default"}`;
+  const meetingsCacheKey = roomStorageKey(`circle_meetings_cache_${me?.user_id || "default"}`);
   const [meetings, setMeetings] = useState(() => {
     try {
       const uid = me?.user_id || "default";
       const saved =
-        localStorage.getItem(`circle_meetings_cache_${uid}`) ||
-        localStorage.getItem(`circle_cache_meetings_${uid}`) ||
-        localStorage.getItem("circle_meetings_cache");
+        localStorage.getItem(roomStorageKey(`circle_meetings_cache_${uid}`)) ||
+        localStorage.getItem(roomStorageKey(`circle_cache_meetings_${uid}`)) ||
+        localStorage.getItem(roomStorageKey("circle_meetings_cache"));
       return saved ? JSON.parse(saved) : [];
     } catch { return []; }
   });
@@ -331,7 +334,7 @@ export default function Dashboard() {
 
       if (tRes?.data && ((Array.isArray(tRes.data) && tRes.data.length > 0) || hasCompletedInitialHydrate())) {
         setTasks(tRes.data || []);
-        scheduleJsonStorageWrite("circle_cache_tasks", tRes.data || []);
+        scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), tRes.data || []);
       }
       setMeetings(mRes.data || []);
       if (Array.isArray(dRes.data)) {
@@ -349,17 +352,15 @@ export default function Dashboard() {
   }, [ctxTasks, driveShortcuts, meetingsCacheKey]);
 
   useEffect(() => {
-    let hasCachedMeetings = false;
     try {
       const uid = me?.user_id || "default";
       const saved =
-        localStorage.getItem(`circle_meetings_cache_${uid}`) ||
-        localStorage.getItem(`circle_cache_meetings_${uid}`);
+        localStorage.getItem(roomStorageKey(`circle_meetings_cache_${uid}`)) ||
+        localStorage.getItem(roomStorageKey(`circle_cache_meetings_${uid}`));
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
           setMeetings(parsed);
-          hasCachedMeetings = true;
         }
       } else {
         setMeetings([]);
@@ -367,12 +368,12 @@ export default function Dashboard() {
     } catch {
       setMeetings([]);
     }
-    const timer = setTimeout(() => {
-      if (Date.now() - lastBootstrapMeetingsAtRef.current < 8000) return;
-      loadData();
-    }, 1500);
-    return () => clearTimeout(timer);
-  }, [me?.user_id]);
+    if (Date.now() - lastBootstrapMeetingsAtRef.current < 2500) {
+      return undefined;
+    }
+    loadData();
+    return undefined;
+  }, [me?.user_id, loadData]);
 
   useEffect(
     () =>
@@ -397,7 +398,7 @@ export default function Dashboard() {
           if (evt.deleted_id) {
             setTasks((prev) => {
               const next = (Array.isArray(prev) ? prev : []).filter((x) => x.id !== evt.deleted_id);
-              scheduleJsonStorageWrite("circle_cache_tasks", next);
+              scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
               return next;
             });
           } else if (evt.task?.id) {
@@ -407,14 +408,14 @@ export default function Dashboard() {
               const next = exists
                 ? list.map((x) => (x.id === evt.task.id ? { ...x, ...evt.task } : x))
                 : [evt.task, ...list];
-              scheduleJsonStorageWrite("circle_cache_tasks", next);
+              scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
               return next;
             });
           } else {
             api.get("/tasks").then((r) => {
               if (Array.isArray(r.data)) {
                 setTasks(r.data);
-                scheduleJsonStorageWrite("circle_cache_tasks", r.data);
+                scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), r.data);
               }
             }).catch(() => {});
           }
@@ -422,8 +423,8 @@ export default function Dashboard() {
         if (evt.type === "tasks:deleted" && evt.id) {
           setTasks((prev) => {
             const next = (Array.isArray(prev) ? prev : []).filter((x) => x.id !== evt.id);
-            scheduleJsonStorageWrite("circle_cache_tasks", next);
-            scheduleJsonStorageWrite("circle_tasks_cache", next);
+            scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
+            scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), next);
             return next;
           });
         }
@@ -553,8 +554,8 @@ export default function Dashboard() {
     }
     setTasks((prev) => {
       const next = prev.map((item) => (item.id === t.id ? { ...item, status: nextStatus, progress: !isDone ? 100 : 50 } : item));
-      scheduleJsonStorageWrite("circle_cache_tasks", next);
-      scheduleJsonStorageWrite("circle_tasks_cache", next);
+      scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
+      scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), next);
       return next;
     });
     toast.success(isDone ? `Tugas dikembalikan ke In Progress` : `Tugas selesai! (100%)`);
@@ -892,7 +893,7 @@ export default function Dashboard() {
                   data-testid="dashboard-mode-sales-btn"
                 >
                   <Briefcase size={13} />
-                  <span>Sales Pipeline</span>
+                  <span>{tr("sales_mode_sales", "Sales Pipeline")}</span>
                 </button>
                 <button
                   type="button"
@@ -909,7 +910,7 @@ export default function Dashboard() {
                   data-testid="dashboard-mode-general-btn"
                 >
                   <LayoutGrid size={13} />
-                  <span>Umum</span>
+                  <span>{tr("sales_mode_general", "Umum")}</span>
                 </button>
               </div>
             )}
@@ -924,7 +925,7 @@ export default function Dashboard() {
                   data-testid="dashboard-new-deal-btn"
                   className="col-span-2 sm:col-span-1 h-10 w-full sm:w-auto justify-center"
                 >
-                  <Plus size={16} /> Tambah Deal
+                  <Plus size={16} /> {tr("sales_btn_add_deal", "Tambah Deal")}
                 </AccentButton>
 
                 <GhostButton
@@ -933,7 +934,7 @@ export default function Dashboard() {
                   className="h-10 w-full min-w-0 sm:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
                 >
                   <TrendingUp size={15} className="text-brand shrink-0" />
-                  <span className="truncate">Buka Pipeline</span>
+                  <span className="truncate">{tr("sales_btn_open_pipeline", "Buka Pipeline")}</span>
                 </GhostButton>
 
                 <GhostButton
@@ -1255,11 +1256,11 @@ export default function Dashboard() {
               </span>
               <div>
                 <SheetTitle className="text-lg font-bold">
-                  {isSalesMode ? "Atur Widget Sales Pipeline" : tr("dash_layout_title", "Atur Tata Letak Widget")}
+                  {isSalesMode ? tr("sales_dash_layout_title", "Atur Widget Sales Pipeline") : tr("dash_layout_title", "Atur Tata Letak Widget")}
                 </SheetTitle>
                 <SheetDescription className="text-xs text-sub mt-0.5">
                   {isSalesMode
-                    ? "Pilih widget analitik Sales Pipeline yang ingin ditampilkan dan atur urutannya sesuai kebutuhan Anda."
+                    ? tr("sales_dash_layout_desc", "Pilih widget analitik Sales Pipeline yang ingin ditampilkan dan atur urutannya sesuai kebutuhan Anda.")
                     : tr("dash_layout_desc", "Atur urutan kartu, visibilitas widget, dan kerapatan tampilan dashboard Anda.")}
                 </SheetDescription>
               </div>
