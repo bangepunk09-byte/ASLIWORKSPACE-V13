@@ -821,7 +821,7 @@ export default function SalesPipeline() {
         subtitle={t("sales_page_subtitle", "Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Atasan.")}
         wideActions
         actions={
-          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:shrink-0 sm:flex-nowrap sm:items-center sm:gap-3 whitespace-nowrap">
+          <div className="grid grid-cols-2 gap-2 w-full xl:w-auto sm:flex sm:flex-wrap xl:shrink-0 xl:flex-nowrap sm:items-center sm:gap-2.5 xl:gap-3 whitespace-nowrap">
             <button
               type="button"
               onClick={() => openSettingsModal("report")}
@@ -862,7 +862,7 @@ export default function SalesPipeline() {
                 title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
                 aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
                 aria-pressed={wideLayout}
-                className={`hidden md:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
+                className={`hidden lg:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
                   wideLayout
                     ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
                     : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
@@ -1131,7 +1131,7 @@ export default function SalesPipeline() {
 
       {/* Primary Tabs + Layout Switcher & Export Buttons */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
-        <div className="flex w-full sm:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
+        <div className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
           <button
             type="button"
             onClick={() => setActiveTab("pipeline")}
@@ -1170,13 +1170,13 @@ export default function SalesPipeline() {
           </button>
         </div>
 
-        <div className="flex w-full sm:w-auto flex-wrap items-center justify-between sm:justify-end gap-2">
+        <div className="flex w-full lg:w-auto flex-wrap items-center justify-between lg:justify-end gap-2">
           {activeTab === "pipeline" && (
-            <div className="inline-flex h-9 flex-1 sm:flex-initial items-center rounded-xl border border-border bg-surface p-1">
+            <div className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-xl border border-border bg-surface p-1">
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`inline-flex h-7 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
+                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
                   viewMode === "table" ? "bg-brand text-white" : "text-sub hover:text-ink"
                 }`}
               >
@@ -1186,7 +1186,7 @@ export default function SalesPipeline() {
               <button
                 type="button"
                 onClick={() => setViewMode("kanban")}
-                className={`inline-flex h-7 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
+                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
                   viewMode === "kanban" ? "bg-brand text-white" : "text-sub hover:text-ink"
                 }`}
               >
@@ -1221,7 +1221,7 @@ export default function SalesPipeline() {
         <div className="space-y-3.5">
           {/* Quick View Presets + Uniform AppSelect Dropdown Filter Bar */}
           <div className="space-y-2.5">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
               {[
                 { id: "all", label: t("sales_quick_all", "Semua Kasus Klien"), count: deals.length },
                 {
@@ -1293,8 +1293,8 @@ export default function SalesPipeline() {
             </div>
 
             {/* Search & Uniform AppSelect Filter Bar */}
-            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
-              <div className="relative col-span-2 sm:col-span-1 sm:min-w-[220px] sm:flex-1">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 lg:flex lg:flex-wrap lg:items-center">
+              <div className="relative col-span-2 sm:col-span-3 lg:col-span-1 lg:min-w-[220px] lg:flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
                 <input
                   type="text"
@@ -1309,7 +1309,7 @@ export default function SalesPipeline() {
                 value={stageFilter}
                 onValueChange={setStageFilter}
                 placeholder="Semua Proses"
-                className="h-9 w-full sm:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="h-9 w-full lg:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua Proses" },
                   ...SALES_STAGES.map((s) => ({
@@ -1323,7 +1323,7 @@ export default function SalesPipeline() {
                 value={ownerFilter}
                 onValueChange={setOwnerFilter}
                 placeholder="Semua PIC Sales"
-                className="h-9 w-full sm:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="h-9 w-full lg:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua PIC Sales" },
                   ...salesOwnersList.map((o) => ({
@@ -1337,7 +1337,7 @@ export default function SalesPipeline() {
                 value={bottleneckFilter}
                 onValueChange={setBottleneckFilter}
                 placeholder="Semua Kondisi"
-                className="col-span-2 sm:col-span-1 h-9 w-full sm:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="col-span-2 sm:col-span-1 h-9 w-full lg:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua Kondisi / Hambatan" },
                   ...BOTTLENECK_OPTIONS.map((b) => ({
@@ -1351,7 +1351,7 @@ export default function SalesPipeline() {
                 <button
                   type="button"
                   onClick={resetColWidths}
-                  className="col-span-2 sm:col-span-1 inline-flex h-9 items-center justify-center sm:justify-start gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
+                  className="col-span-2 sm:col-span-3 lg:col-span-1 inline-flex h-9 items-center justify-center lg:justify-start gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
                   title="Kembalikan lebar kolom tabel ke ukuran standar"
                 >
                   Reset Kolom

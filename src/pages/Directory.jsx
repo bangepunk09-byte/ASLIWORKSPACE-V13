@@ -1178,11 +1178,9 @@ export default function Directory() {
         actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
       />
 
-      {/* 1 Line Toolbar on Desktop, Structured 2-Row Grid on Mobile:
-          Row 1: Tambah Shortcut + Hubungkan Google Drive
-          Row 2: Filter + Cari Folder */}
+      {/* 1 Line Toolbar on Desktop (>= 1024px), Structured 2-Row Grid on Mobile & Tablet */}
       <div
-        className="relative mb-5 sm:mb-6 grid grid-cols-2 sm:flex sm:flex-wrap md:flex-nowrap items-center gap-2 sm:gap-2.5 w-full min-w-0"
+        className="relative mb-5 sm:mb-6 grid grid-cols-2 lg:flex lg:flex-nowrap items-center gap-2 sm:gap-2.5 w-full min-w-0"
         data-testid="drive-action-search-row"
       >
         {/* 1. Tambah Shortcut */}
@@ -1191,7 +1189,7 @@ export default function Directory() {
             setEditingShortcut(null);
             setShortcutModalOpen(true);
           }}
-          className="h-10 min-w-0 w-full sm:w-auto sm:shrink-0 text-xs sm:text-sm px-2.5 sm:px-4 justify-center"
+          className="h-10 min-w-0 w-full lg:w-auto lg:shrink-0 text-xs sm:text-sm px-2.5 sm:px-4 justify-center"
           data-testid="add-drive-shortcut-btn"
         >
           <Plus size={15} className="shrink-0" />
@@ -1201,20 +1199,20 @@ export default function Directory() {
         {/* 2. Connect ke GDrive */}
         <GhostButton
           onClick={() => setDriveBrowserOpen(true)}
-          className="h-10 min-w-0 w-full sm:w-auto sm:shrink-0 text-xs sm:text-sm px-2.5 sm:px-4 justify-center"
+          className="h-10 min-w-0 w-full lg:w-auto lg:shrink-0 text-xs sm:text-sm px-2.5 sm:px-4 justify-center"
           data-testid="connect-google-drive-btn"
         >
           <HardDrive size={15} className="text-brand shrink-0" />
           <span className="truncate">{t("directory_connect_btn", "Hubungkan Google Drive")}</span>
         </GhostButton>
 
-        <div className="col-span-2 flex items-center gap-2 min-w-0 sm:contents">
+        <div className="col-span-2 flex items-center gap-2 min-w-0 lg:contents">
           {/* 3. Filter (Berisi Semua Kategori, Divisi, & Akses Saya / Semua Folder) */}
           <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setFilterMenuOpen((prev) => !prev)}
-            className={`inline-flex h-10 w-full sm:w-auto items-center justify-center sm:justify-start gap-1.5 sm:gap-2 whitespace-nowrap rounded-full px-3.5 sm:px-4 text-xs sm:text-sm font-semibold transition-colors ${
+            className={`inline-flex h-10 w-full lg:w-auto items-center justify-center lg:justify-start gap-1.5 sm:gap-2 whitespace-nowrap rounded-full px-3.5 sm:px-4 text-xs sm:text-sm font-semibold transition-colors ${
               selectedCategory !== "ALL" || accessFilter === "all" || filterMenuOpen
                 ? "bg-brand text-white shadow-xs"
                 : "border bg-surface text-sub hover:text-ink"
@@ -1328,7 +1326,7 @@ export default function Directory() {
         </div>
 
         {/* 4. Cari Folder */}
-        <div className="flex h-10 min-w-0 flex-1 sm:w-full md:w-auto sm:min-w-[200px] items-center gap-2 rounded-full border bg-surface px-3 sm:px-4">
+        <div className="flex h-10 min-w-0 flex-1 lg:w-auto lg:min-w-[200px] items-center gap-2 rounded-full border bg-surface px-3 sm:px-4">
           <Search size={15} className="shrink-0 text-sub" />
           <input
             value={driveSearch}

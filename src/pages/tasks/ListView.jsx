@@ -1262,8 +1262,8 @@ const ListView = memo(function ListView({
   return (
     <div data-testid="task-list-view">
       {/* Report Mode Switcher + Monthly Period Filter (Bulan & Tahun) */}
-      <div className="mb-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 print:mb-2">
-        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto print:hidden">
+      <div className="mb-3 flex flex-col lg:flex-row lg:flex-wrap lg:items-center justify-between gap-2 print:mb-2">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full lg:w-auto print:hidden">
           <div className="grid grid-cols-2 sm:inline-flex h-10 w-full sm:w-auto items-center gap-0.5 rounded-full border bg-surface p-1 shadow-2xs" data-testid="report-mode-switcher">
             <button
               type="button"

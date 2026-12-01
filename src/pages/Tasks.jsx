@@ -1038,8 +1038,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             title={t("tasks_page_title", "Tugas")}
             subtitle={t("tasks_page_subtitle", "Satu database tugas terpadu untuk tampilan Board, List, Timeline, dan Calendar.")}
             actions={
-              <div className="flex w-full lg:w-auto flex-wrap sm:flex-nowrap items-center gap-2 whitespace-nowrap">
-                <AccentButton onClick={() => newTask()} className="h-10 flex-1 sm:flex-initial justify-center shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold shadow-xs" data-testid="new-task-btn">
+              <div className="flex w-full lg:w-auto flex-wrap lg:flex-nowrap items-center gap-2 whitespace-nowrap">
+                <AccentButton onClick={() => newTask()} className="h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold shadow-xs" data-testid="new-task-btn">
                   <Plus size={14} />
                   <span>{t("tasks_new_btn", "Tugas Baru")}</span>
                 </AccentButton>
@@ -1049,7 +1049,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="group inline-flex h-10 flex-1 sm:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border border-border bg-surface2/75 px-3 sm:px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
+                        className="group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border border-border bg-surface2/75 px-3 sm:px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
                         data-testid="export-menu-btn"
                       >
                         <Download size={14} className="text-sub" />
@@ -1118,8 +1118,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       <div className="w-full min-w-0 space-y-4">
 
       {compactHeader && (
-        <div className="mb-2 flex flex-wrap sm:flex-nowrap items-center justify-end gap-2 print:hidden">
-          <AccentButton onClick={() => newTask()} className="h-10 flex-1 sm:flex-initial justify-center shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="new-task-btn">
+        <div className="mb-2 flex flex-wrap lg:flex-nowrap items-center justify-end gap-2 print:hidden">
+          <AccentButton onClick={() => newTask()} className="h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="new-task-btn">
             <Plus size={14} /> {t("tasks_new_btn", "Tugas Baru")}
           </AccentButton>
           {isSuperAdmin && (
@@ -1263,7 +1263,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 flex-1 sm:flex-initial sm:w-48 shrink-0 min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 cursor-pointer"
+                    className="group inline-flex h-10 flex-1 sm:flex-initial sm:w-44 xl:w-48 shrink-0 min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 cursor-pointer"
                     data-testid="board-dropdown-select"
                   >
                     <span className="truncate">{currentLabel}</span>
@@ -1336,8 +1336,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           );
         })()}
 
-        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 sm:contents">
-          <div className="relative flex h-10 min-w-0 flex-1 sm:flex-initial sm:w-44 xl:w-48 shrink-0 items-center rounded-full border bg-surface px-3 shadow-xs transition-colors duration-120 focus-within:border-brand">
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 sm:flex-1 lg:contents">
+          <div className="relative flex h-10 min-w-0 flex-1 lg:flex-initial lg:w-44 xl:w-48 shrink-0 items-center rounded-full border bg-surface px-3 shadow-xs transition-colors duration-120 focus-within:border-brand">
             <Search size={14} className="text-sub mr-1.5 shrink-0" />
             <input
               value={f.q}
@@ -1442,7 +1442,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
         </div>
 
         {/* Display Modes (Board, List, Timeline, Calendar) on Right */}
-        <div className="grid grid-cols-4 sm:inline-flex h-10 w-full sm:w-auto items-center gap-0.5 rounded-full border bg-surface p-1 shadow-2xs shrink-0 sm:ml-auto whitespace-nowrap" data-testid="view-switcher">
+        <div className="grid grid-cols-4 lg:inline-flex h-10 w-full lg:w-auto items-center gap-0.5 rounded-full border bg-surface p-1 shadow-2xs shrink-0 lg:ml-auto whitespace-nowrap" data-testid="view-switcher">
           {VIEWS.map(([k, l, I]) => (
             <button
               key={k}

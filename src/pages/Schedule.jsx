@@ -754,7 +754,7 @@ export default function Schedule() {
         subtitle={t("schedule_subtitle")}
         actions={
           <div className="flex w-full lg:w-auto items-center gap-2">
-            <AccentButton className="w-full sm:w-auto justify-center" onClick={() => openCreateDialog(selectedDate)} data-testid="new-meeting-btn">
+            <AccentButton className="w-full lg:w-auto justify-center" onClick={() => openCreateDialog(selectedDate)} data-testid="new-meeting-btn">
               <Plus size={16} />
               {t("schedule_new_meeting")}
             </AccentButton>
@@ -764,7 +764,7 @@ export default function Schedule() {
       />
 
       {/* Google Calendar Automatic Sync Status Banner */}
-      <div className="mb-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-2xl sm:rounded-3xl border bg-surface p-3.5 sm:px-5 sm:py-3.5 shadow-xs" data-testid="gcal-sync-banner">
+      <div className="mb-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 rounded-2xl sm:rounded-3xl border bg-surface p-3.5 sm:px-5 sm:py-3.5 shadow-xs" data-testid="gcal-sync-banner">
         <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className={`flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl sm:rounded-2xl ${needsAuth ? "bg-amber-50 text-amber-600 dark:bg-amber-950/40 dark:text-amber-300" : "bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40 dark:text-emerald-300"}`}>
             {needsAuth ? <CalendarIcon size={18} /> : <CheckCircle2 size={18} />}
@@ -790,14 +790,14 @@ export default function Schedule() {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:flex sm:items-center gap-2 w-full sm:w-auto shrink-0 whitespace-nowrap">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:items-center gap-2 w-full lg:w-auto shrink-0 whitespace-nowrap">
           {needsAuth ? (
             <>
               <button
                 type="button"
                 onClick={handleConnectGoogleCalendar}
                 disabled={isLoggingIn}
-                className="gsi-material-button inline-flex h-10 w-full sm:w-auto shrink-0 items-center justify-center gap-2 rounded-full border bg-white px-4 text-sm font-semibold text-slate-800 shadow-xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                className="gsi-material-button inline-flex h-10 w-full lg:w-auto shrink-0 items-center justify-center gap-2 rounded-full border bg-white px-4 text-sm font-semibold text-slate-800 shadow-xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 data-testid="connect-gcal-btn"
               >
                 <div className="gsi-material-button-state" />
@@ -819,7 +819,7 @@ export default function Schedule() {
               <GhostButton
                 type="button"
                 onClick={() => setImportModalOpen(true)}
-                className="w-full sm:w-auto justify-center cursor-pointer text-sub hover:text-ink shrink-0 whitespace-nowrap"
+                className="w-full lg:w-auto justify-center cursor-pointer text-sub hover:text-ink shrink-0 whitespace-nowrap"
                 title="Alternatif impor manual via Link iCal atau file .ics"
                 data-testid="open-import-ics-btn"
               >
@@ -833,7 +833,7 @@ export default function Schedule() {
                 type="button"
                 onClick={() => syncFromGoogleCalendar({ silent: false })}
                 disabled={syncingGCal}
-                className="w-full sm:w-auto justify-center bg-surface2 text-ink font-semibold hover:bg-border/60 cursor-pointer shrink-0 whitespace-nowrap"
+                className="w-full lg:w-auto justify-center bg-surface2 text-ink font-semibold hover:bg-border/60 cursor-pointer shrink-0 whitespace-nowrap"
                 data-testid="sync-gcal-now-btn"
               >
                 <RefreshCw size={15} className={syncingGCal ? "animate-spin text-brand" : "text-brand"} />
@@ -842,7 +842,7 @@ export default function Schedule() {
               <GhostButton
                 type="button"
                 onClick={() => setImportModalOpen(true)}
-                className="w-full sm:w-auto justify-center cursor-pointer text-sub hover:text-ink shrink-0 whitespace-nowrap"
+                className="w-full lg:w-auto justify-center cursor-pointer text-sub hover:text-ink shrink-0 whitespace-nowrap"
                 data-testid="open-import-ics-connected-btn"
               >
                 <Upload size={14} className="text-brand" />

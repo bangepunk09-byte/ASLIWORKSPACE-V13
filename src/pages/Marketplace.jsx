@@ -576,11 +576,11 @@ export default function Marketplace() {
         title={storeName}
         subtitle={storeTagline}
         actions={
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap w-full lg:w-auto items-center gap-2">
+          <div className="grid grid-cols-2 lg:flex lg:flex-wrap w-full lg:w-auto items-center gap-2">
             <button
               type="button"
               onClick={() => setCartOpen(true)}
-              className="relative inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-xl border bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+              className="relative inline-flex h-10 w-full lg:w-auto items-center justify-center gap-2 rounded-xl border bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
               data-testid="open-cart-btn"
             >
               <ShoppingCart size={16} className="text-brand shrink-0" />
@@ -597,7 +597,7 @@ export default function Marketplace() {
                 setEditingItem(null);
                 setFormOpen(true);
               }}
-              className="btn-accent h-10 w-full sm:w-auto px-3 sm:px-4 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              className="btn-accent h-10 w-full lg:w-auto px-3 sm:px-4 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
               data-testid="new-listing-btn"
             >
               <Plus size={16} className="shrink-0" />

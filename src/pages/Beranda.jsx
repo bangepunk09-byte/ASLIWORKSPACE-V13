@@ -1846,7 +1846,7 @@ function Feed({ wideLayout, toggleWideLayout }) {
             className="card relative overflow-hidden border-brand/20 bg-gradient-to-br from-brand/8 via-surface to-surface p-4 sm:p-5"
             data-testid="active-tag-filter"
           >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-brand">
                   <Hash size={13} />
@@ -1865,7 +1865,7 @@ function Feed({ wideLayout, toggleWideLayout }) {
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 w-full lg:w-auto">
                 {topicContributors.length > 0 && (
                   <div className="hidden sm:flex -space-x-2 mr-1">
                     {topicContributors.map((u) => (

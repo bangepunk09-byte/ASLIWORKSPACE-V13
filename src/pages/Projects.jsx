@@ -361,18 +361,18 @@ function Detail({ pid, wideLayout, toggleWideLayout }) {
               <Labels ids={activeP.label_ids || []} small max={5} />
             </div>
           </div>
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap w-full sm:w-auto items-center gap-2">
+          <div className="grid grid-cols-2 lg:flex lg:flex-wrap w-full lg:w-auto items-center gap-2">
             {activeP.conversation_id && (
-              <button onClick={() => navigate(`/messages/${activeP.conversation_id}`)} className="btn-ghost flex h-10 w-full sm:w-auto items-center justify-center gap-1.5 border px-3 sm:px-4 text-xs sm:text-sm font-semibold cursor-pointer" data-testid="project-chat-btn">
+              <button onClick={() => navigate(`/messages/${activeP.conversation_id}`)} className="btn-ghost flex h-10 w-full lg:w-auto items-center justify-center gap-1.5 border px-3 sm:px-4 text-xs sm:text-sm font-semibold cursor-pointer" data-testid="project-chat-btn">
                 <MessageCircle size={15} />{tr("projects_msg_btn", "Pesan")}
               </button>
             )}
-            <button onClick={() => setEdit(true)} className="btn-ghost flex h-10 w-full sm:w-auto items-center justify-center border px-3 sm:px-4 text-xs sm:text-sm font-semibold cursor-pointer" data-testid="project-edit-btn">
+            <button onClick={() => setEdit(true)} className="btn-ghost flex h-10 w-full lg:w-auto items-center justify-center border px-3 sm:px-4 text-xs sm:text-sm font-semibold cursor-pointer" data-testid="project-edit-btn">
               {tr("projects_edit_btn", "Ubah")}
             </button>
             {canDelete && (
               confirmDel ? (
-                <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:justify-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-2.5 h-10">
+                <div className="col-span-2 lg:col-span-1 flex items-center justify-between lg:justify-start gap-1.5 rounded-xl border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-2.5 h-10">
                   <span className="text-xs font-semibold text-rose-600">Hapus?</span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -397,7 +397,7 @@ function Detail({ pid, wideLayout, toggleWideLayout }) {
                 <button
                   type="button"
                   onClick={() => setConfirmDel(true)}
-                  className="btn-ghost col-span-2 sm:col-span-1 flex h-10 items-center justify-center gap-1.5 border border-rose-200 dark:border-rose-900/50 px-3.5 text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
+                  className="btn-ghost col-span-2 lg:col-span-1 flex h-10 items-center justify-center gap-1.5 border border-rose-200 dark:border-rose-900/50 px-3.5 text-xs sm:text-sm font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                   data-testid="project-detail-delete-btn"
                 >
                   <Trash2 size={14} /> Hapus
@@ -465,7 +465,7 @@ export default function Projects() {
           subtitle={t("projects_subtitle", "Progres dihitung otomatis dari data tugas.")}
           actions={
             <div className="flex w-full lg:w-auto items-center gap-2">
-              <AccentButton className="w-full sm:w-auto justify-center" onClick={() => setOpen(true)} data-testid="new-project-btn"><Plus size={16} />{t("projects_new_btn", "Proyek Baru")}</AccentButton>
+              <AccentButton className="w-full lg:w-auto justify-center" onClick={() => setOpen(true)} data-testid="new-project-btn"><Plus size={16} />{t("projects_new_btn", "Proyek Baru")}</AccentButton>
               <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
             </div>
           }

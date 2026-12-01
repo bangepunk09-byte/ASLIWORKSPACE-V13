@@ -887,7 +887,7 @@ export default function Dashboard() {
         className={`relative z-10 expandable-page-container mx-auto w-full min-w-0 ${densityStyles.outer}`}
       >
         {/* Top Header */}
-        <div className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between">
+        <div className="flex flex-col gap-3.5 lg:flex-row lg:items-end lg:justify-between">
           <div className="min-w-0">
             <p className="text-xs sm:text-sm font-semibold text-sub" data-testid="dashboard-date">
               {format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId })}
@@ -935,14 +935,14 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Action Buttons in Top Right: Responsive Grid on Mobile, Flex on Desktop */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto min-w-0">
+          {/* Action Buttons in Top Right: 2-Col Mobile, 3-Col Tablet, Flex on Desktop */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-center gap-2 sm:gap-2.5 lg:gap-3 w-full lg:w-auto min-w-0">
             {isSalesMode ? (
               <>
                 <AccentButton
                   onClick={() => setNewDealOpen(true)}
                   data-testid="dashboard-new-deal-btn"
-                  className="col-span-2 sm:col-span-1 h-10 w-full sm:w-auto justify-center"
+                  className="col-span-2 sm:col-span-1 h-10 w-full lg:w-auto justify-center"
                 >
                   <Plus size={16} /> {tr("sales_btn_add_deal", "Tambah Deal")}
                 </AccentButton>
@@ -950,7 +950,7 @@ export default function Dashboard() {
                 <GhostButton
                   onClick={() => navigate("/sales")}
                   data-testid="dashboard-open-sales-btn"
-                  className="h-10 w-full min-w-0 sm:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
+                  className="h-10 w-full min-w-0 lg:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
                 >
                   <TrendingUp size={15} className="text-brand shrink-0" />
                   <span className="truncate">{tr("sales_btn_open_pipeline", "Buka Pipeline")}</span>
@@ -962,7 +962,7 @@ export default function Dashboard() {
                     setLayoutOpen(true);
                   }}
                   data-testid="dashboard-customize-layout-btn"
-                  className="h-10 w-full min-w-0 sm:w-auto justify-center border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-slate-300 dark:hover:border-slate-600"
+                  className="h-10 w-full min-w-0 lg:w-auto justify-center border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-slate-300 dark:hover:border-slate-600"
                 >
                   <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
@@ -973,7 +973,7 @@ export default function Dashboard() {
                 <AccentButton
                   onClick={() => setNewTaskOpen(true)}
                   data-testid="dashboard-new-task-btn"
-                  className="col-span-2 sm:col-span-1 h-10 w-full sm:w-auto justify-center"
+                  className="col-span-2 sm:col-span-1 h-10 w-full lg:w-auto justify-center"
                 >
                   <Plus size={16} /> {tr("dash_new_task", "Tugas Baru")}
                 </AccentButton>
@@ -981,7 +981,7 @@ export default function Dashboard() {
                 <GhostButton
                   onClick={() => setBgOpen(true)}
                   data-testid="dashboard-background-btn"
-                  className="h-10 w-full min-w-0 sm:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
+                  className="h-10 w-full min-w-0 lg:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
                 >
                   <Image size={15} className="shrink-0" /> <span className="truncate">{tr("dash_background", "Latar Dashboard")}</span>
                 </GhostButton>
@@ -992,7 +992,7 @@ export default function Dashboard() {
                     setLayoutOpen(true);
                   }}
                   data-testid="dashboard-customize-layout-btn"
-                  className="h-10 w-full min-w-0 sm:w-auto justify-center border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-slate-300 dark:hover:border-slate-600"
+                  className="h-10 w-full min-w-0 lg:w-auto justify-center border-slate-200 dark:border-slate-700 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-slate-300 dark:hover:border-slate-600"
                 >
                   <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
@@ -1086,7 +1086,7 @@ export default function Dashboard() {
             className={`w-full min-w-0 overflow-hidden rounded-2xl sm:rounded-[28px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${densityStyles.cardPadding} shadow-[0_4px_24px_rgba(0,0,0,0.03)]`}
             data-testid="dashboard-drive-directory"
           >
-            <div className="flex flex-col gap-3.5 sm:gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 dark:border-slate-800 pb-4 sm:pb-5 mb-4 sm:mb-5 min-w-0">
+            <div className="flex flex-col gap-3.5 sm:gap-4 lg:flex-row lg:items-center lg:justify-between border-b border-slate-100 dark:border-slate-800 pb-4 sm:pb-5 mb-4 sm:mb-5 min-w-0">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 sm:gap-2 rounded-full border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 sm:px-3.5 py-1 text-xs font-bold text-rose-700 dark:text-rose-300">
@@ -1102,7 +1102,7 @@ export default function Dashboard() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto min-w-0 shrink-0">
+              <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-center gap-2 w-full lg:w-auto min-w-0 shrink-0">
                 <button
                   type="button"
                   onClick={() => {

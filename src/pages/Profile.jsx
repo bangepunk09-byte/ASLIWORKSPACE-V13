@@ -985,7 +985,7 @@ export default function Profile() {
           )}
         </div>
         <div className="px-4 pb-5 pt-3.5 sm:px-8 sm:pb-6 sm:pt-4">
-          <div className="flex flex-col gap-3.5 sm:flex-row sm:items-start sm:justify-between sm:gap-5">
+          <div className="flex flex-col gap-3.5 lg:flex-row lg:items-start lg:justify-between lg:gap-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:gap-5 min-w-0 flex-1">
               <div className="-mt-14 sm:-mt-16 w-fit shrink-0 rounded-full p-1 bg-[var(--c-surface)] shadow-sm">
                 <Avatar user={p} size={96} />
@@ -1100,11 +1100,11 @@ export default function Profile() {
                 </div>
               </div>
             </div>
-            <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 shrink-0 sm:pt-0.5">
+            <div className="flex w-full lg:w-auto flex-wrap items-center gap-2 shrink-0 lg:pt-0.5">
               {uid !== me.user_id && <>
-                <AccentButton className="flex-1 sm:flex-initial justify-center" onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
+                <AccentButton className="flex-1 lg:flex-initial justify-center" onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
               </>}
-              {canEdit && <GhostButton className="flex-1 sm:flex-initial justify-center" onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}
+              {canEdit && <GhostButton className="flex-1 lg:flex-initial justify-center" onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}
               <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
             </div>
           </div>

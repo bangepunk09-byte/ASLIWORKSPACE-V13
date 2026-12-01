@@ -1391,11 +1391,11 @@ export default function EmployeeArchives() {
         }
         subtitle={t("doc_archive_page_subtitle", "Arsip terpusat surat izin, request barang, reimburse & administrasi karyawan per divisi.")}
         actions={
-          <div className="grid grid-cols-2 sm:flex w-full lg:w-auto items-center gap-2 shrink-0 whitespace-nowrap">
+          <div className="grid grid-cols-2 lg:flex w-full lg:w-auto items-center gap-2 shrink-0 whitespace-nowrap">
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-xl border bg-surface hover:bg-surface2 px-3 sm:px-3.5 text-xs font-bold text-ink transition-colors cursor-pointer"
+              className="inline-flex h-10 w-full lg:w-auto items-center justify-center gap-2 rounded-xl border bg-surface hover:bg-surface2 px-3 sm:px-3.5 text-xs font-bold text-ink transition-colors cursor-pointer"
               data-testid="archive-export-btn"
             >
               <Download size={15} className="text-sub" />
@@ -1407,7 +1407,7 @@ export default function EmployeeArchives() {
                 playSound("pop");
                 setCreateOpen(true);
               }}
-              className="btn-accent inline-flex h-10 w-full sm:w-auto items-center justify-center gap-1.5 px-3 sm:px-4 text-xs sm:text-sm font-bold shadow-xs"
+              className="btn-accent inline-flex h-10 w-full lg:w-auto items-center justify-center gap-1.5 px-3 sm:px-4 text-xs sm:text-sm font-bold shadow-xs"
               data-testid="archive-create-btn"
             >
               <Plus size={16} />
@@ -1568,11 +1568,11 @@ export default function EmployeeArchives() {
             )}
           </div>
 
-          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 lg:flex lg:flex-wrap items-center gap-2">
             <AppSelect
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-10 w-full sm:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
+              className="h-10 w-full lg:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
               data-testid="archive-status-filter"
             >
               <option value="all">Semua Status</option>
@@ -1585,7 +1585,7 @@ export default function EmployeeArchives() {
             <AppSelect
               value={monthFilter}
               onChange={(e) => setMonthFilter(e.target.value)}
-              className="h-10 w-full sm:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
+              className="h-10 w-full lg:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
               data-testid="archive-month-filter"
             >
               <option value="all">Semua Bulan</option>
