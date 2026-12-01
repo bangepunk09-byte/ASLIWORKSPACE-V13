@@ -3127,6 +3127,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     nda_position: ndaPosition,
     nda_updated_at: ndaObj.updated_at || "",
     nda_note: ndaNote,
+    nda_feedback_log: Array.isArray(ndaObj.feedback_log) ? ndaObj.feedback_log : [],
     nda_preview_link: ndaPreviewLink,
     nda_assigned: ndaPicMeta.assigned,
     nda_accepted_pics: ndaPicMeta.acceptedPics,
@@ -3139,6 +3140,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     pks_position: pksPosition,
     pks_updated_at: pksObj.updated_at || "",
     pks_note: pksNote,
+    pks_feedback_log: Array.isArray(pksObj.feedback_log) ? pksObj.feedback_log : [],
     pks_preview_link: pksPreviewLink,
     pks_assigned: pksPicMeta.assigned,
     pks_accepted_pics: pksPicMeta.acceptedPics,
@@ -3154,6 +3156,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     invoice_due_date: invDueDate || "",
     invoice_paid_date: invObj.paid_date || deal.invoice_paid_date || "",
     invoice_note: invObj.notes ?? deal.invoice_note ?? "",
+    invoice_feedback_log: Array.isArray(invObj.feedback_log) ? invObj.feedback_log : [],
     invoice_preview_link: invoicePreviewLink,
     invoice_assigned: financePicMeta.assigned,
     invoice_accepted_pics: financePicMeta.acceptedPics,
@@ -3246,6 +3249,7 @@ export function evaluateSalesPipelineReminders(
     recipientIds: string[];
     title: string;
     naturalBody: string;
+    buildBody?: (recUser: any, recFirstName: string) => string;
     badgeLabel: string;
     badgeTone: "good" | "warn" | "danger";
     actionHint: string;
@@ -3259,11 +3263,14 @@ export function evaluateSalesPipelineReminders(
     markSentToday(dedupKey, params.deal.id, params.title, params.naturalBody);
 
     for (const uid of uniqueRecipients) {
+      const recUser = humanUsers.find((u: any) => u.user_id === uid);
+      const recFirstName = String(recUser?.name || "").trim().split(/\s+/)[0];
+      const perUserBody = params.buildBody ? params.buildBody(recUser, recFirstName) : params.naturalBody;
       if (settings.in_app_notif_enabled !== false) {
         createNotification({
           user_id: uid,
           title: params.title,
-          body: params.naturalBody,
+          body: perUserBody,
           type: "sales_pipeline_reminder",
           category: "sales",
           deal_id: params.deal.id,
@@ -3274,7 +3281,7 @@ export function evaluateSalesPipelineReminders(
       if (settings.assistant_dm_enabled !== false) {
         sendNaturalAssistantDm(deps, uid, {
           greetingTitle: params.title,
-          naturalMessage: params.naturalBody,
+          naturalMessage: perUserBody,
           deal: params.deal,
           badgeLabel: params.badgeLabel,
           badgeTone: params.badgeTone,
@@ -3460,18 +3467,20 @@ export function evaluateSalesPipelineReminders(
           });
           mutated = true;
         }
-        const escBody = `Halo Rekan Atasan 👋, mohon perhatiannya untuk deal ${company} (senilai ${formatRupiahNatural(
-          rawDeal.deal_value
-        )}) yang dipegang oleh ${dec.sales_owner_name}. Dokumen NDA sudah berproses selama ${waitDays} hari dan saat ini berada ${posLabel}. Kami sudah menyiapkan Card Task pendampingan agar kendalanya bisa segera teratasi.`;
+        const formatNdaEscBody = (recipientLabel: string) =>
+          `Halo ${recipientLabel} 👋, mohon bantuannya untuk meninjau deal ${company} (senilai ${formatRupiahNatural(
+            rawDeal.deal_value
+          )}) yang ditangani oleh ${dec.sales_owner_name}. Dokumen NDA sudah berproses selama ${waitDays} hari dan saat ini berada ${posLabel}. Card Task pendampingan sudah disiapkan agar kendalanya bisa segera teratasi.`;
         dispatchFriendlyReminder({
           milestoneKey: `nda_escalation:d${ndaEscalationDays}`,
           deal: rawDeal,
           recipientIds: [...leaderUsers.map((u: any) => u.user_id), rawDeal.sales_owner_id],
-          title: `Perlu Perhatian Atasan (NDA ${waitDays} Hari): ${company}`,
-          naturalBody: escBody,
+          title: `Perlu Tinjauan Pimpinan (NDA ${waitDays} Hari): ${company}`,
+          naturalBody: formatNdaEscBody("Tim Manajemen"),
+          buildBody: (_recUser, recFirstName) => formatNdaEscBody(recFirstName || "Tim Manajemen"),
           badgeLabel: `Eskalasi NDA ${waitDays} Hari`,
           badgeTone: "danger",
-          actionHint: "Bantu percepat koordinasi NDA dengan Legal atau pihak klien.",
+          actionHint: "Bantu percepat koordinasi NDA dengan tim Legal atau pihak klien.",
         });
       }
     }
@@ -3551,15 +3560,18 @@ export function evaluateSalesPipelineReminders(
               });
               mutated = true;
             }
+            const formatInvEscBody = (recipientLabel: string) =>
+              `Halo ${recipientLabel} 👋, tagihan ${invNo} untuk ${company} senilai ${invAmountStr} sudah melewati jatuh tempo selama ${daysLate} hari. Mohon arahan serta bantuannya untuk koordinasi bersama tim Finance dan ${ownerFirstName} dengan ${picName} agar pembayaran segera diselesaikan.`;
             dispatchFriendlyReminder({
               milestoneKey: `invoice_overdue:manager_h${invCfg.manager_escalation || 14}`,
               deal: rawDeal,
               recipientIds: [...leaderUsers.map((u: any) => u.user_id), ...finRecipients, rawDeal.sales_owner_id],
-              title: `Perlu Perhatian Atasan (Tagihan Lewat ${daysLate} Hari): ${company}`,
-              naturalBody: `Halo Rekan Atasan, Finance & ${ownerFirstName} 👋, tagihan ${invNo} untuk ${company} senilai ${invAmountStr} sudah terlambat ${daysLate} hari dari jadwal jatuh tempo. Mohon bantuan eskalasi dan koordinasi dengan ${picName} agar pembayaran segera diselesaikan.`,
+              title: `Perlu Arahan Pimpinan (Tagihan Lewat ${daysLate} Hari): ${company}`,
+              naturalBody: formatInvEscBody("Tim Manajemen"),
+              buildBody: (_recUser, recFirstName) => formatInvEscBody(recFirstName || "Tim Manajemen"),
               badgeLabel: `Tagihan Lewat ${daysLate} Hari`,
               badgeTone: "danger",
-              actionHint: "Koordinasikan penagihan prioritas bersama Finance dan Sales.",
+              actionHint: "Koordinasikan penagihan prioritas bersama tim Finance dan Sales.",
             });
           } else if (daysLate >= Number(invCfg.sales_overdue || 7)) {
             dispatchFriendlyReminder({
@@ -3758,6 +3770,7 @@ export function buildExecutiveSalesReportData(
     includeSections?: any;
     customNote?: string;
     senderName?: string;
+    recipientName?: string;
     isScheduled?: boolean;
   } = {}
 ) {
@@ -3898,7 +3911,7 @@ export function buildExecutiveSalesReportData(
       totalWonVal
     )}. Tingkat kepatuhan pengisian rencana follow-up berada di angka ${coveragePct}% dengan rata-rata durasi ${avgDaysInStage} hari per proses.` +
     (stalledDeals.length > 0
-      ? ` Perhatian utama Atasan diperlukan pada ${stalledDeals.length} deal tertahan senilai ${formatRupiahNatural(
+      ? ` Perhatian khusus Manajemen diperlukan pada ${stalledDeals.length} deal tertahan senilai ${formatRupiahNatural(
           stalledVal
         )}${topStalledNames ? ` — terutama ${topStalledNames}` : ""}.`
       : " Seluruh deal berjalan sesuai batas waktu proses.");
@@ -3953,12 +3966,14 @@ export function buildExecutiveSalesReportData(
     ? `Laporan Terjadwal Sales Pipeline · ${formatShortDateNatural(todayIso())}`
     : `Laporan Eksekutif Sales Pipeline · ${formatShortDateNatural(todayIso())}`;
 
+  const recFirstName = String(opts.recipientName || "").trim().split(/\s+/)[0];
+  const greetingPrefix = recFirstName ? `Halo ${recFirstName} 👋,` : "Halo Tim Manajemen 👋,";
   const summaryText = [
-    `Halo Rekan Atasan 👋, berikut Laporan Eksekutif & Analisis Statistik Sales Pipeline dari ${
+    `${greetingPrefix} berikut laporan eksekutif & analisis statistik Sales Pipeline dari ${
       opts.senderName || "Tim Sales"
     }:`,
     `• Ringkasan Eksekutif: ${executiveSummary}`,
-    opts.customNote ? `• Catatan PIC / Pengirim: "${opts.customNote}"` : "",
+    opts.customNote ? `• Catatan Pengantar: "${opts.customNote}"` : "",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -4552,7 +4567,8 @@ export function dispatchExecutiveSalesReport(
   }
 ) {
   const { db, broadcast, createNotification } = deps;
-  const { title, summaryText, assistantReport } = buildExecutiveSalesReportData(db, opts);
+  const users = Array.isArray(db.users) ? db.users : [];
+  const { title, summaryText, executiveSummary, assistantReport } = buildExecutiveSalesReportData(db, opts);
   const uniqueRecipients = Array.from(new Set((opts.recipientIds || []).filter(Boolean)));
   const nowIso = new Date().toISOString();
 
@@ -4560,10 +4576,23 @@ export function dispatchExecutiveSalesReport(
   if (!Array.isArray(db.messages)) db.messages = [];
 
   for (const uid of uniqueRecipients) {
+    const recUser = users.find((u: any) => u && u.user_id === uid);
+    const recFirstName = String(recUser?.name || "").trim().split(/\s+/)[0];
+    const greetingPrefix = recFirstName ? `Halo ${recFirstName} 👋,` : "Halo Tim Manajemen 👋,";
+    const personalizedSummaryText = [
+      `${greetingPrefix} berikut laporan eksekutif & analisis statistik Sales Pipeline dari ${
+        opts.senderName || "Tim Sales"
+      }:`,
+      `• Ringkasan Eksekutif: ${executiveSummary}`,
+      opts.customNote ? `• Catatan Pengantar: "${opts.customNote}"` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
     createNotification({
       user_id: uid,
       title,
-      body: summaryText,
+      body: personalizedSummaryText,
       type: "sales_executive_report",
       category: "sales",
       link: "/sales",
@@ -4586,7 +4615,7 @@ export function dispatchExecutiveSalesReport(
         members: [CIRCLE_BOT_ID, uid],
         member_ids: [CIRCLE_BOT_ID, uid],
         unread: 0,
-        last_message_preview: summaryText,
+        last_message_preview: personalizedSummaryText,
         last_message_at: nowIso,
       };
       db.conversations.unshift(conv);
@@ -4597,19 +4626,24 @@ export function dispatchExecutiveSalesReport(
       conversation_id: conv.id,
       sender_id: CIRCLE_BOT_ID,
       user_id: CIRCLE_BOT_ID,
-      text: summaryText,
+      text: personalizedSummaryText,
       type: "text",
       assistant_report: assistantReport,
       created_at: nowIso,
     };
     db.messages.push(msg);
-    conv.last_message_preview = summaryText;
+    conv.last_message_preview = personalizedSummaryText;
     conv.last_message_at = nowIso;
     broadcast({ type: "message:new", data: msg });
   }
   broadcast({ type: "conversations:changed" });
 
-  return { sent_count: uniqueRecipients.length, recipient_ids: uniqueRecipients, report: assistantReport };
+  return {
+    sent_count: uniqueRecipients.length,
+    recipient_ids: uniqueRecipients,
+    summary_text: summaryText,
+    report: assistantReport,
+  };
 }
 
 function applyDealTrackerFieldsFromBody(
@@ -4950,7 +4984,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (!roleInfo.canAccess) {
       res.status(403).json({
         detail:
-          "Menu Sales Pipeline khusus untuk anggota divisi Sales, Legal, Finance, serta Atasan dan Admin.",
+          "Menu Sales Pipeline khusus untuk tim Sales, Legal, Finance, serta Pimpinan dan Admin.",
       });
       return null;
     }
@@ -5906,6 +5940,210 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
   });
 
+  // POST /api/sales/deals/:id/review-feedback — Send review feedback for NDA, PKS, or Invoice to linked Legal/Finance task comments & notify team
+  app.post("/api/sales/deals/:id/review-feedback", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const rawTarget = String(body.target || "").trim().toLowerCase();
+    if (rawTarget !== "nda" && rawTarget !== "pks" && rawTarget !== "invoice") {
+      return res.status(400).json({ detail: "Target feedback harus berupa nda, pks, atau invoice." });
+    }
+    const target = rawTarget as "nda" | "pks" | "invoice";
+    const cleanText = String(body.text || "").trim();
+    if (!cleanText) {
+      return res.status(400).json({ detail: "Isi catatan feedback tidak boleh kosong." });
+    }
+
+    const nowIso = new Date().toISOString();
+    const today = todayIso();
+    const canonicalKind: SalesTaskKind =
+      target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
+    const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+    const teamLabel = target === "invoice" ? "Tim Finance" : "Tim Legal";
+    const actorName = reqUser.name || "Tim Sales";
+    const actorAvatar = reqUser.avatar || reqUser.picture || "";
+    const companyName = deal.company_name || "Klien";
+
+    if (!deal.legal_tracker || typeof deal.legal_tracker !== "object") deal.legal_tracker = {};
+    if (!deal.legal_tracker.nda || typeof deal.legal_tracker.nda !== "object") deal.legal_tracker.nda = {};
+    if (!deal.legal_tracker.pks || typeof deal.legal_tracker.pks !== "object") deal.legal_tracker.pks = {};
+    if (!deal.invoice_tracker || typeof deal.invoice_tracker !== "object") deal.invoice_tracker = {};
+
+    // Locate linked Legal / Finance task card
+    const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
+    const idField = `${canonicalKind}_task_id`;
+    const primaryTaskId = lt[idField];
+    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
+
+    let targetTask =
+      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived)) ||
+      allTasks.find(
+        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived
+      ) ||
+      null;
+
+    // Fallback to legacy shared legal_task_id if matching doc type
+    if (!targetTask && (target === "nda" || target === "pks") && lt.legal_task_id) {
+      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived);
+      if (legacyTask) {
+        const matchesDoc = target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
+        if (matchesDoc) targetTask = legacyTask;
+      }
+    }
+
+    const taskKey = targetTask ? targetTask.key || targetTask.number_str || "Task" : null;
+    let commentObj: any = null;
+
+    if (targetTask) {
+      if (!Array.isArray(targetTask.comments)) targetTask.comments = [];
+      commentObj = {
+        id: `cmt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        user_id: reqUser.user_id,
+        author_id: reqUser.user_id,
+        text: `[Feedback ${docLabel} · ${companyName}]\n${cleanText}`,
+        mention_ids: [],
+        source: "sales_review_feedback",
+        sales_deal_id: deal.id,
+        sales_feedback_target: target,
+        created_at: nowIso,
+      };
+      targetTask.comments.push(commentObj);
+      targetTask.updated_at = nowIso;
+
+      const taskAct = {
+        id: `act_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        type: "comment",
+        user_id: reqUser.user_id,
+        task_id: targetTask.id,
+        task_key: taskKey || "",
+        task_title: targetTask.title || "",
+        text: `mengirim feedback ${docLabel} dari Sales Pipeline`,
+        created_at: nowIso,
+      };
+      if (!Array.isArray(targetTask.activity)) targetTask.activity = [];
+      targetTask.activity.unshift(taskAct);
+      if (!Array.isArray(db.activity)) db.activity = [];
+      db.activity.unshift(taskAct);
+
+      broadcast({ type: "tasks:changed", task: targetTask });
+    }
+
+    const feedbackEntry = {
+      id: `sfb_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      target,
+      text: cleanText,
+      author_id: reqUser.user_id,
+      author_name: actorName,
+      author_avatar: actorAvatar,
+      created_at: nowIso,
+      task_id: targetTask?.id || null,
+      task_key: taskKey,
+      comment_id: commentObj?.id || null,
+    };
+
+    if (target === "nda") {
+      if (!Array.isArray(deal.legal_tracker.nda.feedback_log)) deal.legal_tracker.nda.feedback_log = [];
+      deal.legal_tracker.nda.feedback_log.push(feedbackEntry);
+      deal.legal_tracker.nda.notes = cleanText;
+      deal.legal_tracker.nda.updated_at = today;
+      deal.nda_note = cleanText;
+    } else if (target === "pks") {
+      if (!Array.isArray(deal.legal_tracker.pks.feedback_log)) deal.legal_tracker.pks.feedback_log = [];
+      deal.legal_tracker.pks.feedback_log.push(feedbackEntry);
+      deal.legal_tracker.pks.notes = cleanText;
+      deal.legal_tracker.pks.updated_at = today;
+      deal.pks_note = cleanText;
+    } else {
+      if (!Array.isArray(deal.invoice_tracker.feedback_log)) deal.invoice_tracker.feedback_log = [];
+      deal.invoice_tracker.feedback_log.push(feedbackEntry);
+      deal.invoice_tracker.notes = cleanText;
+      deal.invoice_note = cleanText;
+    }
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_sfb_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "review_feedback",
+      text: `${actorName} mengirim feedback ${docLabel}${taskKey ? ` ke komentar ${taskKey}` : ""}: "${cleanText.slice(0, 120)}${cleanText.length > 120 ? "..." : ""}"`,
+      task_id: targetTask?.id || undefined,
+      task_key: taskKey || undefined,
+      actor_id: reqUser.user_id,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+    deal.updated_at = nowIso;
+
+    // Collect recipients: linked task assignees & pending invitees + deal PIC + active Legal/Finance department members
+    const recipientSet = new Set<string>();
+    if (targetTask) {
+      if (targetTask.assignee_id) recipientSet.add(String(targetTask.assignee_id));
+      if (Array.isArray(targetTask.assignee_ids)) {
+        for (const uid of targetTask.assignee_ids) {
+          if (uid) recipientSet.add(String(uid));
+        }
+      }
+      if (Array.isArray(targetTask.pending_assignees)) {
+        for (const p of targetTask.pending_assignees) {
+          if (p && p.status === "pending" && p.user_id) recipientSet.add(String(p.user_id));
+        }
+      }
+    }
+    if (target === "invoice") {
+      if (deal.invoice_tracker?.pic_finance_id) recipientSet.add(String(deal.invoice_tracker.pic_finance_id));
+      if (deal.finance_pic_id) recipientSet.add(String(deal.finance_pic_id));
+    } else {
+      const docObj = target === "nda" ? deal.legal_tracker?.nda : deal.legal_tracker?.pks;
+      if (docObj?.pic_user_id) recipientSet.add(String(docObj.pic_user_id));
+      if (deal.legal_pic_id) recipientSet.add(String(deal.legal_pic_id));
+    }
+    for (const uid of getActiveDepartmentMemberIds(db, canonicalKind)) {
+      if (uid) recipientSet.add(String(uid));
+    }
+    recipientSet.delete(String(reqUser.user_id));
+
+    const previewSnippet = cleanText.length > 140 ? `${cleanText.slice(0, 137)}...` : cleanText;
+    const notifTitle = `Feedback ${docLabel} — ${companyName}`;
+    const notifBody = `${actorName} mengirim feedback untuk ${docLabel} ${companyName}${taskKey ? ` (${taskKey})` : ""}: "${previewSnippet}"`;
+    const notifLink = targetTask ? `/tasks?task=${targetTask.id}` : `/sales?deal=${deal.id}`;
+
+    const notifiedIds = Array.from(recipientSet).filter(Boolean);
+    for (const uid of notifiedIds) {
+      deps.createNotification({
+        user_id: uid,
+        title: notifTitle,
+        body: notifBody,
+        type: "sales_review_feedback",
+        category: "tasks",
+        actor_id: reqUser.user_id,
+        task_id: targetTask?.id || undefined,
+        deal_id: deal.id,
+        company_name: companyName,
+        link: notifLink,
+        sender: sanitizeUser(reqUser),
+      });
+    }
+
+    saveDbToFile(false);
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+
+    res.json({
+      entry: feedbackEntry,
+      deal: decorateSalesDeal(deal, db),
+      task_commented: Boolean(targetTask),
+      task_id: targetTask?.id || null,
+      task_key: taskKey,
+      team_label: teamLabel,
+      notified_count: notifiedIds.length,
+    });
+  });
+
   // PATCH /api/sales/settings — Update customizable reminder days & stage aging SLA
   app.patch("/api/sales/settings", (req, res) => {
     const auth = requireSalesAccess(req, res);
@@ -6183,7 +6421,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         .map((u: any) => u.user_id);
     }
     if (recipientIds.length === 0) {
-      return res.status(400).json({ detail: "Pilih minimal 1 penerima report (Atasan / Manajemen)." });
+      return res.status(400).json({ detail: "Pilih minimal 1 penerima laporan (Pimpinan / Manajemen)." });
     }
 
     const includeSections =
@@ -6214,6 +6452,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       success: true,
       sent_count: sentResult.sent_count,
       recipient_ids: sentResult.recipient_ids,
+      report: sentResult.report,
       settings: db.sales_settings,
     });
   });

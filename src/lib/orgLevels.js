@@ -242,8 +242,8 @@ export const SALES_TEAM_ROLE_OPTIONS = [
   { value: "sales", label: "PIC Sales" },
   { value: "legal", label: "Tim Legal" },
   { value: "finance", label: "Tim Finance" },
-  { value: "atasan_sales", label: "Atasan Sales" },
-  { value: "atasan", label: "Atasan" },
+  { value: "atasan_sales", label: "Pimpinan Sales" },
+  { value: "atasan", label: "Pimpinan / Manajemen" },
 ];
 
 const VALID_MANUAL_SALES_ROLES = new Set(["sales", "legal", "finance", "atasan_sales", "atasan"]);

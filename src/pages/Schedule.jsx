@@ -11,7 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogD
 import { DatePicker, TimePicker } from "../components/ui/date-picker";
 import { playSound } from "../lib/sound";
 import { initAuth, googleCalendarOAuthSignIn, getAccessToken, getConnectedCalendarEmail, clearCalendarAuth } from "../lib/auth";
-import { listEvents, createEvent, deleteEvent } from "../lib/calendar";
+import { listEvents, createEvent, deleteEvent, sanitizeMeetUrl, extractMeetUrlFromEvent, attachMeetToEvent } from "../lib/calendar";
+import { prewarmImages } from "../lib/imagePreloader";
 import { recordDeletedEntityIds, syncWorkspaceMirror } from "../lib/persistentMirror";
 
 const DELETED_MEETING_IDS = new Set();
@@ -59,15 +60,36 @@ function filterAndDedupeMeetings(list = []) {
     const key = makeMeetingKey(m) || m.id;
     const existing = byKey.get(key);
     if (existing) {
+      const nextAttendeeIds =
+        Array.isArray(m.attendee_ids) && m.attendee_ids.length > 0
+          ? m.attendee_ids
+          : (Array.isArray(existing.attendee_ids) ? existing.attendee_ids : []);
+      const nextAttendeeEmails =
+        Array.isArray(m.attendee_emails) && m.attendee_emails.length > 0
+          ? m.attendee_emails
+          : (Array.isArray(existing.attendee_emails) ? existing.attendee_emails : []);
+      const nextAttendees =
+        Array.isArray(m.attendees) && m.attendees.length > 0
+          ? m.attendees
+          : (Array.isArray(existing.attendees) ? existing.attendees : []);
+      const nextMeetLink = sanitizeMeetUrl(m.meet_link) || sanitizeMeetUrl(existing.meet_link) || "";
       byKey.set(key, {
         ...existing,
         ...m,
         id: existing.id && !String(existing.id).startsWith("gcal_") ? existing.id : (m.id || existing.id),
         gcal_event_id: m.gcal_event_id || existing.gcal_event_id || null,
         gcal_synced: Boolean(m.gcal_synced || existing.gcal_synced),
+        meet_link: nextMeetLink,
+        html_link: m.html_link || existing.html_link || "",
+        attendee_ids: nextAttendeeIds,
+        attendee_emails: nextAttendeeEmails,
+        attendees: nextAttendees,
       });
     } else {
-      byKey.set(key, m);
+      byKey.set(key, {
+        ...m,
+        meet_link: sanitizeMeetUrl(m.meet_link) || "",
+      });
     }
   }
   const result = Array.from(byKey.values());
@@ -106,7 +128,20 @@ function setMeetingsCacheForUid(uid, list) {
   } catch {}
 }
 
-function normalizeGCalItems(items = []) {
+function buildWorkspaceEmailLookup(workspaceUsers = []) {
+  const emailToUid = new Map();
+  for (const u of Array.isArray(workspaceUsers) ? workspaceUsers : []) {
+    if (!u?.user_id) continue;
+    for (const rawEmail of [u.email, u.google_email, u.work_email, u.alt_email]) {
+      const em = String(rawEmail || "").trim().toLowerCase();
+      if (em) emailToUid.set(em, u.user_id);
+    }
+  }
+  return emailToUid;
+}
+
+function normalizeGCalItems(items = [], workspaceUsers = [], currentUid = null) {
+  const emailToUid = buildWorkspaceEmailLookup(workspaceUsers);
   return items
     .filter((ev) => ev && ev.status !== "cancelled")
     .map((ev) => {
@@ -129,13 +164,52 @@ function normalizeGCalItems(items = []) {
       } else if (ev.end?.date) {
         endT = "23:59";
       }
-      const hangout =
-        ev.hangoutLink ||
-        ev.conferenceData?.entryPoints?.find((ep) => ep.entryPointType === "video")?.uri ||
-        "";
-      const attendeeEmails = Array.isArray(ev.attendees)
-        ? ev.attendees.map((a) => a?.email).filter(Boolean)
-        : [];
+      const hangout = extractMeetUrlFromEvent(ev);
+
+      const attendeeEmails = [];
+      const attendeeIds = [];
+      const normalizedAttendees = [];
+      const seenEmails = new Set();
+      const seenUids = new Set();
+
+      for (const a of Array.isArray(ev.attendees) ? ev.attendees : []) {
+        const email = String(a?.email || "").trim().toLowerCase();
+        const matchedUid = email ? emailToUid.get(email) : null;
+        const displayName = String(a?.displayName || a?.name || (email ? email.split("@")[0] : "")).trim();
+        if (email && !seenEmails.has(email)) {
+          seenEmails.add(email);
+          attendeeEmails.push(email);
+        }
+        if (matchedUid && !seenUids.has(matchedUid)) {
+          seenUids.add(matchedUid);
+          attendeeIds.push(matchedUid);
+        }
+        if (email || matchedUid || displayName) {
+          normalizedAttendees.push({
+            email,
+            name: displayName,
+            user_id: matchedUid || null,
+            response_status: a?.responseStatus || "needsAction",
+          });
+        }
+      }
+
+      const orgEmail = String(ev.organizer?.email || "").trim().toLowerCase();
+      const orgUid = orgEmail ? emailToUid.get(orgEmail) : null;
+      if (orgUid && !seenUids.has(orgUid)) {
+        seenUids.add(orgUid);
+        attendeeIds.unshift(orgUid);
+      }
+      if (
+        currentUid &&
+        currentUid !== "default" &&
+        !seenUids.has(currentUid) &&
+        (ev.organizer?.self || (Array.isArray(ev.attendees) && ev.attendees.some((a) => a?.self)))
+      ) {
+        seenUids.add(currentUid);
+        attendeeIds.unshift(currentUid);
+      }
+
       return {
         id: `gcal_${ev.id}`,
         gcal_event_id: ev.id,
@@ -148,12 +222,102 @@ function normalizeGCalItems(items = []) {
         meet_link: hangout,
         html_link: ev.htmlLink || "",
         attendee_emails: attendeeEmails,
-        attendee_ids: [],
+        attendee_ids: attendeeIds,
+        attendees: normalizedAttendees,
         is_gcal: true,
         gcal_synced: true,
       };
     })
     .filter((ev) => !isMeetingDeleted(ev));
+}
+
+const GUEST_GRADS = [
+  "from-sky-500 to-indigo-600",
+  "from-emerald-500 to-teal-600",
+  "from-amber-500 to-orange-600",
+  "from-violet-500 to-purple-600",
+  "from-rose-500 to-pink-600",
+];
+
+function guestBadgeGradient(seed = "") {
+  let acc = 0;
+  for (let i = 0; i < seed.length; i += 1) acc += seed.charCodeAt(i);
+  return GUEST_GRADS[acc % GUEST_GRADS.length];
+}
+
+function getInitialsText(name = "", email = "") {
+  const clean = String(name || "").trim();
+  if (clean) {
+    const parts = clean.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+    return clean.slice(0, 2).toUpperCase();
+  }
+  const prefix = String(email || "?").split("@")[0];
+  return prefix.slice(0, 2).toUpperCase() || "?";
+}
+
+function resolveMeetingParticipants(m, userMap = {}, usersById = new Map(), usersByEmail = new Map()) {
+  if (!m) return [];
+  const items = [];
+  const seenUids = new Set();
+  const seenEmails = new Set();
+
+  const pushUser = (uid) => {
+    if (!uid || seenUids.has(uid)) return;
+    seenUids.add(uid);
+    const u = userMap?.[uid] || usersById.get(uid) || { user_id: uid };
+    for (const rawEm of [u.email, u.google_email, u.work_email, u.alt_email]) {
+      const em = String(rawEm || "").trim().toLowerCase();
+      if (em) seenEmails.add(em);
+    }
+    items.push({ key: `u:${uid}`, type: "user", uid, user: u });
+  };
+
+  for (const uid of Array.isArray(m.attendee_ids) ? m.attendee_ids : []) {
+    pushUser(uid);
+  }
+
+  for (const att of Array.isArray(m.attendees) ? m.attendees : []) {
+    const email = String(att?.email || "").trim().toLowerCase();
+    const matchedUid = att?.user_id || (email ? usersByEmail.get(email) : null);
+    if (matchedUid) {
+      pushUser(matchedUid);
+      continue;
+    }
+    if (email && seenEmails.has(email)) continue;
+    if (email) seenEmails.add(email);
+    const displayName = String(att?.name || att?.displayName || (email ? email.split("@")[0] : "")).trim();
+    if (!displayName && !email) continue;
+    items.push({
+      key: `g:${email || displayName}`,
+      type: "guest",
+      email,
+      name: displayName || email,
+      initials: getInitialsText(displayName, email),
+    });
+  }
+
+  for (const rawEmail of Array.isArray(m.attendee_emails) ? m.attendee_emails : []) {
+    const email = String(rawEmail || "").trim().toLowerCase();
+    if (!email) continue;
+    const matchedUid = usersByEmail.get(email);
+    if (matchedUid) {
+      pushUser(matchedUid);
+      continue;
+    }
+    if (seenEmails.has(email)) continue;
+    seenEmails.add(email);
+    const fallbackName = email.split("@")[0];
+    items.push({
+      key: `g:${email}`,
+      type: "guest",
+      email,
+      name: fallbackName,
+      initials: getInitialsText(fallbackName, email),
+    });
+  }
+
+  return items;
 }
 
 function buildGoogleCalendarTemplateUrl(m, userMap = {}) {
@@ -193,6 +357,7 @@ export default function Schedule() {
   const [createConfirmOpen, setCreateConfirmOpen] = useState(false);
   const [viewMode, setViewMode] = useState("today"); // "month", "today", "upcoming", "date"
   const [submitting, setSubmitting] = useState(false);
+  const [attachingMeetId, setAttachingMeetId] = useState(null);
   const [deleteConfirmMeeting, setDeleteConfirmMeeting] = useState(null);
 
   // Google Calendar Import (.ics / iCal URL / OAuth) state
@@ -201,6 +366,45 @@ export default function Schedule() {
   const [savedIcsUrl, setSavedIcsUrl] = useState("");
   const [importingIcs, setImportingIcs] = useState(false);
   const icsFileInputRef = useRef(null);
+
+  const usersRef = useRef(users);
+  usersRef.current = users;
+  const syncInFlightRef = useRef(null);
+  const syncEpochRef = useRef(0);
+
+  const usersById = useMemo(() => {
+    const map = new Map();
+    for (const u of Array.isArray(users) ? users : []) {
+      if (u?.user_id) map.set(u.user_id, u);
+    }
+    return map;
+  }, [users]);
+
+  const usersByEmail = useMemo(() => buildWorkspaceEmailLookup(users), [users]);
+
+  // Prewarm meeting & workspace user avatars so profile photos appear instantly
+  useEffect(() => {
+    const urls = [];
+    const seen = new Set();
+    const pushUrl = (src) => {
+      if (typeof src === "string" && src.trim() && !seen.has(src.trim())) {
+        seen.add(src.trim());
+        urls.push(src.trim());
+      }
+    };
+    for (const m of meetings) {
+      for (const id of Array.isArray(m?.attendee_ids) ? m.attendee_ids : []) {
+        const u = userMap?.[id] || usersById.get(id);
+        if (u) pushUrl(u.avatar || u.picture);
+      }
+    }
+    for (const u of Array.isArray(users) ? users : []) {
+      pushUrl(u?.avatar || u?.picture);
+    }
+    if (urls.length > 0) {
+      prewarmImages(urls, { optimizeAsAvatar: true });
+    }
+  }, [meetings, users, userMap, usersById]);
 
   // Form state
   const [form, setForm] = useState({
@@ -227,85 +431,102 @@ export default function Schedule() {
   savedIcsUrlRef.current = savedIcsUrl;
 
   const syncFromGoogleCalendar = useCallback(async ({ silent = true, overrideIcsUrl = null } = {}) => {
-    const token = await getAccessToken(uid);
-    const activeIcsUrl = overrideIcsUrl !== null ? overrideIcsUrl : savedIcsUrlRef.current;
-
-    if (!token && !activeIcsUrl) {
-      setNeedsAuth(true);
-      if (!silent) {
-        toast.info("Silakan klik Hubungkan Google Calendar terlebih dahulu.");
-      }
-      return;
+    if (syncInFlightRef.current) {
+      return syncInFlightRef.current;
     }
 
-    setSyncingGCal(true);
-    let syncedSuccess = false;
+    const runSync = async () => {
+      const token = await getAccessToken(uid);
+      const activeIcsUrl = overrideIcsUrl !== null ? overrideIcsUrl : savedIcsUrlRef.current;
 
-    try {
-      // 1. Try real Google OAuth Calendar API if token is present
-      if (token) {
-        try {
-          const gcalRes = await listEvents();
-          if (gcalRes?.items && Array.isArray(gcalRes.items)) {
-            const normalized = normalizeGCalItems(gcalRes.items);
-            setMeetings((prev) => {
-              const merged = filterAndDedupeMeetings([...prev, ...normalized]);
-              setMeetingsCacheForUid(uid, merged);
-              return merged;
-            });
+      if (!token && !activeIcsUrl) {
+        setNeedsAuth(true);
+        if (!silent) {
+          toast.info("Silakan klik Hubungkan Google Calendar terlebih dahulu.");
+        }
+        return;
+      }
 
-            const { data: syncedServerList } = await api.post("/meetings/sync-gcal", { events: normalized });
-            if (Array.isArray(syncedServerList)) {
-              updateMeetingsList(syncedServerList);
+      setSyncingGCal(true);
+      let syncedSuccess = false;
+
+      try {
+        // 1. Try real Google OAuth Calendar API if token is present
+        if (token) {
+          try {
+            const gcalRes = await listEvents({ uid });
+            if (gcalRes?.items && Array.isArray(gcalRes.items)) {
+              const normalized = normalizeGCalItems(gcalRes.items, usersRef.current, uid);
+              setMeetings((prev) => {
+                const merged = filterAndDedupeMeetings([...prev, ...normalized]);
+                setMeetingsCacheForUid(uid, merged);
+                return merged;
+              });
+
+              const { data: syncedServerList } = await api.post("/meetings/sync-gcal", { events: normalized });
+              syncEpochRef.current += 1;
+              if (Array.isArray(syncedServerList)) {
+                updateMeetingsList(syncedServerList);
+              }
+              setConnectedEmail(getConnectedCalendarEmail(uid));
+              setNeedsAuth(false);
+              setLastSyncedAt(new Date());
+              syncedSuccess = true;
+              if (!silent) {
+                toast.success(`${normalized.length} jadwal Google Calendar berhasil disinkronkan!`);
+              }
             }
-            setConnectedEmail(getConnectedCalendarEmail(uid));
-            setNeedsAuth(false);
-            setLastSyncedAt(new Date());
-            syncedSuccess = true;
-            if (!silent) {
-              toast.success(`${normalized.length} jadwal Google Calendar berhasil disinkronkan!`);
+          } catch (innerErr) {
+            console.warn("Direct GCal API error:", innerErr);
+            if (!activeIcsUrl) {
+              clearCalendarAuth(uid);
+              setConnectedEmail("");
+              setNeedsAuth(true);
+              if (!silent) {
+                toast.error(innerErr?.message || "Sesi Google Calendar berakhir. Klik Hubungkan Google Calendar untuk menyinkronkan ulang.");
+              }
+              return;
             }
           }
-        } catch (innerErr) {
-          console.warn("Direct GCal API error:", innerErr);
-          if (!activeIcsUrl) {
-            clearCalendarAuth(uid);
-            setConnectedEmail("");
-            setNeedsAuth(true);
-            if (!silent) {
-              toast.error(innerErr?.message || "Sesi Google Calendar berakhir. Klik Hubungkan Google Calendar untuk menyinkronkan ulang.");
-            }
-            return;
+        }
+
+        // 2. Sync via saved iCal URL if configured
+        if (activeIcsUrl) {
+          const { data } = await api.post("/meetings/import-ics", { ics_url: activeIcsUrl });
+          syncEpochRef.current += 1;
+          if (Array.isArray(data?.events)) {
+            updateMeetingsList(data.events);
+          } else if (Array.isArray(data?.meetings)) {
+            updateMeetingsList(data.meetings);
+          }
+          setNeedsAuth(false);
+          setLastSyncedAt(new Date());
+          syncedSuccess = true;
+          if (!silent && !token) {
+            toast.success(`${data?.imported_count ?? 0} jadwal Google Calendar berhasil disinkronkan!`);
           }
         }
+      } catch (e) {
+        console.warn("GCal sync error:", e);
+        if (!silent && !syncedSuccess) {
+          toast.error(errMsg(e, "Gagal menyinkronkan Google Calendar."));
+        }
+      } finally {
+        setSyncingGCal(false);
       }
+    };
 
-      // 2. Sync via saved iCal URL if configured
-      if (activeIcsUrl) {
-        const { data } = await api.post("/meetings/import-ics", { ics_url: activeIcsUrl });
-        if (Array.isArray(data?.events)) {
-          updateMeetingsList(data.events);
-        } else if (Array.isArray(data?.meetings)) {
-          updateMeetingsList(data.meetings);
-        }
-        setNeedsAuth(false);
-        setLastSyncedAt(new Date());
-        syncedSuccess = true;
-        if (!silent && !token) {
-          toast.success(`${data?.imported_count ?? 0} jadwal Google Calendar berhasil disinkronkan!`);
-        }
+    const promise = runSync().finally(() => {
+      if (syncInFlightRef.current === promise) {
+        syncInFlightRef.current = null;
       }
-    } catch (e) {
-      console.warn("GCal sync error:", e);
-      if (!silent && !syncedSuccess) {
-        toast.error(errMsg(e, "Gagal menyinkronkan Google Calendar."));
-      }
-    } finally {
-      setSyncingGCal(false);
-    }
+    });
+    syncInFlightRef.current = promise;
+    return promise;
   }, [updateMeetingsList, uid]);
 
   const loadMeetings = useCallback(() => {
+    const startEpoch = syncEpochRef.current;
     setMeetings(getMeetingsCacheForUid(uid));
     setConnectedEmail(getConnectedCalendarEmail(uid));
     savedIcsUrlRef.current = "";
@@ -313,6 +534,7 @@ export default function Schedule() {
     setIcsUrlInput("");
 
     api.get("/meetings").then((res) => {
+      if (syncEpochRef.current !== startEpoch) return;
       if (Array.isArray(res.data)) {
         updateMeetingsList(res.data);
       }
@@ -432,9 +654,9 @@ export default function Schedule() {
     try {
       const result = await googleCalendarOAuthSignIn();
       const email = result?.user?.email || getConnectedCalendarEmail(uid) || me?.email || "";
-      const gcalRes = await listEvents();
+      const gcalRes = await listEvents({ uid });
       const items = Array.isArray(gcalRes?.items) ? gcalRes.items : [];
-      const normalized = normalizeGCalItems(items);
+      const normalized = normalizeGCalItems(items, usersRef.current, uid);
 
       setMeetings((prev) => {
         const merged = filterAndDedupeMeetings([...prev, ...normalized]);
@@ -443,6 +665,7 @@ export default function Schedule() {
       });
 
       const { data: syncedServerList } = await api.post("/meetings/sync-gcal", { events: normalized });
+      syncEpochRef.current += 1;
       if (Array.isArray(syncedServerList)) {
         updateMeetingsList(syncedServerList);
       }
@@ -545,7 +768,7 @@ export default function Schedule() {
       end_time: "11:00",
       location_type: "online",
       location: "Google Meet",
-      meet_link: `https://meet.google.com/asli-${Math.random().toString(36).substring(2, 6)}-${Math.random().toString(36).substring(2, 5)}`,
+      meet_link: "",
       attendee_ids: [me?.user_id].filter(Boolean),
       sync_gcal: true,
     });
@@ -569,6 +792,10 @@ export default function Schedule() {
   const executeCreateMeeting = () => {
     setCreateConfirmOpen(false);
     const tempId = `mtg_${Date.now()}`;
+    const initialMeetLink = form.location_type === "online" ? sanitizeMeetUrl(form.meet_link) : "";
+    const attendeeEmails = (form.attendee_ids || [])
+      .map((id) => userMap[id]?.email)
+      .filter(Boolean);
     const newMeeting = {
       id: tempId,
       title: form.title,
@@ -576,9 +803,11 @@ export default function Schedule() {
       date: form.date,
       start_time: form.start_time,
       end_time: form.end_time,
+      location_type: form.location_type,
       location: form.location,
-      meet_link: form.meet_link,
+      meet_link: initialMeetLink,
       attendee_ids: form.attendee_ids,
+      attendee_emails: attendeeEmails,
       gcal_synced: false,
       gcal_event_id: null,
       created_by: me?.user_id || "user_admin1",
@@ -605,31 +834,34 @@ export default function Schedule() {
     (async () => {
       let gcalSynced = false;
       let gcalEventId = null;
-      let finalMeetLink = form.meet_link;
+      let gcalHtmlLink = "";
+      let finalMeetLink = initialMeetLink;
 
       if (form.sync_gcal) {
         try {
           const startIso = new Date(`${form.date}T${form.start_time}:00`).toISOString();
           const endIso = new Date(`${form.date}T${form.end_time}:00`).toISOString();
-          const attendeesList = (form.attendee_ids || [])
-            .map((id) => userMap[id]?.email)
-            .filter(Boolean)
-            .map((email) => ({ email }));
+          const attendeesList = attendeeEmails.map((email) => ({ email }));
 
-          const gcalRes = await createEvent({
-            summary: form.title,
-            description: `${form.description || ""}\n\nASLI Workspace Scheduled Meeting`,
-            location: form.location || "Google Meet",
-            start: { dateTime: startIso, timeZone: "Asia/Jakarta" },
-            end: { dateTime: endIso, timeZone: "Asia/Jakarta" },
-            attendees: attendeesList,
-          });
+          const gcalRes = await createEvent(
+            {
+              summary: form.title,
+              description: `${form.description || ""}\n\nASLI Workspace Scheduled Meeting`.trim(),
+              location: form.location || (form.location_type === "online" ? "Google Meet" : "Ruang Rapat Utama"),
+              start: { dateTime: startIso, timeZone: "Asia/Jakarta" },
+              end: { dateTime: endIso, timeZone: "Asia/Jakarta" },
+              attendees: attendeesList,
+            },
+            { uid, withMeet: form.location_type === "online" }
+          );
 
           if (gcalRes && gcalRes.id) {
             gcalSynced = true;
             gcalEventId = gcalRes.id;
-            if (gcalRes.hangoutLink) {
-              finalMeetLink = gcalRes.hangoutLink;
+            gcalHtmlLink = gcalRes.htmlLink || "";
+            const gcalMeetUrl = extractMeetUrlFromEvent(gcalRes);
+            if (gcalMeetUrl) {
+              finalMeetLink = gcalMeetUrl;
             }
           }
         } catch (err) {
@@ -639,7 +871,7 @@ export default function Schedule() {
 
       // If user already deleted this meeting while it was being created, abort saving it!
       if (isMeetingDeleted(newMeeting)) {
-        if (gcalEventId) deleteEvent(gcalEventId).catch(() => {});
+        if (gcalEventId) deleteEvent(gcalEventId, { uid }).catch(() => {});
         return;
       }
 
@@ -651,9 +883,12 @@ export default function Schedule() {
           date: form.date,
           start_time: form.start_time,
           end_time: form.end_time,
+          location_type: form.location_type,
           location: form.location,
           meet_link: finalMeetLink,
+          html_link: gcalHtmlLink,
           attendee_ids: form.attendee_ids,
+          attendee_emails: attendeeEmails,
           gcal_synced: gcalSynced,
           gcal_event_id: gcalEventId,
         };
@@ -671,6 +906,71 @@ export default function Schedule() {
         toast.error(errMsg(err, "Gagal sinkronisasi meeting ke server"));
       }
     })();
+  };
+
+  const handleAttachAndJoinMeet = async (m) => {
+    if (!m || attachingMeetId === m.id) return;
+    const existingSafe = sanitizeMeetUrl(m.meet_link);
+    if (existingSafe) {
+      window.open(existingSafe, "_blank", "noopener,noreferrer");
+      return;
+    }
+
+    const gcalId = m.gcal_event_id || (String(m.id || "").startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "");
+    const token = gcalId ? await getAccessToken(uid) : null;
+
+    if (!gcalId || !token) {
+      if (m.html_link) {
+        window.open(m.html_link, "_blank", "noopener,noreferrer");
+        toast.info("Link Google Meet belum tersedia di event ini. Dibuka di Google Calendar untuk menambahkan Meet.");
+      } else {
+        window.open("https://meet.google.com/new", "_blank", "noopener,noreferrer");
+        toast.info("Link Google Meet belum terpasang. Membuka ruang Google Meet baru.");
+      }
+      return;
+    }
+
+    setAttachingMeetId(m.id);
+    try {
+      const updatedEv = await attachMeetToEvent(gcalId, { uid });
+      const newMeetUrl = extractMeetUrlFromEvent(updatedEv);
+      const nextHtmlLink = updatedEv?.htmlLink || m.html_link || "";
+
+      if (newMeetUrl) {
+        setMeetings((prev) => {
+          const next = filterAndDedupeMeetings(
+            prev.map((item) =>
+              item.id === m.id
+                ? { ...item, meet_link: newMeetUrl, html_link: nextHtmlLink }
+                : item
+            )
+          );
+          setMeetingsCacheForUid(uid, next);
+          return next;
+        });
+
+        await api.patch(`/meetings/${encodeURIComponent(m.id)}`, {
+          meet_link: newMeetUrl,
+          html_link: nextHtmlLink,
+        }).catch(() => {});
+
+        const opened = window.open(newMeetUrl, "_blank", "noopener,noreferrer");
+        if (!opened) {
+          toast.success("Link Google Meet siap! Klik tombol Gabung Google Meet lagi untuk membuka.", { duration: 6000 });
+        } else {
+          toast.success("Link Google Meet berhasil dibuat & dibuka!");
+        }
+      } else if (nextHtmlLink) {
+        window.open(nextHtmlLink, "_blank", "noopener,noreferrer");
+        toast.info("Event dibuka di Google Calendar karena link Meet tidak tersedia otomatis.");
+      } else {
+        toast.error("Google Calendar tidak mengembalikan link Google Meet untuk event ini.");
+      }
+    } catch (err) {
+      toast.error(err?.message || "Gagal membuat link Google Meet.");
+    } finally {
+      setAttachingMeetId(null);
+    }
   };
 
   const promptDeleteMeeting = (meeting, e) => {
@@ -980,6 +1280,13 @@ export default function Schedule() {
                 dateFormatted = format(parseISO(`${m.date}T${m.start_time}`), "EEEE, d MMMM yyyy", { locale: localeId });
               } catch (e) {}
 
+              const participants = resolveMeetingParticipants(m, userMap, usersById, usersByEmail);
+              const safeMeetLink = sanitizeMeetUrl(m.meet_link);
+              const hasGcalId = Boolean(m.gcal_event_id || String(m.id || "").startsWith("gcal_"));
+              const isOfflineMeeting =
+                m.location_type === "offline" ||
+                (!safeMeetLink && /ruang|kantor|office|offline|tatap muka/i.test(String(m.location || "")));
+
               return (
                 <div
                   key={m.id}
@@ -1022,28 +1329,50 @@ export default function Schedule() {
                     {/* Time & Location */}
                     <div className="mt-4 space-y-1.5 text-xs text-sub">
                       <div className="flex items-center gap-2">
-                        <Clock size={13} className="text-sub" />
-                        <span>
+                        <Clock size={13} className="text-sub shrink-0" />
+                        <span className="truncate">
                           {m.start_time} - {m.end_time} WIB · {dateFormatted}
                         </span>
                       </div>
                       <div className="flex items-center gap-2">
-                        <MapPin size={13} className="text-sub" />
-                        <span className="truncate">{m.location || "Google Meet"}</span>
+                        <MapPin size={13} className="text-sub shrink-0" />
+                        <span className="truncate">{m.location || (safeMeetLink ? "Google Meet" : "Google Calendar")}</span>
                       </div>
                     </div>
 
-                    {/* Attendees Stack */}
-                    {m.attendee_ids?.length > 0 && (
+                    {/* Attendees Stack (Workspace Members + External Google Calendar Guests) */}
+                    {participants.length > 0 && (
                       <div className="mt-4 flex items-center gap-2.5">
-                        <span className="text-[11px] text-sub font-semibold">{t("schedule_card_participants", "Peserta:")}</span>
-                        <div className="flex items-center -space-x-1">
-                          {[...m.attendee_ids.slice(0, 4)].reverse().map((uid, idx) => (
-                            <Avatar key={uid} user={userMap[uid]} size={28} showStatus={false} className="rounded-full relative" style={{ zIndex: idx }} />
-                          ))}
-                          {m.attendee_ids.length > 4 && (
-                            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-surface2 text-[10px] font-bold text-sub border border-slate-200 dark:border-slate-700 relative" style={{ zIndex: 0 }}>
-                              +{m.attendee_ids.length - 4}
+                        <span className="text-[11px] text-sub font-semibold shrink-0">{t("schedule_card_participants", "Peserta:")}</span>
+                        <div className="flex items-center -space-x-1.5">
+                          {[...participants.slice(0, 4)].reverse().map((p, idx) =>
+                            p.type === "user" ? (
+                              <Avatar
+                                key={p.key}
+                                user={p.user}
+                                size={28}
+                                showStatus={false}
+                                className="rounded-full relative ring-2 ring-[var(--c-surface)]"
+                                style={{ zIndex: idx + 1 }}
+                              />
+                            ) : (
+                              <span
+                                key={p.key}
+                                title={p.email ? `${p.name} (${p.email})` : p.name}
+                                className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${guestBadgeGradient(p.email || p.name)} text-[10px] font-bold text-white ring-2 ring-[var(--c-surface)] select-none`}
+                                style={{ zIndex: idx + 1 }}
+                              >
+                                {p.initials}
+                              </span>
+                            )
+                          )}
+                          {participants.length > 4 && (
+                            <span
+                              className="relative flex h-7 w-7 items-center justify-center rounded-full bg-surface2 text-[10px] font-bold text-sub border border-slate-200 dark:border-slate-700 ring-2 ring-[var(--c-surface)]"
+                              style={{ zIndex: 6 }}
+                              title={participants.slice(4).map((p) => p.type === "user" ? p.user?.name : (p.name || p.email)).filter(Boolean).join(", ")}
+                            >
+                              +{participants.length - 4}
                             </span>
                           )}
                         </div>
@@ -1053,24 +1382,48 @@ export default function Schedule() {
 
                   {/* Actions */}
                   <div className="mt-5 border-t pt-4 flex items-center gap-2">
-                    {m.meet_link ? (
+                    {safeMeetLink ? (
                       <a
-                        href={m.meet_link}
+                        href={safeMeetLink}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="btn-accent flex-1 flex items-center justify-center gap-2 h-10 rounded-full px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 transition-opacity"
                         data-testid={`join-meet-${m.id}`}
                       >
                         <Video size={16} /> {t("schedule_card_join_meet", "Gabung Google Meet")}
                       </a>
-                    ) : m.html_link ? (
+                    ) : !isOfflineMeeting && hasGcalId && !needsAuth ? (
+                      <button
+                        type="button"
+                        disabled={attachingMeetId === m.id}
+                        onClick={() => handleAttachAndJoinMeet(m)}
+                        className="btn-accent flex-1 flex items-center justify-center gap-2 h-10 rounded-full px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-60"
+                        data-testid={`join-meet-${m.id}`}
+                      >
+                        <Video size={16} />
+                        {attachingMeetId === m.id
+                          ? t("schedule_card_creating_meet", "Menyiapkan Meet...")
+                          : t("schedule_card_join_meet", "Gabung Google Meet")}
+                      </button>
+                    ) : !isOfflineMeeting && m.html_link ? (
                       <a
                         href={m.html_link}
                         target="_blank"
-                        rel="noreferrer"
+                        rel="noopener noreferrer"
                         className="flex-1 flex items-center justify-center gap-2 h-10 rounded-full border bg-surface2 px-4 text-sm font-semibold text-ink hover:bg-border/60 transition-colors"
+                        data-testid={`join-meet-${m.id}`}
                       >
                         <ExternalLink size={16} /> {t("schedule_card_open_gcal", "Buka di Google Calendar")}
+                      </a>
+                    ) : !isOfflineMeeting ? (
+                      <a
+                        href="https://meet.google.com/new"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 flex items-center justify-center gap-2 h-10 rounded-full border bg-surface2 px-4 text-sm font-semibold text-ink hover:bg-border/60 transition-colors"
+                        data-testid={`join-meet-${m.id}`}
+                      >
+                        <Video size={16} /> {t("schedule_card_create_meet", "Buat Google Meet")}
                       </a>
                     ) : (
                       <div className="flex-1 text-center py-2 text-xs font-medium text-sub">
@@ -1080,7 +1433,7 @@ export default function Schedule() {
                     <a
                       href={m.html_link || buildGoogleCalendarTemplateUrl(m, userMap)}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       title="Buka atau Tambahkan ke Google Calendar Anda"
                       className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border bg-surface2 text-sub hover:text-brand hover:border-brand/40 transition-colors"
                       data-testid={`add-to-gcal-${m.id}`}
@@ -1158,11 +1511,11 @@ export default function Schedule() {
 
                 {form.location_type === "online" && (
                   <div>
-                    <label className="text-xs font-semibold text-sub">{t("schedule_form_meet_link", "Link Google Meet")}</label>
+                    <label className="text-xs font-semibold text-sub">{t("schedule_form_meet_link", "Link Google Meet (Opsional)")}</label>
                     <input
                       value={form.meet_link}
                       onChange={(e) => setForm({ ...form, meet_link: e.target.value })}
-                      placeholder="https://meet.google.com/..."
+                      placeholder="Kosongkan untuk dibuat otomatis oleh Google Calendar"
                       className="mt-1 h-9 w-full rounded-xl border bg-surface2 px-3 text-xs outline-none font-mono"
                     />
                   </div>

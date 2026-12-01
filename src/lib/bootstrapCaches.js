@@ -101,6 +101,61 @@ export const ADMIN_PANELS_CACHE_BOX = {
   recoveryKey: "",
 };
 
+export const LAST_BOOTSTRAP_DASHBOARD = {
+  room: null,
+  uid: null,
+  at: 0,
+  inFlight: false,
+  meetings: null,
+  notes: null,
+  projects: null,
+  boards: null,
+  sales_overview: null,
+  stats_team: null,
+  drive_shortcuts: null,
+};
+
+export function setBootstrapInFlight(val) {
+  LAST_BOOTSTRAP_DASHBOARD.inFlight = Boolean(val);
+}
+
+export function isBootstrapInFlight() {
+  return Boolean(LAST_BOOTSTRAP_DASHBOARD.inFlight);
+}
+
+export function recordBootstrapDashboardData(uid, data) {
+  if (!data || typeof data !== "object") return;
+  LAST_BOOTSTRAP_DASHBOARD.room = getActiveRoomSlug();
+  LAST_BOOTSTRAP_DASHBOARD.uid = uid || null;
+  LAST_BOOTSTRAP_DASHBOARD.at = Date.now();
+  if (Array.isArray(data.meetings)) LAST_BOOTSTRAP_DASHBOARD.meetings = data.meetings;
+  if (Array.isArray(data.notes)) LAST_BOOTSTRAP_DASHBOARD.notes = data.notes;
+  if (Array.isArray(data.projects)) LAST_BOOTSTRAP_DASHBOARD.projects = data.projects;
+  if (Array.isArray(data.boards)) LAST_BOOTSTRAP_DASHBOARD.boards = data.boards;
+  if (data.sales_overview && Array.isArray(data.sales_overview.deals)) {
+    LAST_BOOTSTRAP_DASHBOARD.sales_overview = data.sales_overview;
+  }
+  if (data.stats_team && typeof data.stats_team === "object") {
+    LAST_BOOTSTRAP_DASHBOARD.stats_team = data.stats_team;
+  }
+  if (Array.isArray(data.drive_shortcuts)) {
+    LAST_BOOTSTRAP_DASHBOARD.drive_shortcuts = data.drive_shortcuts;
+  }
+}
+
+export function getRecentBootstrapDashboard(uid, maxAgeMs = 15000) {
+  const rid = getActiveRoomSlug();
+  if (
+    LAST_BOOTSTRAP_DASHBOARD.at > 0 &&
+    LAST_BOOTSTRAP_DASHBOARD.room === rid &&
+    (!uid || LAST_BOOTSTRAP_DASHBOARD.uid === uid) &&
+    Date.now() - LAST_BOOTSTRAP_DASHBOARD.at < maxAgeMs
+  ) {
+    return LAST_BOOTSTRAP_DASHBOARD;
+  }
+  return null;
+}
+
 export function resetAllBootstrapCaches() {
   TASKS_CACHE_BOX.tasks = null;
   TASKS_CACHE_BOX.boards = null;
@@ -115,6 +170,17 @@ export function resetAllBootstrapCaches() {
   ADMIN_PANELS_CACHE_BOX.divisions = null;
   ADMIN_PANELS_CACHE_BOX.stickers = null;
   ADMIN_PANELS_CACHE_BOX.recoveryKey = "";
+  LAST_BOOTSTRAP_DASHBOARD.room = null;
+  LAST_BOOTSTRAP_DASHBOARD.uid = null;
+  LAST_BOOTSTRAP_DASHBOARD.at = 0;
+  LAST_BOOTSTRAP_DASHBOARD.inFlight = false;
+  LAST_BOOTSTRAP_DASHBOARD.meetings = null;
+  LAST_BOOTSTRAP_DASHBOARD.notes = null;
+  LAST_BOOTSTRAP_DASHBOARD.projects = null;
+  LAST_BOOTSTRAP_DASHBOARD.boards = null;
+  LAST_BOOTSTRAP_DASHBOARD.sales_overview = null;
+  LAST_BOOTSTRAP_DASHBOARD.stats_team = null;
+  LAST_BOOTSTRAP_DASHBOARD.drive_shortcuts = null;
   Object.keys(TEAM_STATS_MEMORY_CACHE).forEach((k) => delete TEAM_STATS_MEMORY_CACHE[k]);
 }
 

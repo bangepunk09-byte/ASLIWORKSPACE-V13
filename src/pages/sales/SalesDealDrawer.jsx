@@ -270,45 +270,234 @@ function AutoAssignedPicField({
   isCreate = false,
 }) {
   const pics = Array.isArray(acceptedPics) ? acceptedPics : [];
+  const pendingText =
+    pendingCount > 0
+      ? `Menunggu ${teamLabel} (${pendingCount} diundang)`
+      : `Menunggu konfirmasi ${teamLabel}`;
+  const emptyText = `Otomatis terisi saat ${teamLabel} terima tugas`;
+
   return (
     <div>
       <label className="mb-1.5 block text-xs font-semibold text-sub">{label}</label>
       {pics.length > 0 ? (
-        <div className="flex min-h-[42px] flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface px-3 py-2">
+        <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5">
           {pics.map((pic) => (
             <span
               key={pic.user_id || pic.name}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700"
             >
               <CheckCircle2 className="h-3 w-3 shrink-0" />
               <span>{pic.name}</span>
             </span>
           ))}
           {pendingCount > 0 && (
-            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sub">
+            <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-sub">
               · {pendingCount} menunggu
             </span>
           )}
         </div>
       ) : assigned ? (
-        <div className="flex min-h-[42px] items-center gap-2 rounded-xl border border-dashed border-amber-300/80 bg-amber-50/40 px-3 py-2 text-xs font-medium text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+        <div
+          title={pendingText}
+          className="flex h-9 items-center gap-2 overflow-hidden rounded-xl border border-dashed border-amber-300/80 bg-amber-50/40 px-3 text-xs font-medium text-amber-800 dark:bg-amber-950/20 dark:text-amber-300"
+        >
           <Clock className="h-3.5 w-3.5 shrink-0" />
-          <span>
-            {pendingCount > 0
-              ? `Menunggu konfirmasi ${teamLabel} · ${pendingCount} anggota diundang`
-              : `Menunggu konfirmasi ${teamLabel}`}
-          </span>
+          <span className="truncate whitespace-nowrap">{pendingText}</span>
         </div>
       ) : (
-        <div className="flex min-h-[42px] items-center gap-2 rounded-xl border border-dashed border-border bg-surface/60 px-3 py-2 text-xs text-sub">
+        <div
+          title={emptyText}
+          className="flex h-9 items-center gap-2 overflow-hidden rounded-xl border border-dashed border-border bg-surface/60 px-3 text-xs text-sub"
+        >
           <Users className="h-3.5 w-3.5 shrink-0 opacity-60" />
-          <span>
-            {isCreate
-              ? `Otomatis terisi saat ${teamLabel} menerima penugasan`
-              : `Otomatis terisi saat ${teamLabel} klik Terima Tugas`}
-          </span>
+          <span className="truncate whitespace-nowrap">{emptyText}</span>
         </div>
       )}
+    </div>
+  );
+}
+
+function formatFeedbackTimestamp(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return formatShortDateId(iso);
+  const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `${d.getDate()} ${months[d.getMonth()]} · ${hh}:${mm}`;
+}
+
+function ReviewFeedbackComposer({
+  label,
+  placeholder,
+  teamLabel,
+  docLabel,
+  taskId,
+  taskKey,
+  isCreate = false,
+  createValue = "",
+  onCreateChange,
+  feedbackLog = [],
+  legacyNote = "",
+  sending = false,
+  onSend,
+  onCloseDrawer,
+}) {
+  const [draft, setDraft] = useState("");
+  const textareaRef = useRef(null);
+  const listEndRef = useRef(null);
+
+  const items = Array.isArray(feedbackLog) ? feedbackLog : [];
+  const hasLegacyOnly = !isCreate && items.length === 0 && Boolean(String(legacyNote || "").trim());
+
+  const adjustHeight = (el, val) => {
+    if (!el) return;
+    if (!val) {
+      el.style.height = "84px";
+      return;
+    }
+    const maxAutoHeight = 240;
+    if (el.scrollHeight > el.clientHeight && el.clientHeight < maxAutoHeight) {
+      el.style.height = `${Math.min(el.scrollHeight, maxAutoHeight)}px`;
+    }
+  };
+
+  const handleSubmit = async () => {
+    const clean = draft.trim();
+    if (!clean || sending || isCreate) return;
+    const ok = await onSend?.(clean);
+    if (ok) {
+      setDraft("");
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "84px";
+      }
+      setTimeout(() => {
+        listEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }, 60);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="text-xs font-semibold text-sub">{label}</label>
+        {!isCreate && items.length > 0 && (
+          <span className="text-[11px] font-semibold text-sub tabular-nums">
+            {items.length} feedback terkirim
+          </span>
+        )}
+      </div>
+
+      {/* Sent Feedback History */}
+      {!isCreate && (items.length > 0 || hasLegacyOnly) && (
+        <div className="max-h-52 space-y-2 overflow-y-auto rounded-xl border border-border/80 bg-surface/75 p-2.5">
+          {hasLegacyOnly ? (
+            <div className="rounded-lg border border-border/70 bg-surface2/45 px-3 py-2">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-sub">Catatan sebelumnya</span>
+              </div>
+              <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-ink">
+                {legacyNote}
+              </p>
+            </div>
+          ) : (
+            items.map((item) => (
+              <div
+                key={item.id || `${item.created_at}-${item.text?.slice(0, 12)}`}
+                className="rounded-lg border border-border/70 bg-surface2/45 px-3 py-2"
+              >
+                <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <span className="truncate text-[11px] font-bold text-ink">
+                      {item.author_name || "Tim Sales"}
+                    </span>
+                    {item.task_id && item.task_key && (
+                      <Link
+                        to={`/tasks?task=${item.task_id}`}
+                        onClick={() => onCloseDrawer?.()}
+                        className="inline-flex shrink-0 items-center gap-0.5 rounded bg-brand/10 px-1.5 py-0.5 text-[10px] font-bold text-brand hover:bg-brand/15"
+                        title={`Terkirim ke komentar ${item.task_key}`}
+                      >
+                        <span>{item.task_key}</span>
+                        <ArrowUpRight className="h-2.5 w-2.5" />
+                      </Link>
+                    )}
+                  </div>
+                  <span className="shrink-0 text-[10px] font-medium text-sub">
+                    {formatFeedbackTimestamp(item.created_at)}
+                  </span>
+                </div>
+                <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-ink">
+                  {item.text}
+                </p>
+              </div>
+            ))
+          )}
+          <div ref={listEndRef} />
+        </div>
+      )}
+
+      {/* Adjustable Chat-Style Composer */}
+      <div className="overflow-hidden rounded-xl border border-border bg-surface transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15">
+        <textarea
+          ref={textareaRef}
+          rows={3}
+          value={isCreate ? createValue : draft}
+          onChange={(e) => {
+            const nextVal = e.target.value;
+            if (isCreate) {
+              onCreateChange?.(nextVal);
+            } else {
+              setDraft(nextVal);
+            }
+            adjustHeight(e.target, nextVal);
+          }}
+          onKeyDown={(e) => {
+            if (!isCreate && (e.metaKey || e.ctrlKey) && e.key === "Enter") {
+              e.preventDefault();
+              handleSubmit();
+            }
+          }}
+          placeholder={placeholder}
+          className="block min-h-[84px] w-full resize-y bg-transparent px-3 pt-2.5 pb-2 text-xs font-medium leading-relaxed text-ink placeholder:text-sub/70 outline-none"
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-surface2/35 px-3 py-2">
+          <span className="text-[11px] font-medium text-sub">
+            {isCreate ? (
+              `Setelah deal disimpan, pesan bisa langsung dikirim ke komentar card & notifikasi ${teamLabel}`
+            ) : taskKey ? (
+              <>
+                Masuk ke komentar{" "}
+                {taskId ? (
+                  <Link
+                    to={`/tasks?task=${taskId}`}
+                    onClick={() => onCloseDrawer?.()}
+                    className="font-bold text-brand hover:underline"
+                  >
+                    {taskKey}
+                  </Link>
+                ) : (
+                  <span className="font-bold text-ink">{taskKey}</span>
+                )}{" "}
+                & notifikasi {teamLabel} · Ctrl+Enter kirim
+              </>
+            ) : (
+              `Kirim notifikasi ke ${teamLabel} (buat card ${docLabel} agar otomatis masuk komentar)`
+            )}
+          </span>
+          {!isCreate && (
+            <button
+              type="button"
+              disabled={!draft.trim() || sending}
+              onClick={handleSubmit}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5 shrink-0" />
+              <span>{sending ? "Mengirim..." : "Kirim"}</span>
+            </button>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
@@ -334,6 +523,8 @@ export default function SalesDealDrawer({
   const [justAssignedKinds, setJustAssignedKinds] = useState({});
   const [savingBottleneck, setSavingBottleneck] = useState(false);
   const [togglingBnId, setTogglingBnId] = useState(null);
+  const [sendingFeedbackTarget, setSendingFeedbackTarget] = useState(null);
+  const [localFeedbackLogs, setLocalFeedbackLogs] = useState({ nda: null, pks: null, invoice: null });
   const [deleting, setDeleting] = useState(false);
 
   // Track active drawer session & user-edited fields so background WebSocket/overview
@@ -430,6 +621,7 @@ export default function SalesDealDrawer({
       dirtyFieldsRef.current.clear();
       setActiveTab("utama");
       setJustAssignedKinds({});
+      setLocalFeedbackLogs({ nda: null, pks: null, invoice: null });
       setForm(fresh);
       return;
     }
@@ -795,7 +987,7 @@ export default function SalesDealDrawer({
         legal_nda: "Task NDA",
         legal_pks: "Task PKS",
         finance_invoice: "Task Invoice",
-        manager_escalation: "Card Tugas Eskalasi Deal ke Atasan",
+        manager_escalation: "Card Tugas Eskalasi Deal ke Pimpinan",
       };
       const teamLabel = kind === "finance_invoice" ? "Tim Finance" : "Tim Legal";
       const defaultBoardName =
@@ -829,6 +1021,65 @@ export default function SalesDealDrawer({
       toast.error(err?.response?.data?.detail || err?.message || "Gagal membuat Card Tugas");
     } finally {
       setCreatingTaskKind(null);
+    }
+  };
+
+  const handleSendReviewFeedback = async (target, text) => {
+    if (!deal?.id) return false;
+    const clean = String(text || "").trim();
+    if (!clean) return false;
+    setSendingFeedbackTarget(target);
+    try {
+      const { data } = await api.post(`/sales/deals/${deal.id}/review-feedback`, {
+        target,
+        text: clean,
+      });
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+
+      const noteKey =
+        target === "nda" ? "nda_note" : target === "pks" ? "pks_note" : "invoice_note";
+      const logKey =
+        target === "nda"
+          ? "nda_feedback_log"
+          : target === "pks"
+          ? "pks_feedback_log"
+          : "invoice_feedback_log";
+
+      if (data?.deal) {
+        const nextLog = Array.isArray(data.deal[logKey]) ? data.deal[logKey] : null;
+        setLocalFeedbackLogs((prev) => ({ ...prev, [target]: nextLog }));
+        setForm((prev) => ({ ...prev, [noteKey]: clean }));
+        dirtyFieldsRef.current.delete(noteKey);
+        onSaved?.(data.deal);
+      } else if (data?.entry) {
+        setLocalFeedbackLogs((prev) => {
+          const base =
+            prev[target] ??
+            (Array.isArray(deal?.[logKey]) ? deal[logKey] : []);
+          return { ...prev, [target]: [...base, data.entry] };
+        });
+        setForm((prev) => ({ ...prev, [noteKey]: clean }));
+        dirtyFieldsRef.current.delete(noteKey);
+      }
+
+      const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+      const teamLabel = data?.team_label || (target === "invoice" ? "Tim Finance" : "Tim Legal");
+      if (data?.task_commented && data?.task_key) {
+        toast.success(
+          `Feedback ${docLabel} terkirim ke komentar ${data.task_key} & notifikasi ${teamLabel}`
+        );
+      } else {
+        toast.success(
+          `Feedback ${docLabel} tersimpan & notifikasi dikirim ke ${teamLabel}`
+        );
+      }
+      return true;
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal mengirim feedback review");
+      return false;
+    } finally {
+      setSendingFeedbackTarget(null);
     }
   };
 
@@ -1041,7 +1292,7 @@ export default function SalesDealDrawer({
     <Sheet open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
       <SheetContent
         side="right"
-        className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-xl"
+        className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-[770px]"
       >
         {/* Balanced Header */}
         <SheetHeader className="shrink-0 space-y-0 border-b border-border bg-surface2/35 px-4 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-5 text-left">
@@ -1652,16 +1903,25 @@ export default function SalesDealDrawer({
                   isCreate={isCreate}
                 />
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Catatan Review NDA</label>
-                  <input
-                    type="text"
-                    value={form.nda_note}
-                    onChange={(e) => setField("nda_note", e.target.value)}
-                    placeholder="Contoh: Draf v2.0 sedang direview klausul kerahasiaan data oleh Legal klien"
-                    className={inpCls}
-                  />
-                </div>
+                <ReviewFeedbackComposer
+                  label="Catatan Review NDA"
+                  placeholder="Tulis materi review atau revisi klausul NDA di sini... (tarik sudut bawah untuk memperluas kotak)"
+                  teamLabel="Tim Legal"
+                  docLabel="NDA"
+                  taskId={syncedTaskPreviews.nda.taskId}
+                  taskKey={syncedTaskPreviews.nda.taskKey}
+                  isCreate={isCreate}
+                  createValue={form.nda_note}
+                  onCreateChange={(val) => setField("nda_note", val)}
+                  feedbackLog={
+                    localFeedbackLogs.nda ??
+                    (Array.isArray(deal?.nda_feedback_log) ? deal.nda_feedback_log : [])
+                  }
+                  legacyNote={deal?.nda_note || form.nda_note}
+                  sending={sendingFeedbackTarget === "nda"}
+                  onSend={(text) => handleSendReviewFeedback("nda", text)}
+                  onCloseDrawer={onClose}
+                />
               </div>
 
               {/* PKS Section */}
@@ -1740,16 +2000,25 @@ export default function SalesDealDrawer({
                   isCreate={isCreate}
                 />
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Catatan Review PKS</label>
-                  <input
-                    type="text"
-                    value={form.pks_note}
-                    onChange={(e) => setField("pks_note", e.target.value)}
-                    placeholder="Contoh: Posisi di Legal Internal untuk finalisasi lampiran SLA & harga tiering"
-                    className={inpCls}
-                  />
-                </div>
+                <ReviewFeedbackComposer
+                  label="Catatan Review PKS"
+                  placeholder="Tulis materi review PKS, revisi SLA, atau harga tiering di sini... (tarik sudut bawah untuk memperluas kotak)"
+                  teamLabel="Tim Legal"
+                  docLabel="PKS"
+                  taskId={syncedTaskPreviews.pks.taskId}
+                  taskKey={syncedTaskPreviews.pks.taskKey}
+                  isCreate={isCreate}
+                  createValue={form.pks_note}
+                  onCreateChange={(val) => setField("pks_note", val)}
+                  feedbackLog={
+                    localFeedbackLogs.pks ??
+                    (Array.isArray(deal?.pks_feedback_log) ? deal.pks_feedback_log : [])
+                  }
+                  legacyNote={deal?.pks_note || form.pks_note}
+                  sending={sendingFeedbackTarget === "pks"}
+                  onSend={(text) => handleSendReviewFeedback("pks", text)}
+                  onCloseDrawer={onClose}
+                />
               </div>
 
               {/* PIC Legal & Target Follow-Up */}
@@ -1896,18 +2165,25 @@ export default function SalesDealDrawer({
                   isCreate={isCreate}
                 />
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">
-                    Catatan Penagihan Finance
-                  </label>
-                  <SmartTextarea
-                    rows={2}
-                    value={form.invoice_note}
-                    onChangeText={(val) => setField("invoice_note", val)}
-                    placeholder="Contoh: Invoice sudah diterima AP klien, menunggu jadwal pencairan Jumat & bukti potong PPh 23..."
-                    className={areaCls}
-                  />
-                </div>
+                <ReviewFeedbackComposer
+                  label="Catatan Penagihan Finance"
+                  placeholder="Tulis feedback atau catatan penagihan invoice, PPh 23, jadwal pencairan, atau revisi faktur di sini... (tarik sudut bawah untuk memperluas kotak)"
+                  teamLabel="Tim Finance"
+                  docLabel="Invoice"
+                  taskId={syncedTaskPreviews.invoice.taskId}
+                  taskKey={syncedTaskPreviews.invoice.taskKey}
+                  isCreate={isCreate}
+                  createValue={form.invoice_note}
+                  onCreateChange={(val) => setField("invoice_note", val)}
+                  feedbackLog={
+                    localFeedbackLogs.invoice ??
+                    (Array.isArray(deal?.invoice_feedback_log) ? deal.invoice_feedback_log : [])
+                  }
+                  legacyNote={deal?.invoice_note || form.invoice_note}
+                  sending={sendingFeedbackTarget === "invoice"}
+                  onSend={(text) => handleSendReviewFeedback("invoice", text)}
+                  onCloseDrawer={onClose}
+                />
               </div>
             </div>
           )}
@@ -2010,12 +2286,12 @@ export default function SalesDealDrawer({
                       onClick={() => handleCreateOneClickTask("manager_escalation")}
                       className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
                     >
-                      + Eskalasi ke Atasan
+                      + Eskalasi ke Pimpinan
                     </button>
                   </div>
 
                   {linkedTaskList.length > 0 ? (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="space-y-2">
                       {linkedTaskList.map((t) => {
                         const isDone = t.status === "done";
                         const statusLabelMap = {
@@ -2038,28 +2314,40 @@ export default function SalesDealDrawer({
                             key={t.id}
                             to={`/tasks?task=${t.id}`}
                             onClick={() => onClose?.()}
-                            className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                            className={`group flex flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 transition ${
                               isDone
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
-                                : "border-border bg-surface text-ink hover:border-brand hover:text-brand"
+                                ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-50"
+                                : "border-border bg-surface text-ink hover:border-brand/60 hover:bg-surface2/30"
                             }`}
                           >
-                            {isDone ? (
-                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                            ) : (
-                              <ListTodo className="h-3.5 w-3.5 text-brand" />
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                {isDone ? (
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                ) : (
+                                  <ListTodo className="h-3.5 w-3.5 shrink-0 text-brand" />
+                                )}
+                                <span className="shrink-0 whitespace-nowrap text-xs font-extrabold tracking-tight text-ink">
+                                  {t.key}
+                                </span>
+                                {t.board_name && (
+                                  <span className="shrink-0 whitespace-nowrap rounded-md bg-surface2 px-2 py-0.5 text-[11px] font-semibold text-sub">
+                                    {t.board_name}
+                                  </span>
+                                )}
+                                <span
+                                  className={`shrink-0 whitespace-nowrap rounded-md px-2 py-0.5 text-[11px] font-bold ${stBadgeClass}`}
+                                >
+                                  {stLabel}
+                                </span>
+                              </div>
+                              <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-sub transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-brand" />
+                            </div>
+                            {t.title && (
+                              <p className="line-clamp-2 text-xs font-medium leading-relaxed text-sub group-hover:text-ink">
+                                {t.title}
+                              </p>
                             )}
-                            <span>{t.key}</span>
-                            {t.board_name && (
-                              <span className="rounded-sm bg-surface2 px-1.5 py-0.2 text-[10px] font-bold text-sub">
-                                {t.board_name}
-                              </span>
-                            )}
-                            <span className={`rounded-sm px-1.5 py-0.2 text-[10px] font-bold ${stBadgeClass}`}>
-                              {stLabel}
-                            </span>
-                            {t.title && <span className="max-w-[180px] truncate text-sub">· {t.title}</span>}
-                            <ArrowUpRight className="h-3 w-3 text-sub" />
                           </Link>
                         );
                       })}

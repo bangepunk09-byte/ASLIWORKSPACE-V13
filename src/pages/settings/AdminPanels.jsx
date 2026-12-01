@@ -404,18 +404,29 @@ export function PeopleAccess() {
     }
   };
 
+  const sortUsersAlpha = (list) =>
+    Array.isArray(list)
+      ? [...list].sort((a, b) =>
+          String(a?.name || a?.email || "")
+            .trim()
+            .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+        )
+      : [];
+
   useEffect(() => {
     if (Array.isArray(appUsers) && appUsers.length > 0) {
-      USERS_CACHE = appUsers;
-      setUsers(appUsers);
+      const sorted = sortUsersAlpha(appUsers);
+      USERS_CACHE = sorted;
+      setUsers(sorted);
     }
   }, [appUsers]);
 
   const load = () => {
     api.get("/admin/users").then((r) => { 
-      USERS_CACHE = r.data; 
-      setUsers(r.data); 
-      localStorage.setItem("circle_admin_users", JSON.stringify(r.data));
+      const sorted = sortUsersAlpha(r.data);
+      USERS_CACHE = sorted; 
+      setUsers(sorted); 
+      localStorage.setItem("circle_admin_users", JSON.stringify(sorted));
     }).catch(() => {});
     api.get("/admin/invitations").then((r) => { 
       INVITES_CACHE = r.data; 
@@ -885,8 +896,10 @@ export function PeopleAccess() {
 
       {/* Hak Akses Fitur Khusus: HR & Sales Pipeline */}
       {isTopAdmin && (() => {
-        const humanUsers = users.filter(
-          (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
+        const humanUsers = sortUsersAlpha(
+          users.filter(
+            (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
+          )
         );
         const hrUsersCount = humanUsers.filter((u) => canAccessHrHub(u)).length;
         const salesUsersCount = humanUsers.filter((u) => canAccessSalesPipeline(u)).length;
@@ -905,8 +918,8 @@ export function PeopleAccess() {
 
         const personaLabelMap = {
           admin: "Admin",
-          atasan_sales: "Atasan Sales",
-          atasan: "Atasan",
+          atasan_sales: "Pimpinan Sales",
+          atasan: "Pimpinan",
           sales: "PIC Sales",
           legal: "Legal",
           finance: "Finance",
@@ -1100,24 +1113,21 @@ export function PeopleAccess() {
 
       <Card title="Tim, Divisi & Akses" testid="users-admin">
         <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
-          {users
-            .filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
-            .map((u) => {
+          {(() => {
+            const sortedAdminUsers = sortUsersAlpha(
+              users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
+            );
+            const wsDivs = Array.isArray(ws?.divisions)
+              ? ws.divisions.map((d) => String(d || "").trim()).filter(Boolean)
+              : [];
+            const fallbackDivs = wsDivs.length > 0
+              ? wsDivs
+              : Array.from(new Set(sortedAdminUsers.map((x) => String(x.department || "").trim()).filter(Boolean)));
+            return sortedAdminUsers.map((u) => {
               const allDivs = Array.from(
                 new Set([
-                  ...(ws?.divisions || []),
-                  "Management",
-                  "Engineering",
-                  "Product",
-                  "Design",
-                  "Marketing",
-                  "Sales",
-                  "IT",
-                  "Finance",
-                  "Legal",
-                  "HRGA",
-                  "Operations",
-                  u.department
+                  ...fallbackDivs,
+                  String(u.department || "").trim()
                 ].filter(Boolean))
               );
               const targetIsSuperAdmin = u.role === "super_admin";
@@ -1144,12 +1154,12 @@ export function PeopleAccess() {
                   </div>
                   <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <Select
-                      value={u.department || "Management"}
+                      value={u.department || ""}
                       onValueChange={(val) => upd(u.user_id, { department: val })}
                       disabled={!canManageTarget}
                     >
                       <SelectTrigger className="h-9 w-[152px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`dept-select-${u.user_id}`}>
-                        <SelectValue />
+                        <SelectValue placeholder="Pilih divisi" />
                       </SelectTrigger>
                       <SelectContent>
                         {allDivs.map((d) => (
@@ -1225,7 +1235,8 @@ export function PeopleAccess() {
                   </div>
                 </div>
               );
-            })}
+            });
+          })()}
         </div>
       </Card>
 

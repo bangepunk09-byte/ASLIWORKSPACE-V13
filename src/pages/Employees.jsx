@@ -17,7 +17,14 @@ export default function Employees() {
   const navigate = useNavigate();
 
   const humanUsers = useMemo(
-    () => users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
+    () =>
+      users
+        .filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
+        .sort((a, b) =>
+          String(a?.name || a?.email || "")
+            .trim()
+            .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+        ),
     [users]
   );
   const divisions = useMemo(

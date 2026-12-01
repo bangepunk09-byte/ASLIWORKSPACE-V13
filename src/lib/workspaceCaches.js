@@ -1,4 +1,4 @@
-import { hasCompletedInitialHydrate } from "./persistentMirror";
+import { hasCompletedInitialHydrate } from "./mirrorLite";
 import { getActiveRoomSlug, roomStorageKey } from "./roomContext";
 
 // ---- Poll Cache ----

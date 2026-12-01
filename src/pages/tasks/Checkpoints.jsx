@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { MessageSquare, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil } from "lucide-react";
+import { MessageSquare, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil, ImagePlus, Loader2, Download } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg } from "../../lib/api";
+import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Avatar, rel, MentionText } from "../../components/common";
 import { DatePicker } from "../../components/ui/date-picker";
@@ -11,6 +11,7 @@ import { playSound } from "../../lib/sound";
 import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
 import { roomStorageKey } from "../../lib/roomContext";
 import { syncWorkspaceMirror, getLocalDeletedCheckpointTemplateIds, recordDeletedCheckpointTemplateIds } from "../../lib/persistentMirror";
+import { isBoardCollaborative } from "./boardScope";
 
 export function extractCommentMentions(text, explicitIds = [], users = []) {
   const raw = String(text || "");
@@ -52,6 +53,18 @@ export function extractCommentMentions(text, explicitIds = [], users = []) {
   return Array.from(matched);
 }
 
+export function isImageFileCandidate(file) {
+  if (!file) return false;
+  if (typeof file.type === "string" && file.type.startsWith("image/")) return true;
+  return /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif)$/i.test(String(file.name || ""));
+}
+
+export function resolveCommentAttachmentUrl(att) {
+  if (!att) return "";
+  if (att.id) return fileUrl(att.id);
+  return String(att.url || "");
+}
+
 export function CommentMentionInput({
   value,
   onChange,
@@ -61,17 +74,101 @@ export function CommentMentionInput({
   placeholder,
   testid = "task-comment-input",
   rightSlot = null,
+  footerRightSlot = null,
+  footerLeftExtra = null,
+  attachments = [],
+  onAddFiles = null,
+  onRemoveAttachment = null,
+  uploading = false,
+  unified = false,
   textareaClassName = "min-h-[44px] flex-1 rounded-xl border bg-surface2 p-2.5 text-sm outline-none focus:border-brand",
 }) {
   const { users, userMap, t: tr } = useApp();
   const resolvedPlaceholder = placeholder ?? tr("task_comment_ph", "Tulis komentar… ketik @Nama untuk menyebut rekan");
   const textareaRef = useRef(null);
   const containerRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const dragDepthRef = useRef(0);
+  const [isDragging, setIsDragging] = useState(false);
   const [mentionQuery, setMentionQuery] = useState(null);
   const [mentionStart, setMentionStart] = useState(-1);
   const [activeIndex, setActiveIndex] = useState(0);
   const [pickerOpen, setPickerOpen] = useState(false);
   const smartLinkPrompt = useSmartLinkPrompt(value, onChange);
+
+  const canAttachImages = typeof onAddFiles === "function";
+
+  const handleIncomingFiles = (fileList) => {
+    if (!canAttachImages) return;
+    const all = Array.from(fileList || []);
+    if (all.length === 0) return;
+    const images = all.filter(isImageFileCandidate);
+    if (images.length === 0) {
+      toast.error("Hanya file gambar (PNG, JPG, WebP, GIF) yang dapat dilampirkan di komentar.");
+      return;
+    }
+    if (images.length < all.length) {
+      toast.info("Hanya file gambar yang dilampirkan; file non-gambar dilewati.");
+    }
+    onAddFiles(images);
+  };
+
+  const handleDragEnter = (e) => {
+    if (!canAttachImages) return;
+    if (!e.dataTransfer?.types?.includes?.("Files")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setIsDragging(true);
+  };
+
+  const handleDragOver = (e) => {
+    if (!canAttachImages) return;
+    if (!e.dataTransfer?.types?.includes?.("Files")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+    if (!isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (e) => {
+    if (!canAttachImages) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (e) => {
+    if (!canAttachImages) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setIsDragging(false);
+    if (e.dataTransfer?.files?.length) {
+      handleIncomingFiles(e.dataTransfer.files);
+    }
+  };
+
+  const handlePaste = (e) => {
+    if (canAttachImages && e.clipboardData?.items) {
+      const pastedImages = [];
+      for (const item of Array.from(e.clipboardData.items)) {
+        if (item.kind === "file" && item.type.startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) pastedImages.push(f);
+        }
+      }
+      if (pastedImages.length > 0) {
+        e.preventDefault();
+        handleIncomingFiles(pastedImages);
+        return;
+      }
+    }
+    smartLinkPrompt.handlePasteText(e);
+  };
 
   const humanUsers = (Array.isArray(users) ? users : []).filter(
     (u) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
@@ -256,72 +353,244 @@ export function CommentMentionInput({
         </div>
       )}
 
-      <div className="flex items-start gap-2">
-        <textarea
-          ref={textareaRef}
-          value={value}
-          onChange={handleTextChange}
-          onPaste={smartLinkPrompt.handlePasteText}
-          onKeyDown={handleKeyDown}
-          placeholder={resolvedPlaceholder}
-          className={textareaClassName}
-          data-testid={testid}
+      {canAttachImages && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(e) => {
+            const files = Array.from(e.target.files || []);
+            e.target.value = "";
+            if (files.length > 0) handleIncomingFiles(files);
+          }}
+          data-testid={`${testid}-image-input`}
         />
-        {rightSlot}
-      </div>
+      )}
 
-      <SmartLinkTabPrompt
-        pending={smartLinkPrompt.pending}
-        onConvert={(lbl) => smartLinkPrompt.convertPending(lbl)}
-        onDismiss={smartLinkPrompt.dismissPending}
-        onRenamePending={smartLinkPrompt.renamePending}
-        className="mt-1.5"
-      />
-      <DraftSmartChipsBar text={value} onChangeText={onChange} className="mt-1.5" />
-
-      {/* Helper bar: @ Tag Nama button + tagged users notification preview */}
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setPickerOpen((prev) => !prev);
-              setActiveIndex(0);
-            }}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
-              pickerOpen
-                ? "border-brand bg-brand text-white"
-                : "border-slate-200 bg-surface text-sub hover:border-brand hover:text-brand dark:border-slate-700"
-            }`}
-            title={tr("cp_tag_name_title", "Tag nama rekan agar menerima notifikasi")}
-            data-testid={`${testid}-tag-btn`}
-          >
-            <AtSign size={11} />
-            <span>{tr("cp_tag_name_btn", "Tag Nama")}</span>
-          </button>
-
-          {resolvedMentions.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1" data-testid={`${testid}-tagged-list`}>
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sub">
-                <Bell size={11} className="text-brand" /> {tr("cp_notif_to_label", "Notif ke:")}
-              </span>
-              {resolvedMentions.map((uid) => {
-                const u = userMap?.[uid] || humanUsers.find((x) => x.user_id === uid);
-                if (!u) return null;
-                return (
-                  <span
-                    key={uid}
-                    className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-semibold text-brand"
-                    data-testid={`${testid}-tagged-chip-${uid}`}
-                  >
-                    @{u.name}
-                  </span>
-                );
-              })}
+      {unified ? (
+        <div
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          className={`relative overflow-hidden rounded-2xl border bg-surface transition-all ${
+            isDragging
+              ? "border-dashed border-brand ring-2 ring-brand/20 bg-brand/5"
+              : "border-border focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15"
+          }`}
+        >
+          {/* Drag & Drop Visual Overlay */}
+          {isDragging && (
+            <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-1.5 rounded-2xl bg-surface/92 backdrop-blur-[2px]">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand/10 text-brand">
+                <ImagePlus size={20} />
+              </div>
+              <p className="text-xs font-bold text-brand">
+                Lepaskan gambar di sini untuk melampirkan
+              </p>
             </div>
           )}
+
+          <textarea
+            ref={textareaRef}
+            rows={3}
+            value={value}
+            onChange={handleTextChange}
+            onPaste={handlePaste}
+            onKeyDown={handleKeyDown}
+            placeholder={resolvedPlaceholder}
+            className="block min-h-[86px] w-full resize-y bg-transparent px-4 pt-3.5 pb-2.5 text-sm leading-relaxed text-ink placeholder:text-sub/70 outline-none"
+            data-testid={testid}
+          />
+
+          {/* Pending Image Previews */}
+          {(attachments.length > 0 || uploading) && (
+            <div className="flex flex-wrap items-center gap-2.5 border-t border-border/50 bg-surface2/25 px-4 py-2.5">
+              {attachments.map((att, idx) => {
+                const src = resolveCommentAttachmentUrl(att);
+                return (
+                  <div
+                    key={att.id || att.url || idx}
+                    className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-border bg-surface shadow-xs"
+                    title={att.name || "Gambar"}
+                  >
+                    <img
+                      src={src}
+                      alt={att.name || "Lampiran gambar"}
+                      className="h-full w-full object-cover"
+                    />
+                    {onRemoveAttachment && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveAttachment(att, idx)}
+                        className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs transition hover:bg-rose-600 cursor-pointer"
+                        aria-label="Hapus gambar"
+                        data-testid={`${testid}-remove-img-${idx}`}
+                      >
+                        <X size={11} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              {uploading && (
+                <div className="flex h-20 w-20 shrink-0 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-brand/50 bg-brand/5 text-[10px] font-semibold text-brand">
+                  <Loader2 size={16} className="animate-spin" />
+                  <span>Mengunggah…</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          <SmartLinkTabPrompt
+            pending={smartLinkPrompt.pending}
+            onConvert={(lbl) => smartLinkPrompt.convertPending(lbl)}
+            onDismiss={smartLinkPrompt.dismissPending}
+            onRenamePending={smartLinkPrompt.renamePending}
+            className="mx-3.5 mb-2"
+          />
+          <DraftSmartChipsBar text={value} onChangeText={onChange} className="mx-3.5 mb-2" />
+
+          {/* Unified Composer Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/70 bg-surface2/35 px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerOpen((prev) => !prev);
+                  setActiveIndex(0);
+                }}
+                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                  pickerOpen
+                    ? "border-brand bg-brand text-white"
+                    : "border-border bg-surface text-sub hover:border-brand hover:text-brand"
+                }`}
+                title={tr("cp_tag_name_title", "Tag nama rekan agar menerima notifikasi")}
+                data-testid={`${testid}-tag-btn`}
+              >
+                <AtSign size={13} />
+                <span>{tr("cp_tag_name_btn", "Tag Nama")}</span>
+              </button>
+
+              {canAttachImages && (
+                <button
+                  type="button"
+                  disabled={uploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-sub transition-colors hover:border-brand hover:text-brand disabled:opacity-50 cursor-pointer"
+                  title="Lampirkan gambar atau seret & lepas langsung ke kotak komentar"
+                  data-testid={`${testid}-attach-img-btn`}
+                >
+                  <ImagePlus size={13} />
+                  <span>Gambar</span>
+                </button>
+              )}
+
+              {footerLeftExtra}
+
+              {canAttachImages && resolvedMentions.length === 0 && (
+                <span className="hidden sm:inline text-[11px] text-sub/80">
+                  Drag &amp; drop atau Ctrl+V gambar
+                </span>
+              )}
+
+              {resolvedMentions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1" data-testid={`${testid}-tagged-list`}>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sub">
+                    <Bell size={11} className="text-brand" /> {tr("cp_notif_to_label", "Notif ke:")}
+                  </span>
+                  {resolvedMentions.map((uid) => {
+                    const u = userMap?.[uid] || humanUsers.find((x) => x.user_id === uid);
+                    if (!u) return null;
+                    return (
+                      <span
+                        key={uid}
+                        className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-semibold text-brand"
+                        data-testid={`${testid}-tagged-chip-${uid}`}
+                      >
+                        @{u.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {footerRightSlot}
+          </div>
         </div>
-      </div>
+      ) : (
+        <>
+          <div className="flex items-start gap-2">
+            <textarea
+              ref={textareaRef}
+              value={value}
+              onChange={handleTextChange}
+              onPaste={handlePaste}
+              onKeyDown={handleKeyDown}
+              placeholder={resolvedPlaceholder}
+              className={textareaClassName}
+              data-testid={testid}
+            />
+            {rightSlot}
+          </div>
+
+          <SmartLinkTabPrompt
+            pending={smartLinkPrompt.pending}
+            onConvert={(lbl) => smartLinkPrompt.convertPending(lbl)}
+            onDismiss={smartLinkPrompt.dismissPending}
+            onRenamePending={smartLinkPrompt.renamePending}
+            className="mt-1.5"
+          />
+          <DraftSmartChipsBar text={value} onChangeText={onChange} className="mt-1.5" />
+
+          {/* Helper bar: @ Tag Nama button + tagged users notification preview */}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setPickerOpen((prev) => !prev);
+                  setActiveIndex(0);
+                }}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  pickerOpen
+                    ? "border-brand bg-brand text-white"
+                    : "border-slate-200 bg-surface text-sub hover:border-brand hover:text-brand dark:border-slate-700"
+                }`}
+                title={tr("cp_tag_name_title", "Tag nama rekan agar menerima notifikasi")}
+                data-testid={`${testid}-tag-btn`}
+              >
+                <AtSign size={11} />
+                <span>{tr("cp_tag_name_btn", "Tag Nama")}</span>
+              </button>
+
+              {resolvedMentions.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1" data-testid={`${testid}-tagged-list`}>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-sub">
+                    <Bell size={11} className="text-brand" /> {tr("cp_notif_to_label", "Notif ke:")}
+                  </span>
+                  {resolvedMentions.map((uid) => {
+                    const u = userMap?.[uid] || humanUsers.find((x) => x.user_id === uid);
+                    if (!u) return null;
+                    return (
+                      <span
+                        key={uid}
+                        className="inline-flex items-center gap-1 rounded-full bg-brand/10 px-2 py-0.5 text-[11px] font-semibold text-brand"
+                        data-testid={`${testid}-tagged-chip-${uid}`}
+                      >
+                        @{u.name}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
@@ -382,18 +651,72 @@ export function normalizeCheckpointTemplateDept(raw) {
   return clean;
 }
 
-export function resolveEffectiveCheckpointDept(me, boardDepartment = "") {
+export function normalizeCheckpointTemplateScope(raw) {
+  return String(raw || "").trim().toLowerCase() === "project" ? "project" : "division";
+}
+
+export function resolveEffectiveCheckpointDept(me, boardDepartment = "", isProjectBoard = false) {
   const roleLower = String(me?.role || "").toLowerCase();
   const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
   const myDept = normalizeCheckpointTemplateDept(me?.department || me?.division);
   const boardDept = normalizeCheckpointTemplateDept(boardDepartment);
+  if (isProjectBoard) {
+    return myDept || "Umum";
+  }
   if (isAdminRole) {
     return boardDept || myDept || "Umum";
   }
   return myDept || boardDept || "Umum";
 }
 
-function normalizeTemplateList(rawList, deletedIds = [], targetDepartment = "") {
+function resolveTemplateFilterContext(contextOrDept = "") {
+  if (typeof contextOrDept === "string") {
+    return {
+      department: normalizeCheckpointTemplateDept(contextOrDept) || "",
+      boardId: "",
+      projectId: "",
+      isProjectBoard: false,
+    };
+  }
+  return {
+    department: normalizeCheckpointTemplateDept(contextOrDept?.department) || "",
+    boardId: String(contextOrDept?.boardId || "").trim(),
+    projectId: String(contextOrDept?.projectId || "").trim(),
+    isProjectBoard: Boolean(contextOrDept?.isProjectBoard),
+  };
+}
+
+function matchesTemplateContext(t, contextOrDept = "") {
+  if (!t || typeof t !== "object") return false;
+  const ctx = resolveTemplateFilterContext(contextOrDept);
+  const tScope = normalizeCheckpointTemplateScope(t.scope);
+  if (tScope === "project") {
+    if (!ctx.isProjectBoard) return false;
+    const tBoardId = String(t.board_id || "").trim();
+    const tProjectId = String(t.project_id || "").trim();
+    return Boolean(
+      (ctx.boardId && tBoardId && tBoardId === ctx.boardId) ||
+        (ctx.projectId && tProjectId && tProjectId === ctx.projectId)
+    );
+  }
+  const targetDeptKey = ctx.department.toLowerCase();
+  if (!targetDeptKey) return true;
+  const matchedBuiltin = DEFAULT_CHECKPOINT_PRESETS.find(
+    (b) => b.id === t.id || b.label.trim().toLowerCase() === String(t.label || "").trim().toLowerCase()
+  );
+  const tDept =
+    normalizeCheckpointTemplateDept(t.department || t.division) ||
+    matchedBuiltin?.department ||
+    "Umum";
+  return tDept.toLowerCase() === targetDeptKey;
+}
+
+function buildTemplateContextKey(ctx) {
+  const c = resolveTemplateFilterContext(ctx);
+  return `${c.isProjectBoard ? "project" : "division"}::${(c.department || "Umum").toLowerCase()}::${c.boardId}::${c.projectId}`;
+}
+
+function normalizeTemplateList(rawList, deletedIds = [], contextOrDept = "") {
   const delSet = new Set(
     [
       ...(Array.isArray(deletedIds) ? deletedIds : []),
@@ -402,7 +725,6 @@ function normalizeTemplateList(rawList, deletedIds = [], targetDepartment = "") 
       .map((x) => String(x || "").trim())
       .filter(Boolean)
   );
-  const targetDeptKey = normalizeCheckpointTemplateDept(targetDepartment).toLowerCase();
   const out = [];
   const seenIds = new Set();
   for (const t of Array.isArray(rawList) ? rawList : []) {
@@ -419,32 +741,38 @@ function normalizeTemplateList(rawList, deletedIds = [], targetDepartment = "") 
       t.id || matchedBuiltin?.id || `tpl_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`
     ).trim();
     if (!id || delSet.has(id) || seenIds.has(id)) continue;
+    const scope = normalizeCheckpointTemplateScope(t.scope);
     const dept =
       normalizeCheckpointTemplateDept(t.department || t.division) ||
       matchedBuiltin?.department ||
       "Umum";
-    if (targetDeptKey && dept.toLowerCase() !== targetDeptKey) continue;
-    seenIds.add(id);
-    out.push({
+    const candidate = {
       id,
       label,
       items,
+      scope,
       department: dept,
+      board_id: scope === "project" && t.board_id ? String(t.board_id).trim() : null,
+      project_id: scope === "project" && t.project_id ? String(t.project_id).trim() : null,
+      board_name: scope === "project" && t.board_name ? String(t.board_name).trim() : null,
       created_by: t.created_by ? String(t.created_by).trim() : null,
       created_by_name: t.created_by_name ? String(t.created_by_name).trim() : null,
       updated_by: t.updated_by ? String(t.updated_by).trim() : null,
       updated_at: t.updated_at || null,
-    });
+    };
+    if (!matchesTemplateContext(candidate, contextOrDept)) continue;
+    seenIds.add(id);
+    out.push(candidate);
   }
   return out;
 }
 
-function readSharedTemplates(ws, targetDepartment = "") {
+function readSharedTemplates(ws, contextOrDept = "") {
   const wsDel = Array.isArray(ws?.deleted_checkpoint_template_ids)
     ? ws.deleted_checkpoint_template_ids
     : [];
   if (ws?.checkpoint_templates_initialized && Array.isArray(ws?.checkpoint_templates)) {
-    return normalizeTemplateList(ws.checkpoint_templates, wsDel, targetDepartment);
+    return normalizeTemplateList(ws.checkpoint_templates, wsDel, contextOrDept);
   }
   try {
     const raw =
@@ -453,7 +781,7 @@ function readSharedTemplates(ws, targetDepartment = "") {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return normalizeTemplateList(parsed, wsDel, targetDepartment);
+        return normalizeTemplateList(parsed, wsDel, contextOrDept);
       }
     }
   } catch {}
@@ -461,43 +789,55 @@ function readSharedTemplates(ws, targetDepartment = "") {
     return normalizeTemplateList(
       [...DEFAULT_CHECKPOINT_PRESETS, ...ws.checkpoint_templates],
       wsDel,
-      targetDepartment
+      contextOrDept
     );
   }
-  return normalizeTemplateList(DEFAULT_CHECKPOINT_PRESETS, wsDel, targetDepartment);
+  return normalizeTemplateList(DEFAULT_CHECKPOINT_PRESETS, wsDel, contextOrDept);
 }
 
-function mergeDivisionTemplatesToCache(deptName, deptList) {
-  const deptKey = (normalizeCheckpointTemplateDept(deptName) || "Umum").toLowerCase();
+function mergeTemplatesToCache(ctx, scopedList) {
+  const contextKey = buildTemplateContextKey(ctx);
   try {
     const key = getSharedTemplatesStorageKey();
     const raw = localStorage.getItem(key) || localStorage.getItem("circle_checkpoint_templates");
     const existing = raw ? JSON.parse(raw) : [];
-    const others = (Array.isArray(existing) ? existing : []).filter((t) => {
-      const tDept = (normalizeCheckpointTemplateDept(t?.department || t?.division) || "Umum").toLowerCase();
-      return tDept !== deptKey;
-    });
-    localStorage.setItem(key, JSON.stringify([...others, ...(Array.isArray(deptList) ? deptList : [])]));
+    const others = (Array.isArray(existing) ? existing : []).filter(
+      (t) => !matchesTemplateContext(t, ctx)
+    );
+    localStorage.setItem(key, JSON.stringify([...others, ...(Array.isArray(scopedList) ? scopedList : [])]));
   } catch {}
   try {
     window.dispatchEvent(
       new CustomEvent("circle:checkpoint-templates-updated", {
-        detail: { department: deptName, templates: deptList },
+        detail: { contextKey, templates: scopedList },
       })
     );
   } catch {}
 }
 
-export function useCheckpointTemplates(targetDepartment = "") {
+export function useCheckpointTemplates(targetDepartment = "", options = {}) {
   const { ws, subscribe, me, userMap, t: tr } = useApp();
-  const effectiveDept = resolveEffectiveCheckpointDept(me, targetDepartment);
-  const effectiveDeptKey = effectiveDept.toLowerCase();
+  const boardId = String(options?.boardId || "").trim();
+  const projectId = String(options?.projectId || "").trim();
+  const boardName = String(options?.boardName || "").trim();
+  const rawDeptCollab = ["semua divisi", "all", "kolaborasi", "all divisions"].includes(
+    String(targetDepartment || "").trim().toLowerCase()
+  );
+  const isProjectBoard = Boolean(options?.isProjectBoard || projectId || rawDeptCollab);
+  const effectiveDept = resolveEffectiveCheckpointDept(me, targetDepartment, isProjectBoard);
+  const filterCtx = {
+    department: effectiveDept,
+    boardId,
+    projectId,
+    isProjectBoard,
+  };
+  const contextKey = buildTemplateContextKey(filterCtx);
 
-  const [templates, setTemplates] = useState(() => readSharedTemplates(ws, effectiveDept));
+  const [templates, setTemplates] = useState(() => readSharedTemplates(ws, filterCtx));
 
   useEffect(() => {
-    setTemplates(readSharedTemplates(ws, effectiveDept));
-  }, [effectiveDept]);
+    setTemplates(readSharedTemplates(ws, filterCtx));
+  }, [contextKey]);
 
   useEffect(() => {
     if (Array.isArray(ws?.deleted_checkpoint_template_ids) && ws.deleted_checkpoint_template_ids.length > 0) {
@@ -507,17 +847,24 @@ export function useCheckpointTemplates(targetDepartment = "") {
       const normalized = normalizeTemplateList(
         ws.checkpoint_templates,
         ws.deleted_checkpoint_template_ids,
-        effectiveDept
+        filterCtx
       );
       setTemplates(normalized);
-      mergeDivisionTemplatesToCache(effectiveDept, normalized);
+      mergeTemplatesToCache(filterCtx, normalized);
     }
-  }, [ws?.checkpoint_templates, ws?.deleted_checkpoint_template_ids, effectiveDept]);
+  }, [ws?.checkpoint_templates, ws?.deleted_checkpoint_template_ids, contextKey]);
 
   useEffect(() => {
     let active = true;
     api
-      .get("/workspace/checkpoint-templates", { params: { department: effectiveDept } })
+      .get("/workspace/checkpoint-templates", {
+        params: {
+          department: effectiveDept,
+          ...(boardId ? { board_id: boardId } : {}),
+          ...(projectId ? { project_id: projectId } : {}),
+          ...(isProjectBoard ? { is_project_board: "1" } : {}),
+        },
+      })
       .then((res) => {
         if (!active) return;
         const delIds = Array.isArray(res.data?.deleted_ids) ? res.data.deleted_ids : [];
@@ -525,16 +872,16 @@ export function useCheckpointTemplates(targetDepartment = "") {
           recordDeletedCheckpointTemplateIds(delIds);
         }
         if (Array.isArray(res.data?.templates)) {
-          const normalized = normalizeTemplateList(res.data.templates, delIds, effectiveDept);
+          const normalized = normalizeTemplateList(res.data.templates, delIds, filterCtx);
           setTemplates(normalized);
-          mergeDivisionTemplatesToCache(effectiveDept, normalized);
+          mergeTemplatesToCache(filterCtx, normalized);
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [effectiveDept]);
+  }, [contextKey]);
 
   useEffect(() => {
     if (!subscribe) return undefined;
@@ -546,9 +893,9 @@ export function useCheckpointTemplates(targetDepartment = "") {
           recordDeletedCheckpointTemplateIds(delIds);
         }
         if (Array.isArray(evt.templates)) {
-          const normalized = normalizeTemplateList(evt.templates, delIds, effectiveDept);
+          const normalized = normalizeTemplateList(evt.templates, delIds, filterCtx);
           setTemplates(normalized);
-          mergeDivisionTemplatesToCache(effectiveDept, normalized);
+          mergeTemplatesToCache(filterCtx, normalized);
         }
       } else if (
         (evt.type === "workspace:updated" || evt.type === "workspace:changed") &&
@@ -563,28 +910,25 @@ export function useCheckpointTemplates(targetDepartment = "") {
         const normalized = normalizeTemplateList(
           evt.data.checkpoint_templates,
           delIds,
-          effectiveDept
+          filterCtx
         );
         setTemplates(normalized);
-        mergeDivisionTemplatesToCache(effectiveDept, normalized);
+        mergeTemplatesToCache(filterCtx, normalized);
       }
     });
-  }, [subscribe, effectiveDept]);
+  }, [subscribe, contextKey]);
 
   useEffect(() => {
     const onLocalSync = (e) => {
-      const evtDeptKey = (
-        normalizeCheckpointTemplateDept(e?.detail?.department) || "Umum"
-      ).toLowerCase();
-      if (evtDeptKey === effectiveDeptKey && Array.isArray(e?.detail?.templates)) {
+      if (e?.detail?.contextKey === contextKey && Array.isArray(e?.detail?.templates)) {
         setTemplates(e.detail.templates);
       }
     };
     window.addEventListener("circle:checkpoint-templates-updated", onLocalSync);
     return () => window.removeEventListener("circle:checkpoint-templates-updated", onLocalSync);
-  }, [effectiveDeptKey]);
+  }, [contextKey]);
 
-  const addTemplate = async (label, items) => {
+  const addTemplate = async (label, items, targetScope = "division") => {
     const cleanLabel = String(label || "").trim();
     const cleanItems = (Array.isArray(items) ? items : [])
       .map((x) => String(x || "").trim())
@@ -597,11 +941,17 @@ export function useCheckpointTemplates(targetDepartment = "") {
       toast.error(tr("cp_tpl_stage_required", "Tambahkan minimal 1 tahap checkpoint untuk template"));
       return false;
     }
+    const resolvedScope = isProjectBoard && targetScope === "project" ? "project" : "division";
     const newTpl = {
       id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       label: cleanLabel,
       items: cleanItems,
+      scope: resolvedScope,
       department: effectiveDept,
+      ...(resolvedScope === "project" && boardId ? { board_id: boardId } : {}),
+      ...(resolvedScope === "project" && projectId ? { project_id: projectId } : {}),
+      ...(resolvedScope === "project" && boardName ? { board_name: boardName } : {}),
+      ...(isProjectBoard ? { is_project_board: true } : {}),
       created_by: me?.user_id || null,
       created_by_name: me?.name || null,
       updated_by: me?.user_id || null,
@@ -610,14 +960,14 @@ export function useCheckpointTemplates(targetDepartment = "") {
     const prevTemplates = templates;
     const optimistic = [...templates, newTpl];
     setTemplates(optimistic);
-    mergeDivisionTemplatesToCache(effectiveDept, optimistic);
+    mergeTemplatesToCache(filterCtx, optimistic);
 
     try {
       const res = await api.post("/workspace/checkpoint-templates", newTpl);
       if (Array.isArray(res.data?.templates)) {
-        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, effectiveDept);
+        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, filterCtx);
         setTemplates(normalized);
-        mergeDivisionTemplatesToCache(effectiveDept, normalized);
+        mergeTemplatesToCache(filterCtx, normalized);
       }
       void syncWorkspaceMirror(api, true);
       toast.success(
@@ -626,13 +976,13 @@ export function useCheckpointTemplates(targetDepartment = "") {
       return res.data?.template || newTpl;
     } catch (e) {
       setTemplates(prevTemplates);
-      mergeDivisionTemplatesToCache(effectiveDept, prevTemplates);
+      mergeTemplatesToCache(filterCtx, prevTemplates);
       toast.error(errMsg(e));
       return false;
     }
   };
 
-  const updateTemplate = async (id, label, items, oldLabel = "") => {
+  const updateTemplate = async (id, label, items, oldLabel = "", targetScope = null) => {
     const cleanLabel = String(label || "").trim();
     const cleanItems = (Array.isArray(items) ? items : [])
       .map((x) => String(x || "").trim())
@@ -645,6 +995,26 @@ export function useCheckpointTemplates(targetDepartment = "") {
       toast.error(tr("cp_tpl_stage_required", "Tambahkan minimal 1 tahap checkpoint untuk template"));
       return false;
     }
+    const existingTpl = templates.find((t) => (t.id && id ? t.id === id : t.label === (oldLabel || cleanLabel)));
+    if (existingTpl && (isProjectBoard || existingTpl.scope === "project")) {
+      const creatorId = String(existingTpl.created_by || "").trim();
+      const myId = String(me?.user_id || "").trim();
+      if (!creatorId || !myId || creatorId !== myId) {
+        const creatorName =
+          existingTpl.created_by_name || (creatorId ? userMap?.[creatorId]?.name : "") || "";
+        toast.error(
+          creatorName
+            ? `Hanya ${creatorName} (pembuat template) yang dapat mengedit template ini`
+            : tr("cp_edit_tpl_owner_only", "Hanya pembuat template yang dapat mengedit template ini")
+        );
+        return false;
+      }
+    }
+
+    const nextScope =
+      isProjectBoard && targetScope
+        ? normalizeCheckpointTemplateScope(targetScope)
+        : existingTpl?.scope || "division";
     const targetId = String(id || oldLabel || cleanLabel).trim();
     const nowIso = new Date().toISOString();
     const prevTemplates = templates;
@@ -654,14 +1024,18 @@ export function useCheckpointTemplates(targetDepartment = "") {
             ...t,
             label: cleanLabel,
             items: cleanItems,
-            department: t.department || effectiveDept,
+            scope: nextScope,
+            department: nextScope === "project" ? effectiveDept : (t.department || effectiveDept),
+            board_id: nextScope === "project" ? (boardId || t.board_id || null) : null,
+            project_id: nextScope === "project" ? (projectId || t.project_id || null) : null,
+            board_name: nextScope === "project" ? (boardName || t.board_name || null) : null,
             updated_by: me?.user_id || t.updated_by || null,
             updated_at: nowIso,
           }
         : t
     );
     setTemplates(optimistic);
-    mergeDivisionTemplatesToCache(effectiveDept, optimistic);
+    mergeTemplatesToCache(filterCtx, optimistic);
 
     try {
       const res = await api.put(
@@ -671,12 +1045,17 @@ export function useCheckpointTemplates(targetDepartment = "") {
           items: cleanItems,
           old_label: oldLabel,
           department: effectiveDept,
+          scope: nextScope,
+          ...(boardId ? { board_id: boardId } : {}),
+          ...(projectId ? { project_id: projectId } : {}),
+          ...(boardName ? { board_name: boardName } : {}),
+          ...(isProjectBoard ? { is_project_board: true } : {}),
         }
       );
       if (Array.isArray(res.data?.templates)) {
-        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, effectiveDept);
+        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, filterCtx);
         setTemplates(normalized);
-        mergeDivisionTemplatesToCache(effectiveDept, normalized);
+        mergeTemplatesToCache(filterCtx, normalized);
       }
       void syncWorkspaceMirror(api, true);
       toast.success(
@@ -685,7 +1064,7 @@ export function useCheckpointTemplates(targetDepartment = "") {
       return res.data?.template || true;
     } catch (e) {
       setTemplates(prevTemplates);
-      mergeDivisionTemplatesToCache(effectiveDept, prevTemplates);
+      mergeTemplatesToCache(filterCtx, prevTemplates);
       toast.error(errMsg(e));
       return false;
     }
@@ -709,8 +1088,16 @@ export function useCheckpointTemplates(targetDepartment = "") {
 
     const resolvedId = String(target.id || id || "").trim();
     try {
+      const qs = new URLSearchParams({
+        label: label || target.label || "",
+        department: effectiveDept,
+      });
+      if (boardId) qs.set("board_id", boardId);
+      if (projectId) qs.set("project_id", projectId);
+      if (isProjectBoard) qs.set("is_project_board", "1");
+
       const res = await api.delete(
-        `/workspace/checkpoint-templates/${encodeURIComponent(resolvedId || label || "unknown")}?label=${encodeURIComponent(label || target.label || "")}&department=${encodeURIComponent(effectiveDept)}`
+        `/workspace/checkpoint-templates/${encodeURIComponent(resolvedId || label || "unknown")}?${qs.toString()}`
       );
       if (resolvedId) {
         recordDeletedCheckpointTemplateIds([resolvedId]);
@@ -719,15 +1106,15 @@ export function useCheckpointTemplates(targetDepartment = "") {
         recordDeletedCheckpointTemplateIds(res.data.deleted_ids);
       }
       if (Array.isArray(res.data?.templates)) {
-        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, effectiveDept);
+        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, filterCtx);
         setTemplates(normalized);
-        mergeDivisionTemplatesToCache(effectiveDept, normalized);
+        mergeTemplatesToCache(filterCtx, normalized);
       } else {
         const next = templates.filter((t) =>
           t.id && resolvedId ? t.id !== resolvedId : t.label !== label
         );
         setTemplates(next);
-        mergeDivisionTemplatesToCache(effectiveDept, next);
+        mergeTemplatesToCache(filterCtx, next);
       }
       void syncWorkspaceMirror(api, true);
       toast.success(
@@ -742,6 +1129,7 @@ export function useCheckpointTemplates(targetDepartment = "") {
 
   return {
     department: effectiveDept,
+    isProjectBoard,
     allPresets: templates,
     customTemplates: templates,
     addTemplate,
@@ -750,10 +1138,25 @@ export function useCheckpointTemplates(targetDepartment = "") {
   };
 }
 
-export function CheckpointPresetBar({ onApply, currentCheckpoints = [], department = "", testidPrefix = "preset-btn" }) {
+export function CheckpointPresetBar({
+  onApply,
+  currentCheckpoints = [],
+  department = "",
+  boardId = "",
+  projectId = "",
+  boardName = "",
+  isProjectBoard = false,
+  testidPrefix = "preset-btn",
+}) {
   const { me, userMap, t: tr } = useApp();
-  const { department: activeDept, allPresets, addTemplate, updateTemplate, removeTemplate } =
-    useCheckpointTemplates(department);
+  const {
+    department: activeDept,
+    isProjectBoard: activeIsProject,
+    allPresets,
+    addTemplate,
+    updateTemplate,
+    removeTemplate,
+  } = useCheckpointTemplates(department, { boardId, projectId, boardName, isProjectBoard });
   const [creating, setCreating] = useState(false);
   const [editingTpl, setEditingTpl] = useState(null);
   const [confirmDeleteTpl, setConfirmDeleteTpl] = useState(null);
@@ -761,6 +1164,7 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
   const [tplName, setTplName] = useState("");
   const [tplItems, setTplItems] = useState([""]);
   const [stageInput, setStageInput] = useState("");
+  const [saveScope, setSaveScope] = useState("division");
 
   const openCreatorWithCurrent = () => {
     const existingTitles = (currentCheckpoints || [])
@@ -768,6 +1172,7 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
       .filter(Boolean);
     setConfirmDeleteTpl(null);
     setEditingTpl(null);
+    setSaveScope("division");
     setTplName("");
     setTplItems(
       existingTitles.length > 0
@@ -781,15 +1186,27 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
   const openEditorForTemplate = (preset) => {
     if (!preset) return;
     const creatorId = String(preset.created_by || "").trim();
+    const myId = String(me?.user_id || "").trim();
+    const isOwner = Boolean(creatorId && myId && creatorId === myId);
     const creatorName =
       preset.created_by_name || (creatorId ? userMap?.[creatorId]?.name : "") || "";
+    if ((activeIsProject || preset.scope === "project") && !isOwner) {
+      toast.error(
+        creatorName
+          ? `Hanya ${creatorName} (pembuat template) yang dapat mengedit template ini`
+          : tr("cp_edit_tpl_owner_only", "Hanya pembuat template yang dapat mengedit template ini")
+      );
+      return;
+    }
     setConfirmDeleteTpl(null);
     setEditingTpl({
       id: preset.id,
       label: preset.label,
+      scope: preset.scope || "division",
       created_by: creatorId || null,
       creatorName,
     });
+    setSaveScope(preset.scope === "project" && activeIsProject ? "project" : "division");
     setTplName(preset.label || "");
     setTplItems(Array.isArray(preset.items) && preset.items.length > 0 ? [...preset.items] : [""]);
     setStageInput("");
@@ -799,6 +1216,7 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
   const closeBuilder = () => {
     setCreating(false);
     setEditingTpl(null);
+    setSaveScope("division");
     setTplName("");
     setTplItems([""]);
     setStageInput("");
@@ -816,13 +1234,20 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
       ...tplItems.map((x) => x.trim()).filter(Boolean),
       ...(stageInput.trim() ? [stageInput.trim()] : []),
     ];
+    const targetScope = activeIsProject ? saveScope : "division";
     if (editingTpl) {
-      const updated = await updateTemplate(editingTpl.id, tplName, finalItems, editingTpl.label);
+      const updated = await updateTemplate(
+        editingTpl.id,
+        tplName,
+        finalItems,
+        editingTpl.label,
+        targetScope
+      );
       if (updated) {
         closeBuilder();
       }
     } else {
-      const created = await addTemplate(tplName, finalItems);
+      const created = await addTemplate(tplName, finalItems, targetScope);
       if (created) {
         closeBuilder();
       }
@@ -838,6 +1263,14 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
           {activeDept && (
             <span className="rounded-md border border-brand/25 bg-brand/8 px-1.5 py-0.5 text-[10px] font-bold text-brand">
               Divisi {activeDept}
+            </span>
+          )}
+          {activeIsProject && (
+            <span
+              className="rounded-md border border-sky-300/70 bg-sky-50 px-1.5 py-0.5 text-[10px] font-bold text-sky-700 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+              title="Di Board Project, Anda hanya melihat template divisi Anda sendiri dan template khusus Board Project ini"
+            >
+              {boardName ? `Project: ${boardName}` : "Board Project"}
             </span>
           )}
         </p>
@@ -873,19 +1306,33 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
 
       {allPresets.length === 0 ? (
         <p className="rounded-lg border border-dashed border-border/80 bg-surface/60 px-3 py-2 text-[11px] text-sub">
-          Belum ada template checkpoint untuk divisi <b className="text-ink">{activeDept}</b>. Klik{" "}
-          <span className="font-semibold text-brand">+ Buat Template</span> untuk membuat dan membagikan ke sesama divisi.
+          {activeIsProject ? (
+            <>
+              Belum ada template divisi <b className="text-ink">{activeDept}</b> atau template khusus Board Project ini. Klik{" "}
+              <span className="font-semibold text-brand">+ Buat Template</span> lalu pilih simpan ke Divisi atau Board Project.
+            </>
+          ) : (
+            <>
+              Belum ada template checkpoint untuk divisi <b className="text-ink">{activeDept}</b>. Klik{" "}
+              <span className="font-semibold text-brand">+ Buat Template</span> untuk membuat dan membagikan ke sesama divisi.
+            </>
+          )}
         </p>
       ) : (
         <div className="flex flex-wrap gap-1.5 w-full min-w-0">
           {allPresets.map((p) => {
             const creatorId = String(p.created_by || "").trim();
             const isOwner = Boolean(creatorId && me?.user_id && creatorId === String(me.user_id).trim());
+            const isProjectTpl = p.scope === "project";
+            const canEdit = activeIsProject || isProjectTpl ? isOwner : true;
             const creatorName =
               p.created_by_name || (creatorId ? userMap?.[creatorId]?.name : "") || "";
             const isConfirming =
               confirmDeleteTpl &&
               (confirmDeleteTpl.id ? confirmDeleteTpl.id === p.id : confirmDeleteTpl.label === p.label);
+            const scopeTitleLabel = isProjectTpl
+              ? `template Board Project`
+              : `template divisi ${activeDept}`;
             return (
               <div
                 key={p.id || p.label}
@@ -894,7 +1341,9 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
                     ? "border-rose-400 bg-rose-50/50 dark:bg-rose-950/20"
                     : editingTpl && (editingTpl.id === p.id || editingTpl.label === p.label)
                       ? "border-brand bg-brand/5"
-                      : "border-slate-200 dark:border-slate-700"
+                      : isProjectTpl
+                        ? "border-sky-300/80 dark:border-sky-800"
+                        : "border-slate-200 dark:border-slate-700"
                 }`}
               >
                 <button
@@ -902,29 +1351,36 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
                   onClick={() => onApply(p.items)}
                   title={
                     isOwner
-                      ? `Terapkan template divisi ${activeDept} (dibuat oleh Anda)`
+                      ? `Terapkan ${scopeTitleLabel} (dibuat oleh Anda)`
                       : creatorName
-                        ? `Terapkan template divisi ${activeDept} (dibagikan oleh ${creatorName})`
-                        : `Terapkan template checkpoint divisi ${activeDept}`
+                        ? `Terapkan ${scopeTitleLabel} (dibagikan oleh ${creatorName})`
+                        : `Terapkan ${scopeTitleLabel}`
                   }
-                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-semibold hover:text-brand transition-colors cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 pl-2.5 ${canEdit || isOwner ? "pr-1.5" : "pr-2.5"} py-1 text-xs font-semibold hover:text-brand transition-colors cursor-pointer`}
                   data-testid={`${testidPrefix}-${String(p.label).toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
                 >
                   <span>{p.label}</span>
                   <span className="text-[10px] text-sub font-normal">+{p.items.length} {tr("cp_stage_unit", "tahap")}</span>
+                  {isProjectTpl && (
+                    <span className="rounded bg-sky-100 px-1 py-0.2 text-[9px] font-bold text-sky-700 dark:bg-sky-950 dark:text-sky-300">
+                      Project
+                    </span>
+                  )}
                 </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openEditorForTemplate(p);
-                  }}
-                  title={tr("cp_edit_tpl_title", "Ubah template")}
-                  className={`${isOwner ? "px-1" : "pl-1 pr-2.5"} text-sub hover:text-brand transition-colors cursor-pointer`}
-                  data-testid={`edit-template-${p.id || p.label}`}
-                >
-                  <Pencil size={11} />
-                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openEditorForTemplate(p);
+                    }}
+                    title={tr("cp_edit_tpl_title", "Ubah template")}
+                    className={`${isOwner ? "px-1" : "pl-1 pr-2.5"} text-sub hover:text-brand transition-colors cursor-pointer`}
+                    data-testid={`edit-template-${p.id || p.label}`}
+                  >
+                    <Pencil size={11} />
+                  </button>
+                )}
                 {isOwner && (
                   <button
                     type="button"
@@ -1001,13 +1457,17 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
                   : tr("cp_tpl_builder_title", "Buat Template Checkpoint Sendiri")}
               </span>
               <p className="text-[11px] text-sub">
-                {editingTpl
-                  ? editingTpl.created_by && editingTpl.created_by === me?.user_id
-                    ? `Divisi ${activeDept} · dibuat oleh Anda · hanya Anda yang dapat menghapus`
-                    : editingTpl.creatorName
-                      ? `Divisi ${activeDept} · dibagikan oleh ${editingTpl.creatorName} · hanya pembuat yang dapat menghapus`
-                      : `Divisi ${activeDept} · hanya pembuat yang dapat menghapus`
-                  : `Dibagikan khusus sesama divisi ${activeDept} · hanya Anda yang dapat menghapus`}
+                {activeIsProject
+                  ? saveScope === "project"
+                    ? `Disimpan ke Board Project ${boardName || "ini"} · hanya Anda yang dapat mengedit & menghapus`
+                    : `Disimpan ke Divisi ${activeDept} (tidak terlihat oleh divisi lain) · hanya Anda yang dapat mengedit & menghapus`
+                  : editingTpl
+                    ? editingTpl.created_by && editingTpl.created_by === me?.user_id
+                      ? `Divisi ${activeDept} · dibuat oleh Anda · hanya Anda yang dapat menghapus`
+                      : editingTpl.creatorName
+                        ? `Divisi ${activeDept} · dibagikan oleh ${editingTpl.creatorName} · hanya pembuat yang dapat menghapus`
+                        : `Divisi ${activeDept} · hanya pembuat yang dapat menghapus`
+                    : `Dibagikan khusus sesama divisi ${activeDept} · hanya Anda yang dapat menghapus`}
               </p>
             </div>
             <button
@@ -1018,6 +1478,51 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], departme
               <X size={13} />
             </button>
           </div>
+
+          {activeIsProject && (
+            <div className="rounded-lg border border-border bg-surface2/60 p-2" data-testid="template-scope-picker">
+              <p className="mb-1.5 text-[11px] font-semibold text-sub">
+                {tr("cp_tpl_save_target_label", "Simpan & bagikan ke:")}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSaveScope("division")}
+                  className={`flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                    saveScope === "division"
+                      ? "border-brand bg-brand/10 text-ink"
+                      : "border-border bg-surface text-sub hover:border-brand/40"
+                  }`}
+                  data-testid="template-scope-division-btn"
+                >
+                  <span className="text-[11px] font-bold text-ink">
+                    {tr("cp_tpl_scope_division", "Divisi Saya")} ({activeDept})
+                  </span>
+                  <span className="text-[10px] text-sub">
+                    Hanya terlihat oleh Anda & sesama divisi {activeDept}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSaveScope("project")}
+                  className={`flex flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                    saveScope === "project"
+                      ? "border-sky-500 bg-sky-50 text-ink dark:bg-sky-950/40"
+                      : "border-border bg-surface text-sub hover:border-sky-400/60"
+                  }`}
+                  data-testid="template-scope-project-btn"
+                >
+                  <span className="text-[11px] font-bold text-ink">
+                    {tr("cp_tpl_scope_project", "Board Project ini")}
+                  </span>
+                  <span className="text-[10px] text-sub">
+                    Terlihat oleh anggota {boardName || "project ini"} · edit & hapus khusus Anda
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
           <input
             value={tplName}
             onChange={(e) => setTplName(e.target.value)}
@@ -1119,35 +1624,154 @@ export function ProgressBar({ value, small }) {
 
 export function CommentItem({ c, t, reload, showCheckpoint }) {
   const { userMap, t: tr } = useApp();
+  const [previewImg, setPreviewImg] = useState(null);
   const cp = showCheckpoint && c.checkpoint_id && (t.checkpoints || []).find((x) => x.id === c.checkpoint_id);
   const issue = c.kind === "issue";
+  const attachments = Array.isArray(c.attachments) ? c.attachments.filter((a) => a && (a.id || a.url)) : [];
   const toggle = () => api.patch(`/tasks/${t.id}/comments/${c.id}`, { resolved: !c.resolved }).then(reload).catch((e) => toast.error(errMsg(e)));
+
+  useEffect(() => {
+    if (!previewImg) return;
+    const onKey = (e) => {
+      if (e.key === "Escape") setPreviewImg(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [previewImg]);
+
   return (
-    <div className="mb-3 flex gap-2.5" data-testid={`comment-${c.id}`}>
-      <Link to={`/people/${c.author_id}`} className="shrink-0 h-fit rounded-full">
-        <Avatar user={userMap[c.author_id]} size={28} showStatus={false} />
-      </Link>
-      <div className={`min-w-0 flex-1 rounded-2xl px-3 py-2 ${issue && !c.resolved ? "border border-rose-300 bg-rose-50 dark:bg-rose-500/10" : "bg-surface2"}`}>
-        <p className="flex flex-wrap items-center gap-x-1.5 text-xs">
-          <Link to={`/people/${c.author_id}`} className="font-bold text-ink hover:underline">
-            {userMap[c.author_id]?.name}
-          </Link>
-          <span className="text-sub">{rel(c.created_at)}</span>
-          {cp && <span className="rounded-full bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">↳ {cp.title}</span>}
-          {issue && (
-            <span className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${c.resolved ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300" : "bg-rose-500 text-white"}`} data-testid={`comment-issue-badge-${c.id}`}>
-              <AlertTriangle size={10} />{c.resolved ? tr("cp_issue_resolved", "Kendala selesai") : tr("cp_issue_active", "Kendala")}
-            </span>
+    <>
+      <div className="flex items-start gap-3" data-testid={`comment-${c.id}`}>
+        <Link to={`/people/${c.author_id}`} className="mt-0.5 shrink-0 h-fit rounded-full">
+          <Avatar user={userMap[c.author_id]} size={32} showStatus={false} />
+        </Link>
+        <div
+          className={`min-w-0 flex-1 rounded-2xl border px-4 py-3 ${
+            issue && !c.resolved
+              ? "border-rose-300 bg-rose-50/80 dark:border-rose-800 dark:bg-rose-500/10"
+              : "border-border/60 bg-surface2/65"
+          }`}
+        >
+          <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+            <Link to={`/people/${c.author_id}`} className="font-bold text-ink hover:underline">
+              {userMap[c.author_id]?.name || tr("task_user_fallback", "Pengguna")}
+            </Link>
+            <span className="text-[11px] text-sub">· {rel(c.created_at)}</span>
+            {cp && (
+              <span className="rounded-md bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub border border-border/60">
+                ↳ {cp.title}
+              </span>
+            )}
+            {issue && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                  c.resolved
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300"
+                    : "bg-rose-500 text-white"
+                }`}
+                data-testid={`comment-issue-badge-${c.id}`}
+              >
+                <AlertTriangle size={10} />
+                {c.resolved ? tr("cp_issue_resolved", "Kendala selesai") : tr("cp_issue_active", "Kendala")}
+              </span>
+            )}
+          </div>
+
+          {Boolean(String(c.text || "").trim()) && (
+            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-ink">
+              <MentionText text={c.text} mentionIds={c.mention_ids} />
+            </p>
           )}
-        </p>
-        <p className="whitespace-pre-wrap text-sm"><MentionText text={c.text} mentionIds={c.mention_ids} /></p>
-        {issue && (
-          <button onClick={toggle} className="mt-1 flex items-center gap-1 text-xs font-semibold text-brand hover:underline" data-testid={`comment-resolve-${c.id}`}>
-            {c.resolved ? <><RotateCcw size={11} />{tr("cp_reopen_btn", "Buka lagi")}</> : <><CheckCircle2 size={11} />{tr("cp_mark_done_btn", "Tandai selesai")}</>}
-          </button>
-        )}
+
+          {attachments.length > 0 && (
+            <div className={`${String(c.text || "").trim() ? "mt-2.5" : "mt-1"} flex flex-wrap gap-2.5`}>
+              {attachments.map((att, idx) => {
+                const src = resolveCommentAttachmentUrl(att);
+                if (!src) return null;
+                return (
+                  <button
+                    key={att.id || att.url || idx}
+                    type="button"
+                    onClick={() => setPreviewImg({ src, name: att.name || "gambar.png" })}
+                    className="group relative overflow-hidden rounded-xl border border-border/80 bg-surface shadow-xs transition hover:border-brand/60 cursor-zoom-in"
+                    title={att.name || "Lihat gambar"}
+                    data-testid={`comment-img-${c.id}-${idx}`}
+                  >
+                    <img
+                      src={src}
+                      alt={att.name || "Lampiran komentar"}
+                      loading="lazy"
+                      className="max-h-52 max-w-[240px] object-cover transition duration-200 group-hover:scale-[1.02]"
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {issue && (
+            <button
+              onClick={toggle}
+              className="mt-2.5 flex items-center gap-1 text-xs font-semibold text-brand hover:underline cursor-pointer"
+              data-testid={`comment-resolve-${c.id}`}
+            >
+              {c.resolved ? (
+                <>
+                  <RotateCcw size={11} />
+                  {tr("cp_reopen_btn", "Buka lagi")}
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 size={11} />
+                  {tr("cp_mark_done_btn", "Tandai selesai")}
+                </>
+              )}
+            </button>
+          )}
+        </div>
       </div>
-    </div>
+
+      {previewImg && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+          onClick={() => setPreviewImg(null)}
+          role="dialog"
+          aria-modal="true"
+        >
+          <div
+            className="relative flex max-h-[90vh] max-w-[90vw] flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex w-full items-center justify-between gap-3 rounded-xl bg-slate-900/90 px-4 py-2 text-xs text-white">
+              <span className="truncate font-semibold">{previewImg.name}</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={`${previewImg.src}${previewImg.src.includes("?") ? "&" : "?"}download=1`}
+                  download={previewImg.name}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-semibold hover:bg-white/25"
+                >
+                  <Download size={13} />
+                  <span>Unduh</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPreviewImg(null)}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+                  aria-label="Tutup pratinjau"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+            <img
+              src={previewImg.src}
+              alt={previewImg.name}
+              className="max-h-[78vh] max-w-[88vw] rounded-2xl object-contain shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1155,16 +1779,46 @@ function Thread({ t, cp, reload }) {
   const { users, userMap, me, t: tr } = useApp();
   const [text, setText] = useState("");
   const [mentionIds, setMentionIds] = useState([]);
+  const [attachments, setAttachments] = useState([]);
+  const [uploading, setUploading] = useState(false);
   const [issue, setIssue] = useState(false);
   const [busy, setBusy] = useState(false);
   const list = (t.comments || []).filter((c) => c.checkpoint_id === cp.id);
+
+  const handleAddFiles = async (files) => {
+    const remaining = Math.max(0, 10 - attachments.length);
+    if (remaining <= 0) {
+      toast.error("Maksimal 10 gambar per komentar.");
+      return;
+    }
+    const batch = files.slice(0, remaining);
+    setUploading(true);
+    try {
+      for (const f of batch) {
+        if (f.size > 10 * 1024 * 1024) {
+          toast.error(`Ukuran ${f.name} melebihi 10 MB.`);
+          continue;
+        }
+        const up = await uploadFile(f);
+        if (up?.id || up?.url) {
+          setAttachments((prev) => [...prev, up]);
+        }
+      }
+    } catch (e) {
+      toast.error(errMsg(e, "Gagal mengunggah gambar"));
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const send = async () => {
-    if (!text.trim() || busy) return;
+    if ((!text.trim() && attachments.length === 0) || busy || uploading) return;
     const ids = extractCommentMentions(text, mentionIds, users);
     setBusy(true);
     try {
       await api.post(`/tasks/${t.id}/comments`, {
-        text,
+        text: text.trim(),
+        attachments,
         checkpoint_id: cp.id,
         kind: issue ? "issue" : "update",
         mention_ids: ids,
@@ -1178,6 +1832,7 @@ function Thread({ t, cp, reload }) {
       }
       setText("");
       setMentionIds([]);
+      setAttachments([]);
       setIssue(false);
       reload();
     } catch (e) {
@@ -1186,45 +1841,73 @@ function Thread({ t, cp, reload }) {
       setBusy(false);
     }
   };
+
   return (
-    <div className="border-t bg-surface2/40 p-3" data-testid={`checkpoint-thread-${cp.id}`}>
-      {list.map((c) => <CommentItem key={c.id} c={c} t={t} reload={reload} />)}
-      {!list.length && <p className="mb-2 text-xs text-sub">{tr("cp_thread_empty", "Belum ada laporan untuk checkpoint ini.")}</p>}
+    <div className="space-y-3.5 border-t bg-surface2/40 p-3.5" data-testid={`checkpoint-thread-${cp.id}`}>
+      {list.length > 0 ? (
+        <div className="space-y-3">
+          {list.map((c) => <CommentItem key={c.id} c={c} t={t} reload={reload} />)}
+        </div>
+      ) : (
+        <p className="text-xs text-sub">{tr("cp_thread_empty", "Belum ada laporan untuk checkpoint ini.")}</p>
+      )}
       <CommentMentionInput
+        unified
         value={text}
         onChange={setText}
         mentionIds={mentionIds}
         onMentionIdsChange={setMentionIds}
+        attachments={attachments}
+        onAddFiles={handleAddFiles}
+        onRemoveAttachment={(att, idx) =>
+          setAttachments((prev) => prev.filter((x, i) => (att.id ? x.id !== att.id : i !== idx)))
+        }
+        uploading={uploading}
         onSubmit={send}
         placeholder={issue ? tr("cp_thread_issue_ph", "Ceritakan kendalanya… ketik @Nama untuk tag rekan") : tr("cp_thread_normal_ph", "Tulis progres atau diskusi… ketik @Nama untuk tag rekan")}
         testid={`checkpoint-comment-input-${cp.id}`}
-        textareaClassName="min-h-[60px] w-full rounded-xl border bg-surface p-2.5 text-sm outline-none focus:border-brand"
+        footerLeftExtra={
+          <button
+            type="button"
+            onClick={() => setIssue(!issue)}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+              issue
+                ? "border-rose-400 bg-rose-500 text-white"
+                : "border-border bg-surface text-sub hover:border-rose-300 hover:text-rose-600"
+            }`}
+            data-testid={`checkpoint-issue-toggle-${cp.id}`}
+          >
+            <Flag size={12} />
+            <span>{tr("cp_report_issue_btn", "Kendala")}</span>
+          </button>
+        }
+        footerRightSlot={
+          <button
+            type="button"
+            onClick={send}
+            disabled={busy || uploading || (!text.trim() && attachments.length === 0)}
+            className="btn-accent h-8 px-4 text-xs font-semibold disabled:opacity-40 cursor-pointer"
+            data-testid={`checkpoint-comment-submit-${cp.id}`}
+          >
+            {busy ? tr("cp_sending_btn", "Mengirim…") : tr("cp_send_btn", "Kirim")}
+          </button>
+        }
       />
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <button
-          onClick={() => setIssue(!issue)}
-          className={`flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold transition-colors ${issue ? "border-rose-400 bg-rose-500 text-white" : "text-sub hover:text-ink"}`}
-          data-testid={`checkpoint-issue-toggle-${cp.id}`}
-        >
-          <Flag size={12} />{tr("cp_report_issue_btn", "Laporkan kendala")}
-        </button>
-        <button
-          onClick={send}
-          disabled={busy || !text.trim()}
-          className="btn-accent h-8 px-4 text-xs font-semibold disabled:opacity-40"
-          data-testid={`checkpoint-comment-submit-${cp.id}`}
-        >
-          {busy ? tr("cp_sending_btn", "Mengirim…") : tr("cp_send_btn", "Kirim")}
-        </button>
-      </div>
     </div>
   );
 }
 
 export default function Checkpoints({ t, ro, patch, reload, members, emptyMessage }) {
   const { userMap, me, boards = [], t: tr } = useApp();
-  const taskBoard = boards.find((b) => b && b.id === t?.board_id);
+  const taskBoard = boards.find((b) => b && b.id === t?.board_id) || (t?.project_id ? boards.find((b) => b && b.project_id === t.project_id) : null);
   const taskDivision = t?.department || taskBoard?.department || "";
+  const isProjectBoard = Boolean(
+    isBoardCollaborative(taskBoard) ||
+      t?.project_id ||
+      ["semua divisi", "all", "kolaborasi", "all divisions"].includes(
+        String(taskDivision || "").trim().toLowerCase()
+      )
+  );
   const defaultTaskPic = t.assignee_id || t.assignee_ids?.[0] || null;
   const rawCps = t.checkpoints || [];
   const cps = rawCps.map((c, i) => {
@@ -1373,6 +2056,10 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
             onApply={applyPreset}
             currentCheckpoints={cps}
             department={taskDivision}
+            boardId={t?.board_id || taskBoard?.id || ""}
+            projectId={t?.project_id || taskBoard?.project_id || ""}
+            boardName={taskBoard?.name || ""}
+            isProjectBoard={isProjectBoard}
             testidPrefix="preset-detail-btn"
           />
         </div>

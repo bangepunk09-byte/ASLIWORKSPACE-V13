@@ -22,11 +22,24 @@ import {
 } from "../lib/workspaceCaches";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
 import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
-import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesUtils";
+import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesCache";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
 import { setCachedDriveShortcuts } from "../data/initialDriveShortcuts";
 import { showSystemNotification, syncPushSubscription, syncAppBadge } from "../lib/systemNotifications";
-import { attemptAutoHydrateServer, syncWorkspaceMirror, scheduleRealtimeCloudSync, upsertAccountInVault, upsertAccountsListInVault, getKnownAccountsFromVault, removeAccountFromVault, hasCompletedInitialHydrate, rehydrateIfServerRestarted, recordDeletedTaskIds, recordDeletedCheckpointTemplateIds, recordDeletedEntityIds, resetLocalMirrorAfterRestore } from "../lib/persistentMirror";
+import {
+  upsertAccountInVault,
+  upsertAccountsListInVault,
+  getKnownAccountsFromVault,
+  removeAccountFromVault,
+  hasCompletedInitialHydrate,
+} from "../lib/mirrorLite";
+let persistentMirrorPromise = null;
+const loadPersistentMirror = () => {
+  if (!persistentMirrorPromise) {
+    persistentMirrorPromise = import("../lib/persistentMirror");
+  }
+  return persistentMirrorPromise;
+};
 let firestoreBackupPromise = null;
 const loadFirestoreBackup = () => {
   if (!firestoreBackupPromise) {
@@ -62,6 +75,8 @@ import {
   hydrateTeamStatsCache,
   reconcileMarketplaceEnabledCacheLite as reconcileMarketplaceEnabledCache,
   resetAllBootstrapCaches,
+  recordBootstrapDashboardData,
+  setBootstrapInFlight,
 } from "../lib/bootstrapCaches";
 import { setTopQuickActionNotifActive } from "../lib/sonnerCompat";
 import { hasTopNotifQuickAction } from "../components/TopNotificationPopup";
@@ -134,6 +149,11 @@ export function AppProvider({ children }) {
 
     if (prevUid !== nextUid) {
       lastBootstrapEtagRef.current = null;
+      lastSecondaryEtagRef.current = null;
+      if (secondaryBootTimerRef.current) {
+        clearTimeout(secondaryBootTimerRef.current);
+        secondaryBootTimerRef.current = null;
+      }
       lastLoadAllAtRef.current = 0;
       if (prevUid && prevUid !== nextUid) {
         clearChatCache();
@@ -182,16 +202,40 @@ export function AppProvider({ children }) {
     setSessionState(next);
   }, []);
 
-  const [users, setUsers] = useState(() => {
+  const sortUsersAlphabetically = useCallback((list) => {
+    if (!Array.isArray(list)) return [];
+    return [...list].sort((a, b) => {
+      const nameA = String(a?.name || a?.email || "").trim();
+      const nameB = String(b?.name || b?.email || "").trim();
+      return nameA.localeCompare(nameB, "id", { sensitivity: "base" });
+    });
+  }, []);
+
+  const [users, setUsersState] = useState(() => {
     try {
       const cached = localStorage.getItem(roomStorageKey("circle_users_cache"));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return [...parsed].sort((a, b) =>
+            String(a?.name || a?.email || "").trim().localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+          );
+        }
       }
     } catch {}
-    return DEFAULT_USERS;
+    return [...DEFAULT_USERS].sort((a, b) =>
+      String(a?.name || a?.email || "").trim().localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+    );
   });
+  const setUsers = useCallback(
+    (nextOrUpdater) => {
+      setUsersState((prev) => {
+        const next = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
+        return sortUsersAlphabetically(next);
+      });
+    },
+    [sortUsersAlphabetically]
+  );
   const [labels, setLabels] = useState(() => {
     try {
       const cached = localStorage.getItem(roomStorageKey("circle_labels_cache"));
@@ -251,6 +295,8 @@ export function AppProvider({ children }) {
   const loadAllInFlightRef = useRef(null);
   const lastLoadAllAtRef = useRef(0);
   const lastBootstrapEtagRef = useRef(null);
+  const lastSecondaryEtagRef = useRef(null);
+  const secondaryBootTimerRef = useRef(null);
   const lastMsgSoundAtRef = useRef(0);
 
   const me = session?.user;
@@ -271,7 +317,9 @@ export function AppProvider({ children }) {
     if (!Array.isArray(incomingList)) return false;
     const rid = getActiveRoomSlug();
     if (incomingList.length === 0 && (!hasCompletedInitialHydrate() || (Array.isArray(tasksRef.current) && tasksRef.current.length > 0))) {
-      rehydrateIfServerRestarted(api).then((restored) => {
+      loadPersistentMirror()
+        .then((m) => m.rehydrateIfServerRestarted(api))
+        .then((restored) => {
         if (restored) {
           api.get("/tasks").then((r) => {
             if (Array.isArray(r.data)) {
@@ -401,12 +449,92 @@ export function AppProvider({ children }) {
       return;
     }
     const currentUid = me.user_id;
+    const applySecondaryPayload = (secData, uid, rid) => {
+      if (!secData || typeof secData !== "object") return;
+      if (secData.notifications) {
+        setUnread(secData.notifications.unread || 0);
+        scheduleJsonStorageWrite(roomStorageKey(`circle_notifications_cache_${uid}`, rid), secData.notifications);
+      }
+      if (Array.isArray(secData.conversations)) {
+        hydrateConversationsCache(secData.conversations, uid);
+      }
+      if (Array.isArray(secData.tasks)) {
+        applyServerTasksSafely(secData.tasks);
+      }
+      hydrateTasksWorkspaceCache({
+        tasks: Array.isArray(secData.tasks) ? secData.tasks : undefined,
+        allBoards: Array.isArray(secData.all_boards) ? secData.all_boards : undefined,
+        projects: Array.isArray(secData.projects) ? secData.projects : undefined,
+      });
+      hydrateAdminPanelsCache({
+        adminStats: secData.admin_stats,
+        auditLogs: secData.audit_logs,
+        invitations: secData.invitations,
+        accessRequests: secData.access_requests,
+        stickers: secData.stickers,
+        recoveryKey: secData.recovery_key,
+      });
+      if (Array.isArray(secData.posts) || Array.isArray(secData.trending)) {
+        hydratePostsCache(
+          Array.isArray(secData.posts) ? secData.posts : undefined,
+          Array.isArray(secData.trending) ? secData.trending : undefined
+        );
+      }
+      if (Array.isArray(secData.groups)) {
+        hydrateGroupsCache(secData.groups, uid);
+      }
+      if (Array.isArray(secData.meetings)) {
+        scheduleJsonStorageWrite(roomStorageKey(`circle_meetings_cache_${uid}`, rid), secData.meetings);
+        scheduleJsonStorageWrite(roomStorageKey("circle_meetings_cache", rid), secData.meetings);
+      }
+      if (Array.isArray(secData.projects)) {
+        scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache", rid), secData.projects);
+        if (uid) {
+          scheduleJsonStorageWrite(roomStorageKey(`circle_projects_cache_${uid}`, rid), secData.projects);
+        }
+        subs.current.forEach((fn) =>
+          fn({
+            type: "bootstrap:dashboard",
+            projects: secData.projects,
+            meetings: secData.meetings,
+          })
+        );
+      }
+    };
+
+    const scheduleSecondaryBootstrap = (uid, rid, isForced) => {
+      if (secondaryBootTimerRef.current) clearTimeout(secondaryBootTimerRef.current);
+      const runSecondary = () => {
+        secondaryBootTimerRef.current = null;
+        if (meRef.current?.user_id !== uid) return;
+        const secHeaders = !isForced && lastSecondaryEtagRef.current ? { "If-None-Match": lastSecondaryEtagRef.current } : {};
+        api.get("/bootstrap?stage=secondary", {
+          headers: secHeaders,
+          validateStatus: (s) => (s >= 200 && s < 300) || s === 304,
+        }).then((secRes) => {
+          if (meRef.current?.user_id !== uid) return;
+          if (secRes.status === 304) return;
+          if (secRes.headers?.etag) lastSecondaryEtagRef.current = secRes.headers.etag;
+          applySecondaryPayload(secRes.data, uid, rid);
+        }).catch(() => {});
+      };
+      secondaryBootTimerRef.current = setTimeout(() => {
+        if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+          window.requestIdleCallback(runSecondary, { timeout: 1200 });
+        } else {
+          runSecondary();
+        }
+      }, 650);
+    };
+
     const runPromise = (async () => {
+      setBootstrapInFlight(true);
       try {
         let bootData = null;
+        let usedStagedCore = false;
         try {
           const headers = !force && lastBootstrapEtagRef.current ? { "If-None-Match": lastBootstrapEtagRef.current } : {};
-          const res = await api.get("/bootstrap", {
+          const res = await api.get("/bootstrap?stage=core", {
             headers,
             validateStatus: (s) => (s >= 200 && s < 300) || s === 304,
           });
@@ -418,6 +546,7 @@ export function AppProvider({ children }) {
             lastBootstrapEtagRef.current = res.headers.etag;
           }
           bootData = res.data;
+          usedStagedCore = bootData?.stage === "core";
         } catch {
           // Fallback to legacy individual calls if /bootstrap fails
           const [w, u, l, n, c, t, ds, p, tr, g] = await Promise.all([
@@ -569,6 +698,7 @@ export function AppProvider({ children }) {
         if (typeof bootData.can_access_archives === "boolean") {
           setServerCanAccessArchives(bootData.can_access_archives);
         }
+        recordBootstrapDashboardData(currentUid, bootData);
         subs.current.forEach((fn) =>
           fn({
             type: "bootstrap:dashboard",
@@ -582,7 +712,11 @@ export function AppProvider({ children }) {
           })
         );
         lastLoadAllAtRef.current = Date.now();
+        if (usedStagedCore) {
+          scheduleSecondaryBootstrap(currentUid, rid, force);
+        }
       } finally {
+        setBootstrapInFlight(false);
         loadAllInFlightRef.current = null;
       }
     })();
@@ -648,7 +782,7 @@ export function AppProvider({ children }) {
           setSession(null);
           return;
         }
-        await attemptAutoHydrateServer(api).catch(() => false);
+        await loadPersistentMirror().then((m) => m.attemptAutoHydrateServer(api)).catch(() => false);
         try {
           const cachedRaw = sessionStorage.getItem(roomStorageKey("circle_tab_session_cache", rid)) || localStorage.getItem(roomStorageKey("circle_session_cache", rid));
           const cachedSess = cachedRaw ? JSON.parse(cachedRaw) : null;
@@ -714,7 +848,7 @@ export function AppProvider({ children }) {
           }
           return;
         }
-        await attemptAutoHydrateServer(api).catch(() => false);
+        await loadPersistentMirror().then((m) => m.attemptAutoHydrateServer(api)).catch(() => false);
         // If user just signed in manually while auto-hydrate ran, do NOT wipe out their new session
         if (getAuthGeneration() !== currentGenBefore && sessionRef.current?.user?.user_id && sessionRef.current?.token) {
           return;
@@ -778,15 +912,16 @@ export function AppProvider({ children }) {
         // 2. Defer non-critical background hydration, mirror sync & push setup so initial render has zero contention
         bgHydrateTimer = setTimeout(async () => {
           if (cancelled) return;
-          const restored = await attemptAutoHydrateServer(api).catch(() => false);
+          const mirrorMod = await loadPersistentMirror().catch(() => null);
+          const restored = mirrorMod ? await mirrorMod.attemptAutoHydrateServer(api).catch(() => false) : false;
           if (!cancelled && restored) {
             clearFailedImages();
             await loadAll(true).catch(() => {});
           }
-          if (!cancelled) {
+          if (!cancelled && mirrorMod) {
             bgMirrorTimer = setTimeout(() => {
               if (!cancelled) {
-                syncWorkspaceMirror(api, false).catch(() => {});
+                mirrorMod.syncWorkspaceMirror(api, false).catch(() => {});
               }
             }, 6000);
           }
@@ -821,11 +956,13 @@ export function AppProvider({ children }) {
             if (fbUser?.emailVerified && me?.user_id) {
               if (fbSyncTimer) clearTimeout(fbSyncTimer);
               fbSyncTimer = setTimeout(async () => {
-                const restored = await attemptAutoHydrateServer(api).catch(() => false);
+                const mirrorMod = await loadPersistentMirror().catch(() => null);
+                if (!mirrorMod) return;
+                const restored = await mirrorMod.attemptAutoHydrateServer(api).catch(() => false);
                 if (restored) {
                   loadAll().catch(() => {});
                 } else {
-                  syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
+                  mirrorMod.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
                 }
               }, 8000);
             }
@@ -841,7 +978,7 @@ export function AppProvider({ children }) {
       } else {
         attachFirebaseListeners();
       }
-    }, 1800);
+    }, 2400);
 
     if (!me?.user_id) {
       return () => {
@@ -854,15 +991,19 @@ export function AppProvider({ children }) {
     }
 
     const intervalId = setInterval(() => {
-      syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
+      loadPersistentMirror()
+        .then((m) => m.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})))
+        .catch(() => {});
     }, 300000);
 
     const onHide = () => {
       if (document.visibilityState === "hidden") {
-        syncWorkspaceMirror(api, false).catch(() => {});
+        loadPersistentMirror().then((m) => m.syncWorkspaceMirror(api, false)).catch(() => {});
       }
     };
-    const onPageHide = () => syncWorkspaceMirror(api, false).catch(() => {});
+    const onPageHide = () => {
+      loadPersistentMirror().then((m) => m.syncWorkspaceMirror(api, false)).catch(() => {});
+    };
 
     document.addEventListener("visibilitychange", onHide);
     window.addEventListener("pagehide", onPageHide);
@@ -879,7 +1020,7 @@ export function AppProvider({ children }) {
   }, [me?.user_id, loadAll]);
 
   const syncCloudNow = useCallback(async () => {
-    const fb = await loadFirestoreBackup();
+    const [fb, mirrorMod] = await Promise.all([loadFirestoreBackup(), loadPersistentMirror()]);
     if (!fb.firebaseAuth.currentUser?.emailVerified) {
       toast.info("Hubungkan akun Google terlebih dahulu agar Cloud Firestore aktif.");
       return false;
@@ -888,7 +1029,7 @@ export function AppProvider({ children }) {
       toast.warning("Kuota tulis harian gratis Firestore sudah tercapai hari ini (reset besok 00:05 UTC). Data Anda tetap aman tersimpan di server & cache lokal.");
       return false;
     }
-    const res = await syncWorkspaceMirror(api, true, () => loadAllRef.current?.().catch(() => {}), true);
+    const res = await mirrorMod.syncWorkspaceMirror(api, true, () => loadAllRef.current?.().catch(() => {}), true);
     const latest = fb.getCloudSyncStatus();
     if (latest.lastError) {
       toast.error(latest.lastError);
@@ -905,11 +1046,15 @@ export function AppProvider({ children }) {
 
   const connectCloudGoogle = useCallback(async () => {
     try {
-      const [{ googleBasicSignIn }, fb] = await Promise.all([loadAuthModule(), loadFirestoreBackup()]);
+      const [{ googleBasicSignIn }, fb, mirrorMod] = await Promise.all([
+        loadAuthModule(),
+        loadFirestoreBackup(),
+        loadPersistentMirror(),
+      ]);
       const res = await googleBasicSignIn();
       if (res?.user) {
-        await attemptAutoHydrateServer(api).catch(() => false);
-        await syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {}), false).catch(() => {});
+        await mirrorMod.attemptAutoHydrateServer(api).catch(() => false);
+        await mirrorMod.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {}), false).catch(() => {});
         await loadAllRef.current?.().catch(() => {});
         if (fb.isFirestoreQuotaPaused()) {
           toast.info(`Akun Google terhubung (${res.user.email}). Sinkronisasi Firestore dijeda hingga reset kuota besok; data aman di server lokal.`);
@@ -1248,10 +1393,10 @@ export function AppProvider({ children }) {
           const curUid = meRef.current?.user_id || me?.user_id;
           const delMsgIds = Array.isArray(evt.deleted_message_ids) ? evt.deleted_message_ids : [];
           if (evt.is_circle_clear) {
-            if (delMsgIds.length > 0) recordDeletedEntityIds(delMsgIds);
+            if (delMsgIds.length > 0) loadPersistentMirror().then((m) => m.recordDeletedEntityIds(delMsgIds)).catch(() => {});
             clearConversationMessagesCache(evt.id, curUid);
           } else {
-            recordDeletedEntityIds([evt.id, ...delMsgIds]);
+            loadPersistentMirror().then((m) => m.recordDeletedEntityIds([evt.id, ...delMsgIds])).catch(() => {});
             removeConversationFromCache(evt.id, curUid);
             if (evt.conv_type === "group") {
               removeGroupFromCache(evt.id, curUid);
@@ -1260,29 +1405,29 @@ export function AppProvider({ children }) {
         }
         if (evt.type === "group:deleted" && evt.id) {
           const delMsgIds = Array.isArray(evt.deleted_message_ids) ? evt.deleted_message_ids : [];
-          recordDeletedEntityIds([evt.id, ...delMsgIds]);
+          loadPersistentMirror().then((m) => m.recordDeletedEntityIds([evt.id, ...delMsgIds])).catch(() => {});
         }
         if (evt.type === "notes:changed" && evt.action === "delete" && evt.deleted_id) {
-          recordDeletedEntityIds([evt.deleted_id]);
+          loadPersistentMirror().then((m) => m.recordDeletedEntityIds([evt.deleted_id])).catch(() => {});
         }
         if (evt.type === "post:deleted" && (evt.id || Array.isArray(evt.deleted_ids))) {
-          recordDeletedEntityIds(Array.isArray(evt.deleted_ids) ? evt.deleted_ids : [evt.id]);
+          loadPersistentMirror().then((m) => m.recordDeletedEntityIds(Array.isArray(evt.deleted_ids) ? evt.deleted_ids : [evt.id])).catch(() => {});
         }
         if (evt.type === "meeting:delete" && (evt.id || Array.isArray(evt.deleted_ids))) {
-          recordDeletedEntityIds([
+          loadPersistentMirror().then((m) => m.recordDeletedEntityIds([
             ...(evt.id ? [evt.id] : []),
             ...(Array.isArray(evt.deleted_ids) ? evt.deleted_ids : []),
-          ]);
+          ])).catch(() => {});
         }
         if (evt.type === "boards:changed" && evt.deleted_id) {
-          recordDeletedEntityIds([evt.deleted_id]);
+          loadPersistentMirror().then((m) => m.recordDeletedEntityIds([evt.deleted_id])).catch(() => {});
         }
         if (evt.type === "instagram_tracker:changed" && evt.deleted_id) {
-          recordDeletedEntityIds([evt.deleted_id]);
+          loadPersistentMirror().then((m) => m.recordDeletedEntityIds([evt.deleted_id])).catch(() => {});
         }
         if (evt.type === "checkpoint_templates:changed") {
           if (Array.isArray(evt.deleted_ids) && evt.deleted_ids.length > 0) {
-            recordDeletedCheckpointTemplateIds(evt.deleted_ids);
+            loadPersistentMirror().then((m) => m.recordDeletedCheckpointTemplateIds(evt.deleted_ids)).catch(() => {});
           }
           if (Array.isArray(evt.templates)) {
             try {
@@ -1306,9 +1451,11 @@ export function AppProvider({ children }) {
         }
         if (evt.type === "workspace:restored") {
           lastBootstrapEtagRef.current = null;
+          lastSecondaryEtagRef.current = null;
           lastLoadAllAtRef.current = 0;
           clearChatCache();
-          resetLocalMirrorAfterRestore(api)
+          loadPersistentMirror()
+            .then((m) => m.resetLocalMirrorAfterRestore(api))
             .catch(() => {})
             .finally(() => {
               loadAllRef.current?.(true)?.catch(() => {});
@@ -1319,7 +1466,7 @@ export function AppProvider({ children }) {
         if (evt.type === "workspace:changed" || evt.type === "workspace:updated") {
           if (evt.data && typeof evt.data === "object") {
             if (Array.isArray(evt.data.deleted_checkpoint_template_ids) && evt.data.deleted_checkpoint_template_ids.length > 0) {
-              recordDeletedCheckpointTemplateIds(evt.data.deleted_checkpoint_template_ids);
+              loadPersistentMirror().then((m) => m.recordDeletedCheckpointTemplateIds(evt.data.deleted_checkpoint_template_ids)).catch(() => {});
             }
             if (Array.isArray(evt.data.checkpoint_templates)) {
               try {
@@ -1336,7 +1483,7 @@ export function AppProvider({ children }) {
             api.get("/workspace").then((r) => {
               if (r.data && typeof r.data === "object") {
                 if (Array.isArray(r.data.deleted_checkpoint_template_ids) && r.data.deleted_checkpoint_template_ids.length > 0) {
-                  recordDeletedCheckpointTemplateIds(r.data.deleted_checkpoint_template_ids);
+                  loadPersistentMirror().then((m) => m.recordDeletedCheckpointTemplateIds(r.data.deleted_checkpoint_template_ids)).catch(() => {});
                 }
                 if (Array.isArray(r.data.checkpoint_templates)) {
                   try {
@@ -1397,13 +1544,13 @@ export function AppProvider({ children }) {
           scheduleJsonStorageWrite(roomStorageKey("circle_org_units_cache"), evt.units);
         }
         if (evt.type === "drive_shortcuts:changed" && Array.isArray(evt.data)) {
-          if (evt.deleted_id) recordDeletedEntityIds([evt.deleted_id]);
+          if (evt.deleted_id) loadPersistentMirror().then((m) => m.recordDeletedEntityIds([evt.deleted_id])).catch(() => {});
           setCachedDriveShortcuts(evt.data);
         }
         if (evt.type === "tasks:changed") {
           if (evt.deleted_id || (Array.isArray(evt.deleted_ids) && evt.deleted_ids.length > 0)) {
             const delList = evt.deleted_id ? [evt.deleted_id] : evt.deleted_ids;
-            recordDeletedTaskIds(delList);
+            loadPersistentMirror().then((m) => m.recordDeletedTaskIds(delList)).catch(() => {});
             const delSet = new Set(delList.map(String));
             setTasks((prev) => {
               const list = Array.isArray(prev) ? prev : [];
@@ -1463,7 +1610,7 @@ export function AppProvider({ children }) {
         }
         if (evt.type === "tasks:deleted" && (evt.id || Array.isArray(evt.ids))) {
           const delList = evt.id ? [evt.id] : evt.ids;
-          recordDeletedTaskIds(delList);
+          loadPersistentMirror().then((m) => m.recordDeletedTaskIds(delList)).catch(() => {});
           const delSet = new Set(delList.map(String));
           setTasks((prev) => {
             const list = Array.isArray(prev) ? prev : [];
@@ -1502,9 +1649,13 @@ export function AppProvider({ children }) {
             "auto_backup:created",
           ].includes(evt.type)
         ) {
-          scheduleRealtimeCloudSync(api, 4000, () => {
-            loadAllRef.current?.().catch(() => {});
-          });
+          loadPersistentMirror()
+            .then((m) =>
+              m.scheduleRealtimeCloudSync(api, 4000, () => {
+                loadAllRef.current?.().catch(() => {});
+              })
+            )
+            .catch(() => {});
         }
         emit(evt);
       };
@@ -1690,6 +1841,11 @@ export function AppProvider({ children }) {
     clearCachedSalesOverview();
     resetAllBootstrapCaches();
     lastBootstrapEtagRef.current = null;
+    lastSecondaryEtagRef.current = null;
+    if (secondaryBootTimerRef.current) {
+      clearTimeout(secondaryBootTimerRef.current);
+      secondaryBootTimerRef.current = null;
+    }
     lastLoadAllAtRef.current = 0;
     setCurrentRoomSlug(cleanSlug);
     setUsers(DEFAULT_USERS);
@@ -1757,7 +1913,7 @@ export function AppProvider({ children }) {
       if (shouldWarmLogo) {
         prewarmImages([logoUrl], { concurrency: 2, maxCount: 2, optimizeAsAvatar: false });
       }
-    }, 900);
+    }, 1800);
     return () => clearTimeout(timer);
   }, [me?.user_id, me?.avatar, me?.picture, ws?.logo_file_id, ws?.assistant_avatar, users]);
 
@@ -1852,7 +2008,7 @@ export function AppProvider({ children }) {
         if (!alreadyAutoPrompted) sessionStorage.setItem(autoPromptKey, "1");
       } catch {}
       runOpenSync({ force: false, allowAutoPrompt: !alreadyAutoPrompted });
-    }, 350);
+    }, 2200);
 
     const interval = setInterval(() => {
       runOpenSync({ force: true, allowAutoPrompt: false });

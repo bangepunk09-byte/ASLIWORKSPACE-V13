@@ -851,6 +851,10 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         hr_notes: u.hr_notes || "",
         leave_stats: leaveStats,
       };
+    }).sort((a: any, b: any) => {
+      const nameA = String(a?.name || a?.email || "").trim();
+      const nameB = String(b?.name || b?.email || "").trim();
+      return nameA.localeCompare(nameB, "id", { sensitivity: "base" });
     });
 
     const offeringsByCand = new Map<string, any[]>();
@@ -876,12 +880,18 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         (a: any, b: any) => new Date(b.updated_at || b.created_at || 0).getTime() - new Date(a.updated_at || a.created_at || 0).getTime()
       );
 
+    const wsDivisions: string[] = Array.isArray(db.workspace?.divisions)
+      ? db.workspace.divisions.map((d: any) => String(d || "").trim()).filter(Boolean)
+      : [];
     const divisions = Array.from(
-      new Set([
-        ...(Array.isArray(db.workspace?.divisions) ? db.workspace.divisions : []),
-        ...employees.map((e: any) => e.department).filter(Boolean),
-      ])
-    ).sort((a: string, b: string) => a.localeCompare(b));
+      new Set<string>(
+        wsDivisions.length > 0
+          ? wsDivisions
+          : employees
+              .map((e: any) => String(e.department || "").trim())
+              .filter((d: string) => Boolean(d) && d.toLowerCase() !== "umum")
+      )
+    ).sort((a: string, b: string) => a.localeCompare(b, "id", { sensitivity: "base" }));
 
     const boards = (db.boards || []).map((b: any) => ({
       id: b.id,
@@ -1310,7 +1320,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       created_by: reqUser.user_id,
       creator_id: reqUser.user_id,
       checkpoints: [
-        { id: `cp_${Date.now()}_1`, title: `Review performa ${target.name} bersama atasan langsung`, done: false },
+        { id: `cp_${Date.now()}_1`, title: `Review performa ${target.name} bersama pimpinan langsung`, done: false },
         { id: `cp_${Date.now()}_2`, title: `Konfirmasi keputusan perpanjangan / pengangkatan ${statusLabel}`, done: false },
         { id: `cp_${Date.now()}_3`, title: "Siapkan dokumen kontrak / surat keputusan HR", done: false },
         { id: `cp_${Date.now()}_4`, title: "Komunikasikan keputusan akhir & update data HR Sheet", done: false },

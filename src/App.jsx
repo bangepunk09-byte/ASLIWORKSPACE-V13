@@ -7,29 +7,68 @@ import { Spinner } from "./components/common";
 import { routeLoaders } from "./lib/routePreload";
 import { isValidRoomSlug, roomStorageKey } from "./lib/roomContext";
 
-import Dashboard from "./pages/Dashboard";
-const Login = lazy(routeLoaders["/login"]);
-const Beranda = lazy(routeLoaders["/beranda"]);
-const Employees = lazy(routeLoaders["/employee"]);
-const Messages = lazy(routeLoaders["/messages"]);
-const Tasks = lazy(routeLoaders["/tasks"]);
-const Projects = lazy(routeLoaders["/projects"]);
-const EmployeeArchives = lazy(routeLoaders["/archives"]);
-const HRHub = lazy(routeLoaders["/hr"]);
-const SalesPipeline = lazy(routeLoaders["/sales"]);
+function isChunkLoadError(err) {
+  const msg = String(err?.message || err || "");
+  return (
+    err?.name === "ChunkLoadError" ||
+    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(msg)
+  );
+}
 
-const PlatformOwnerConsole = lazy(routeLoaders["/platform-owner"]);
-const Groups = lazy(routeLoaders["/groups"]);
-const Directory = lazy(routeLoaders["/directory"]);
-const Profile = lazy(routeLoaders["/people"]);
-const Org = lazy(routeLoaders["/org"]);
-const Settings = lazy(routeLoaders["/settings"]);
-const Onboarding = lazy(routeLoaders["/onboarding"]);
-const Schedule = lazy(routeLoaders["/schedule"]);
-const Marketplace = lazy(routeLoaders["/marketplace"]);
-const PublicOfferingPage = lazy(() => import("./pages/hr/PublicOfferingPage"));
-const NotificationList = lazy(() =>
-  import("./components/NotificationPanel").then((m) => ({ default: m.NotificationList }))
+function lazyWithRetry(loader, key = "route") {
+  return lazy(async () => {
+    try {
+      const mod = await loader();
+      try { sessionStorage.removeItem(`chunk_retry_${key}`); } catch {}
+      return mod;
+    } catch (firstErr) {
+      if (isChunkLoadError(firstErr)) {
+        await new Promise((r) => setTimeout(r, 250));
+        try {
+          const retryMod = await loader();
+          try { sessionStorage.removeItem(`chunk_retry_${key}`); } catch {}
+          return retryMod;
+        } catch (secondErr) {
+          const retryKey = `chunk_retry_${key}`;
+          let alreadyReloaded = false;
+          try { alreadyReloaded = sessionStorage.getItem(retryKey) === "1"; } catch {}
+          if (!alreadyReloaded && typeof window !== "undefined") {
+            try { sessionStorage.setItem(retryKey, "1"); } catch {}
+            window.location.reload();
+            return new Promise(() => {});
+          }
+          throw secondErr;
+        }
+      }
+      throw firstErr;
+    }
+  });
+}
+
+import Dashboard from "./pages/Dashboard";
+const Login = lazyWithRetry(routeLoaders["/login"], "login");
+const Beranda = lazyWithRetry(routeLoaders["/beranda"], "beranda");
+const Employees = lazyWithRetry(routeLoaders["/employee"], "employee");
+const Messages = lazyWithRetry(routeLoaders["/messages"], "messages");
+const Tasks = lazyWithRetry(routeLoaders["/tasks"], "tasks");
+const Projects = lazyWithRetry(routeLoaders["/projects"], "projects");
+const EmployeeArchives = lazyWithRetry(routeLoaders["/archives"], "archives");
+const HRHub = lazyWithRetry(routeLoaders["/hr"], "hr");
+const SalesPipeline = lazyWithRetry(routeLoaders["/sales"], "sales");
+
+const PlatformOwnerConsole = lazyWithRetry(routeLoaders["/platform-owner"], "platform_owner");
+const Groups = lazyWithRetry(routeLoaders["/groups"], "groups");
+const Directory = lazyWithRetry(routeLoaders["/directory"], "directory");
+const Profile = lazyWithRetry(routeLoaders["/people"], "people");
+const Org = lazyWithRetry(routeLoaders["/org"], "org");
+const Settings = lazyWithRetry(routeLoaders["/settings"], "settings");
+const Onboarding = lazyWithRetry(routeLoaders["/onboarding"], "onboarding");
+const Schedule = lazyWithRetry(routeLoaders["/schedule"], "schedule");
+const Marketplace = lazyWithRetry(routeLoaders["/marketplace"], "marketplace");
+const PublicOfferingPage = lazyWithRetry(() => import("./pages/hr/PublicOfferingPage"), "public_offering");
+const NotificationList = lazyWithRetry(
+  () => import("./components/NotificationPanel").then((m) => ({ default: m.NotificationList })),
+  "notifications"
 );
 
 function RouteFallback() {
@@ -71,6 +110,11 @@ class AppErrorBoundary extends Component {
   static getDerivedStateFromError() {
     return { hasError: true };
   }
+  componentDidUpdate(prevProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
   render() {
     if (this.state.hasError) {
       return (
@@ -84,6 +128,11 @@ class AppErrorBoundary extends Component {
     }
     return this.props.children;
   }
+}
+
+function RouteErrorBoundary({ children }) {
+  const location = useLocation();
+  return <AppErrorBoundary resetKey={location.pathname}>{children}</AppErrorBoundary>;
 }
 
 function AuthCallback() {
@@ -251,12 +300,12 @@ function PWANavigationBridge() {
 export default function App() {
   return (
     <AppProvider>
-      <AppErrorBoundary>
-        <BrowserRouter>
+      <BrowserRouter>
+        <RouteErrorBoundary>
           <PWANavigationBridge />
           <Router />
-        </BrowserRouter>
-      </AppErrorBoundary>
+        </RouteErrorBoundary>
+      </BrowserRouter>
       <Toaster position="top-center" richColors closeButton />
     </AppProvider>
   );

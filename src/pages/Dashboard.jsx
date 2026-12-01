@@ -36,18 +36,24 @@ import {
   ArrowDown,
   Briefcase
 } from "lucide-react";
-import StickyNotesWidget from "../components/StickyNotesWidget";
+const loadStickyNotesWidget = () => import("../components/StickyNotesWidget");
+const loadMonthlyStats = () => import("./dashboard/MonthlyStats");
+const loadSalesDashboardOverview = () => import("./dashboard/SalesDashboardOverview");
+
+const StickyNotesWidget = lazy(loadStickyNotesWidget);
 const InstagramTrackerWidget = lazy(() => import("../components/InstagramTrackerWidget"));
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
-import { api, errMsg, fileUrl } from "../lib/api";
-import { hasCompletedInitialHydrate } from "../lib/persistentMirror";
+import { api, errMsg, fileUrl, getCachedSessionUser } from "../lib/api";
+import { hasCompletedInitialHydrate } from "../lib/mirrorLite";
+import { getRecentBootstrapDashboard, isBootstrapInFlight } from "../lib/bootstrapCaches";
 import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
 import { roomStorageKey } from "../lib/roomContext";
 import { bgLayer } from "../lib/theme";
 import { canAccessSalesPipeline } from "../lib/orgLevels";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { AvatarStack, AccentButton, GhostButton, ExpandWidthButton } from "../components/common";
+import { sanitizeMeetUrl } from "../lib/meetUrl";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/sheet";
 import {
   DEFAULT_SALES_DASHBOARD_LAYOUT,
@@ -56,8 +62,21 @@ import {
 } from "./dashboard/salesDashboardConfig";
 import { playSound } from "../lib/sound";
 
-import MonthlyStats from "./dashboard/MonthlyStats";
-const SalesDashboardOverview = lazy(() => import("./dashboard/SalesDashboardOverview"));
+const MonthlyStats = lazy(loadMonthlyStats);
+const SalesDashboardOverview = lazy(loadSalesDashboardOverview);
+
+// Preload only the active user's default dashboard mode chunk immediately at module eval so there is zero waterfall
+if (typeof window !== "undefined") {
+  try {
+    const bootUser = getCachedSessionUser();
+    if (bootUser && canAccessSalesPipeline(bootUser)) {
+      void loadSalesDashboardOverview();
+    } else if (bootUser) {
+      void loadMonthlyStats();
+      void loadStickyNotesWidget();
+    }
+  } catch {}
+}
 
 const BackgroundEditor = lazy(() => import("./settings/BackgroundEditor"));
 const TaskCreate = lazy(() => import("./tasks/TaskCreate"));
@@ -136,6 +155,8 @@ export default function Dashboard() {
   }, [ctxTasks]);
   const meetingsCacheKey = roomStorageKey(`circle_meetings_cache_${me?.user_id || "default"}`);
   const [meetings, setMeetings] = useState(() => {
+    const recentBoot = getRecentBootstrapDashboard(me?.user_id);
+    if (Array.isArray(recentBoot?.meetings)) return recentBoot.meetings;
     try {
       const uid = me?.user_id || "default";
       const saved =
@@ -145,8 +166,12 @@ export default function Dashboard() {
       return saved ? JSON.parse(saved) : [];
     } catch { return []; }
   });
-  const lastBootstrapMeetingsAtRef = useRef(0);
-  const [driveShortcuts, setDriveShortcuts] = useState(() => getCachedDriveShortcuts());
+  const lastBootstrapMeetingsAtRef = useRef(getRecentBootstrapDashboard(me?.user_id)?.at || 0);
+  const [driveShortcuts, setDriveShortcuts] = useState(() => {
+    const recentBoot = getRecentBootstrapDashboard(me?.user_id);
+    if (Array.isArray(recentBoot?.drive_shortcuts)) return recentBoot.drive_shortcuts;
+    return getCachedDriveShortcuts();
+  });
   const [driveCatFilter, setDriveCatFilter] = useState("ALL");
   const [showAllMobileDrive, setShowAllMobileDrive] = useState(false);
   const [shortcutDialogOpen, setShortcutDialogOpen] = useState(false);
@@ -379,14 +404,23 @@ export default function Dashboard() {
         setMeetings([]);
       }
     }
+    const recentBoot = getRecentBootstrapDashboard(me?.user_id);
+    if (recentBoot) {
+      lastBootstrapMeetingsAtRef.current = recentBoot.at;
+      if (Array.isArray(recentBoot.meetings)) setMeetings(recentBoot.meetings);
+      if (Array.isArray(recentBoot.drive_shortcuts)) setDriveShortcuts(recentBoot.drive_shortcuts);
+      return undefined;
+    }
     if (Date.now() - lastBootstrapMeetingsAtRef.current < 4000) {
       return undefined;
     }
-    // Coalesce with AppContext /api/bootstrap so Dashboard does not fire duplicate /tasks, /meetings, /drive-shortcuts on frame 0
+    // Coalesce with AppContext /api/bootstrap so Dashboard does not fire duplicate requests
+    const delayMs = isBootstrapInFlight() ? 900 : 120;
     const timer = setTimeout(() => {
       if (Date.now() - lastBootstrapMeetingsAtRef.current < 4000) return;
+      if (getRecentBootstrapDashboard(me?.user_id)) return;
       loadData();
-    }, 1400);
+    }, delayMs);
     return () => clearTimeout(timer);
   }, [me?.user_id, loadData]);
 
@@ -490,6 +524,17 @@ export default function Dashboard() {
     () => (users || []).filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
     [users]
   );
+  const usersByEmail = useMemo(() => {
+    const map = new Map();
+    for (const u of Array.isArray(users) ? users : []) {
+      if (!u?.user_id) continue;
+      for (const rawEm of [u.email, u.google_email, u.work_email, u.alt_email]) {
+        const em = String(rawEm || "").trim().toLowerCase();
+        if (em) map.set(em, u.user_id);
+      }
+    }
+    return map;
+  }, [users]);
   const divisionsList = useMemo(
     () => [...new Set(humanUsers.map((u) => u.department || "Lainnya"))].sort(),
     [humanUsers]
@@ -698,51 +743,84 @@ export default function Dashboard() {
               <p className="text-[11px] text-sub mt-0.5">{tr("dash_meetings_empty_sub", "Jadwal baru yang akan datang otomatis muncul di sini")}</p>
             </div>
           ) : (
-            displayMeetings.map((m) => (
-              <div
-                key={m.id}
-                className={`group rounded-2xl border border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-800/40 ${densityStyles.itemPadding} transition-colors duration-150 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-800`}
-              >
-                {/* Time pill & Date */}
-                <div className="flex items-center justify-between gap-3 mb-2.5">
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 dark:border-emerald-800/60 bg-emerald-100/70 dark:bg-emerald-950/60 px-3 py-1 text-xs font-bold text-emerald-800 dark:text-emerald-200">
-                    <Clock size={11} strokeWidth={2.4} />
-                    <span>{m.start_time} — {m.end_time}</span>
-                  </span>
-                  <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    {m.date}
-                  </span>
-                </div>
+            displayMeetings.map((m) => {
+              const resolvedIdSet = new Set(Array.isArray(m.attendee_ids) ? m.attendee_ids.filter(Boolean) : []);
+              for (const att of Array.isArray(m.attendees) ? m.attendees : []) {
+                if (att?.user_id) resolvedIdSet.add(att.user_id);
+                const em = String(att?.email || "").trim().toLowerCase();
+                if (em && usersByEmail.has(em)) resolvedIdSet.add(usersByEmail.get(em));
+              }
+              for (const rawEm of Array.isArray(m.attendee_emails) ? m.attendee_emails : []) {
+                const em = String(rawEm || "").trim().toLowerCase();
+                if (em && usersByEmail.has(em)) resolvedIdSet.add(usersByEmail.get(em));
+              }
+              const resolvedIds = Array.from(resolvedIdSet);
+              const totalCount = Math.max(
+                resolvedIds.length,
+                Array.isArray(m.attendees) ? m.attendees.length : 0,
+                Array.isArray(m.attendee_emails) ? m.attendee_emails.length : 0,
+                1
+              );
+              const safeMeet = sanitizeMeetUrl(m.meet_link);
+              const targetHref = safeMeet || sanitizeMeetUrl(m.html_link);
 
-                {/* Title & Location */}
-                <h4 className="mt-2 text-base font-bold text-ink leading-snug break-words">
-                  {m.title}
-                </h4>
-                <p className="mt-1.5 text-xs text-sub leading-relaxed break-words">
-                  {m.location || "Google Calendar / Google Meet"}
-                </p>
-
-                {/* Footer: Attendees & Join button */}
-                <div className="mt-4 flex items-center justify-between pt-3 border-t border-slate-200/60 dark:border-slate-800/60">
-                  <div className="flex items-center gap-2 text-xs font-medium text-sub">
-                    <AvatarStack ids={m.attendee_ids || [me?.user_id]} max={2} size={22} />
-                    <span className="text-slate-600 dark:text-slate-300 font-semibold">
-                      {(m.attendee_ids?.length || 1)} {tr("dash_meetings_participants", "peserta")}
+              return (
+                <div
+                  key={m.id}
+                  className={`group rounded-2xl border border-slate-100 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-800/40 ${densityStyles.itemPadding} transition-colors duration-150 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-white dark:hover:bg-slate-800`}
+                >
+                  {/* Time pill & Date */}
+                  <div className="flex items-center justify-between gap-3 mb-2.5">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 dark:border-emerald-800/60 bg-emerald-100/70 dark:bg-emerald-950/60 px-3 py-1 text-xs font-bold text-emerald-800 dark:text-emerald-200">
+                      <Clock size={11} strokeWidth={2.4} />
+                      <span>{m.start_time} — {m.end_time}</span>
+                    </span>
+                    <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                      {m.date}
                     </span>
                   </div>
-                  <a
-                    href={m.meet_link || "https://meet.google.com"}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-bold shadow-sm transition-transform duration-150 hover:scale-102 active:scale-98"
-                  >
-                    <Video size={13} />
-                    <span>{tr("dash_meetings_join", "Gabung")}</span>
-                    <ExternalLink size={11} />
-                  </a>
+
+                  {/* Title & Location */}
+                  <h4 className="mt-2 text-base font-bold text-ink leading-snug break-words">
+                    {m.title}
+                  </h4>
+                  <p className="mt-1.5 text-xs text-sub leading-relaxed break-words">
+                    {m.location || (safeMeet ? "Google Meet" : "Google Calendar")}
+                  </p>
+
+                  {/* Footer: Attendees & Join button */}
+                  <div className="mt-4 flex items-center justify-between pt-3 border-t border-slate-200/60 dark:border-slate-800/60">
+                    <div className="flex items-center gap-2 text-xs font-medium text-sub">
+                      <AvatarStack ids={resolvedIds.length > 0 ? resolvedIds : (me?.user_id ? [me.user_id] : [])} max={2} size={22} />
+                      <span className="text-slate-600 dark:text-slate-300 font-semibold">
+                        {totalCount} {tr("dash_meetings_participants", "peserta")}
+                      </span>
+                    </div>
+                    {targetHref ? (
+                      <a
+                        href={targetHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-bold shadow-sm transition-transform duration-150 hover:scale-102 active:scale-98"
+                      >
+                        <Video size={13} />
+                        <span>{safeMeet ? tr("dash_meetings_join", "Gabung") : tr("dash_meetings_open", "Buka")}</span>
+                        <ExternalLink size={11} />
+                      </a>
+                    ) : (
+                      <Link
+                        to="/schedule"
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-1.5 text-xs font-bold shadow-sm transition-transform duration-150 hover:scale-102 active:scale-98"
+                      >
+                        <Video size={13} />
+                        <span>{tr("dash_meetings_join", "Gabung")}</span>
+                        <ChevronRight size={12} />
+                      </Link>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       </div>
@@ -871,7 +949,11 @@ export default function Dashboard() {
   );
 
   // Column Renderer: Sticky Notes Checklist
-  const renderMessagesColumn = () => <StickyNotesWidget key="messages" densityStyles={densityStyles} />;
+  const renderMessagesColumn = () => (
+    <Suspense key="messages" fallback={<div className="h-[340px] rounded-2xl sm:rounded-[28px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />}>
+      <StickyNotesWidget densityStyles={densityStyles} />
+    </Suspense>
+  );
 
   return (
     <div className="relative min-h-full w-full max-w-full min-w-0 overflow-x-clip animate-crossfade" data-testid="dashboard-page">
@@ -1031,13 +1113,21 @@ export default function Dashboard() {
         {/* ============================================================ */}
         {(widgetLayout.visible.performance !== false || widgetLayout.visible.bottleneck !== false || widgetLayout.visible.personnel !== false) && (
           <div className="w-full min-w-0">
-            <MonthlyStats
-              showPerformance={widgetLayout.visible.performance !== false}
-              showBottleneck={widgetLayout.visible.bottleneck !== false}
-              showPersonnel={widgetLayout.visible.personnel !== false}
-              tasks={tasks}
-              onOpenTask={setSelectedTaskId}
-            />
+            <Suspense
+              fallback={
+                <div className="space-y-4">
+                  <div className="h-72 rounded-2xl sm:rounded-[28px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
+                </div>
+              }
+            >
+              <MonthlyStats
+                showPerformance={widgetLayout.visible.performance !== false}
+                showBottleneck={widgetLayout.visible.bottleneck !== false}
+                showPersonnel={widgetLayout.visible.personnel !== false}
+                tasks={tasks}
+                onOpenTask={setSelectedTaskId}
+              />
+            </Suspense>
           </div>
         )}
 

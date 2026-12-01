@@ -1012,6 +1012,89 @@ async function startServer() {
     return userDept || reqDept || "Umum";
   }
 
+  function normalizeCheckpointTplScope(raw: any): "division" | "project" {
+    return String(raw || "").trim().toLowerCase() === "project" ? "project" : "division";
+  }
+
+  function resolveCheckpointTemplateContext(reqUser: any, rawParams: any = {}) {
+    const roleLower = String(reqUser?.role || "").toLowerCase();
+    const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
+    const userDept = normalizeCheckpointTplDept(reqUser?.department || reqUser?.division) || "Umum";
+    const reqDeptRaw = String(rawParams?.department || "").trim();
+    const reqDept = normalizeCheckpointTplDept(reqDeptRaw);
+    const reqBoardId = String(rawParams?.board_id || "").trim();
+    const reqProjectId = String(rawParams?.project_id || "").trim();
+
+    const boards = Array.isArray(db.boards) ? db.boards : [];
+    const targetBoard =
+      (reqBoardId ? boards.find((b: any) => b && String(b.id) === reqBoardId) : null) ||
+      (reqProjectId ? boards.find((b: any) => b && String(b.project_id || "") === reqProjectId) : null) ||
+      null;
+
+    const reqDeptIsCollab = ["semua divisi", "all", "kolaborasi", "all divisions"].includes(reqDeptRaw.toLowerCase());
+    const isProjectBoard = Boolean(
+      (targetBoard && isBoardCollaborativeServer(targetBoard)) ||
+        reqProjectId ||
+        reqDeptIsCollab ||
+        rawParams?.is_project_board === true ||
+        rawParams?.is_project_board === "1"
+    );
+
+    let hasBoardAccess = true;
+    if (targetBoard && reqUser) {
+      if (!isAdminRole) {
+        const uid = String(reqUser.user_id || "").trim();
+        const scopeInfo = getBoardAllowedMemberIds(targetBoard);
+        const isCreator = String(targetBoard.created_by || "").trim() === uid;
+        const isInvited =
+          Array.isArray(targetBoard.invited_member_ids) && targetBoard.invited_member_ids.includes(uid);
+        const isAllowed = scopeInfo.allowedIds.includes(uid);
+        const isDeptMember =
+          !isBoardCollaborativeServer(targetBoard) &&
+          normalizeCheckpointTplDept(targetBoard.department).toLowerCase() === userDept.toLowerCase();
+        hasBoardAccess = Boolean(isCreator || isInvited || isAllowed || isDeptMember);
+      }
+    }
+
+    // In Board Project, every account carries strictly its OWN division templates (+ project-scoped templates of that board).
+    // In regular Division Boards, admins can inspect the selected board's division; staff strictly use their own division.
+    const effectiveDept = isProjectBoard
+      ? userDept
+      : isAdminRole
+      ? reqDept || userDept || "Umum"
+      : userDept || reqDept || "Umum";
+
+    return {
+      isAdminRole,
+      userDept,
+      effectiveDept,
+      isProjectBoard,
+      hasBoardAccess,
+      boardId: String(targetBoard?.id || reqBoardId || "").trim(),
+      projectId: String(targetBoard?.project_id || reqProjectId || "").trim(),
+      boardName: String(targetBoard?.name || rawParams?.board_name || "").trim(),
+    };
+  }
+
+  function filterCheckpointTemplatesForContext(list: any[], ctx: ReturnType<typeof resolveCheckpointTemplateContext>) {
+    const deptKey = String(ctx.effectiveDept || "Umum").toLowerCase();
+    return (Array.isArray(list) ? list : []).filter((t: any) => {
+      if (!t || typeof t !== "object") return false;
+      const tScope = normalizeCheckpointTplScope(t.scope);
+      if (tScope === "project") {
+        if (!ctx.isProjectBoard || !ctx.hasBoardAccess) return false;
+        const tBoardId = String(t.board_id || "").trim();
+        const tProjectId = String(t.project_id || "").trim();
+        return Boolean(
+          (ctx.boardId && tBoardId && tBoardId === ctx.boardId) ||
+            (ctx.projectId && tProjectId && tProjectId === ctx.projectId)
+        );
+      }
+      const tDept = (normalizeCheckpointTplDept(t.department || "Umum") || "Umum").toLowerCase();
+      return tDept === deptKey;
+    });
+  }
+
   function ensureWorkspaceCheckpointTemplates() {
     db.workspace = db.workspace && typeof db.workspace === "object" ? db.workspace : {};
     const topDel = Array.isArray(db.deleted_checkpoint_template_ids) ? db.deleted_checkpoint_template_ids : [];
@@ -1058,15 +1141,24 @@ async function startServer() {
         );
         const id = String(tpl.id || matchedBuiltin?.id || `tpl_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`).trim();
         if (!id || delSet.has(id)) return;
+        const scope = normalizeCheckpointTplScope(tpl.scope);
+        const boardId = scope === "project" && tpl.board_id ? String(tpl.board_id).trim() : null;
+        const projectId = scope === "project" && tpl.project_id ? String(tpl.project_id).trim() : null;
+        const boardName = scope === "project" && tpl.board_name ? String(tpl.board_name).trim() : null;
         const department = resolveTplDept(tpl, matchedBuiltin);
-        const labelKey = `${department.toLowerCase()}::${label.toLowerCase()}`;
+        const scopeTarget = scope === "project" ? (boardId || projectId || "project") : department.toLowerCase();
+        const labelKey = `${scope}::${scopeTarget}::${label.toLowerCase()}`;
         if (mergedMap.has(id) || seenLabels.has(labelKey)) return;
         seenLabels.add(labelKey);
         mergedMap.set(id, {
           id,
           label,
           items,
+          scope,
           department,
+          ...(boardId ? { board_id: boardId } : {}),
+          ...(projectId ? { project_id: projectId } : {}),
+          ...(boardName ? { board_name: boardName } : {}),
           ...(tpl.created_by ? { created_by: String(tpl.created_by) } : {}),
           ...(tpl.created_by_name ? { created_by_name: String(tpl.created_by_name) } : {}),
           ...(tpl.updated_by ? { updated_by: String(tpl.updated_by) } : {}),
@@ -1105,13 +1197,21 @@ async function startServer() {
           const matchedBuiltin = DEFAULT_WORKSPACE_CHECKPOINT_PRESETS.find(
             (b) => b.id === t.id || b.label.trim().toLowerCase() === String(t.label).trim().toLowerCase()
           );
+          const scope = normalizeCheckpointTplScope(t.scope);
+          const boardId = scope === "project" && t.board_id ? String(t.board_id).trim() : null;
+          const projectId = scope === "project" && t.project_id ? String(t.project_id).trim() : null;
+          const boardName = scope === "project" && t.board_name ? String(t.board_name).trim() : null;
           const department = resolveTplDept(t, matchedBuiltin);
           return {
             ...t,
             id: String(t.id || `tpl_${String(t.label).toLowerCase().replace(/[^a-z0-9]+/g, "_")}`).trim(),
             label: String(t.label).trim(),
             items: t.items.map((x: any) => String(x || "").trim()).filter(Boolean),
+            scope,
             department,
+            ...(boardId ? { board_id: boardId } : {}),
+            ...(projectId ? { project_id: projectId } : {}),
+            ...(boardName ? { board_name: boardName } : {}),
             ...(createdBy ? { created_by: createdBy } : {}),
             ...(t.created_by_name || resolvedCreator?.name
               ? { created_by_name: String(t.created_by_name || resolvedCreator?.name || "").trim() }
@@ -1415,7 +1515,14 @@ async function startServer() {
     };
   }
   function sanitizeUsersList(list: any[]) {
-    return Array.isArray(list) ? list.map(sanitizeUser) : [];
+    if (!Array.isArray(list)) return [];
+    return list
+      .map(sanitizeUser)
+      .sort((a: any, b: any) => {
+        const nameA = String(a?.name || a?.email || "").trim();
+        const nameB = String(b?.name || b?.email || "").trim();
+        return nameA.localeCompare(nameB, "id", { sensitivity: "base" });
+      });
   }
 
   function ensureVapidKeys(): { publicKey: string; privateKey: string } {
@@ -2307,7 +2414,7 @@ async function startServer() {
         start_time: "10:00",
         end_time: "11:30",
         location: "Google Meet",
-        meet_link: "https://meet.google.com/asli-sprint-sync",
+        meet_link: "",
         attendee_ids: ["user_admin1", "user_superadmin_saeful"],
         gcal_synced: false,
         created_by: "user_admin1",
@@ -11577,12 +11684,39 @@ async function startServer() {
     }
 
     const finalMentionIds = Array.from(detectedMentions);
+    const rawAttachments = Array.isArray(req.body?.attachments) ? req.body.attachments : [];
+    const sanitizedAttachments = rawAttachments
+      .filter((a: any) => a && typeof a === "object" && (a.id || a.url))
+      .slice(0, 10)
+      .map((a: any) => {
+        const cleanId = a.id ? path.basename(String(a.id)) : "";
+        const rawUrl = String(a.url || "");
+        const safeUrl =
+          rawUrl.startsWith("/api/files/") || /^https?:\/\//i.test(rawUrl)
+            ? rawUrl
+            : cleanId
+            ? `/api/files/${cleanId}`
+            : "";
+        return {
+          id: cleanId || undefined,
+          name: String(a.name || "gambar.png").slice(0, 180),
+          url: safeUrl,
+          content_type: String(a.content_type || a.mimetype || "image/png").slice(0, 100),
+        };
+      })
+      .filter((a: any) => Boolean(a.url));
+
+    if (!rawText.trim() && sanitizedAttachments.length === 0) {
+      return res.status(400).json({ detail: "Komentar atau lampiran gambar tidak boleh kosong." });
+    }
 
     const c = {
       id: `cmt_${Date.now()}`,
       user_id: actorId,
       author_id: actorId,
       ...req.body,
+      text: rawText,
+      attachments: sanitizedAttachments,
       mention_ids: finalMentionIds,
       created_at: new Date().toISOString()
     };
@@ -11590,13 +11724,24 @@ async function startServer() {
 
     const cp = c.checkpoint_id ? (t.checkpoints || []).find((x: any) => x.id === c.checkpoint_id) : null;
     const isIssue = c.kind === "issue";
+    const attCount = sanitizedAttachments.length;
+    const attSummary = attCount > 0 ? `[${attCount} gambar]` : "";
+    const detailText = c.text?.trim()
+      ? `"${String(c.text).trim().slice(0, 140)}"${attSummary ? ` ${attSummary}` : ""}`
+      : attSummary || undefined;
+    const notifSnippet = c.text?.trim()
+      ? `${c.text.trim().slice(0, 120)}${c.text.trim().length > 120 ? "..." : ""}${attSummary ? ` ${attSummary}` : ""}`
+      : attCount > 0
+      ? `melampirkan ${attCount} gambar`
+      : "Pesan";
+
     const act = {
       id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       actor_id: actorId,
       action: isIssue
         ? `melaporkan kendala${cp ? ` pada checkpoint "${cp.title}"` : ""}`
         : `menambahkan komentar${cp ? ` pada checkpoint "${cp.title}"` : ""}`,
-      detail: c.text ? `"${String(c.text).slice(0, 140)}"` : undefined,
+      detail: detailText,
       task_id: t.id,
       task_title: t.title,
       created_at: new Date().toISOString()
@@ -11610,7 +11755,7 @@ async function startServer() {
       createNotification({
         user_id: mentionedUserId,
         title: `${actor?.name || "Seseorang"} menyebut Anda di komentar tugas`,
-        body: `Pada tugas "${t.title}"${cp ? ` (Checkpoint: ${cp.title})` : ""}: "${rawText.slice(0, 120)}${rawText.length > 120 ? "..." : ""}"`,
+        body: `Pada tugas "${t.title}"${cp ? ` (Checkpoint: ${cp.title})` : ""}: "${notifSnippet}"`,
         type: "task_mention",
         category: "mentions",
         actor_id: actorId,
@@ -11634,7 +11779,7 @@ async function startServer() {
       createNotification({
         user_id: userId as string,
         title: isIssue ? "Kendala Dilaporkan pada Tugas" : "Komentar Baru pada Tugas",
-        body: `${actor?.name || "Seseorang"} berkomentar di "${t.title}": ${c.text || "Pesan"}`,
+        body: `${actor?.name || "Seseorang"} berkomentar di "${t.title}": ${notifSnippet}`,
         type: "task_comment",
         category: "tasks",
         actor_id: actorId,
@@ -14201,14 +14346,65 @@ async function startServer() {
     res.redirect("/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg");
   });
 
+  function sanitizeMeetingUrlServer(raw: any): string {
+    let str = String(raw || "").trim().replace(/[.,;)>\]\\]+$/, "").trim();
+    if (!str) return "";
+    if (/^(meet\.google\.com|([a-z0-9-]+\.)?zoom\.us)\//i.test(str)) {
+      str = `https://${str}`;
+    }
+    if (!/^https?:\/\//i.test(str)) return "";
+    if (/^https?:\/\/meet\.google\.com\/asli-/i.test(str)) return "";
+    try {
+      const parsed = new URL(str);
+      if (!["https:", "http:"].includes(parsed.protocol)) return "";
+      return parsed.toString();
+    } catch {
+      return "";
+    }
+  }
+
+  function extractMeetUrlFromTextServer(text: any): string {
+    const raw = String(text || "");
+    if (!raw) return "";
+    const match = raw.match(
+      /https?:\/\/(?:meet\.google\.com\/[a-zA-Z0-9_-]+|(?:[a-z0-9-]+\.)?zoom\.us\/j\/[^\s<>"')\\]+|teams\.microsoft\.com\/l\/meetup-join\/[^\s<>"')\\]+)/i
+    );
+    return match ? sanitizeMeetingUrlServer(match[0]) : "";
+  }
+
+  function buildEmailToUserIdMap() {
+    const map = new Map<string, string>();
+    (db.users || []).forEach((u: any) => {
+      if (!u || !u.user_id) return;
+      [u.email, u.google_email, u.work_email, u.alt_email].forEach((em: any) => {
+        const clean = String(em || "").toLowerCase().trim();
+        if (clean) map.set(clean, u.user_id);
+      });
+    });
+    return map;
+  }
+
+  function resolveUserEmailsList(u: any): string[] {
+    if (!u) return [];
+    return Array.from(
+      new Set(
+        [u.email, u.google_email, u.work_email, u.alt_email]
+          .map((e: any) => String(e || "").toLowerCase().trim())
+          .filter(Boolean)
+      )
+    );
+  }
+
   function makeMeetingKey(m: any) {
     return `${String(m?.title || "").trim().toLowerCase()}__${String(m?.date || "")}__${String(m?.start_time || "")}`;
   }
 
-  function isMeetingVisibleToUser(m: any, targetUid: string, targetEmail: string): boolean {
+  function isMeetingVisibleToUser(m: any, targetUid: string, targetEmail: string | string[]): boolean {
     if (!m || !m.id) return false;
     if (!targetUid) return true;
-    const cleanEmail = String(targetEmail || "").toLowerCase().trim();
+    const emailList = (Array.isArray(targetEmail) ? targetEmail : [targetEmail])
+      .map((e: any) => String(e || "").toLowerCase().trim())
+      .filter(Boolean);
     const attendeeIds = Array.isArray(m.attendee_ids) ? m.attendee_ids : [];
     const attendeeEmails = Array.isArray(m.attendee_emails)
       ? m.attendee_emails.map((e: any) => String(e || "").toLowerCase().trim())
@@ -14217,31 +14413,32 @@ async function startServer() {
     if (m.owner_user_id) {
       if (m.owner_user_id === targetUid) return true;
       if (attendeeIds.includes(targetUid)) return true;
-      if (cleanEmail && attendeeEmails.includes(cleanEmail)) return true;
+      if (emailList.some((em) => attendeeEmails.includes(em))) return true;
       return false;
     }
 
     if (m.is_gcal) {
       if (m.created_by === targetUid) return true;
       if (attendeeIds.includes(targetUid)) return true;
-      if (cleanEmail && attendeeEmails.includes(cleanEmail)) return true;
+      if (emailList.some((em) => attendeeEmails.includes(em))) return true;
       return false;
     }
 
     if (m.created_by === targetUid) return true;
     if (attendeeIds.includes(targetUid)) return true;
-    if (cleanEmail && attendeeEmails.includes(cleanEmail)) return true;
+    if (emailList.some((em) => attendeeEmails.includes(em))) return true;
     if (attendeeIds.length === 0) return true;
     return false;
   }
 
-  function getFilteredMeetingsForUser(targetUid: string, targetEmail: string) {
+  function getFilteredMeetingsForUser(targetUid: string, targetEmail: string | string[]) {
     const deletedIds = new Set([
       ...(Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : []),
       ...(Array.isArray(db.deleted_entity_ids) ? db.deleted_entity_ids : []),
     ]);
     const deletedGcal = new Set(Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : []);
     const deletedKeys = new Set(Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : []);
+    const emailToUserId = buildEmailToUserIdMap();
 
     // First clean globally deleted meetings from db.meetings without dropping other users' events
     db.meetings = (db.meetings || []).filter((m: any) => {
@@ -14254,13 +14451,35 @@ async function startServer() {
     });
 
     const seenKeys = new Set<string>();
-    const userList = db.meetings.filter((m: any) => {
-      if (!isMeetingVisibleToUser(m, targetUid, targetEmail)) return false;
-      const key = makeMeetingKey(m);
-      if (seenKeys.has(key)) return false;
-      seenKeys.add(key);
-      return true;
-    });
+    const userList = db.meetings
+      .filter((m: any) => {
+        if (!isMeetingVisibleToUser(m, targetUid, targetEmail)) return false;
+        const key = makeMeetingKey(m);
+        if (seenKeys.has(key)) return false;
+        seenKeys.add(key);
+        return true;
+      })
+      .map((m: any) => {
+        const resolvedIds = new Set<string>(Array.isArray(m.attendee_ids) ? m.attendee_ids.filter(Boolean) : []);
+        const rawEmails = Array.isArray(m.attendee_emails) ? m.attendee_emails : [];
+        rawEmails.forEach((em: any) => {
+          const clean = String(em || "").toLowerCase().trim();
+          const matchedUid = clean ? emailToUserId.get(clean) : undefined;
+          if (matchedUid) resolvedIds.add(matchedUid);
+        });
+        if (Array.isArray(m.attendees)) {
+          m.attendees.forEach((att: any) => {
+            const clean = String(att?.email || "").toLowerCase().trim();
+            const matchedUid = clean ? emailToUserId.get(clean) : undefined;
+            if (matchedUid) resolvedIds.add(matchedUid);
+          });
+        }
+        return {
+          ...m,
+          meet_link: sanitizeMeetingUrlServer(m.meet_link) || "",
+          attendee_ids: Array.from(resolvedIds),
+        };
+      });
 
     userList.sort(
       (a: any, b: any) =>
@@ -14278,8 +14497,7 @@ async function startServer() {
     const requestedUid = rawRequestedUid && isAdminUser ? rawRequestedUid : reqUser.user_id;
     const targetUserObj =
       (db.users || []).find((u: any) => u && u.user_id === requestedUid) || reqUser;
-    const targetEmail = String(targetUserObj?.email || "").toLowerCase().trim();
-    const list = getFilteredMeetingsForUser(requestedUid, targetEmail);
+    const list = getFilteredMeetingsForUser(requestedUid, resolveUserEmailsList(targetUserObj));
     res.json(list);
   });
 
@@ -14293,80 +14511,17 @@ async function startServer() {
     db.deleted_gcal_ids = Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : [];
     db.deleted_meeting_keys = Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : [];
 
-    const deletedIds = new Set([...db.deleted_meeting_ids, ...(db.deleted_entity_ids || [])]);
-    const deletedSet = new Set(db.deleted_gcal_ids);
-    const deletedKeys = new Set(db.deleted_meeting_keys);
-
-    const today = new Date();
-    const todayStr = today.toISOString().slice(0, 10);
-    const tomorrow = new Date(today.getTime() + 86400000).toISOString().slice(0, 10);
-
     // Mark only this user's own meetings as gcal_synced
     let changed = false;
     db.meetings.forEach((m: any) => {
-      if (m && !m.gcal_synced && isMeetingVisibleToUser(m, uid, email)) {
+      if (m && !m.gcal_synced && isMeetingVisibleToUser(m, uid, resolveUserEmailsList(reqUser))) {
         m.gcal_synced = true;
         m.gcal_event_id = m.gcal_event_id || `gcal_sync_${uid}_${m.id}`;
         changed = true;
       }
     });
 
-    const sampleGcalEvents = [
-      {
-        gcal_event_id: `gcal_weekly_sync_${uid}_${todayStr}`,
-        title: "Weekly Team Sync & Progress Review",
-        description: `Sinkronisasi otomatis dari Google Calendar (${email})`,
-        date: todayStr,
-        start_time: "10:00",
-        end_time: "11:00",
-        location: "Google Meet",
-        meet_link: "https://meet.google.com/asli-sync-cal",
-      },
-      {
-        gcal_event_id: `gcal_product_standup_${uid}_${tomorrow}`,
-        title: "Cross-Division Alignment & Planning",
-        description: `Agenda terjadwal dari Google Calendar (${email})`,
-        date: tomorrow,
-        start_time: "14:00",
-        end_time: "15:00",
-        location: "Google Meet",
-        meet_link: "https://meet.google.com/asli-plan-cal",
-      },
-    ];
-
-    sampleGcalEvents.forEach((ev) => {
-      const gcalId = ev.gcal_event_id;
-      const scopedId = `gcal_${uid}_${gcalId}`;
-      const evKey = makeMeetingKey(ev);
-      if (deletedSet.has(gcalId) || deletedIds.has(scopedId) || deletedKeys.has(evKey)) return;
-      const exists = db.meetings.some(
-        (m: any) =>
-          (m.owner_user_id === uid || m.created_by === uid) &&
-          (m.gcal_event_id === gcalId || m.id === scopedId || makeMeetingKey(m) === evKey)
-      );
-      if (!exists) {
-        db.meetings.push({
-          id: scopedId,
-          title: ev.title,
-          description: ev.description,
-          date: ev.date,
-          start_time: ev.start_time,
-          end_time: ev.end_time,
-          location: ev.location,
-          meet_link: ev.meet_link,
-          attendee_ids: [uid],
-          owner_user_id: uid,
-          is_gcal: true,
-          gcal_synced: true,
-          gcal_event_id: gcalId,
-          created_by: uid,
-          created_at: new Date().toISOString(),
-        });
-        changed = true;
-      }
-    });
-
-    const userList = getFilteredMeetingsForUser(uid, email);
+    const userList = getFilteredMeetingsForUser(uid, resolveUserEmailsList(reqUser));
 
     if (changed) {
       saveDbToFile();
@@ -14379,7 +14534,7 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const uid = reqUser.user_id;
-    const userEmail = String(reqUser.email || "").toLowerCase().trim();
+    const userEmails = resolveUserEmailsList(reqUser);
     const incoming = Array.isArray(req.body?.events) ? req.body.events : [];
     db.meetings = Array.isArray(db.meetings) ? db.meetings : [];
     db.deleted_meeting_ids = Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : [];
@@ -14389,13 +14544,7 @@ async function startServer() {
     const deletedIds = new Set([...db.deleted_meeting_ids, ...(db.deleted_entity_ids || [])]);
     const deletedSet = new Set(db.deleted_gcal_ids);
     const deletedKeys = new Set(db.deleted_meeting_keys);
-
-    const emailToUserId = new Map<string, string>();
-    (db.users || []).forEach((u: any) => {
-      if (u.email && u.user_id) {
-        emailToUserId.set(String(u.email).toLowerCase(), u.user_id);
-      }
-    });
+    const emailToUserId = buildEmailToUserIdMap();
 
     let changed = false;
     incoming.forEach((ev: any) => {
@@ -14413,20 +14562,46 @@ async function startServer() {
       }
 
       const mappedAttendees = new Set<string>([uid]);
-      const attendeeEmails: string[] = [];
-      if (Array.isArray(ev.attendee_emails)) {
-        ev.attendee_emails.forEach((em: string) => {
-          const cleanEm = String(em || "").toLowerCase().trim();
-          if (cleanEm) attendeeEmails.push(cleanEm);
-          const foundUid = emailToUserId.get(cleanEm);
-          if (foundUid) mappedAttendees.add(foundUid);
+      const attendeeEmailsSet = new Set<string>();
+      const normalizedAttendees: Array<{ email: string; name: string; user_id: string | null; response_status?: string }> = [];
+      const seenAttEmail = new Set<string>();
+
+      const pushAttendee = (emRaw: any, nameRaw: any, uidRaw: any, statusRaw?: any) => {
+        const cleanEm = String(emRaw || "").toLowerCase().trim();
+        const foundUid = (uidRaw ? String(uidRaw).trim() : "") || (cleanEm ? emailToUserId.get(cleanEm) || "" : "");
+        if (foundUid) mappedAttendees.add(foundUid);
+        if (cleanEm) attendeeEmailsSet.add(cleanEm);
+        if (cleanEm && !seenAttEmail.has(cleanEm)) {
+          seenAttEmail.add(cleanEm);
+          normalizedAttendees.push({
+            email: cleanEm,
+            name: String(nameRaw || "").trim() || cleanEm.split("@")[0] || "Peserta",
+            user_id: foundUid || null,
+            ...(statusRaw ? { response_status: String(statusRaw) } : {}),
+          });
+        }
+      };
+
+      if (Array.isArray(ev.attendees)) {
+        ev.attendees.forEach((att: any) => {
+          if (!att) return;
+          pushAttendee(att.email, att.name || att.displayName, att.user_id, att.response_status || att.responseStatus);
         });
+      }
+      if (Array.isArray(ev.attendee_emails)) {
+        ev.attendee_emails.forEach((em: string) => pushAttendee(em, "", null));
       }
       if (Array.isArray(ev.attendee_ids)) {
         ev.attendee_ids.forEach((id: string) => {
-          if (id) mappedAttendees.add(id);
+          if (id) mappedAttendees.add(String(id));
         });
       }
+
+      const attendeeEmails = Array.from(attendeeEmailsSet);
+      const nextMeetLink =
+        sanitizeMeetingUrlServer(ev.meet_link) ||
+        extractMeetUrlFromTextServer(`${ev.location || ""} ${ev.description || ""}`) ||
+        "";
 
       const existing = db.meetings.find(
         (m: any) =>
@@ -14436,14 +14611,31 @@ async function startServer() {
       );
 
       if (existing) {
+        const cleanedExistingMeet = sanitizeMeetingUrlServer(existing.meet_link);
+        const resolvedMeet = nextMeetLink || cleanedExistingMeet || "";
+        const mergedAttendeeIds = Array.from(mappedAttendees);
+        const prevIdsStr = JSON.stringify(Array.isArray(existing.attendee_ids) ? existing.attendee_ids : []);
+        const nextIdsStr = JSON.stringify(mergedAttendeeIds);
+        const prevEmailsStr = JSON.stringify(Array.isArray(existing.attendee_emails) ? existing.attendee_emails : []);
+        const nextEmailsStr = JSON.stringify(attendeeEmails);
+        const prevAttStr = JSON.stringify(Array.isArray(existing.attendees) ? existing.attendees : []);
+        const nextAttStr = JSON.stringify(normalizedAttendees);
+
         if (
           !existing.gcal_synced ||
           existing.owner_user_id !== uid ||
           existing.gcal_event_id !== rawGcalId ||
-          existing.title !== ev.title ||
-          existing.date !== ev.date ||
-          existing.start_time !== ev.start_time ||
-          existing.end_time !== ev.end_time
+          existing.title !== (ev.title || existing.title) ||
+          existing.description !== (ev.description ?? existing.description) ||
+          existing.date !== (ev.date || existing.date) ||
+          existing.start_time !== (ev.start_time || existing.start_time) ||
+          existing.end_time !== (ev.end_time || existing.end_time) ||
+          existing.location !== (ev.location || existing.location) ||
+          existing.meet_link !== resolvedMeet ||
+          existing.html_link !== (ev.html_link || existing.html_link || null) ||
+          prevIdsStr !== nextIdsStr ||
+          prevEmailsStr !== nextEmailsStr ||
+          prevAttStr !== nextAttStr
         ) {
           existing.gcal_synced = true;
           existing.owner_user_id = existing.owner_user_id || uid;
@@ -14454,11 +14646,12 @@ async function startServer() {
           existing.start_time = ev.start_time || existing.start_time;
           existing.end_time = ev.end_time || existing.end_time;
           existing.location = ev.location || existing.location;
-          existing.meet_link = ev.meet_link || existing.meet_link;
+          existing.meet_link = resolvedMeet;
           existing.html_link = ev.html_link || existing.html_link || null;
-          existing.attendee_ids = Array.from(new Set([...(existing.attendee_ids || []), ...Array.from(mappedAttendees)]));
-          if (attendeeEmails.length > 0) {
-            existing.attendee_emails = Array.from(new Set([...(existing.attendee_emails || []), ...attendeeEmails]));
+          existing.attendee_ids = mergedAttendeeIds;
+          existing.attendee_emails = attendeeEmails;
+          if (normalizedAttendees.length > 0) {
+            existing.attendees = normalizedAttendees;
           }
           changed = true;
         }
@@ -14471,10 +14664,11 @@ async function startServer() {
           start_time: ev.start_time || "09:00",
           end_time: ev.end_time || "10:00",
           location: ev.location || "Google Calendar",
-          meet_link: ev.meet_link || "",
+          meet_link: nextMeetLink,
           html_link: ev.html_link || null,
           attendee_ids: Array.from(mappedAttendees),
           attendee_emails: attendeeEmails,
+          attendees: normalizedAttendees,
           owner_user_id: uid,
           is_gcal: true,
           gcal_synced: true,
@@ -14486,7 +14680,7 @@ async function startServer() {
       }
     });
 
-    const userList = getFilteredMeetingsForUser(uid, userEmail);
+    const userList = getFilteredMeetingsForUser(uid, userEmails);
     if (changed) {
       saveDbToFile();
       broadcast({ type: "meetings:synced", user_id: uid, data: userList });
@@ -14528,7 +14722,7 @@ async function startServer() {
     const unfolded = icsRaw.replace(/\r?\n[ \t]/g, "");
     const lines = unfolded.split(/\r?\n/);
     const events: any[] = [];
-    let current: Record<string, { prop: string; val: string; attendees?: string[] }> | null = null;
+    let current: Record<string, { prop: string; val: string; attendees?: Array<{ email: string; name: string }> }> | null = null;
     const cutoffDate = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
 
     const unescapeIcsText = (s: string) =>
@@ -14555,10 +14749,10 @@ async function startServer() {
               const summary = unescapeIcsText(current.SUMMARY?.val || "Agenda Google Calendar");
               const desc = unescapeIcsText(current.DESCRIPTION?.val || "");
               const loc = unescapeIcsText(current.LOCATION?.val || "");
-              const conf = unescapeIcsText(current["X-GOOGLE-CONFERENCE"]?.val || "");
+              const conf = unescapeIcsText(current["X-GOOGLE-CONFERENCE"]?.val || current.CONFERENCE?.val || current.URL?.val || "");
               const uidVal = unescapeIcsText(current.UID?.val || `${summary}_${startInfo.date}_${startInfo.time}`).replace(/[^a-zA-Z0-9_-]/g, "_");
-              const meetMatch = `${conf} ${loc} ${desc}`.match(/https:\/\/meet\.google\.com\/[a-zA-Z0-9-]+/);
-              const meetLink = meetMatch ? meetMatch[0] : "";
+              const meetLink = extractMeetUrlFromTextServer(`${conf} ${loc} ${desc}`);
+              const attendees = Array.isArray(current.ATTENDEE?.attendees) ? current.ATTENDEE.attendees : [];
               events.push({
                 id: `gcal_${uidVal}`,
                 gcal_event_id: uidVal,
@@ -14569,7 +14763,8 @@ async function startServer() {
                 end_time: endInfo?.time && endInfo.time !== startInfo.time ? endInfo.time : "10:00",
                 location: loc || (meetLink ? "Google Meet" : "Google Calendar"),
                 meet_link: meetLink,
-                attendee_emails: current.ATTENDEE?.attendees || [],
+                attendee_emails: attendees.map((a) => a.email),
+                attendees,
                 is_gcal: true,
                 gcal_synced: true
               });
@@ -14588,8 +14783,14 @@ async function startServer() {
           if (baseKey === "ATTENDEE") {
             const mailMatch = rawVal.match(/mailto:([^\s;]+)/i);
             if (mailMatch) {
+              const email = mailMatch[1].toLowerCase().trim();
+              const cnMatch = rawProp.match(/;CN=("([^"]+)"|([^;]+))/i);
+              const cnName = unescapeIcsText(cnMatch ? (cnMatch[2] || cnMatch[3] || "") : "");
               if (!current.ATTENDEE) current.ATTENDEE = { prop: rawProp, val: rawVal, attendees: [] };
-              current.ATTENDEE.attendees!.push(mailMatch[1].toLowerCase());
+              current.ATTENDEE.attendees!.push({
+                email,
+                name: cnName || email.split("@")[0] || "Peserta",
+              });
             }
           } else {
             current[baseKey] = { prop: rawProp, val: rawVal };
@@ -14765,14 +14966,8 @@ async function startServer() {
       const deletedIds = new Set([...db.deleted_meeting_ids, ...(db.deleted_entity_ids || [])]);
       const deletedSet = new Set(db.deleted_gcal_ids);
       const deletedKeys = new Set(db.deleted_meeting_keys);
-      const userEmail = String(reqUser.email || "").toLowerCase().trim();
-
-      const emailToUserId = new Map<string, string>();
-      (db.users || []).forEach((u: any) => {
-        if (u.email && u.user_id) {
-          emailToUserId.set(String(u.email).toLowerCase(), u.user_id);
-        }
-      });
+      const userEmails = resolveUserEmailsList(reqUser);
+      const emailToUserId = buildEmailToUserIdMap();
 
       let importedCount = 0;
       parsedEvents.forEach((ev: any) => {
@@ -14790,15 +14985,35 @@ async function startServer() {
         }
 
         const mappedAttendees = new Set<string>([uid]);
-        const attendeeEmails: string[] = [];
-        if (Array.isArray(ev.attendee_emails)) {
-          ev.attendee_emails.forEach((em: string) => {
-            const cleanEm = String(em || "").toLowerCase().trim();
-            if (cleanEm) attendeeEmails.push(cleanEm);
-            const foundUid = emailToUserId.get(cleanEm);
-            if (foundUid) mappedAttendees.add(foundUid);
-          });
+        const attendeeEmailsSet = new Set<string>();
+        const normalizedAttendees: Array<{ email: string; name: string; user_id: string | null }> = [];
+        const seenAttEmail = new Set<string>();
+
+        const pushAtt = (emRaw: any, nameRaw: any) => {
+          const cleanEm = String(emRaw || "").toLowerCase().trim();
+          if (!cleanEm) return;
+          attendeeEmailsSet.add(cleanEm);
+          const foundUid = emailToUserId.get(cleanEm) || null;
+          if (foundUid) mappedAttendees.add(foundUid);
+          if (!seenAttEmail.has(cleanEm)) {
+            seenAttEmail.add(cleanEm);
+            normalizedAttendees.push({
+              email: cleanEm,
+              name: String(nameRaw || "").trim() || cleanEm.split("@")[0] || "Peserta",
+              user_id: foundUid,
+            });
+          }
+        };
+
+        if (Array.isArray(ev.attendees)) {
+          ev.attendees.forEach((att: any) => pushAtt(att?.email, att?.name));
         }
+        if (Array.isArray(ev.attendee_emails)) {
+          ev.attendee_emails.forEach((em: string) => pushAtt(em, ""));
+        }
+
+        const attendeeEmails = Array.from(attendeeEmailsSet);
+        const nextMeetLink = sanitizeMeetingUrlServer(ev.meet_link) || "";
 
         const existing = db.meetings.find(
           (m: any) =>
@@ -14816,10 +15031,13 @@ async function startServer() {
           existing.start_time = ev.start_time || existing.start_time;
           existing.end_time = ev.end_time || existing.end_time;
           existing.location = ev.location || existing.location;
-          existing.meet_link = ev.meet_link || existing.meet_link;
+          existing.meet_link = nextMeetLink || sanitizeMeetingUrlServer(existing.meet_link) || "";
           existing.attendee_ids = Array.from(new Set([...(existing.attendee_ids || []), ...Array.from(mappedAttendees)]));
           if (attendeeEmails.length > 0) {
             existing.attendee_emails = Array.from(new Set([...(existing.attendee_emails || []), ...attendeeEmails]));
+          }
+          if (normalizedAttendees.length > 0) {
+            existing.attendees = normalizedAttendees;
           }
           importedCount++;
         } else {
@@ -14831,9 +15049,10 @@ async function startServer() {
             start_time: ev.start_time,
             end_time: ev.end_time,
             location: ev.location || "Google Calendar",
-            meet_link: ev.meet_link || "",
+            meet_link: nextMeetLink,
             attendee_ids: Array.from(mappedAttendees),
             attendee_emails: attendeeEmails,
+            attendees: normalizedAttendees,
             owner_user_id: uid,
             is_gcal: true,
             gcal_synced: true,
@@ -14845,7 +15064,7 @@ async function startServer() {
         }
       });
 
-      const userList = getFilteredMeetingsForUser(uid, userEmail);
+      const userList = getFilteredMeetingsForUser(uid, userEmails);
 
       saveDbToFile();
       broadcast({ type: "meetings:synced", user_id: uid, data: userList });
@@ -14859,7 +15078,7 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const uid = reqUser.user_id;
-    const { id: clientId, title, description, date, start_time, end_time, location, meet_link, attendee_ids, gcal_synced, gcal_event_id } = req.body;
+    const { id: clientId, title, description, date, start_time, end_time, location, meet_link, html_link, attendee_ids, attendee_emails, attendees, gcal_synced, gcal_event_id } = req.body;
     const m = {
       id: clientId || `mtg_${Date.now()}`,
       title: title || "Internal Discussion",
@@ -14868,8 +15087,11 @@ async function startServer() {
       start_time: start_time || "10:00",
       end_time: end_time || "11:00",
       location: location || "Google Meet",
-      meet_link: meet_link || `https://meet.google.com/asli-${Math.random().toString(36).substring(2, 6)}`,
-      attendee_ids: attendee_ids || [uid],
+      meet_link: sanitizeMeetingUrlServer(meet_link) || "",
+      ...(sanitizeMeetingUrlServer(html_link) ? { html_link: sanitizeMeetingUrlServer(html_link) } : {}),
+      attendee_ids: Array.isArray(attendee_ids) && attendee_ids.length > 0 ? attendee_ids : [uid],
+      ...(Array.isArray(attendee_emails) ? { attendee_emails } : {}),
+      ...(Array.isArray(attendees) ? { attendees } : {}),
       gcal_synced: !!gcal_synced,
       gcal_event_id: gcal_event_id || null,
       created_by: uid,
@@ -14974,7 +15196,24 @@ async function startServer() {
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const m = (db.meetings || []).find((x: any) => x.id === req.params.id);
     if (!m) return res.status(404).json({ detail: "Meeting not found" });
-    Object.assign(m, req.body);
+    const isAdminUser = ["super_admin", "workspace_admin"].includes(String(reqUser.role || "").toLowerCase());
+    if (!isAdminUser && !isMeetingVisibleToUser(m, reqUser.user_id, resolveUserEmailsList(reqUser))) {
+      return res.status(403).json({ detail: "Forbidden" });
+    }
+    const body = req.body || {};
+    if (body.title !== undefined) m.title = String(body.title || m.title);
+    if (body.description !== undefined) m.description = String(body.description || "");
+    if (body.date !== undefined) m.date = String(body.date || m.date);
+    if (body.start_time !== undefined) m.start_time = String(body.start_time || m.start_time);
+    if (body.end_time !== undefined) m.end_time = String(body.end_time || m.end_time);
+    if (body.location !== undefined) m.location = String(body.location || "");
+    if (body.meet_link !== undefined) m.meet_link = sanitizeMeetingUrlServer(body.meet_link) || "";
+    if (body.html_link !== undefined) m.html_link = sanitizeMeetingUrlServer(body.html_link) || null;
+    if (Array.isArray(body.attendee_ids)) m.attendee_ids = body.attendee_ids;
+    if (Array.isArray(body.attendee_emails)) m.attendee_emails = body.attendee_emails;
+    if (Array.isArray(body.attendees)) m.attendees = body.attendees;
+    if (body.gcal_synced !== undefined) m.gcal_synced = Boolean(body.gcal_synced);
+    if (body.gcal_event_id !== undefined) m.gcal_event_id = body.gcal_event_id ? String(body.gcal_event_id) : null;
     saveDbToFile();
     broadcast({ type: "meeting:update", data: m });
     res.json(m);
@@ -15162,8 +15401,11 @@ async function startServer() {
       if (normalizeDbTasksSaklek() || autoArchiveCheck() > 0) saveDbToFile();
     }
 
+    const stageRaw = String(req.query?.stage || "full").toLowerCase();
+    const stage = stageRaw === "core" ? "core" : stageRaw === "secondary" ? "secondary" : "full";
+
     const rev = Number(db.revision || 0);
-    const etag = `W/"boot-${uid}-${rev}"`;
+    const etag = `W/"boot-${stage}-${uid}-${rev}"`;
     res.setHeader("ETag", etag);
     res.setHeader("Cache-Control", "private, no-cache");
     if (req.headers["if-none-match"] === etag) {
@@ -15174,7 +15416,7 @@ async function startServer() {
       bootstrapResponseCache.clear();
       bootstrapCacheRev = rev;
     }
-    const cacheKey = `${uid}:${reqUser.role || ""}:${reqUser.department || ""}`;
+    const cacheKey = `${stage}:${uid}:${reqUser.role || ""}:${reqUser.department || ""}`;
     const cachedJson = bootstrapResponseCache.get(cacheKey);
     if (cachedJson) {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -15184,83 +15426,85 @@ async function startServer() {
     const myNotifs = (db.notifications || []).filter((n: any) => n.user_id === uid);
     const unreadNotifs = myNotifs.filter((n: any) => !n.read).length;
 
-    const accessibleTasks = (db.tasks || [])
-      .filter((t: any) => !t.archived && isTaskAccessible(t, reqUser))
-      .map((t: any) => {
-        const reqIds = Array.isArray(t.requestor_ids) && t.requestor_ids.length
-          ? t.requestor_ids
-          : (t.requestor_id ? [t.requestor_id] : (t.created_by ? [t.created_by] : []));
-        const approvedArr = Array.isArray(t.approvals?.approved_by)
-          ? t.approvals.approved_by.filter(Boolean)
-          : Array.isArray(t.approval?.approved_by)
-          ? t.approval.approved_by.filter(Boolean)
-          : [];
-        const isDone = t.status === "done" || approvedArr.length >= 2;
-        const completedAt = isDone ? (t.completed_at || t.updated_at || new Date(nowMs).toISOString()) : t.completed_at;
-        let compliance = "In Progress";
-        if (isDone) {
-          compliance = t.deadline && new Date(completedAt).getTime() > new Date(t.deadline).getTime() ? "Overdue" : "On time";
-        } else if (t.deadline && nowMs > new Date(t.deadline).getTime()) {
-          compliance = "Overdue";
-        }
-        return {
-          ...t,
-          activity: Array.isArray(t.activity) ? t.activity.slice(0, 12) : [],
-          ...(approvedArr.length >= 2 && t.status !== "done"
+    const mapAccessibleTasks = (slimForCore: boolean) =>
+      (db.tasks || [])
+        .filter((t: any) => !t.archived && isTaskAccessible(t, reqUser))
+        .map((t: any) => {
+          const reqIds = Array.isArray(t.requestor_ids) && t.requestor_ids.length
+            ? t.requestor_ids
+            : (t.requestor_id ? [t.requestor_id] : (t.created_by ? [t.created_by] : []));
+          const approvedArr = Array.isArray(t.approvals?.approved_by)
+            ? t.approvals.approved_by.filter(Boolean)
+            : Array.isArray(t.approval?.approved_by)
+            ? t.approval.approved_by.filter(Boolean)
+            : [];
+          const isDone = t.status === "done" || approvedArr.length >= 2;
+          const completedAt = isDone ? (t.completed_at || t.updated_at || new Date(nowMs).toISOString()) : t.completed_at;
+          let compliance = "In Progress";
+          if (isDone) {
+            compliance = t.deadline && new Date(completedAt).getTime() > new Date(t.deadline).getTime() ? "Overdue" : "On time";
+          } else if (t.deadline && nowMs > new Date(t.deadline).getTime()) {
+            compliance = "Overdue";
+          }
+          const baseTask = slimForCore
             ? {
-                status: "done",
-                progress: 100,
-                approvals: {
-                  needed: 2,
-                  ...(t.approvals || t.approval || {}),
-                  approved_by: approvedArr,
-                  status: "approved",
-                },
+                ...t,
+                description:
+                  typeof t.description === "string" && t.description.length > 240
+                    ? `${t.description.slice(0, 240)}…`
+                    : t.description,
+                activity: [],
+                comments: [],
               }
-            : {}),
-          requestor_ids: reqIds,
-          requestor_id: reqIds[0] || t.created_by || null,
-          ...(isDone && completedAt ? { completed_at: completedAt } : {}),
-          deadline_compliance: compliance,
-        };
-      });
+            : {
+                ...t,
+                activity: Array.isArray(t.activity) ? t.activity.slice(0, 12) : [],
+              };
+          return {
+            ...baseTask,
+            ...(approvedArr.length >= 2 && t.status !== "done"
+              ? {
+                  status: "done",
+                  progress: 100,
+                  approvals: {
+                    needed: 2,
+                    ...(t.approvals || t.approval || {}),
+                    approved_by: approvedArr,
+                    status: "approved",
+                  },
+                }
+              : {}),
+            requestor_ids: reqIds,
+            requestor_id: reqIds[0] || t.created_by || null,
+            ...(isDone && completedAt ? { completed_at: completedAt } : {}),
+            deadline_compliance: compliance,
+          };
+        });
 
     if (!Array.isArray(db.drive_shortcuts)) db.drive_shortcuts = [...INITIAL_DRIVE_SHORTCUTS];
 
-    const topPosts = (db.posts || [])
-      .filter((p: any) => !p.parent_id)
-      .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-      .slice(0, 25)
-      .map((p: any) => hydratePostForUser(p, uid, true));
-
-    const deletedMeetingIds = new Set(Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : []);
-    const deletedGcalIds = new Set(Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : []);
-    const deletedMeetingKeys = new Set(Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : []);
-    const seenMeetingKeys = new Set<string>();
-    const meetingCutoffIso = new Date(nowMs - 14 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-    const activeMeetings = (db.meetings || [])
-      .filter((m: any) => {
-        if (!m || !m.id) return false;
-        if (m.date && String(m.date) < meetingCutoffIso) return false;
-        const gcalId = String(m.gcal_event_id || (String(m.id).startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : ""));
-        const key = makeMeetingKey(m);
-        if (deletedMeetingIds.has(m.id) || (gcalId && deletedGcalIds.has(gcalId)) || deletedMeetingKeys.has(key)) {
-          return false;
-        }
-        if (seenMeetingKeys.has(key)) return false;
-        seenMeetingKeys.add(key);
-        return true;
-      })
-      .sort((a: any, b: any) => new Date(`${a.date}T${a.start_time}`).getTime() - new Date(`${b.date}T${b.start_time}`).getTime())
-      .slice(0, 120);
-
-    const userNotes = (Array.isArray(db.circle_notes) ? db.circle_notes : [])
-      .filter((n: any) => n && n.user_id === uid)
-      .map(normalizeStickyNote)
-      .sort((a: any, b: any) => {
-        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-        return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
-      });
+    const buildActiveMeetings = (daysBack: number, limit: number) => {
+      const deletedMeetingIds = new Set(Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : []);
+      const deletedGcalIds = new Set(Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : []);
+      const deletedMeetingKeys = new Set(Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : []);
+      const seenMeetingKeys = new Set<string>();
+      const meetingCutoffIso = new Date(nowMs - daysBack * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+      return (db.meetings || [])
+        .filter((m: any) => {
+          if (!m || !m.id) return false;
+          if (m.date && String(m.date) < meetingCutoffIso) return false;
+          const gcalId = String(m.gcal_event_id || (String(m.id).startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : ""));
+          const key = makeMeetingKey(m);
+          if (deletedMeetingIds.has(m.id) || (gcalId && deletedGcalIds.has(gcalId)) || deletedMeetingKeys.has(key)) {
+            return false;
+          }
+          if (seenMeetingKeys.has(key)) return false;
+          seenMeetingKeys.add(key);
+          return true;
+        })
+        .sort((a: any, b: any) => new Date(`${a.date}T${a.start_time}`).getTime() - new Date(`${b.date}T${b.start_time}`).getTime())
+        .slice(0, limit);
+    };
 
     syncDivisionsToBoards();
     const boardCounts: Record<string, number> = {};
@@ -15269,23 +15513,6 @@ async function startServer() {
         boardCounts[t.board_id] = (boardCounts[t.board_id] || 0) + 1;
       }
     });
-
-    // Pre-index human users by department once in O(U) instead of O(B * U)
-    const allHumanUserIds: string[] = [];
-    const deptUserIdsMap = new Map<string, string[]>();
-    for (const u of db.users || []) {
-      if (!u || u.is_bot || u.role === "assistant" || u.user_id === CIRCLE_BOT_ID) continue;
-      allHumanUserIds.push(u.user_id);
-      const dk = String(u.department || "").trim().toLowerCase();
-      if (dk) {
-        let arr = deptUserIdsMap.get(dk);
-        if (!arr) {
-          arr = [];
-          deptUserIdsMap.set(dk, arr);
-        }
-        arr.push(u.user_id);
-      }
-    }
 
     const userDept = String(reqUser.department || "").trim().toLowerCase();
     const isSuper = reqUser.role === "super_admin" || reqUser.role === "workspace_admin";
@@ -15323,69 +15550,140 @@ async function startServer() {
       };
     });
     const visibleBoards = enrichedBoards.filter((b: any) => b.is_accessible);
-    const sortedOrgUnits = [...(db.org_units || [])].sort((a: any, b: any) => (a.order ?? 999) - (b.order ?? 999));
-    const stickersPayload = {
-      recent: db.recent_stickers || [],
-      frequent: [],
-      packs: db.sticker_packs && db.sticker_packs.length ? db.sticker_packs : DEFAULT_PACKS,
-      stickers: db.stickers && db.stickers.length ? db.stickers : DEFAULT_STICKERS,
-    };
 
-    const adminPayload = isManagerOrAdmin
-      ? {
-          admin_stats: {
-            total_employees: db.users.length,
-            active_employees: db.users.filter((u: any) => u.status === "active").length,
-            pending_employees: db.users.filter((u: any) => u.status === "pending").length,
-            departments: db.workspace.divisions?.length || 4,
-            groups: db.conversations.filter((c: any) => c.type === "group").length,
-            active_projects: db.projects.filter((p: any) => p.status === "active").length,
-            open_tasks: db.tasks.filter((t: any) => t.status !== "done" && !t.archived).length,
-            overdue_tasks: db.tasks.filter(
-              (t: any) => t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline).getTime() < nowMs
-            ).length,
+    let payloadObj: Record<string, any>;
+
+    if (stage === "core") {
+      const userNotes = (Array.isArray(db.circle_notes) ? db.circle_notes : [])
+        .filter((n: any) => n && n.user_id === uid)
+        .map(normalizeStickyNote)
+        .sort((a: any, b: any) => {
+          if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+          return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
+        });
+      const sortedOrgUnits = [...(db.org_units || [])].sort((a: any, b: any) => (a.order ?? 999) - (b.order ?? 999));
+      payloadObj = {
+        rev,
+        stage: "core",
+        workspace: db.workspace,
+        prefs: db.prefs?.[uid] || { theme_mode: "light" },
+        users: sanitizeUsersList(db.users),
+        labels: db.labels || [],
+        notifications: {
+          items: myNotifs.slice(0, 25),
+          unread: unreadNotifs,
+        },
+        tasks: mapAccessibleTasks(true),
+        boards: visibleBoards,
+        org_units: sortedOrgUnits,
+        drive_shortcuts: db.drive_shortcuts,
+        meetings: buildActiveMeetings(3, 40),
+        notes: userNotes,
+        sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
+        stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
+        can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
+      };
+    } else {
+      const topPosts = (db.posts || [])
+        .filter((p: any) => !p.parent_id)
+        .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        .slice(0, 25)
+        .map((p: any) => hydratePostForUser(p, uid, true));
+
+      const stickersPayload = {
+        recent: db.recent_stickers || [],
+        frequent: [],
+        packs: db.sticker_packs && db.sticker_packs.length ? db.sticker_packs : DEFAULT_PACKS,
+        stickers: db.stickers && db.stickers.length ? db.stickers : DEFAULT_STICKERS,
+      };
+
+      const adminPayload = isManagerOrAdmin
+        ? {
+            admin_stats: {
+              total_employees: db.users.length,
+              active_employees: db.users.filter((u: any) => u.status === "active").length,
+              pending_employees: db.users.filter((u: any) => u.status === "pending").length,
+              departments: db.workspace.divisions?.length || 4,
+              groups: db.conversations.filter((c: any) => c.type === "group").length,
+              active_projects: db.projects.filter((p: any) => p.status === "active").length,
+              open_tasks: db.tasks.filter((t: any) => t.status !== "done" && !t.archived).length,
+              overdue_tasks: db.tasks.filter(
+                (t: any) => t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline).getTime() < nowMs
+              ).length,
+            },
+            audit_logs: (db.audit_logs || []).slice(0, 100).map((log: any) => ({
+              ...log,
+              actor_name: resolveActorName(log?.actor_id, log?.actor_name, db.users),
+              action: humanizeLogAction(log?.action || "", db.users),
+            })),
+            invitations: db.invitations || [],
+            access_requests: db.access_requests || [],
+            ...(isSuper ? { recovery_key: getDecryptedRecoveryKey() } : {}),
+          }
+        : {};
+
+      if (stage === "secondary") {
+        payloadObj = {
+          rev,
+          stage: "secondary",
+          notifications: {
+            items: myNotifs.slice(0, 60),
+            unread: unreadNotifs,
           },
-          audit_logs: (db.audit_logs || []).slice(0, 100).map((log: any) => ({
-            ...log,
-            actor_name: resolveActorName(log?.actor_id, log?.actor_name, db.users),
-            action: humanizeLogAction(log?.action || "", db.users),
-          })),
-          invitations: db.invitations || [],
-          access_requests: db.access_requests || [],
-          ...(isSuper ? { recovery_key: getDecryptedRecoveryKey() } : {}),
-        }
-      : {};
+          conversations: buildConversationsListForUser(reqUser, 30),
+          tasks: mapAccessibleTasks(false),
+          all_boards: isSuper ? enrichedBoards : undefined,
+          stickers: stickersPayload,
+          posts: topPosts,
+          trending: computeTrendingTags(),
+          groups: buildGroupsBrowseList(reqUser),
+          meetings: buildActiveMeetings(14, 120),
+          projects: buildProjectsListForUser(reqUser),
+          ...adminPayload,
+        };
+      } else {
+        const userNotes = (Array.isArray(db.circle_notes) ? db.circle_notes : [])
+          .filter((n: any) => n && n.user_id === uid)
+          .map(normalizeStickyNote)
+          .sort((a: any, b: any) => {
+            if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+            return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
+          });
+        const sortedOrgUnits = [...(db.org_units || [])].sort((a: any, b: any) => (a.order ?? 999) - (b.order ?? 999));
+        payloadObj = {
+          rev,
+          workspace: db.workspace,
+          prefs: db.prefs?.[uid] || { theme_mode: "light" },
+          users: sanitizeUsersList(db.users),
+          labels: db.labels || [],
+          notifications: {
+            items: myNotifs.slice(0, 60),
+            unread: unreadNotifs,
+          },
+          conversations: buildConversationsListForUser(reqUser, 30),
+          tasks: mapAccessibleTasks(false),
+          boards: visibleBoards,
+          all_boards: isSuper ? enrichedBoards : undefined,
+          org_units: sortedOrgUnits,
+          stickers: stickersPayload,
+          drive_shortcuts: db.drive_shortcuts,
+          posts: topPosts,
+          trending: computeTrendingTags(),
+          groups: buildGroupsBrowseList(reqUser),
+          meetings: buildActiveMeetings(14, 120),
+          notes: userNotes,
+          projects: buildProjectsListForUser(reqUser),
+          sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
+          stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
+          can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
+          ...adminPayload,
+        };
+      }
+    }
 
-    const payloadJson = JSON.stringify({
-      rev,
-      workspace: db.workspace,
-      prefs: db.prefs?.[uid] || { theme_mode: "light" },
-      users: sanitizeUsersList(db.users),
-      labels: db.labels || [],
-      notifications: {
-        items: myNotifs.slice(0, 60),
-        unread: unreadNotifs,
-      },
-      conversations: buildConversationsListForUser(reqUser, 30),
-      tasks: accessibleTasks,
-      boards: visibleBoards,
-      all_boards: isSuper ? enrichedBoards : undefined,
-      org_units: sortedOrgUnits,
-      stickers: stickersPayload,
-      drive_shortcuts: db.drive_shortcuts,
-      posts: topPosts,
-      trending: computeTrendingTags(),
-      groups: buildGroupsBrowseList(reqUser),
-      meetings: activeMeetings,
-      notes: userNotes,
-      projects: buildProjectsListForUser(reqUser),
-      sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
-      stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
-      can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
-      ...adminPayload,
-    });
+    const payloadJson = JSON.stringify(payloadObj);
 
-    if (bootstrapResponseCache.size >= 64) {
+    if (bootstrapResponseCache.size >= 96) {
       const oldestKey = bootstrapResponseCache.keys().next().value;
       if (oldestKey) bootstrapResponseCache.delete(oldestKey);
     }
@@ -19267,7 +19565,7 @@ async function startServer() {
   app.patch("/api/workspace", handleWorkspaceUpdate);
   app.put("/api/workspace", handleWorkspaceUpdate);
 
-  // Shared Checkpoint Preset Templates (scoped per division, creator-only delete)
+  // Shared Checkpoint Preset Templates (per-division & Board Project scopes; creator-only edit/delete in Board Project)
   app.get("/api/workspace/checkpoint-templates", (req, res) => {
     const reqUser = getReqUser(req);
     const allTemplates = ensureWorkspaceCheckpointTemplates();
@@ -19277,13 +19575,18 @@ async function startServer() {
         deleted_ids: db.workspace.deleted_checkpoint_template_ids || [],
       });
     }
-    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.query?.department);
-    const deptKey = effectiveDept.toLowerCase();
-    const scopedTemplates = allTemplates.filter(
-      (t: any) => normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase() === deptKey
-    );
+    const ctx = resolveCheckpointTemplateContext(reqUser, {
+      department: req.query?.department,
+      board_id: req.query?.board_id,
+      project_id: req.query?.project_id,
+      is_project_board: req.query?.is_project_board,
+    });
+    const scopedTemplates = filterCheckpointTemplatesForContext(allTemplates, ctx);
     res.json({
-      department: effectiveDept,
+      department: ctx.effectiveDept,
+      is_project_board: ctx.isProjectBoard,
+      board_id: ctx.boardId || null,
+      project_id: ctx.projectId || null,
       templates: scopedTemplates,
       deleted_ids: db.workspace.deleted_checkpoint_template_ids || [],
     });
@@ -19305,16 +19608,34 @@ async function startServer() {
     if (cleanItems.length === 0) {
       return res.status(400).json({ detail: "Tambahkan minimal 1 tahap checkpoint untuk template." });
     }
-    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.body?.department);
-    const deptKey = effectiveDept.toLowerCase();
+
+    const ctx = resolveCheckpointTemplateContext(reqUser, req.body || {});
+    const reqScope = normalizeCheckpointTplScope(req.body?.scope);
+    if (reqScope === "project") {
+      if (!ctx.isProjectBoard || (!ctx.boardId && !ctx.projectId)) {
+        return res.status(400).json({
+          detail: "Template khusus Board Project hanya dapat dibuat di dalam Board Project.",
+        });
+      }
+      if (!ctx.hasBoardAccess) {
+        return res.status(403).json({
+          detail: "Anda tidak memiliki akses untuk membuat template di Board Project ini.",
+        });
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const tplId = String(req.body?.id || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`).trim();
     const creatorName = String(reqUser.name || "").trim();
-    const newTpl = {
+    const newTpl: any = {
       id: tplId,
       label: cleanLabel,
       items: cleanItems,
-      department: effectiveDept,
+      scope: reqScope,
+      department: reqScope === "project" ? ctx.userDept : ctx.effectiveDept,
+      ...(reqScope === "project" && ctx.boardId ? { board_id: ctx.boardId } : {}),
+      ...(reqScope === "project" && ctx.projectId ? { project_id: ctx.projectId } : {}),
+      ...(reqScope === "project" && ctx.boardName ? { board_name: ctx.boardName } : {}),
       created_by: reqUser.user_id,
       ...(creatorName ? { created_by_name: creatorName } : {}),
       updated_by: reqUser.user_id,
@@ -19326,9 +19647,16 @@ async function startServer() {
       : [];
     const existingIdx = list.findIndex((t: any) => t && t.id === tplId);
     if (existingIdx >= 0) {
-      const existingOwner = String(list[existingIdx]?.created_by || "").trim();
-      const existingDept = normalizeCheckpointTplDept(list[existingIdx]?.department || "Umum").toLowerCase();
-      if (existingDept && existingDept !== deptKey) {
+      const existing = list[existingIdx];
+      const existingOwner = String(existing?.created_by || "").trim();
+      const existingScope = normalizeCheckpointTplScope(existing?.scope);
+      const existingDept = normalizeCheckpointTplDept(existing?.department || "Umum").toLowerCase();
+      if (existingScope !== reqScope) {
+        return res.status(403).json({
+          detail: "Scope template tidak dapat ditimpa.",
+        });
+      }
+      if (existingScope === "division" && existingDept && existingDept !== ctx.effectiveDept.toLowerCase()) {
         return res.status(403).json({
           detail: "Template ini milik divisi lain dan tidak dapat ditimpa.",
         });
@@ -19339,11 +19667,11 @@ async function startServer() {
         });
       }
       list[existingIdx] = {
-        ...list[existingIdx],
+        ...existing,
         ...newTpl,
-        department: list[existingIdx]?.department || effectiveDept,
+        department: existing?.department || newTpl.department,
         created_by: existingOwner || reqUser.user_id,
-        created_by_name: list[existingIdx]?.created_by_name || creatorName,
+        created_by_name: existing?.created_by_name || creatorName,
       };
     } else {
       list.push(newTpl);
@@ -19366,11 +19694,10 @@ async function startServer() {
     broadcast({ type: "workspace:updated", data: db.workspace });
     broadcast({ type: "workspace:changed", data: db.workspace });
 
-    const scopedTemplates = db.workspace.checkpoint_templates.filter(
-      (t: any) => normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase() === deptKey
-    );
+    const scopedTemplates = filterCheckpointTemplatesForContext(db.workspace.checkpoint_templates, ctx);
     res.json({
-      department: effectiveDept,
+      department: ctx.effectiveDept,
+      is_project_board: ctx.isProjectBoard,
       template: newTpl,
       templates: scopedTemplates,
       deleted_ids: db.workspace.deleted_checkpoint_template_ids,
@@ -19396,10 +19723,9 @@ async function startServer() {
       return res.status(400).json({ detail: "Tambahkan minimal 1 tahap checkpoint untuk template." });
     }
 
-    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.body?.department);
-    const deptKey = effectiveDept.toLowerCase();
-    const roleLower = String(reqUser.role || "").toLowerCase();
-    const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
+    const ctx = resolveCheckpointTemplateContext(reqUser, req.body || {});
+    const deptKey = ctx.effectiveDept.toLowerCase();
+    const reqUserId = String(reqUser.user_id || "").trim();
 
     const list = Array.isArray(db.workspace.checkpoint_templates)
       ? [...db.workspace.checkpoint_templates]
@@ -19409,6 +19735,7 @@ async function startServer() {
       idx = list.findIndex(
         (t: any) =>
           t &&
+          normalizeCheckpointTplScope(t.scope) === "division" &&
           normalizeCheckpointTplDept(t.department || "Umum").toLowerCase() === deptKey &&
           ((oldLabel && String(t.label || "").trim().toLowerCase() === oldLabel) ||
             String(t.label || "").trim().toLowerCase() === targetId.toLowerCase())
@@ -19426,27 +19753,77 @@ async function startServer() {
     const nowIso = new Date().toISOString();
     let updatedTpl: any;
     if (idx >= 0) {
-      const tplDept = normalizeCheckpointTplDept(list[idx]?.department || "Umum");
-      if (!isAdminRole && tplDept && tplDept.toLowerCase() !== deptKey) {
+      const existing = list[idx];
+      const existingScope = normalizeCheckpointTplScope(existing?.scope);
+      const tplDept = normalizeCheckpointTplDept(existing?.department || "Umum");
+      const existingOwner = String(existing?.created_by || "").trim();
+
+      if (existingScope === "project" || ctx.isProjectBoard) {
+        if (!existingOwner || existingOwner !== reqUserId) {
+          const ownerUser = existingOwner ? (db.users || []).find((u: any) => u.user_id === existingOwner) : null;
+          const ownerName = String(existing?.created_by_name || ownerUser?.name || "").trim();
+          return res.status(403).json({
+            detail: existingOwner
+              ? `Tidak dapat mengubah. Hanya pembuat template (${ownerName || "user terkait"}) yang dapat mengedit template ini.`
+              : "Template bersama/bawaan ini hanya dapat digunakan di Board Project dan tidak dapat diubah.",
+          });
+        }
+      } else if (!ctx.isAdminRole && tplDept && tplDept.toLowerCase() !== deptKey) {
         return res.status(403).json({
           detail: `Template ini milik divisi ${tplDept} dan tidak dapat diubah dari divisi Anda.`,
         });
       }
+
+      const nextScope = req.body?.scope
+        ? normalizeCheckpointTplScope(req.body.scope)
+        : existingScope;
+      if (nextScope === "project" && (!ctx.isProjectBoard || (!ctx.boardId && !ctx.projectId && !existing?.board_id && !existing?.project_id))) {
+        return res.status(400).json({
+          detail: "Scope Board Project hanya berlaku di dalam Board Project.",
+        });
+      }
+
+      const nextBoardId =
+        nextScope === "project" ? ctx.boardId || existing?.board_id || null : null;
+      const nextProjectId =
+        nextScope === "project" ? ctx.projectId || existing?.project_id || null : null;
+      const nextBoardName =
+        nextScope === "project" ? ctx.boardName || existing?.board_name || null : null;
+
       updatedTpl = {
-        ...list[idx],
+        ...existing,
         label: cleanLabel,
         items: cleanItems,
-        department: tplDept || effectiveDept,
+        scope: nextScope,
+        department: nextScope === "project" ? (ctx.userDept || tplDept || "Umum") : (tplDept || ctx.effectiveDept),
+        ...(nextBoardId ? { board_id: nextBoardId } : {}),
+        ...(nextProjectId ? { project_id: nextProjectId } : {}),
+        ...(nextBoardName ? { board_name: nextBoardName } : {}),
         updated_by: reqUser.user_id,
         updated_at: nowIso,
       };
+      if (nextScope === "division") {
+        delete updatedTpl.board_id;
+        delete updatedTpl.project_id;
+        delete updatedTpl.board_name;
+      }
       list[idx] = updatedTpl;
     } else {
+      const nextScope = normalizeCheckpointTplScope(req.body?.scope);
+      if (nextScope === "project" && (!ctx.isProjectBoard || !ctx.hasBoardAccess)) {
+        return res.status(403).json({
+          detail: "Anda tidak memiliki akses ke Board Project ini.",
+        });
+      }
       updatedTpl = {
         id: targetId || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         label: cleanLabel,
         items: cleanItems,
-        department: effectiveDept,
+        scope: nextScope,
+        department: nextScope === "project" ? ctx.userDept : ctx.effectiveDept,
+        ...(nextScope === "project" && ctx.boardId ? { board_id: ctx.boardId } : {}),
+        ...(nextScope === "project" && ctx.projectId ? { project_id: ctx.projectId } : {}),
+        ...(nextScope === "project" && ctx.boardName ? { board_name: ctx.boardName } : {}),
         created_by: reqUser.user_id,
         ...(reqUser.name ? { created_by_name: String(reqUser.name).trim() } : {}),
         updated_by: reqUser.user_id,
@@ -19466,12 +19843,10 @@ async function startServer() {
     broadcast({ type: "workspace:updated", data: db.workspace });
     broadcast({ type: "workspace:changed", data: db.workspace });
 
-    const activeResDept = normalizeCheckpointTplDept(updatedTpl.department || effectiveDept).toLowerCase();
-    const scopedTemplates = db.workspace.checkpoint_templates.filter(
-      (t: any) => normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase() === activeResDept
-    );
+    const scopedTemplates = filterCheckpointTemplatesForContext(db.workspace.checkpoint_templates, ctx);
     res.json({
-      department: updatedTpl.department || effectiveDept,
+      department: ctx.effectiveDept,
+      is_project_board: ctx.isProjectBoard,
       template: updatedTpl,
       templates: scopedTemplates,
       deleted_ids: db.workspace.deleted_checkpoint_template_ids,
@@ -19488,10 +19863,13 @@ async function startServer() {
     ensureWorkspaceCheckpointTemplates();
     const targetId = String(req.params.id || "").trim();
     const queryLabel = String(req.query?.label || "").trim().toLowerCase();
-    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.query?.department);
-    const deptKey = effectiveDept.toLowerCase();
-    const roleLower = String(reqUser.role || "").toLowerCase();
-    const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
+    const ctx = resolveCheckpointTemplateContext(reqUser, {
+      department: req.query?.department,
+      board_id: req.query?.board_id,
+      project_id: req.query?.project_id,
+      is_project_board: req.query?.is_project_board,
+    });
+    const deptKey = ctx.effectiveDept.toLowerCase();
 
     const list = Array.isArray(db.workspace.checkpoint_templates)
       ? db.workspace.checkpoint_templates
@@ -19500,8 +19878,17 @@ async function startServer() {
       if (!t) return false;
       const tid = String(t.id || "").trim();
       if (targetId && tid === targetId) return true;
-      const tDept = normalizeCheckpointTplDept(t.department || "Umum").toLowerCase();
-      if (tDept !== deptKey) return false;
+      const tScope = normalizeCheckpointTplScope(t.scope);
+      if (tScope === "project") {
+        if (!ctx.isProjectBoard) return false;
+        const sameBoard =
+          (ctx.boardId && t.board_id === ctx.boardId) ||
+          (ctx.projectId && t.project_id === ctx.projectId);
+        if (!sameBoard) return false;
+      } else {
+        const tDept = normalizeCheckpointTplDept(t.department || "Umum").toLowerCase();
+        if (tDept !== deptKey) return false;
+      }
       const tlabel = String(t.label || "").trim().toLowerCase();
       return Boolean(
         (targetId && tlabel === targetId.toLowerCase()) ||
@@ -19515,15 +19902,20 @@ async function startServer() {
     }
 
     const reqUserId = String(reqUser.user_id || "").trim();
-    const crossDeptTpl = !isAdminRole
-      ? matchedTemplates.find((t: any) => {
-          const tDept = normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase();
-          return tDept && tDept !== deptKey;
-        })
-      : null;
-    if (crossDeptTpl) {
+    const unauthorizedScopeTpl = matchedTemplates.find((t: any) => {
+      const tScope = normalizeCheckpointTplScope(t?.scope);
+      if (tScope === "project") {
+        return !ctx.hasBoardAccess;
+      }
+      const tDept = normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase();
+      return !ctx.isAdminRole && Boolean(tDept && tDept !== deptKey);
+    });
+    if (unauthorizedScopeTpl) {
       return res.status(403).json({
-        detail: `Template ini milik divisi ${crossDeptTpl.department || "lain"} dan tidak dapat dihapus dari divisi Anda.`,
+        detail:
+          normalizeCheckpointTplScope(unauthorizedScopeTpl?.scope) === "project"
+            ? "Anda tidak memiliki akses ke Board Project ini."
+            : `Template ini milik divisi ${unauthorizedScopeTpl.department || "lain"} dan tidak dapat dihapus dari divisi Anda.`,
       });
     }
 
@@ -19595,10 +19987,11 @@ async function startServer() {
     broadcast({ type: "workspace:updated", data: db.workspace });
     broadcast({ type: "workspace:changed", data: db.workspace });
 
+    const scopedTemplates = filterCheckpointTemplatesForContext(db.workspace.checkpoint_templates, ctx);
     res.json({
       success: true,
       deleted_ids: nextDel,
-      templates: db.workspace.checkpoint_templates,
+      templates: scopedTemplates,
     });
   });
 

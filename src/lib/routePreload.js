@@ -139,6 +139,7 @@ export function preloadAllRoutes() {
     "/archives",
     "/marketplace",
     "/people",
+    "/platform-owner",
   ];
   const BATCH_SIZE = 4;
   const runBatch = (idx) => {

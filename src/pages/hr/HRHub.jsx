@@ -138,14 +138,24 @@ function buildInstantOverviewFromContext(ctxUsers = [], ws = null, ctxBoards = [
         records: [],
       },
     };
-  });
+  }).sort((a, b) =>
+    String(a?.name || a?.email || "")
+      .trim()
+      .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+  );
   contractAlerts.sort((a, b) => (a.days_remaining ?? 999) - (b.days_remaining ?? 999));
+  const wsDivs = Array.isArray(ws?.divisions)
+    ? ws.divisions.map((d) => String(d || "").trim()).filter(Boolean)
+    : [];
   const divisions = Array.from(
-    new Set([
-      ...(Array.isArray(ws?.divisions) ? ws.divisions : []),
-      ...employees.map((e) => e.department).filter(Boolean),
-    ])
-  ).sort((a, b) => a.localeCompare(b));
+    new Set(
+      wsDivs.length > 0
+        ? wsDivs
+        : employees
+            .map((e) => String(e.department || "").trim())
+            .filter((d) => Boolean(d) && d.toLowerCase() !== "umum")
+    )
+  ).sort((a, b) => a.localeCompare(b, "id", { sensitivity: "base" }));
   const boards = (Array.isArray(ctxBoards) ? ctxBoards : []).map((b) => ({
     id: b.id,
     name: b.name,
@@ -469,7 +479,11 @@ export default function HRHub() {
         if (!hay.includes(q)) return false;
       }
       return true;
-    });
+    }).sort((a, b) =>
+      String(a?.name || a?.email || "")
+        .trim()
+        .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+    );
   }, [overview.employees, empSearch, empDiv, empStatus, empRole, onlyExpiring]);
 
   const filteredCandidates = useMemo(() => {
@@ -1155,26 +1169,36 @@ export default function HRHub() {
                             type="button"
                             onClick={() => navigate(withRoom(`/people/${emp.user_id}`))}
                             className="flex w-full items-center gap-2.5 min-w-0 text-left group cursor-pointer"
-                            title={`${emp.name} (${emp.email})`}
+                            title={`${emp.name}${emp.employee_id ? ` · ${emp.employee_id}` : ""} (${emp.email || "-"})`}
                           >
                             <Avatar user={emp} size={30} showStatus={false} />
                             <div className="min-w-0 flex-1">
-                              <p className="font-semibold text-ink group-hover:text-brand transition-colors break-words leading-snug">
+                              <p className="font-semibold text-ink group-hover:text-brand transition-colors truncate leading-snug">
                                 {emp.name}
                               </p>
-                              <p className="text-[11px] text-sub break-all leading-snug">
-                                {emp.employee_id ? `${emp.employee_id} · ` : ""}
-                                {emp.email}
+                              <p
+                                className={`text-[10.5px] font-bold truncate leading-snug tabular-nums ${
+                                  emp.employee_id ? "text-brand" : "text-sub/60"
+                                }`}
+                              >
+                                {emp.employee_id || "—"}
+                              </p>
+                              <p className="text-[11px] text-sub truncate leading-snug mt-0.5">
+                                {emp.email || "—"}
                               </p>
                             </div>
                           </button>
                         </td>
-                        <td className="px-3 py-2.5 align-middle overflow-hidden">
-                          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 min-w-0">
-                            <p className="font-medium text-ink break-words leading-snug">{emp.job_title || "—"}</p>
-                            <span className="text-sub">·</span>
-                            <span
-                              className={`text-[10.5px] font-bold ${
+                        <td
+                          className="px-3 py-2.5 align-middle overflow-hidden"
+                          title={`${emp.job_title || "—"} · ${roleLabel} · ${emp.department || "Umum"}${emp.team ? ` (${emp.team})` : ""} · ${levelLabel}`}
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold text-ink truncate leading-snug">
+                              {emp.job_title || "—"}
+                            </p>
+                            <p
+                              className={`text-[10.5px] font-bold truncate leading-snug ${
                                 emp.role === "super_admin"
                                   ? "text-brand"
                                   : emp.role === "hr"
@@ -1183,12 +1207,12 @@ export default function HRHub() {
                               }`}
                             >
                               {roleLabel}
-                            </span>
+                            </p>
+                            <p className="text-[11px] text-sub truncate leading-snug mt-0.5">
+                              {emp.department || "Umum"}
+                              {emp.team ? ` (${emp.team})` : ""} · {levelLabel}
+                            </p>
                           </div>
-                          <p className="text-[11px] text-sub break-words leading-snug mt-0.5">
-                            {emp.department || "Umum"}
-                            {emp.team ? ` (${emp.team})` : ""} · {levelLabel}
-                          </p>
                         </td>
                         <td className="px-3 py-2.5 align-middle overflow-hidden">
                           <p className={`font-semibold leading-snug ${emp.employment_status ? "text-ink" : "text-sub font-normal"}`}>
@@ -1663,7 +1687,7 @@ export default function HRHub() {
               <span>Buat Card Task Evaluasi Kontrak</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              Otomatis membuat Card Task dengan checklist evaluasi performa, persetujuan atasan, dan dokumen addendum/PKWT.
+              Otomatis membuat Card Task dengan checklist evaluasi performa, persetujuan pimpinan, dan dokumen addendum/PKWT.
             </DialogDescription>
           </DialogHeader>
 

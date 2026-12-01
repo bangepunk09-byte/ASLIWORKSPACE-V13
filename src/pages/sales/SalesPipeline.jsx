@@ -609,7 +609,7 @@ export default function SalesPipeline() {
         legal_nda: "Card Tugas Review NDA",
         legal_pks: "Card Tugas Review PKS",
         finance_invoice: "Card Tugas Penagihan Invoice",
-        manager_escalation: "Card Tugas Eskalasi Deal ke Atasan",
+        manager_escalation: "Card Tugas Eskalasi Deal ke Pimpinan",
       };
       const defaultBoardName =
         kind === "legal_nda" || kind === "legal_pks"
@@ -793,10 +793,10 @@ export default function SalesPipeline() {
         <div className="rounded-3xl border border-border bg-surface p-8 shadow-xs">
           <TrendingUp className="mx-auto h-12 w-12 text-brand" />
           <h2 className="mt-3 text-xl font-bold text-ink">
-            Akses Khusus Tim Sales, Legal, Finance & Atasan
+            Akses Khusus Tim Sales, Legal, Finance & Manajemen
           </h2>
           <p className="mt-1 text-sm text-sub">
-            Halaman Sales Pipeline Tracker ini hanya dapat diakses oleh anggota Divisi Sales, Legal, Finance, serta Atasan (Lead, Manager, Direktur, C-Level) dan Admin.
+            Halaman Sales Pipeline Tracker ini hanya dapat diakses oleh anggota Divisi Sales, Legal, Finance, serta Pimpinan (Lead, Manager, Direktur, C-Level) dan Admin.
           </p>
         </div>
       </div>
@@ -818,7 +818,7 @@ export default function SalesPipeline() {
       <PageHeader
         icon={TrendingUp}
         title={t("sales_page_title", "Sales Pipeline")}
-        subtitle={t("sales_page_subtitle", "Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Atasan.")}
+        subtitle={t("sales_page_subtitle", "Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Pimpinan.")}
         wideActions
         actions={
           <div className="grid grid-cols-2 gap-2 w-full xl:w-auto sm:flex sm:flex-wrap xl:shrink-0 xl:flex-nowrap sm:items-center sm:gap-2.5 xl:gap-3 whitespace-nowrap">
@@ -826,7 +826,7 @@ export default function SalesPipeline() {
               type="button"
               onClick={() => openSettingsModal("report")}
               className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-xl border border-brand/30 bg-brand/10 px-2.5 sm:px-3.5 text-xs font-bold text-brand transition hover:bg-brand/15 cursor-pointer"
-              title="Kirim laporan Sales Pipeline ke Atasan atau atur jadwal report otomatis"
+              title="Kirim laporan Sales Pipeline ke Pimpinan atau atur jadwal laporan otomatis"
             >
               <Send className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate">{t("sales_btn_report", "Kirim / Jadwal Report")}</span>
@@ -1058,7 +1058,7 @@ export default function SalesPipeline() {
                 className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 text-[11px] font-bold text-amber-900 transition hover:bg-amber-100"
               >
                 <FileText className="h-3 w-3" />
-                {t("sales_urgent_btn_report", "Report ke Atasan")}
+                {t("sales_urgent_btn_report", "Laporan ke Pimpinan")}
               </button>
               <button
                 type="button"
@@ -2089,7 +2089,7 @@ export default function SalesPipeline() {
                   Antrean Dokumen Legal (Status NDA & PKS Terpisah)
                 </h2>
                 <p className="text-xs text-sub">
-                  Pengingat otomatis dikirim setiap 3 hari ke Sales & Legal, serta eskalasi ke Atasan bila NDA melewati H+10.
+                  Pengingat otomatis dikirim setiap 3 hari ke Sales & Legal, serta eskalasi ke Pimpinan bila NDA melewati H+10.
                 </p>
               </div>
             </div>
@@ -2226,7 +2226,7 @@ export default function SalesPipeline() {
                   Tracker Tagihan & Penagihan Invoice (Finance)
                 </h2>
                 <p className="text-xs text-sub">
-                  Pengingat otomatis jalan di H-7, H-0 (hari jatuh tempo), H+3 (Finance), H+7 (Sales), dan H+14 (Eskalasi Atasan).
+                  Pengingat otomatis jalan di H-7, H-0 (hari jatuh tempo), H+3 (Finance), H+7 (Sales), dan H+14 (Eskalasi Pimpinan).
                 </p>
               </div>
             </div>

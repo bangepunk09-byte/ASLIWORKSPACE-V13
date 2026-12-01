@@ -370,6 +370,19 @@ export default function PlatformOwnerConsole() {
 
   const mainScrollRef = useRef(null);
 
+  const sidebarTabOptions = useMemo(
+    () => SIDEBAR_TABS.map((t) => ({ value: t.id, label: t.label })),
+    []
+  );
+  const roomPlanOptions = useMemo(
+    () =>
+      (data?.plans || []).map((p) => ({
+        value: p.id,
+        label: `${p.name} (${p.max_members} m)`,
+      })),
+    [data?.plans]
+  );
+
   const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab);
     setConfirmResetAction(null);
@@ -906,18 +919,6 @@ export default function PlatformOwnerConsole() {
   const snapshots = data?.snapshots || [];
   const ownerDisplayName = ownerUser?.name?.split(" ")?.[0] || "Owner";
   const indoDate = format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId });
-  const sidebarTabOptions = useMemo(
-    () => SIDEBAR_TABS.map((t) => ({ value: t.id, label: t.label })),
-    []
-  );
-  const roomPlanOptions = useMemo(
-    () =>
-      (data?.plans || []).map((p) => ({
-        value: p.id,
-        label: `${p.name} (${p.max_members} m)`,
-      })),
-    [data?.plans]
-  );
 
   return (
     <div

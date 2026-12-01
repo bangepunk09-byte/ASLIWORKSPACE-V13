@@ -1496,7 +1496,7 @@ export async function tryExecuteCircleCommand(params: {
       start_time: parsed.timeStr,
       end_time: endTime,
       location: "Google Meet",
-      meet_link: `https://meet.google.com/asli-${Math.random().toString(36).substring(2, 6)}`,
+      meet_link: "",
       attendee_ids: [actorId],
       department: senderUser?.department || undefined,
       gcal_synced: false,
@@ -1521,7 +1521,7 @@ export async function tryExecuteCircleCommand(params: {
         `📅 **Jadwal Meeting Berhasil Dibuat!**`,
         `• Judul: **${m.title}**`,
         `• Tanggal & Jam: **${m.date}** pukul **${m.start_time} – ${m.end_time} WIB**`,
-        `• Link Meet: ${m.meet_link}`,
+        `• Ruang Google Meet bisa dibuka langsung lewat tombol **Gabung Google Meet** di halaman **Jadwal**.`,
         ``,
         `Sudah langsung muncul di halaman **Jadwal** workspace.`
       ].join("\n")
@@ -2194,7 +2194,7 @@ export async function tryExecuteCircleCommand(params: {
     const fallback = [
       `💬 **Draf Pesan Profesional (Siap Salin):**`,
       ``,
-      `Halo Bapak/Ibu / Rekan,`,
+      `Halo Bapak/Ibu,`,
       `Izin menindaklanjuti terkait **${argRaw}**. Mohon konfirmasi atau masukannya apabila sudah sempat meninjau agar tim dapat segera melanjutkan ke tahap berikutnya.`,
       `Terima kasih banyak atas perhatian dan kerja samanya!`
     ].join("\n");

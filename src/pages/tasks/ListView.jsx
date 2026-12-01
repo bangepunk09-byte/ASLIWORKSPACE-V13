@@ -1046,7 +1046,7 @@ const ListView = memo(function ListView({
     ? propStatuses
     : (getStatusesForDivision ? getStatusesForDivision(activeBoardForList?.department) : wsStatuses);
   const [collapsed, setCollapsed] = useState({});
-  const [sort, setSort] = useState({ k: "number", dir: 1 });
+  const [sort, setSort] = useState({ k: "created_at", dir: -1 });
   const [limit, setLimit] = useState({});
   const [localReportMode, setLocalReportMode] = useState("checkpoint"); // "checkpoint" (3 stages = 3 PIC rows) | "card" (1 card = 1 row)
   const reportMode = controlledReportMode ?? localReportMode;
@@ -1176,12 +1176,35 @@ const ListView = memo(function ListView({
     return taskItem[k] ?? "";
   };
 
+  const getTaskTimestamp = (taskItem, field = "created_at") => {
+    const raw = taskItem?.[field] || taskItem?.created_at || taskItem?.updated_at || 0;
+    const ts = raw ? new Date(raw).getTime() : 0;
+    return Number.isFinite(ts) ? ts : 0;
+  };
+
   const sortedRows = useMemo(
     () =>
       [...expandedRows].sort((a, b) => {
-        const x = val(a, sort.k);
-        const y = val(b, sort.k);
-        return (x > y ? 1 : x < y ? -1 : 0) * sort.dir;
+        if (a.task.id === b.task.id) {
+          return (a.cpIndex || 0) - (b.cpIndex || 0);
+        }
+        let cmp = 0;
+        if (sort.k === "created_at" || sort.k === "updated_at" || sort.k === "completed_at") {
+          cmp = getTaskTimestamp(a.task, sort.k) - getTaskTimestamp(b.task, sort.k);
+          if (cmp === 0) {
+            cmp = (Number(a.task.number) || 0) - (Number(b.task.number) || 0);
+          }
+        } else if (sort.k === "number") {
+          cmp = (Number(a.task.number) || 0) - (Number(b.task.number) || 0);
+        } else {
+          const x = String(val(a, sort.k) ?? "");
+          const y = String(val(b, sort.k) ?? "");
+          cmp = x.localeCompare(y, "id", { sensitivity: "base", numeric: true });
+        }
+        if (cmp !== 0) return cmp * sort.dir;
+        const tsDiff = getTaskTimestamp(b.task, "created_at") - getTaskTimestamp(a.task, "created_at");
+        if (tsDiff !== 0) return tsDiff;
+        return (Number(b.task.number) || 0) - (Number(a.task.number) || 0);
       }),
     [expandedRows, sort, userMap, labelMap] // eslint-disable-line
   );

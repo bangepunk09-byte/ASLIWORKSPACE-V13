@@ -1,5 +1,5 @@
 import axios from "axios";
-import { getKnownAccountsFromVault, upsertAccountInVault, attemptAutoHydrateServer } from "./persistentMirror";
+import { getKnownAccountsFromVault, upsertAccountInVault } from "./mirrorLite";
 import { getActiveRoomSlug, setActiveRoomSlug, roomStorageKey } from "./roomContext";
 
 export const BASE = "";
@@ -297,8 +297,10 @@ async function recoverActiveSession() {
       const known = getKnownAccountsFromVault();
       if (!token && !sessUser?.user_id) return false;
 
-      // 1. Hydrate workspace mirror if server cold-started
-      await attemptAutoHydrateServer(api).catch(() => false);
+      // 1. Hydrate workspace mirror if server cold-started (lazy-loaded only on 401 recovery)
+      await import("./persistentMirror")
+        .then((m) => m.attemptAutoHydrateServer(api))
+        .catch(() => false);
 
       // 2. Request session self-healing from server
       const { data } = await api.post("/auth/session-recover", {

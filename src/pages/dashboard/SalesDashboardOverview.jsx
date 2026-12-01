@@ -37,11 +37,14 @@ import {
   formatRelativeDayLabel,
   buildSalesWhatsAppUrl,
   buildSalesMailtoUrl,
+} from "../../lib/salesUtils";
+import {
   readCachedSalesOverview as readCachedOverview,
   writeCachedSalesOverview as writeCachedOverview,
   clearCachedSalesOverview,
   getInitialSalesOverview,
-} from "../../lib/salesUtils";
+} from "../../lib/salesCache";
+import { getRecentBootstrapDashboard, isBootstrapInFlight } from "../../lib/bootstrapCaches";
 
 import {
   SALES_WIDGET_KEYS,
@@ -73,10 +76,24 @@ export default function SalesDashboardOverview({
   const navigate = useNavigate();
 
   const currentUserId = me?.user_id || null;
-  const [overview, setOverview] = useState(() => getInitialSalesOverview(currentUserId));
-  const [loading, setLoading] = useState(() => !readCachedOverview(currentUserId));
+  const [overview, setOverview] = useState(() => {
+    const recentBoot = getRecentBootstrapDashboard(currentUserId);
+    if (recentBoot?.sales_overview && Array.isArray(recentBoot.sales_overview.deals)) {
+      return recentBoot.sales_overview;
+    }
+    return getInitialSalesOverview(currentUserId);
+  });
+  const [loading, setLoading] = useState(() => {
+    const recentBoot = getRecentBootstrapDashboard(currentUserId);
+    if (recentBoot?.sales_overview && Array.isArray(recentBoot.sales_overview.deals)) {
+      return false;
+    }
+    return !readCachedOverview(currentUserId);
+  });
   const [selectedDealId, setSelectedDealId] = useState(null);
-  const lastBootstrapSalesAtRef = useRef(0);
+  const lastBootstrapSalesAtRef = useRef(
+    getRecentBootstrapDashboard(currentUserId)?.sales_overview ? getRecentBootstrapDashboard(currentUserId).at : 0
+  );
 
   const loadOverview = useCallback(async ({ silent = false, bypassCache = true } = {}) => {
     const cached = readCachedOverview(currentUserId);
@@ -99,15 +116,39 @@ export default function SalesDashboardOverview({
   }, [currentUserId]);
 
   useEffect(() => {
+    const recentBoot = getRecentBootstrapDashboard(currentUserId);
+    if (recentBoot?.sales_overview && Array.isArray(recentBoot.sales_overview.deals)) {
+      lastBootstrapSalesAtRef.current = recentBoot.at;
+      writeCachedOverview(recentBoot.sales_overview, currentUserId);
+      setOverview(recentBoot.sales_overview);
+      setLoading(false);
+      return undefined;
+    }
     const cached = readCachedOverview(currentUserId);
-    setOverview((prev) => (cached ? (prev === cached ? prev : cached) : null));
-    if (!cached) setLoading(true);
+    if (cached) {
+      setOverview((prev) => (prev === cached ? prev : cached));
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     if (Date.now() - lastBootstrapSalesAtRef.current < 4000 && cached) {
       return undefined;
     }
-    const delayMs = cached ? 1400 : 250;
+    // If uncached and bootstrap is NOT already fetching, start /sales/overview immediately (0ms delay!)
+    if (!cached && !isBootstrapInFlight()) {
+      loadOverview({ silent: false, bypassCache: false });
+      return undefined;
+    }
+    const delayMs = cached ? 1200 : 450;
     const timer = setTimeout(() => {
       if (Date.now() - lastBootstrapSalesAtRef.current < 4000) return;
+      const latestBoot = getRecentBootstrapDashboard(currentUserId);
+      if (latestBoot?.sales_overview && Array.isArray(latestBoot.sales_overview.deals)) {
+        lastBootstrapSalesAtRef.current = latestBoot.at;
+        setOverview(latestBoot.sales_overview);
+        setLoading(false);
+        return;
+      }
       loadOverview({ silent: Boolean(cached), bypassCache: true });
     }, delayMs);
     return () => clearTimeout(timer);

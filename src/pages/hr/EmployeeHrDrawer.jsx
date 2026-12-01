@@ -53,7 +53,7 @@ export default function EmployeeHrDrawer({
     employee_id: "",
     role: "employee",
     job_title: "",
-    department: divisions[0] || "General",
+    department: divisions[0] || "",
     team: "",
     org_level: "Staff",
     employment_status: "",
@@ -92,7 +92,7 @@ export default function EmployeeHrDrawer({
         employee_id: employee.employee_id || "",
         role: employee.role || "employee",
         job_title: employee.job_title || "",
-        department: employee.department || employee.division || divisions[0] || "General",
+        department: employee.department || employee.division || divisions[0] || "",
         team: employee.team || "",
         org_level: employee.org_level || inferUserOrgLevel(employee, DEFAULT_ORG_LEVELS),
         employment_status: employee.employment_status || "",
@@ -116,7 +116,7 @@ export default function EmployeeHrDrawer({
         employee_id: "",
         role: "employee",
         job_title: "",
-        department: divisions[0] || "General",
+        department: divisions[0] || "",
         team: "",
         org_level: "Staff",
         employment_status: "Probation",
@@ -225,7 +225,14 @@ export default function EmployeeHrDrawer({
 
   const stats = employee?.leave_stats;
   const records = Array.isArray(stats?.records) ? stats.records : [];
-  const divisionOptions = Array.from(new Set([...divisions, form.department].filter(Boolean)));
+  const divisionOptions = Array.from(
+    new Set([
+      ...divisions,
+      ...(form.department && !(divisions.length > 0 && ["umum", "general"].includes(String(form.department).trim().toLowerCase()))
+        ? [form.department]
+        : []),
+    ].filter(Boolean))
+  );
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -412,7 +419,7 @@ export default function EmployeeHrDrawer({
                   </AppSelect>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Atasan Langsung</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">Pimpinan Langsung</label>
                   <AppSelect
                     value={form.manager_id || ""}
                     onChange={(e) => setForm((p) => ({ ...p, manager_id: e.target.value }))}

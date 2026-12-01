@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Archive, Share2, Paperclip, CheckCircle2, RotateCcw, Send, MessageSquare, History, Link2, X, Printer } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg } from "../../lib/api";
+import { api, errMsg, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { DatePicker, DateTimePicker } from "../../components/ui/date-picker";
@@ -29,13 +29,46 @@ function Comments({ t, reload }) {
   const { users, userMap, me, t: tr } = useApp();
   const [text, setText] = useState("");
   const [mentionIds, setMentionIds] = useState([]);
+  const [attachments, setAttachments] = useState([]);
+  const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const handleAddFiles = async (files) => {
+    const remaining = Math.max(0, 10 - attachments.length);
+    if (remaining <= 0) {
+      toast.error("Maksimal 10 gambar per komentar.");
+      return;
+    }
+    const batch = files.slice(0, remaining);
+    setUploading(true);
+    try {
+      for (const f of batch) {
+        if (f.size > 10 * 1024 * 1024) {
+          toast.error(`Ukuran ${f.name} melebihi 10 MB.`);
+          continue;
+        }
+        const up = await uploadFile(f);
+        if (up?.id || up?.url) {
+          setAttachments((prev) => [...prev, up]);
+        }
+      }
+    } catch (e) {
+      toast.error(errMsg(e, "Gagal mengunggah gambar"));
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const send = async () => {
-    if (!text.trim() || busy) return;
+    if ((!text.trim() && attachments.length === 0) || busy || uploading) return;
     const ids = extractCommentMentions(text, mentionIds, users);
     setBusy(true);
     try {
-      await api.post(`/tasks/${t.id}/comments`, { text, mention_ids: ids });
+      await api.post(`/tasks/${t.id}/comments`, {
+        text: text.trim(),
+        attachments,
+        mention_ids: ids,
+      });
       const notifiedNames = ids
         .filter((uid) => uid !== me?.user_id)
         .map((uid) => userMap?.[uid]?.name)
@@ -45,6 +78,7 @@ function Comments({ t, reload }) {
       }
       setText("");
       setMentionIds([]);
+      setAttachments([]);
       reload();
     } catch (e) {
       toast.error(errMsg(e));
@@ -52,27 +86,49 @@ function Comments({ t, reload }) {
       setBusy(false);
     }
   };
+
+  const commentList = Array.isArray(t.comments) ? t.comments : [];
+
   return (
-    <div data-testid="task-comments">
-      {(t.comments || []).map((c) => <CommentItem key={c.id} c={c} t={t} reload={reload} showCheckpoint />)}
+    <div className="space-y-5 pt-1" data-testid="task-comments">
+      {commentList.length > 0 ? (
+        <div className="space-y-3.5">
+          {commentList.map((c) => (
+            <CommentItem key={c.id} c={c} t={t} reload={reload} showCheckpoint />
+          ))}
+        </div>
+      ) : (
+        <div className="rounded-2xl border border-dashed border-border/80 bg-surface2/30 px-4 py-5 text-center text-xs text-sub">
+          Belum ada komentar. Tulis diskusi, tag rekan dengan @Nama, atau seret gambar ke kotak di bawah.
+        </div>
+      )}
+
       <CommentMentionInput
+        unified
         value={text}
         onChange={setText}
         mentionIds={mentionIds}
         onMentionIdsChange={setMentionIds}
+        attachments={attachments}
+        onAddFiles={handleAddFiles}
+        onRemoveAttachment={(att, idx) =>
+          setAttachments((prev) => prev.filter((x, i) => (att.id ? x.id !== att.id : i !== idx)))
+        }
+        uploading={uploading}
         onSubmit={send}
         placeholder={tr("task_comment_ph", "Tulis komentar… ketik @Nama untuk menyebut rekan")}
         testid="task-comment-input"
-        rightSlot={
+        footerRightSlot={
           <button
             type="button"
             onClick={send}
-            disabled={busy || !text.trim()}
-            className="btn-accent flex h-11 w-11 shrink-0 items-center justify-center disabled:opacity-40 cursor-pointer"
+            disabled={busy || uploading || (!text.trim() && attachments.length === 0)}
+            className="btn-accent inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-40 cursor-pointer"
             aria-label={tr("task_comment_send_label", "Kirim komentar")}
             data-testid="task-comment-submit"
           >
-            <Send size={16} />
+            <Send size={13} />
+            <span>{busy ? tr("cp_sending_btn", "Mengirim…") : tr("cp_send_btn", "Kirim")}</span>
           </button>
         }
       />
@@ -728,6 +784,77 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                 <Row label={tr("task_field_deadline", "Deadline")}><div className="flex flex-wrap items-center gap-2"><DateTimePicker disabled={ro} value={t.deadline ? fmtDate(t.deadline, "yyyy-MM-dd'T'HH:mm") : ""} onChange={(val) => { const v = val ? new Date(val).toISOString() : null; if (v !== t.deadline) patch({ deadline: v }); }} placeholder={tr("task_deadline_dt_ph", "Pilih deadline & jam")} className={`${inp} flex-1 min-w-[180px]`} data-testid="task-detail-deadline" />{d && <span className={`whitespace-nowrap text-xs ${d.cls}`}>{d.state === "overdue" ? tr("task_overdue_label", "Overdue") : d.state === "today" ? tr("task_today_label", "Hari Ini") : ""}</span>}</div></Row>
                 <Row label={tr("task_field_brand", "IP / Brand")}><LabelPicker value={t.label_ids} onChange={(v) => patch({ label_ids: v })} testid="task-detail-labels" /></Row>
                 <Row label={tr("task_field_item_type", "Jenis Item")}><ItemPicker value={t.item_type} onChange={(v) => patch({ item_type: v })} testid="task-detail-item" /></Row>
+                {(t.links?.length > 0 || !ro) && (
+                  <Row label="Referensi">
+                    <div className="space-y-1.5">
+                      {!ro && (
+                        <div className="flex gap-1.5">
+                          <input
+                            value={refLinkDraft}
+                            onChange={(e) => setRefLinkDraft(e.target.value)}
+                            onKeyDown={async (e) => {
+                              const trimmed = refLinkDraft.trim();
+                              if ((e.key === "Tab" || e.key === "Enter") && /^https?:\/\//i.test(trimmed)) {
+                                e.preventDefault();
+                                const resolved = await resolveSmartLinkMeta(trimmed);
+                                const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
+                                patch({ links: [...(t.links || []), entry] });
+                                setRefLinkDraft("");
+                              }
+                            }}
+                            placeholder="Tempel link lalu tekan Tab / klik Tambah…"
+                            className={inp}
+                            data-testid="task-detail-add-ref-link-input"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const trimmed = refLinkDraft.trim();
+                              if (!/^https?:\/\//i.test(trimmed)) {
+                                toast.error(tr("task_invalid_url_err", "Masukkan URL yang valid"));
+                                return;
+                              }
+                              const resolved = await resolveSmartLinkMeta(trimmed);
+                              const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
+                              patch({ links: [...(t.links || []), entry] });
+                              setRefLinkDraft("");
+                            }}
+                            className="rounded-xl border px-3 text-xs font-semibold hover:bg-surface2 cursor-pointer shrink-0"
+                            data-testid="task-detail-add-ref-link-btn"
+                          >
+                            {tr("task_add_link_btn", "Tambah")}
+                          </button>
+                        </div>
+                      )}
+                      {t.links?.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {t.links.map((l, i) => {
+                            const parsed = parseLinkEntry(l);
+                            if (!parsed) return null;
+                            return (
+                              <SmartLinkChip
+                                key={`${l}-${i}`}
+                                href={parsed.href}
+                                label={parsed.isCustomLabel ? parsed.label : undefined}
+                                provider={parsed.provider}
+                                editable={!ro}
+                                onRename={(nextLabel) => {
+                                  const nextLinks = t.links.map((item, idx) =>
+                                    idx === i ? formatSmartLinkMarkdown(nextLabel, parsed.href) : item
+                                  );
+                                  patch({ links: nextLinks });
+                                }}
+                                onRemove={() => {
+                                  patch({ links: t.links.filter((_, idx) => idx !== i) });
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </Row>
+                )}
                 <Row label={tr("task_field_link_url", "Preview")}>
                   {(() => {
                     const activePreviewRaw = ro ? (t.link_url || "") : previewUrlDraft;
@@ -808,76 +935,6 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                 {t.estimate && <Row label={tr("task_field_estimate_short", "Estimasi")}><span className="text-sm">{t.estimate}</span></Row>}
               </div>
               <Checkpoints t={t} ro={ro} patch={patch} reload={load} members={members} emptyMessage={assigneeScope.emptyMessage} />
-              {(t.links?.length > 0 || !ro) && (
-                <section>
-                  <h4 className="mb-2 text-sm font-bold">{tr("task_field_ref_links", "Link Referensi")}</h4>
-                  {t.links?.length > 0 && (
-                    <div className="mb-2 flex flex-wrap gap-1.5">
-                      {t.links.map((l, i) => {
-                        const parsed = parseLinkEntry(l);
-                        if (!parsed) return null;
-                        return (
-                          <SmartLinkChip
-                            key={`${l}-${i}`}
-                            href={parsed.href}
-                            label={parsed.isCustomLabel ? parsed.label : undefined}
-                            provider={parsed.provider}
-                            editable={!ro}
-                            onRename={(nextLabel) => {
-                              const nextLinks = t.links.map((item, idx) =>
-                                idx === i ? formatSmartLinkMarkdown(nextLabel, parsed.href) : item
-                              );
-                              patch({ links: nextLinks });
-                            }}
-                            onRemove={() => {
-                              patch({ links: t.links.filter((_, idx) => idx !== i) });
-                            }}
-                          />
-                        );
-                      })}
-                    </div>
-                  )}
-                  {!ro && (
-                    <div className="flex gap-1.5">
-                      <input
-                        value={refLinkDraft}
-                        onChange={(e) => setRefLinkDraft(e.target.value)}
-                        onKeyDown={async (e) => {
-                          const trimmed = refLinkDraft.trim();
-                          if ((e.key === "Tab" || e.key === "Enter") && /^https?:\/\//i.test(trimmed)) {
-                            e.preventDefault();
-                            const resolved = await resolveSmartLinkMeta(trimmed);
-                            const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
-                            patch({ links: [...(t.links || []), entry] });
-                            setRefLinkDraft("");
-                          }
-                        }}
-                        placeholder="Tempel link lalu tekan Tab / klik Tambah…"
-                        className={inp}
-                        data-testid="task-detail-add-ref-link-input"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const trimmed = refLinkDraft.trim();
-                          if (!/^https?:\/\//i.test(trimmed)) {
-                            toast.error(tr("task_invalid_url_err", "Masukkan URL yang valid"));
-                            return;
-                          }
-                          const resolved = await resolveSmartLinkMeta(trimmed);
-                          const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
-                          patch({ links: [...(t.links || []), entry] });
-                          setRefLinkDraft("");
-                        }}
-                        className="rounded-xl border px-3 text-xs font-semibold hover:bg-surface2 cursor-pointer shrink-0"
-                        data-testid="task-detail-add-ref-link-btn"
-                      >
-                        {tr("task_add_link_btn", "Tambah")}
-                      </button>
-                    </div>
-                  )}
-                </section>
-              )}
               <section><div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold">{tr("task_field_attachments", "Lampiran")} · {(t.attachments || []).length}</h4>{!ro && <button onClick={pick} className="flex items-center gap-1 text-xs font-semibold text-brand" data-testid="task-detail-add-attachment"><Paperclip size={12} />{tr("task_add_att_short", "Tambah")}</button>}{input}</div><AttachmentList items={t.attachments || []} onRemove={ro ? null : (a) => setAtt((x) => x.filter((y) => y.id !== a.id))} /></section>
 
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
@@ -907,8 +964,8 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                   )}
                 </div>
               )}
-              <section>
-                <div className="mb-3 flex items-center gap-1 border-b text-sm font-semibold">{[["comments", MessageSquare, `${tr("task_tab_comments", "Komentar")} · ${(t.comments || []).length}`], ["activity", History, `${tr("task_tab_activity", "Aktivitas")} · ${(t.activity || []).length}`]].map(([k, I, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`-mb-px flex items-center gap-1.5 rounded-none border-b-2 px-3 py-2 transition-colors cursor-pointer ${tab === k ? "border-[var(--c-accent)] text-ink" : "border-transparent text-sub hover:text-ink hover:border-slate-300 dark:hover:border-slate-700"}`} data-testid={`task-tab-${k}`}><I size={14} />{l}</button>)}</div>
+              <section className="pt-3 border-t border-border/60">
+                <div className="mb-4 flex items-center gap-2 border-b text-sm font-semibold">{[["comments", MessageSquare, `${tr("task_tab_comments", "Komentar")} · ${(t.comments || []).length}`], ["activity", History, `${tr("task_tab_activity", "Aktivitas")} · ${(t.activity || []).length}`]].map(([k, I, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`-mb-px flex items-center gap-1.5 rounded-none border-b-2 px-3.5 py-2.5 transition-colors cursor-pointer ${tab === k ? "border-[var(--c-accent)] text-ink" : "border-transparent text-sub hover:text-ink hover:border-slate-300 dark:hover:border-slate-700"}`} data-testid={`task-tab-${k}`}><I size={14} />{l}</button>)}</div>
                 {tab === "comments" ? <Comments t={t} reload={load} /> : (
                   (t.activity || []).length === 0 ? (
                     <p className="py-4 text-center text-xs text-sub">{tr("task_activity_empty", "Belum ada riwayat aktivitas pada tugas ini.")}</p>

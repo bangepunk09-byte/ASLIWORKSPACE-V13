@@ -70,11 +70,11 @@ export function getAvailabilityStatusMeta(status) {
 }
 
 export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true, className = "", style, ringDeadline = true }) {
-  const { online, ws, me, userMap, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, t } = useApp() || {};
+  const { online, ws, me, userMap, users, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, t } = useApp() || {};
   const tr = t || ((_k, fb) => fb || _k);
   const isCircleBot = user?.user_id === "user_circle_assistant" || user?.role === "assistant";
   const liveUser = (!isCircleBot && user?.user_id)
-    ? (userMap?.[user.user_id] || user)
+    ? (userMap?.[user.user_id] || (Array.isArray(users) ? users.find((u) => u.user_id === user.user_id) : null) || user)
     : user;
   const name = isCircleBot ? (ws?.assistant_name || user?.name || "Asli") : (liveUser?.name || user?.name || "?");
   const rawAvatarSrc = isCircleBot
@@ -97,6 +97,20 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
       });
     }
   }, [avatarSrc, imgState.src]);
+
+  useEffect(() => {
+    if (!avatarSrc || !imgState.failed || imgState.src !== avatarSrc) return undefined;
+    const timer = setTimeout(() => {
+      if (!isImageFailed(avatarSrc)) {
+        setImgState({
+          src: avatarSrc,
+          loaded: isImageLoaded(avatarSrc),
+          failed: false,
+        });
+      }
+    }, 15500);
+    return () => clearTimeout(timer);
+  }, [avatarSrc, imgState.failed, imgState.src]);
 
   const showImg = Boolean(avatarSrc) && !(imgState.src === (avatarSrc || "") && imgState.failed);
   const imgReady = Boolean(avatarSrc) && (isImageLoaded(avatarSrc) || (imgState.src === (avatarSrc || "") && imgState.loaded));
@@ -384,13 +398,14 @@ export const GroupIcon = memo(function GroupIcon({ c, size = 42, rounded = "roun
 
 export const AvatarStack = memo(function AvatarStack({ ids = [], max = 4, size = 26, ringDeadline = true }) {
   const { userMap } = useApp();
-  const visible = [...ids.slice(0, max)].reverse();
+  const uniqueIds = Array.from(new Set((Array.isArray(ids) ? ids : []).filter(Boolean)));
+  const visible = [...uniqueIds.slice(0, max)].reverse();
   return (
     <div className="flex items-center -space-x-1.5">
       {visible.map((id, index) => (
         <Avatar
           key={`${id}-${index}`}
-          user={userMap[id]}
+          user={userMap?.[id] || { user_id: id }}
           size={size}
           showStatus={false}
           ringDeadline={ringDeadline}
@@ -398,12 +413,12 @@ export const AvatarStack = memo(function AvatarStack({ ids = [], max = 4, size =
           style={{ zIndex: index + 1 }}
         />
       ))}
-      {ids.length > max && (
+      {uniqueIds.length > max && (
         <span
           className="relative inline-flex items-center justify-center rounded-full bg-surface2 text-[10px] font-semibold text-sub border border-slate-200 dark:border-slate-700 ring-2 ring-[var(--c-surface)]"
           style={{ width: size, height: size, zIndex: visible.length + 2 }}
         >
-          +{ids.length - max}
+          +{uniqueIds.length - max}
         </span>
       )}
     </div>

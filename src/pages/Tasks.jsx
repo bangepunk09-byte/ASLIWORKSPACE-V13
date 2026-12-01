@@ -898,7 +898,15 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     } catch (e) { toast.error(errMsg(e, t("tasks_export_err", "Ekspor gagal"))); }
   };
   const bulk = async (patch) => { try { const { data } = await api.post("/tasks/bulk", { ids: selected, patch }); toast.success(`${data.updated} tugas diperbarui`); setSelected([]); load(); } catch (e) { toast.error(errMsg(e)); } };
-  const depts = [...new Set(users.map((u) => u.department).filter(Boolean))];
+  const depts = useMemo(() => {
+    const wsDivs = Array.isArray(ws?.divisions)
+      ? ws.divisions.map((d) => String(d || "").trim()).filter(Boolean)
+      : [];
+    if (wsDivs.length > 0) return Array.from(new Set(wsDivs));
+    return [...new Set(users.map((u) => String(u.department || "").trim()).filter(Boolean))].sort((a, b) =>
+      a.localeCompare(b, "id", { sensitivity: "base" })
+    );
+  }, [ws?.divisions, users]);
 
   const listCombinedTasks = useMemo(() => {
     if (!isListReportMode) return tasks;

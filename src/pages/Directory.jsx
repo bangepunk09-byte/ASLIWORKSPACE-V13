@@ -91,7 +91,7 @@ export function DriveShortcutDialog({
       setDriveInput(initialData.drive_url || initialData.drive_folder_id || "");
       setDescription(initialData.description || "");
       const cat = initialData.category || "General";
-      const knownCats = ["General", "Management", "Engineering", "Design", "Product", "Operations", "Marketing", ...divisions];
+      const knownCats = ["General", ...divisions];
       if (knownCats.includes(cat)) {
         setCategory(cat);
         setCustomCategory("");
@@ -132,7 +132,14 @@ export function DriveShortcutDialog({
   }, [open, initialData, me, divisions]);
 
   const humanUsers = useMemo(
-    () => users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
+    () =>
+      users
+        .filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
+        .sort((a, b) =>
+          String(a?.name || a?.email || "")
+            .trim()
+            .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+        ),
     [users]
   );
 
@@ -147,7 +154,7 @@ export function DriveShortcutDialog({
   );
 
   const allCategories = useMemo(
-    () => [...new Set(["General", "Management", "Engineering", "Design", "Product", "Operations", "Marketing", ...divisions])],
+    () => [...new Set(["General", ...divisions].filter(Boolean))],
     [divisions]
   );
 
@@ -641,7 +648,7 @@ export function DriveAccessDialog({ open, onOpenChange, shortcut, users = [], di
 
   if (!shortcut) return null;
 
-  const allDepts = [...new Set(["Management", "Engineering", "Design", "Product", "Operations", "Marketing", ...divisions])];
+  const allDepts = [...new Set([...divisions, ...(shortcut.allowed_departments || [])].filter(Boolean))];
 
   const toggleUser = (uid) => {
     setAllowedUserIds((prev) => (prev.includes(uid) ? prev.filter((x) => x !== uid) : [...prev, uid]));
@@ -1011,7 +1018,7 @@ export function GoogleDriveBrowserDialog({ open, onOpenChange, onSelectDriveFold
 }
 
 export default function Directory() {
-  const { users, me, subscribe, t } = useApp();
+  const { users, ws, me, subscribe, t } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_directory_wide_layout");
 
   // 0ms Instant Hydrated Drive Shortcuts State
@@ -1029,13 +1036,25 @@ export default function Directory() {
   const [deleteConfirmShortcut, setDeleteConfirmShortcut] = useState(null);
 
   const humanUsers = useMemo(
-    () => users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
+    () =>
+      users
+        .filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
+        .sort((a, b) =>
+          String(a?.name || a?.email || "")
+            .trim()
+            .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+        ),
     [users]
   );
-  const divisions = useMemo(
-    () => [...new Set(humanUsers.map((u) => u.department || "Lainnya"))].sort(),
-    [humanUsers]
-  );
+  const divisions = useMemo(() => {
+    const wsDivs = Array.isArray(ws?.divisions)
+      ? ws.divisions.map((d) => String(d || "").trim()).filter(Boolean)
+      : [];
+    if (wsDivs.length > 0) return Array.from(new Set(wsDivs));
+    return [...new Set(humanUsers.map((u) => String(u.department || "").trim()).filter(Boolean))].sort((a, b) =>
+      a.localeCompare(b, "id", { sensitivity: "base" })
+    );
+  }, [ws?.divisions, humanUsers]);
 
   // Background sync with server + realtime WebSocket subscription
   useEffect(() => {

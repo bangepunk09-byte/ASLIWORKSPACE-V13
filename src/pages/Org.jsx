@@ -662,7 +662,7 @@ function Table({ units, humanUsers, divisions, reload, canMove }) {
             <th className="p-3.5">{tr("org_table_col_job", "Jabatan")}</th>
             <th className="p-3.5">{tr("org_table_col_division", "Divisi")}</th>
             <th className="p-3.5">{tr("org_table_col_unit", "Unit Organisasi")}</th>
-            <th className="p-3.5">{tr("org_table_col_manager", "Atasan Langsung")}</th>
+            <th className="p-3.5">{tr("org_table_col_manager", "Pimpinan Langsung")}</th>
             {canMove && <th className="p-3.5 text-right">{tr("org_table_col_action", "Aksi")}</th>}
           </tr>
         </thead>
@@ -784,7 +784,14 @@ export default function Org() {
   const fileRef = useRef(null);
 
   const humanUsers = useMemo(
-    () => (users || []).filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
+    () =>
+      (users || [])
+        .filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
+        .sort((a, b) =>
+          String(a?.name || a?.email || "")
+            .trim()
+            .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+        ),
     [users]
   );
 

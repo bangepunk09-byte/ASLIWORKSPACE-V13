@@ -105,6 +105,14 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
       if (!groups[monthKey]) groups[monthKey] = [];
       groups[monthKey].push(t);
     });
+    Object.values(groups).forEach((list) => {
+      list.sort((a, b) => {
+        const ta = new Date(a.created_at || a.archived_at || a.completed_at || 0).getTime() || 0;
+        const tb = new Date(b.created_at || b.archived_at || b.completed_at || 0).getTime() || 0;
+        if (tb !== ta) return tb - ta;
+        return (Number(b.number) || 0) - (Number(a.number) || 0);
+      });
+    });
     return Object.entries(groups).sort(([a], [b]) => b.localeCompare(a));
   }, [filteredTasks]);
 

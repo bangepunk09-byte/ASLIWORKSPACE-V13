@@ -26,6 +26,7 @@ import { AppSelect } from "../components/ui/select";
 import CreateRoomModal from "../components/CreateRoomModal";
 import { attemptAutoHydrateServer } from "../lib/persistentMirror";
 import { firebaseAuth, subscribeFirebaseAuth } from "../lib/firestoreBackup";
+import { preloadRoute } from "../lib/routePreload";
 
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
 const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
@@ -725,6 +726,9 @@ export default function Login({ roomSlugOverride = null }) {
                 <Link
                   to="/platform-owner"
                   data-testid="platform-owner-link"
+                  onMouseEnter={() => preloadRoute("/platform-owner")}
+                  onFocus={() => preloadRoute("/platform-owner")}
+                  onTouchStart={() => preloadRoute("/platform-owner")}
                   className="text-xs font-semibold text-sub hover:text-ink transition-colors"
                 >
                   Platform Owner Console
@@ -923,6 +927,9 @@ export default function Login({ roomSlugOverride = null }) {
               <div className="text-center">
                 <Link
                   to="/platform-owner"
+                  onMouseEnter={() => preloadRoute("/platform-owner")}
+                  onFocus={() => preloadRoute("/platform-owner")}
+                  onTouchStart={() => preloadRoute("/platform-owner")}
                   className="text-xs font-semibold text-sub hover:text-ink transition-colors"
                 >
                   Platform Owner Console

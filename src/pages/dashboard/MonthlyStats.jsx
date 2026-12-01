@@ -1,9 +1,9 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { TrendingUp, LineChart as LineIcon, BarChart3, Users, Filter, MessageSquare, ArrowRight, CheckCircle2, AlertTriangle, Target, GitBranch, ChevronDown, Check } from "lucide-react";
 import { toast } from "sonner";
 
-const TeamChart = lazy(() => import("./TeamChart"));
+import TeamChart from "./TeamChart";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, invalidateApiGetCache } from "../../lib/api";
 import { getActiveRoomSlug, roomStorageKey } from "../../lib/roomContext";
@@ -14,6 +14,8 @@ import {
   isValidStats,
   makeStatsCacheKey,
   hydrateTeamStatsCache,
+  getRecentBootstrapDashboard,
+  isBootstrapInFlight,
 } from "../../lib/bootstrapCaches";
 import { Avatar, AvatarStack, LabelChip } from "../../components/common";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
@@ -793,9 +795,7 @@ function TeamPerformance({ data, anchor, setAnchor, range, setRange, scopeLabel,
           />
         </div>
         <div className="mt-4 sm:mt-5 w-full min-w-0">
-          <Suspense fallback={<ChartSkeleton />}>
-            <TeamChart data={data} type={type} />
-          </Suspense>
+          <TeamChart data={data} type={type} />
         </div>
         <div className="mt-3 sm:mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 sm:pt-4"><div className="flex flex-wrap gap-4 sm:gap-5"><Dot c={GREEN} label={tr("dash_perf_done", "Tugas Selesai")} /><Dot c={RED} label={tr("dash_perf_overdue", "Overdue")} /></div><span className="text-xs sm:text-sm text-sub">{scopeLabel ? `${tr("stats_updated_from_board", "Diperbarui otomatis dari board")} ${scopeLabel}` : tr("dash_perf_updated_note", "Diperbarui otomatis dari papan tugas")}</span></div>
       </div>
@@ -1330,14 +1330,29 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
   useEffect(() => {
     const isInitialDefault = isInitialMountStatsRef.current && !selectedBoardId && range === "7d";
     isInitialMountStatsRef.current = false;
+    const recentBoot = getRecentBootstrapDashboard(me?.user_id);
+    if (!selectedBoardId && range === "7d" && recentBoot && isValidStats(recentBoot.stats_team)) {
+      lastBootstrapStatsAtRef.current = recentBoot.at;
+      if (Array.isArray(recentBoot.stats_team.available_scopes) && recentBoot.stats_team.available_scopes.length > 0) {
+        availableScopesRef.current = recentBoot.stats_team.available_scopes;
+      }
+      hydrateTeamStatsCache(me?.user_id, recentBoot.stats_team, "default", "7d");
+      const { scopes_stats: _p, ...cleanBoot } = recentBoot.stats_team;
+      const authoritativeBoot = { ...cleanBoot, __serverAuthoritative: true };
+      setData((prev) => (statsSignature(prev) === statsSignature(authoritativeBoot) ? prev : authoritativeBoot));
+      return undefined;
+    }
     if (!selectedBoardId && range === "7d" && Date.now() - lastBootstrapStatsAtRef.current < 4000) {
       return undefined;
     }
     if (isInitialDefault) {
+      const delayMs = isBootstrapInFlight() ? 900 : 80;
       const timer = setTimeout(() => {
         if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return;
+        const latestBoot = getRecentBootstrapDashboard(me?.user_id);
+        if (latestBoot && isValidStats(latestBoot.stats_team)) return;
         load(range, selectedBoardId);
-      }, 1400);
+      }, delayMs);
       return () => {
         clearTimeout(timer);
         if (abortRef.current) {
@@ -1351,7 +1366,7 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
         try { abortRef.current.abort(); } catch {}
       }
     };
-  }, [range, selectedBoardId, load]);
+  }, [range, selectedBoardId, load, me?.user_id]);
 
   useEffect(() => {
     if (data?.__serverAuthoritative) return;

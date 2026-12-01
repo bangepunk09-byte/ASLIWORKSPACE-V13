@@ -70,7 +70,18 @@ export function toDeadline(date, time) {
   return new Date(`${date}T${time || "17:00"}`).toISOString();
 }
 
-function CheckpointCreator({ checkpoints = [], onChange, members, emptyMessage, defaultPic = null, department = "" }) {
+function CheckpointCreator({
+  checkpoints = [],
+  onChange,
+  members,
+  emptyMessage,
+  defaultPic = null,
+  department = "",
+  boardId = "",
+  projectId = "",
+  boardName = "",
+  isProjectBoard = false,
+}) {
   const { t: tr } = useApp();
   const [title, setTitle] = useState("");
   const [deadline, setDeadline] = useState("");
@@ -117,6 +128,10 @@ function CheckpointCreator({ checkpoints = [], onChange, members, emptyMessage, 
         onApply={applyPreset}
         currentCheckpoints={checkpoints}
         department={department}
+        boardId={boardId}
+        projectId={projectId}
+        boardName={boardName}
+        isProjectBoard={isProjectBoard}
         testidPrefix="preset-btn"
       />
 
@@ -579,6 +594,16 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                 emptyMessage={assigneeScope.emptyMessage}
                 defaultPic={f.assignee_ids?.[0] || f.assignee_id || null}
                 department={f.department || activeTargetBoard?.department || ""}
+                boardId={f.board_id || activeTargetBoard?.id || ""}
+                projectId={f.project_id || activeTargetBoard?.project_id || ""}
+                boardName={activeTargetBoard?.name || ""}
+                isProjectBoard={Boolean(
+                  isBoardCollaborative(activeTargetBoard) ||
+                    f.project_id ||
+                    ["semua divisi", "all", "kolaborasi", "all divisions"].includes(
+                      String(f.department || activeTargetBoard?.department || "").trim().toLowerCase()
+                    )
+                )}
               />
             </Row>
 
