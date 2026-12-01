@@ -70,7 +70,7 @@ export function toDeadline(date, time) {
   return new Date(`${date}T${time || "17:00"}`).toISOString();
 }
 
-function CheckpointCreator({ checkpoints = [], onChange, members, emptyMessage, defaultPic = null }) {
+function CheckpointCreator({ checkpoints = [], onChange, members, emptyMessage, defaultPic = null, department = "" }) {
   const { t: tr } = useApp();
   const [title, setTitle] = useState("");
   const [deadline, setDeadline] = useState("");
@@ -116,6 +116,7 @@ function CheckpointCreator({ checkpoints = [], onChange, members, emptyMessage, 
       <CheckpointPresetBar
         onApply={applyPreset}
         currentCheckpoints={checkpoints}
+        department={department}
         testidPrefix="preset-btn"
       />
 
@@ -577,6 +578,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                 members={members}
                 emptyMessage={assigneeScope.emptyMessage}
                 defaultPic={f.assignee_ids?.[0] || f.assignee_id || null}
+                department={f.department || activeTargetBoard?.department || ""}
               />
             </Row>
 

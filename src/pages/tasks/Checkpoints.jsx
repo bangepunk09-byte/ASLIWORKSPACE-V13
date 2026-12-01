@@ -9,6 +9,7 @@ import { DatePicker } from "../../components/ui/date-picker";
 import { UserSelect } from "./fields";
 import { playSound } from "../../lib/sound";
 import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
+import { roomStorageKey } from "../../lib/roomContext";
 import { syncWorkspaceMirror, getLocalDeletedCheckpointTemplateIds, recordDeletedCheckpointTemplateIds } from "../../lib/persistentMirror";
 
 export function extractCommentMentions(text, explicitIds = [], users = []) {
@@ -329,26 +330,31 @@ export const DEFAULT_CHECKPOINT_PRESETS = [
   {
     id: "builtin_video",
     label: "🎬 Video Content",
+    department: "Marketing",
     items: ["Pembuatan Script / Naskah", "Persiapan Aset Visual", "Shooting / Recording", "Editing & Post-Production"],
   },
   {
     id: "builtin_design",
     label: "🎨 Graphic & Design",
+    department: "Marketing",
     items: ["Brief & Riset Konsep", "Draft Desain Awal", "Review & Revisi", "Final Export Asset"],
   },
   {
     id: "builtin_web",
     label: "💻 Web & Tech",
+    department: "IT",
     items: ["Requirement & Wireframe", "UI/UX Design", "Frontend / Backend Dev", "QA & Final Testing"],
   },
   {
     id: "builtin_daily_content",
     label: "Daily Content",
+    department: "Marketing",
     items: ["Ide & Brief Konten", "Copywriting & Caption", "Produksi Visual / Video", "Review & Approval", "Scheduling & Posting"],
   },
   {
     id: "builtin_seasonal_menu",
     label: "Seasonal Menu",
+    department: "Marketing",
     items: [
       "Riset & Konsep Menu",
       "R&D Resep & Trial Produk",
@@ -365,9 +371,29 @@ export const DEFAULT_CHECKPOINT_PRESETS = [
   },
 ];
 
-const SHARED_CP_TEMPLATES_STORAGE_KEY = "circle_checkpoint_templates";
+const getSharedTemplatesStorageKey = () => roomStorageKey("circle_checkpoint_templates");
 
-function normalizeTemplateList(rawList, deletedIds = []) {
+export function normalizeCheckpointTemplateDept(raw) {
+  const clean = String(raw || "").trim();
+  if (!clean) return "";
+  if (["semua divisi", "all", "kolaborasi", "all divisions"].includes(clean.toLowerCase())) {
+    return "";
+  }
+  return clean;
+}
+
+export function resolveEffectiveCheckpointDept(me, boardDepartment = "") {
+  const roleLower = String(me?.role || "").toLowerCase();
+  const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
+  const myDept = normalizeCheckpointTemplateDept(me?.department || me?.division);
+  const boardDept = normalizeCheckpointTemplateDept(boardDepartment);
+  if (isAdminRole) {
+    return boardDept || myDept || "Umum";
+  }
+  return myDept || boardDept || "Umum";
+}
+
+function normalizeTemplateList(rawList, deletedIds = [], targetDepartment = "") {
   const delSet = new Set(
     [
       ...(Array.isArray(deletedIds) ? deletedIds : []),
@@ -376,6 +402,7 @@ function normalizeTemplateList(rawList, deletedIds = []) {
       .map((x) => String(x || "").trim())
       .filter(Boolean)
   );
+  const targetDeptKey = normalizeCheckpointTemplateDept(targetDepartment).toLowerCase();
   const out = [];
   const seenIds = new Set();
   for (const t of Array.isArray(rawList) ? rawList : []) {
@@ -386,60 +413,91 @@ function normalizeTemplateList(rawList, deletedIds = []) {
       .filter(Boolean);
     if (!label || items.length === 0) continue;
     const matchedBuiltin = DEFAULT_CHECKPOINT_PRESETS.find(
-      (b) => b.label.trim().toLowerCase() === label.toLowerCase()
+      (b) => b.id === t.id || b.label.trim().toLowerCase() === label.toLowerCase()
     );
     const id = String(
       t.id || matchedBuiltin?.id || `tpl_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`
     ).trim();
     if (!id || delSet.has(id) || seenIds.has(id)) continue;
+    const dept =
+      normalizeCheckpointTemplateDept(t.department || t.division) ||
+      matchedBuiltin?.department ||
+      "Umum";
+    if (targetDeptKey && dept.toLowerCase() !== targetDeptKey) continue;
     seenIds.add(id);
     out.push({
       id,
       label,
       items,
+      department: dept,
+      created_by: t.created_by ? String(t.created_by).trim() : null,
+      created_by_name: t.created_by_name ? String(t.created_by_name).trim() : null,
+      updated_by: t.updated_by ? String(t.updated_by).trim() : null,
       updated_at: t.updated_at || null,
     });
   }
   return out;
 }
 
-function readSharedTemplates(ws) {
+function readSharedTemplates(ws, targetDepartment = "") {
   const wsDel = Array.isArray(ws?.deleted_checkpoint_template_ids)
     ? ws.deleted_checkpoint_template_ids
     : [];
   if (ws?.checkpoint_templates_initialized && Array.isArray(ws?.checkpoint_templates)) {
-    return normalizeTemplateList(ws.checkpoint_templates, wsDel);
+    return normalizeTemplateList(ws.checkpoint_templates, wsDel, targetDepartment);
   }
   try {
-    const raw = localStorage.getItem(SHARED_CP_TEMPLATES_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(getSharedTemplatesStorageKey()) ||
+      localStorage.getItem("circle_checkpoint_templates");
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        return normalizeTemplateList(parsed, wsDel);
+        return normalizeTemplateList(parsed, wsDel, targetDepartment);
       }
     }
   } catch {}
   if (Array.isArray(ws?.checkpoint_templates) && ws.checkpoint_templates.length > 0) {
-    return normalizeTemplateList([...DEFAULT_CHECKPOINT_PRESETS, ...ws.checkpoint_templates], wsDel);
+    return normalizeTemplateList(
+      [...DEFAULT_CHECKPOINT_PRESETS, ...ws.checkpoint_templates],
+      wsDel,
+      targetDepartment
+    );
   }
-  return normalizeTemplateList(DEFAULT_CHECKPOINT_PRESETS, wsDel);
+  return normalizeTemplateList(DEFAULT_CHECKPOINT_PRESETS, wsDel, targetDepartment);
 }
 
-function broadcastLocalTemplateEvent(nextList) {
+function mergeDivisionTemplatesToCache(deptName, deptList) {
+  const deptKey = (normalizeCheckpointTemplateDept(deptName) || "Umum").toLowerCase();
   try {
-    localStorage.setItem(SHARED_CP_TEMPLATES_STORAGE_KEY, JSON.stringify(nextList));
+    const key = getSharedTemplatesStorageKey();
+    const raw = localStorage.getItem(key) || localStorage.getItem("circle_checkpoint_templates");
+    const existing = raw ? JSON.parse(raw) : [];
+    const others = (Array.isArray(existing) ? existing : []).filter((t) => {
+      const tDept = (normalizeCheckpointTemplateDept(t?.department || t?.division) || "Umum").toLowerCase();
+      return tDept !== deptKey;
+    });
+    localStorage.setItem(key, JSON.stringify([...others, ...(Array.isArray(deptList) ? deptList : [])]));
   } catch {}
   try {
     window.dispatchEvent(
-      new CustomEvent("circle:checkpoint-templates-updated", { detail: { templates: nextList } })
+      new CustomEvent("circle:checkpoint-templates-updated", {
+        detail: { department: deptName, templates: deptList },
+      })
     );
   } catch {}
 }
 
-export function useCheckpointTemplates() {
-  const { ws, subscribe, t: tr } = useApp();
+export function useCheckpointTemplates(targetDepartment = "") {
+  const { ws, subscribe, me, userMap, t: tr } = useApp();
+  const effectiveDept = resolveEffectiveCheckpointDept(me, targetDepartment);
+  const effectiveDeptKey = effectiveDept.toLowerCase();
 
-  const [templates, setTemplates] = useState(() => readSharedTemplates(ws));
+  const [templates, setTemplates] = useState(() => readSharedTemplates(ws, effectiveDept));
+
+  useEffect(() => {
+    setTemplates(readSharedTemplates(ws, effectiveDept));
+  }, [effectiveDept]);
 
   useEffect(() => {
     if (Array.isArray(ws?.deleted_checkpoint_template_ids) && ws.deleted_checkpoint_template_ids.length > 0) {
@@ -448,19 +506,18 @@ export function useCheckpointTemplates() {
     if (Array.isArray(ws?.checkpoint_templates)) {
       const normalized = normalizeTemplateList(
         ws.checkpoint_templates,
-        ws.deleted_checkpoint_template_ids
+        ws.deleted_checkpoint_template_ids,
+        effectiveDept
       );
       setTemplates(normalized);
-      try {
-        localStorage.setItem(SHARED_CP_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
-      } catch {}
+      mergeDivisionTemplatesToCache(effectiveDept, normalized);
     }
-  }, [ws?.checkpoint_templates, ws?.deleted_checkpoint_template_ids]);
+  }, [ws?.checkpoint_templates, ws?.deleted_checkpoint_template_ids, effectiveDept]);
 
   useEffect(() => {
     let active = true;
     api
-      .get("/workspace/checkpoint-templates")
+      .get("/workspace/checkpoint-templates", { params: { department: effectiveDept } })
       .then((res) => {
         if (!active) return;
         const delIds = Array.isArray(res.data?.deleted_ids) ? res.data.deleted_ids : [];
@@ -468,18 +525,16 @@ export function useCheckpointTemplates() {
           recordDeletedCheckpointTemplateIds(delIds);
         }
         if (Array.isArray(res.data?.templates)) {
-          const normalized = normalizeTemplateList(res.data.templates, delIds);
+          const normalized = normalizeTemplateList(res.data.templates, delIds, effectiveDept);
           setTemplates(normalized);
-          try {
-            localStorage.setItem(SHARED_CP_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
-          } catch {}
+          mergeDivisionTemplatesToCache(effectiveDept, normalized);
         }
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [effectiveDept]);
 
   useEffect(() => {
     if (!subscribe) return undefined;
@@ -491,11 +546,9 @@ export function useCheckpointTemplates() {
           recordDeletedCheckpointTemplateIds(delIds);
         }
         if (Array.isArray(evt.templates)) {
-          const normalized = normalizeTemplateList(evt.templates, delIds);
+          const normalized = normalizeTemplateList(evt.templates, delIds, effectiveDept);
           setTemplates(normalized);
-          try {
-            localStorage.setItem(SHARED_CP_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
-          } catch {}
+          mergeDivisionTemplatesToCache(effectiveDept, normalized);
         }
       } else if (
         (evt.type === "workspace:updated" || evt.type === "workspace:changed") &&
@@ -507,24 +560,29 @@ export function useCheckpointTemplates() {
         if (delIds.length > 0) {
           recordDeletedCheckpointTemplateIds(delIds);
         }
-        const normalized = normalizeTemplateList(evt.data.checkpoint_templates, delIds);
+        const normalized = normalizeTemplateList(
+          evt.data.checkpoint_templates,
+          delIds,
+          effectiveDept
+        );
         setTemplates(normalized);
-        try {
-          localStorage.setItem(SHARED_CP_TEMPLATES_STORAGE_KEY, JSON.stringify(normalized));
-        } catch {}
+        mergeDivisionTemplatesToCache(effectiveDept, normalized);
       }
     });
-  }, [subscribe]);
+  }, [subscribe, effectiveDept]);
 
   useEffect(() => {
     const onLocalSync = (e) => {
-      if (Array.isArray(e?.detail?.templates)) {
+      const evtDeptKey = (
+        normalizeCheckpointTemplateDept(e?.detail?.department) || "Umum"
+      ).toLowerCase();
+      if (evtDeptKey === effectiveDeptKey && Array.isArray(e?.detail?.templates)) {
         setTemplates(e.detail.templates);
       }
     };
     window.addEventListener("circle:checkpoint-templates-updated", onLocalSync);
     return () => window.removeEventListener("circle:checkpoint-templates-updated", onLocalSync);
-  }, []);
+  }, [effectiveDeptKey]);
 
   const addTemplate = async (label, items) => {
     const cleanLabel = String(label || "").trim();
@@ -543,18 +601,23 @@ export function useCheckpointTemplates() {
       id: `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       label: cleanLabel,
       items: cleanItems,
+      department: effectiveDept,
+      created_by: me?.user_id || null,
+      created_by_name: me?.name || null,
+      updated_by: me?.user_id || null,
       updated_at: new Date().toISOString(),
     };
+    const prevTemplates = templates;
     const optimistic = [...templates, newTpl];
     setTemplates(optimistic);
-    broadcastLocalTemplateEvent(optimistic);
+    mergeDivisionTemplatesToCache(effectiveDept, optimistic);
 
     try {
       const res = await api.post("/workspace/checkpoint-templates", newTpl);
       if (Array.isArray(res.data?.templates)) {
-        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids);
+        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, effectiveDept);
         setTemplates(normalized);
-        broadcastLocalTemplateEvent(normalized);
+        mergeDivisionTemplatesToCache(effectiveDept, normalized);
       }
       void syncWorkspaceMirror(api, true);
       toast.success(
@@ -562,8 +625,10 @@ export function useCheckpointTemplates() {
       );
       return res.data?.template || newTpl;
     } catch (e) {
+      setTemplates(prevTemplates);
+      mergeDivisionTemplatesToCache(effectiveDept, prevTemplates);
       toast.error(errMsg(e));
-      return newTpl;
+      return false;
     }
   };
 
@@ -582,13 +647,21 @@ export function useCheckpointTemplates() {
     }
     const targetId = String(id || oldLabel || cleanLabel).trim();
     const nowIso = new Date().toISOString();
+    const prevTemplates = templates;
     const optimistic = templates.map((t) =>
       (t.id && id ? t.id === id : t.label === (oldLabel || cleanLabel))
-        ? { ...t, label: cleanLabel, items: cleanItems, updated_at: nowIso }
+        ? {
+            ...t,
+            label: cleanLabel,
+            items: cleanItems,
+            department: t.department || effectiveDept,
+            updated_by: me?.user_id || t.updated_by || null,
+            updated_at: nowIso,
+          }
         : t
     );
     setTemplates(optimistic);
-    broadcastLocalTemplateEvent(optimistic);
+    mergeDivisionTemplatesToCache(effectiveDept, optimistic);
 
     try {
       const res = await api.put(
@@ -597,12 +670,13 @@ export function useCheckpointTemplates() {
           label: cleanLabel,
           items: cleanItems,
           old_label: oldLabel,
+          department: effectiveDept,
         }
       );
       if (Array.isArray(res.data?.templates)) {
-        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids);
+        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, effectiveDept);
         setTemplates(normalized);
-        broadcastLocalTemplateEvent(normalized);
+        mergeDivisionTemplatesToCache(effectiveDept, normalized);
       }
       void syncWorkspaceMirror(api, true);
       toast.success(
@@ -610,6 +684,8 @@ export function useCheckpointTemplates() {
       );
       return res.data?.template || true;
     } catch (e) {
+      setTemplates(prevTemplates);
+      mergeDivisionTemplatesToCache(effectiveDept, prevTemplates);
       toast.error(errMsg(e));
       return false;
     }
@@ -617,38 +693,55 @@ export function useCheckpointTemplates() {
 
   const removeTemplate = async (id, label) => {
     const target = templates.find((t) => (t.id && id ? t.id === id : t.label === label));
-    const resolvedId = String(target?.id || id || "").trim();
-    if (resolvedId) {
-      recordDeletedCheckpointTemplateIds([resolvedId]);
+    if (!target) return false;
+    const creatorId = String(target.created_by || "").trim();
+    const myId = String(me?.user_id || "").trim();
+    if (!creatorId || !myId || creatorId !== myId) {
+      const creatorName =
+        target.created_by_name || (creatorId ? userMap?.[creatorId]?.name : "") || "";
+      toast.error(
+        creatorName
+          ? `Hanya ${creatorName} (pembuat template) yang dapat menghapus template ini`
+          : tr("cp_delete_tpl_owner_only", "Hanya pembuat template yang dapat menghapus template ini")
+      );
+      return false;
     }
-    const next = templates.filter((t) => (t.id && resolvedId ? t.id !== resolvedId : t.label !== label));
-    setTemplates(next);
-    broadcastLocalTemplateEvent(next);
 
+    const resolvedId = String(target.id || id || "").trim();
     try {
       const res = await api.delete(
-        `/workspace/checkpoint-templates/${encodeURIComponent(resolvedId || label || "unknown")}?label=${encodeURIComponent(label || target?.label || "")}`
+        `/workspace/checkpoint-templates/${encodeURIComponent(resolvedId || label || "unknown")}?label=${encodeURIComponent(label || target.label || "")}&department=${encodeURIComponent(effectiveDept)}`
       );
+      if (resolvedId) {
+        recordDeletedCheckpointTemplateIds([resolvedId]);
+      }
       if (Array.isArray(res.data?.deleted_ids) && res.data.deleted_ids.length > 0) {
         recordDeletedCheckpointTemplateIds(res.data.deleted_ids);
       }
       if (Array.isArray(res.data?.templates)) {
-        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids);
+        const normalized = normalizeTemplateList(res.data.templates, res.data?.deleted_ids, effectiveDept);
         setTemplates(normalized);
-        broadcastLocalTemplateEvent(normalized);
+        mergeDivisionTemplatesToCache(effectiveDept, normalized);
+      } else {
+        const next = templates.filter((t) =>
+          t.id && resolvedId ? t.id !== resolvedId : t.label !== label
+        );
+        setTemplates(next);
+        mergeDivisionTemplatesToCache(effectiveDept, next);
       }
       void syncWorkspaceMirror(api, true);
-      if (target) {
-        toast.success(
-          `${tr("cp_tpl_saved_prefix", "Template")} "${target.label}" ${tr("cp_tpl_deleted_suffix", "dihapus")}`
-        );
-      }
+      toast.success(
+        `${tr("cp_tpl_saved_prefix", "Template")} "${target.label}" ${tr("cp_tpl_deleted_suffix", "dihapus")}`
+      );
+      return true;
     } catch (e) {
       toast.error(errMsg(e));
+      return false;
     }
   };
 
   return {
+    department: effectiveDept,
     allPresets: templates,
     customTemplates: templates,
     addTemplate,
@@ -657,11 +750,14 @@ export function useCheckpointTemplates() {
   };
 }
 
-export function CheckpointPresetBar({ onApply, currentCheckpoints = [], testidPrefix = "preset-btn" }) {
-  const { t: tr } = useApp();
-  const { allPresets, addTemplate, updateTemplate, removeTemplate } = useCheckpointTemplates();
+export function CheckpointPresetBar({ onApply, currentCheckpoints = [], department = "", testidPrefix = "preset-btn" }) {
+  const { me, userMap, t: tr } = useApp();
+  const { department: activeDept, allPresets, addTemplate, updateTemplate, removeTemplate } =
+    useCheckpointTemplates(department);
   const [creating, setCreating] = useState(false);
   const [editingTpl, setEditingTpl] = useState(null);
+  const [confirmDeleteTpl, setConfirmDeleteTpl] = useState(null);
+  const [deletingTplId, setDeletingTplId] = useState(null);
   const [tplName, setTplName] = useState("");
   const [tplItems, setTplItems] = useState([""]);
   const [stageInput, setStageInput] = useState("");
@@ -670,6 +766,7 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], testidPr
     const existingTitles = (currentCheckpoints || [])
       .map((c) => (typeof c === "string" ? c : c?.title || "").trim())
       .filter(Boolean);
+    setConfirmDeleteTpl(null);
     setEditingTpl(null);
     setTplName("");
     setTplItems(
@@ -683,7 +780,16 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], testidPr
 
   const openEditorForTemplate = (preset) => {
     if (!preset) return;
-    setEditingTpl({ id: preset.id, label: preset.label });
+    const creatorId = String(preset.created_by || "").trim();
+    const creatorName =
+      preset.created_by_name || (creatorId ? userMap?.[creatorId]?.name : "") || "";
+    setConfirmDeleteTpl(null);
+    setEditingTpl({
+      id: preset.id,
+      label: preset.label,
+      created_by: creatorId || null,
+      creatorName,
+    });
     setTplName(preset.label || "");
     setTplItems(Array.isArray(preset.items) && preset.items.length > 0 ? [...preset.items] : [""]);
     setStageInput("");
@@ -726,9 +832,14 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], testidPr
   return (
     <div className="w-full max-w-full min-w-0 overflow-hidden rounded-xl border border-dashed border-slate-300 bg-surface2/50 p-3 dark:border-slate-700" data-testid="checkpoint-preset-bar">
       <div className="flex flex-wrap items-center justify-between gap-2 mb-2 min-w-0">
-        <p className="flex items-center gap-1.5 text-xs font-semibold text-sub">
+        <p className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-sub">
           <Sparkles size={13} className="text-brand shrink-0" />
           <span>{tr("cp_preset_hdr", "Tambah preset checkpoint instan:")}</span>
+          {activeDept && (
+            <span className="rounded-md border border-brand/25 bg-brand/8 px-1.5 py-0.5 text-[10px] font-bold text-brand">
+              Divisi {activeDept}
+            </span>
+          )}
         </p>
         <div className="flex items-center gap-1.5">
           {currentCheckpoints.length > 0 && !creating && (
@@ -760,61 +871,145 @@ export function CheckpointPresetBar({ onApply, currentCheckpoints = [], testidPr
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-1.5 w-full min-w-0">
-        {allPresets.map((p) => (
-          <div
-            key={p.id || p.label}
-            className={`inline-flex max-w-full items-center rounded-xl border bg-surface hover:border-brand transition-colors shadow-2xs ${
-              editingTpl && (editingTpl.id === p.id || editingTpl.label === p.label)
-                ? "border-brand bg-brand/5"
-                : "border-slate-200 dark:border-slate-700"
-            }`}
-          >
+      {allPresets.length === 0 ? (
+        <p className="rounded-lg border border-dashed border-border/80 bg-surface/60 px-3 py-2 text-[11px] text-sub">
+          Belum ada template checkpoint untuk divisi <b className="text-ink">{activeDept}</b>. Klik{" "}
+          <span className="font-semibold text-brand">+ Buat Template</span> untuk membuat dan membagikan ke sesama divisi.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5 w-full min-w-0">
+          {allPresets.map((p) => {
+            const creatorId = String(p.created_by || "").trim();
+            const isOwner = Boolean(creatorId && me?.user_id && creatorId === String(me.user_id).trim());
+            const creatorName =
+              p.created_by_name || (creatorId ? userMap?.[creatorId]?.name : "") || "";
+            const isConfirming =
+              confirmDeleteTpl &&
+              (confirmDeleteTpl.id ? confirmDeleteTpl.id === p.id : confirmDeleteTpl.label === p.label);
+            return (
+              <div
+                key={p.id || p.label}
+                className={`inline-flex max-w-full items-center rounded-xl border bg-surface hover:border-brand transition-colors shadow-2xs ${
+                  isConfirming
+                    ? "border-rose-400 bg-rose-50/50 dark:bg-rose-950/20"
+                    : editingTpl && (editingTpl.id === p.id || editingTpl.label === p.label)
+                      ? "border-brand bg-brand/5"
+                      : "border-slate-200 dark:border-slate-700"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onApply(p.items)}
+                  title={
+                    isOwner
+                      ? `Terapkan template divisi ${activeDept} (dibuat oleh Anda)`
+                      : creatorName
+                        ? `Terapkan template divisi ${activeDept} (dibagikan oleh ${creatorName})`
+                        : `Terapkan template checkpoint divisi ${activeDept}`
+                  }
+                  className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-semibold hover:text-brand transition-colors cursor-pointer"
+                  data-testid={`${testidPrefix}-${String(p.label).toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
+                >
+                  <span>{p.label}</span>
+                  <span className="text-[10px] text-sub font-normal">+{p.items.length} {tr("cp_stage_unit", "tahap")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openEditorForTemplate(p);
+                  }}
+                  title={tr("cp_edit_tpl_title", "Ubah template")}
+                  className={`${isOwner ? "px-1" : "pl-1 pr-2.5"} text-sub hover:text-brand transition-colors cursor-pointer`}
+                  data-testid={`edit-template-${p.id || p.label}`}
+                >
+                  <Pencil size={11} />
+                </button>
+                {isOwner && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setCreating(false);
+                      setEditingTpl(null);
+                      setConfirmDeleteTpl((prev) =>
+                        prev && (prev.id ? prev.id === p.id : prev.label === p.label)
+                          ? null
+                          : { id: p.id, label: p.label }
+                      );
+                    }}
+                    title={tr("cp_delete_tpl_title", "Hapus template")}
+                    className={`pr-2 pl-0.5 transition-colors cursor-pointer ${
+                      isConfirming ? "text-rose-600" : "text-sub hover:text-rose-500"
+                    }`}
+                    data-testid={`delete-template-${p.id || p.label}`}
+                  >
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {confirmDeleteTpl && (
+        <div
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs dark:border-rose-900/50 dark:bg-rose-950/25"
+          data-testid="confirm-delete-template-bar"
+        >
+          <p className="font-medium text-ink">
+            {tr("cp_delete_tpl_confirm_prefix", "Yakin hapus template")}{" "}
+            <span className="font-bold">"{confirmDeleteTpl.label}"</span>?
+          </p>
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => onApply(p.items)}
-              className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-semibold hover:text-brand transition-colors cursor-pointer"
-              data-testid={`${testidPrefix}-${String(p.label).toLowerCase().replace(/[^a-z0-9]/g, "-")}`}
+              disabled={Boolean(deletingTplId)}
+              onClick={() => setConfirmDeleteTpl(null)}
+              className="h-7 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
+              data-testid="cancel-delete-template-btn"
             >
-              <span>{p.label}</span>
-              <span className="text-[10px] text-sub font-normal">+{p.items.length} {tr("cp_stage_unit", "tahap")}</span>
+              {tr("cp_tpl_cancel_btn", "Batal")}
             </button>
             <button
               type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                openEditorForTemplate(p);
+              disabled={Boolean(deletingTplId)}
+              onClick={async () => {
+                const key = confirmDeleteTpl.id || confirmDeleteTpl.label;
+                setDeletingTplId(key);
+                await removeTemplate(confirmDeleteTpl.id, confirmDeleteTpl.label);
+                setDeletingTplId(null);
+                setConfirmDeleteTpl(null);
               }}
-              title={tr("cp_edit_tpl_title", "Ubah template")}
-              className="px-1 text-sub hover:text-brand transition-colors cursor-pointer"
-              data-testid={`edit-template-${p.id || p.label}`}
+              className="h-7 rounded-lg bg-rose-600 px-2.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-60 transition-colors cursor-pointer"
+              data-testid="confirm-delete-template-btn"
             >
-              <Pencil size={11} />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                removeTemplate(p.id, p.label);
-              }}
-              title={tr("cp_delete_tpl_title", "Hapus template")}
-              className="pr-2 pl-0.5 text-sub hover:text-rose-500 transition-colors cursor-pointer"
-              data-testid={`delete-template-${p.id || p.label}`}
-            >
-              <X size={12} />
+              {deletingTplId ? tr("cp_sending_btn", "Mengirim…") : tr("cp_delete_tpl_confirm_btn", "Ya, Hapus")}
             </button>
           </div>
-        ))}
-      </div>
+        </div>
+      )}
 
       {creating && (
         <div className="mt-3 space-y-2.5 rounded-xl border bg-surface p-3 shadow-xs" data-testid="checkpoint-template-builder">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-ink">
-              {editingTpl
-                ? tr("cp_tpl_editor_title", "Ubah Template Checkpoint")
-                : tr("cp_tpl_builder_title", "Buat Template Checkpoint Sendiri")}
-            </span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="text-xs font-bold text-ink">
+                {editingTpl
+                  ? tr("cp_tpl_editor_title", "Ubah Template Checkpoint")
+                  : tr("cp_tpl_builder_title", "Buat Template Checkpoint Sendiri")}
+              </span>
+              <p className="text-[11px] text-sub">
+                {editingTpl
+                  ? editingTpl.created_by && editingTpl.created_by === me?.user_id
+                    ? `Divisi ${activeDept} · dibuat oleh Anda · hanya Anda yang dapat menghapus`
+                    : editingTpl.creatorName
+                      ? `Divisi ${activeDept} · dibagikan oleh ${editingTpl.creatorName} · hanya pembuat yang dapat menghapus`
+                      : `Divisi ${activeDept} · hanya pembuat yang dapat menghapus`
+                  : `Dibagikan khusus sesama divisi ${activeDept} · hanya Anda yang dapat menghapus`}
+              </p>
+            </div>
             <button
               type="button"
               onClick={closeBuilder}
@@ -1027,7 +1222,9 @@ function Thread({ t, cp, reload }) {
 }
 
 export default function Checkpoints({ t, ro, patch, reload, members, emptyMessage }) {
-  const { userMap, me, t: tr } = useApp();
+  const { userMap, me, boards = [], t: tr } = useApp();
+  const taskBoard = boards.find((b) => b && b.id === t?.board_id);
+  const taskDivision = t?.department || taskBoard?.department || "";
   const defaultTaskPic = t.assignee_id || t.assignee_ids?.[0] || null;
   const rawCps = t.checkpoints || [];
   const cps = rawCps.map((c, i) => {
@@ -1175,6 +1372,7 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
           <CheckpointPresetBar
             onApply={applyPreset}
             currentCheckpoints={cps}
+            department={taskDivision}
             testidPrefix="preset-detail-btn"
           />
         </div>

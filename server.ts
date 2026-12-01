@@ -951,26 +951,31 @@ async function startServer() {
     {
       id: "builtin_video",
       label: "🎬 Video Content",
+      department: "Marketing",
       items: ["Pembuatan Script / Naskah", "Persiapan Aset Visual", "Shooting / Recording", "Editing & Post-Production"],
     },
     {
       id: "builtin_design",
       label: "🎨 Graphic & Design",
+      department: "Marketing",
       items: ["Brief & Riset Konsep", "Draft Desain Awal", "Review & Revisi", "Final Export Asset"],
     },
     {
       id: "builtin_web",
       label: "💻 Web & Tech",
+      department: "IT",
       items: ["Requirement & Wireframe", "UI/UX Design", "Frontend / Backend Dev", "QA & Final Testing"],
     },
     {
       id: "builtin_daily_content",
       label: "Daily Content",
+      department: "Marketing",
       items: ["Ide & Brief Konten", "Copywriting & Caption", "Produksi Visual / Video", "Review & Approval", "Scheduling & Posting"],
     },
     {
       id: "builtin_seasonal_menu",
       label: "Seasonal Menu",
+      department: "Marketing",
       items: [
         "Riset & Konsep Menu",
         "R&D Resep & Trial Produk",
@@ -987,6 +992,26 @@ async function startServer() {
     },
   ];
 
+  function normalizeCheckpointTplDept(raw: any): string {
+    const clean = String(raw || "").trim();
+    if (!clean) return "";
+    if (["semua divisi", "all", "kolaborasi", "all divisions"].includes(clean.toLowerCase())) {
+      return "";
+    }
+    return clean;
+  }
+
+  function resolveEffectiveCheckpointTplDept(reqUser: any, requestedDept?: any): string {
+    const roleLower = String(reqUser?.role || "").toLowerCase();
+    const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
+    const userDept = normalizeCheckpointTplDept(reqUser?.department || reqUser?.division);
+    const reqDept = normalizeCheckpointTplDept(requestedDept);
+    if (isAdminRole) {
+      return reqDept || userDept || "Umum";
+    }
+    return userDept || reqDept || "Umum";
+  }
+
   function ensureWorkspaceCheckpointTemplates() {
     db.workspace = db.workspace && typeof db.workspace === "object" ? db.workspace : {};
     const topDel = Array.isArray(db.deleted_checkpoint_template_ids) ? db.deleted_checkpoint_template_ids : [];
@@ -999,6 +1024,19 @@ async function startServer() {
     db.deleted_checkpoint_template_ids = mergedDel;
     db.workspace.deleted_checkpoint_template_ids = mergedDel;
     const delSet = new Set<string>(mergedDel);
+
+    const resolveTplDept = (t: any, matchedBuiltin?: any): string => {
+      const explicit = normalizeCheckpointTplDept(t?.department || t?.division);
+      if (explicit) return explicit;
+      if (matchedBuiltin?.department) return matchedBuiltin.department;
+      const createdBy = String(t?.created_by || "").trim();
+      if (createdBy) {
+        const creator = (db.users || []).find((u: any) => u.user_id === createdBy);
+        const creatorDept = normalizeCheckpointTplDept(creator?.department || creator?.division);
+        if (creatorDept) return creatorDept;
+      }
+      return "Umum";
+    };
 
     const existingList = Array.isArray(db.workspace.checkpoint_templates)
       ? db.workspace.checkpoint_templates
@@ -1016,17 +1054,22 @@ async function startServer() {
           .filter(Boolean);
         if (!label || items.length === 0) return;
         const matchedBuiltin = DEFAULT_WORKSPACE_CHECKPOINT_PRESETS.find(
-          (b) => b.label.trim().toLowerCase() === label.toLowerCase()
+          (b) => b.id === tpl.id || b.label.trim().toLowerCase() === label.toLowerCase()
         );
         const id = String(tpl.id || matchedBuiltin?.id || `tpl_${label.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`).trim();
         if (!id || delSet.has(id)) return;
-        const labelKey = label.toLowerCase();
+        const department = resolveTplDept(tpl, matchedBuiltin);
+        const labelKey = `${department.toLowerCase()}::${label.toLowerCase()}`;
         if (mergedMap.has(id) || seenLabels.has(labelKey)) return;
         seenLabels.add(labelKey);
         mergedMap.set(id, {
           id,
           label,
           items,
+          department,
+          ...(tpl.created_by ? { created_by: String(tpl.created_by) } : {}),
+          ...(tpl.created_by_name ? { created_by_name: String(tpl.created_by_name) } : {}),
+          ...(tpl.updated_by ? { updated_by: String(tpl.updated_by) } : {}),
           updated_at: tpl.updated_at || new Date().toISOString(),
         });
       };
@@ -1054,12 +1097,27 @@ async function startServer() {
     } else {
       db.workspace.checkpoint_templates = existingList
         .filter((t: any) => t && typeof t === "object" && t.label && Array.isArray(t.items))
-        .map((t: any) => ({
-          ...t,
-          id: String(t.id || `tpl_${String(t.label).toLowerCase().replace(/[^a-z0-9]+/g, "_")}`).trim(),
-          label: String(t.label).trim(),
-          items: t.items.map((x: any) => String(x || "").trim()).filter(Boolean),
-        }))
+        .map((t: any) => {
+          const createdBy = t.created_by ? String(t.created_by).trim() : "";
+          const resolvedCreator = createdBy
+            ? (db.users || []).find((u: any) => u.user_id === createdBy)
+            : null;
+          const matchedBuiltin = DEFAULT_WORKSPACE_CHECKPOINT_PRESETS.find(
+            (b) => b.id === t.id || b.label.trim().toLowerCase() === String(t.label).trim().toLowerCase()
+          );
+          const department = resolveTplDept(t, matchedBuiltin);
+          return {
+            ...t,
+            id: String(t.id || `tpl_${String(t.label).toLowerCase().replace(/[^a-z0-9]+/g, "_")}`).trim(),
+            label: String(t.label).trim(),
+            items: t.items.map((x: any) => String(x || "").trim()).filter(Boolean),
+            department,
+            ...(createdBy ? { created_by: createdBy } : {}),
+            ...(t.created_by_name || resolvedCreator?.name
+              ? { created_by_name: String(t.created_by_name || resolvedCreator?.name || "").trim() }
+              : {}),
+          };
+        })
         .filter((t: any) => t.id && t.items.length > 0 && !delSet.has(t.id));
     }
     return db.workspace.checkpoint_templates;
@@ -19209,11 +19267,24 @@ async function startServer() {
   app.patch("/api/workspace", handleWorkspaceUpdate);
   app.put("/api/workspace", handleWorkspaceUpdate);
 
-  // Shared Workspace Checkpoint Preset Templates (synced across all accounts in real time)
-  app.get("/api/workspace/checkpoint-templates", (_req, res) => {
-    const templates = ensureWorkspaceCheckpointTemplates();
+  // Shared Checkpoint Preset Templates (scoped per division, creator-only delete)
+  app.get("/api/workspace/checkpoint-templates", (req, res) => {
+    const reqUser = getReqUser(req);
+    const allTemplates = ensureWorkspaceCheckpointTemplates();
+    if (!reqUser) {
+      return res.json({
+        templates: [],
+        deleted_ids: db.workspace.deleted_checkpoint_template_ids || [],
+      });
+    }
+    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.query?.department);
+    const deptKey = effectiveDept.toLowerCase();
+    const scopedTemplates = allTemplates.filter(
+      (t: any) => normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase() === deptKey
+    );
     res.json({
-      templates,
+      department: effectiveDept,
+      templates: scopedTemplates,
       deleted_ids: db.workspace.deleted_checkpoint_template_ids || [],
     });
   });
@@ -19234,32 +19305,55 @@ async function startServer() {
     if (cleanItems.length === 0) {
       return res.status(400).json({ detail: "Tambahkan minimal 1 tahap checkpoint untuk template." });
     }
+    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.body?.department);
+    const deptKey = effectiveDept.toLowerCase();
     const nowIso = new Date().toISOString();
     const tplId = String(req.body?.id || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`).trim();
+    const creatorName = String(reqUser.name || "").trim();
     const newTpl = {
       id: tplId,
       label: cleanLabel,
       items: cleanItems,
+      department: effectiveDept,
       created_by: reqUser.user_id,
+      ...(creatorName ? { created_by_name: creatorName } : {}),
       updated_by: reqUser.user_id,
       updated_at: nowIso,
     };
-
-    // Un-tombstone if previously deleted
-    db.deleted_checkpoint_template_ids = (db.deleted_checkpoint_template_ids || []).filter(
-      (id: string) => id !== tplId
-    );
-    db.workspace.deleted_checkpoint_template_ids = db.deleted_checkpoint_template_ids;
 
     const list = Array.isArray(db.workspace.checkpoint_templates)
       ? [...db.workspace.checkpoint_templates]
       : [];
     const existingIdx = list.findIndex((t: any) => t && t.id === tplId);
     if (existingIdx >= 0) {
-      list[existingIdx] = { ...list[existingIdx], ...newTpl };
+      const existingOwner = String(list[existingIdx]?.created_by || "").trim();
+      const existingDept = normalizeCheckpointTplDept(list[existingIdx]?.department || "Umum").toLowerCase();
+      if (existingDept && existingDept !== deptKey) {
+        return res.status(403).json({
+          detail: "Template ini milik divisi lain dan tidak dapat ditimpa.",
+        });
+      }
+      if (existingOwner && existingOwner !== String(reqUser.user_id || "").trim()) {
+        return res.status(403).json({
+          detail: "Template ini dibuat oleh user lain dan tidak dapat ditimpa.",
+        });
+      }
+      list[existingIdx] = {
+        ...list[existingIdx],
+        ...newTpl,
+        department: list[existingIdx]?.department || effectiveDept,
+        created_by: existingOwner || reqUser.user_id,
+        created_by_name: list[existingIdx]?.created_by_name || creatorName,
+      };
     } else {
       list.push(newTpl);
     }
+
+    // Un-tombstone if previously deleted
+    db.deleted_checkpoint_template_ids = (db.deleted_checkpoint_template_ids || []).filter(
+      (id: string) => id !== tplId
+    );
+    db.workspace.deleted_checkpoint_template_ids = db.deleted_checkpoint_template_ids;
     db.workspace.checkpoint_templates = list;
     db.workspace.checkpoint_templates_initialized = true;
 
@@ -19272,9 +19366,13 @@ async function startServer() {
     broadcast({ type: "workspace:updated", data: db.workspace });
     broadcast({ type: "workspace:changed", data: db.workspace });
 
+    const scopedTemplates = db.workspace.checkpoint_templates.filter(
+      (t: any) => normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase() === deptKey
+    );
     res.json({
+      department: effectiveDept,
       template: newTpl,
-      templates: db.workspace.checkpoint_templates,
+      templates: scopedTemplates,
       deleted_ids: db.workspace.deleted_checkpoint_template_ids,
     });
   });
@@ -19298,23 +19396,47 @@ async function startServer() {
       return res.status(400).json({ detail: "Tambahkan minimal 1 tahap checkpoint untuk template." });
     }
 
+    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.body?.department);
+    const deptKey = effectiveDept.toLowerCase();
+    const roleLower = String(reqUser.role || "").toLowerCase();
+    const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
+
     const list = Array.isArray(db.workspace.checkpoint_templates)
       ? [...db.workspace.checkpoint_templates]
       : [];
-    const idx = list.findIndex(
-      (t: any) =>
-        t &&
-        (String(t.id) === targetId ||
-          (oldLabel && String(t.label || "").trim().toLowerCase() === oldLabel) ||
-          String(t.label || "").trim().toLowerCase() === targetId.toLowerCase())
-    );
+    let idx = list.findIndex((t: any) => t && String(t.id) === targetId);
+    if (idx < 0) {
+      idx = list.findIndex(
+        (t: any) =>
+          t &&
+          normalizeCheckpointTplDept(t.department || "Umum").toLowerCase() === deptKey &&
+          ((oldLabel && String(t.label || "").trim().toLowerCase() === oldLabel) ||
+            String(t.label || "").trim().toLowerCase() === targetId.toLowerCase())
+      );
+    }
+    if (idx < 0) {
+      idx = list.findIndex(
+        (t: any) =>
+          t &&
+          ((oldLabel && String(t.label || "").trim().toLowerCase() === oldLabel) ||
+            String(t.label || "").trim().toLowerCase() === targetId.toLowerCase())
+      );
+    }
+
     const nowIso = new Date().toISOString();
     let updatedTpl: any;
     if (idx >= 0) {
+      const tplDept = normalizeCheckpointTplDept(list[idx]?.department || "Umum");
+      if (!isAdminRole && tplDept && tplDept.toLowerCase() !== deptKey) {
+        return res.status(403).json({
+          detail: `Template ini milik divisi ${tplDept} dan tidak dapat diubah dari divisi Anda.`,
+        });
+      }
       updatedTpl = {
         ...list[idx],
         label: cleanLabel,
         items: cleanItems,
+        department: tplDept || effectiveDept,
         updated_by: reqUser.user_id,
         updated_at: nowIso,
       };
@@ -19324,7 +19446,9 @@ async function startServer() {
         id: targetId || `tpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         label: cleanLabel,
         items: cleanItems,
+        department: effectiveDept,
         created_by: reqUser.user_id,
+        ...(reqUser.name ? { created_by_name: String(reqUser.name).trim() } : {}),
         updated_by: reqUser.user_id,
         updated_at: nowIso,
       };
@@ -19342,9 +19466,14 @@ async function startServer() {
     broadcast({ type: "workspace:updated", data: db.workspace });
     broadcast({ type: "workspace:changed", data: db.workspace });
 
+    const activeResDept = normalizeCheckpointTplDept(updatedTpl.department || effectiveDept).toLowerCase();
+    const scopedTemplates = db.workspace.checkpoint_templates.filter(
+      (t: any) => normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase() === activeResDept
+    );
     res.json({
+      department: updatedTpl.department || effectiveDept,
       template: updatedTpl,
-      templates: db.workspace.checkpoint_templates,
+      templates: scopedTemplates,
       deleted_ids: db.workspace.deleted_checkpoint_template_ids,
     });
   };
@@ -19359,20 +19488,67 @@ async function startServer() {
     ensureWorkspaceCheckpointTemplates();
     const targetId = String(req.params.id || "").trim();
     const queryLabel = String(req.query?.label || "").trim().toLowerCase();
+    const effectiveDept = resolveEffectiveCheckpointTplDept(reqUser, req.query?.department);
+    const deptKey = effectiveDept.toLowerCase();
+    const roleLower = String(reqUser.role || "").toLowerCase();
+    const isAdminRole = ["super_admin", "workspace_admin", "admin", "bod"].includes(roleLower);
 
     const list = Array.isArray(db.workspace.checkpoint_templates)
       ? db.workspace.checkpoint_templates
       : [];
+    const matchesTemplate = (t: any) => {
+      if (!t) return false;
+      const tid = String(t.id || "").trim();
+      if (targetId && tid === targetId) return true;
+      const tDept = normalizeCheckpointTplDept(t.department || "Umum").toLowerCase();
+      if (tDept !== deptKey) return false;
+      const tlabel = String(t.label || "").trim().toLowerCase();
+      return Boolean(
+        (targetId && tlabel === targetId.toLowerCase()) ||
+          (queryLabel && tlabel === queryLabel)
+      );
+    };
+
+    const matchedTemplates = list.filter(matchesTemplate);
+    if (matchedTemplates.length === 0) {
+      return res.status(404).json({ detail: "Template checkpoint tidak ditemukan." });
+    }
+
+    const reqUserId = String(reqUser.user_id || "").trim();
+    const crossDeptTpl = !isAdminRole
+      ? matchedTemplates.find((t: any) => {
+          const tDept = normalizeCheckpointTplDept(t?.department || "Umum").toLowerCase();
+          return tDept && tDept !== deptKey;
+        })
+      : null;
+    if (crossDeptTpl) {
+      return res.status(403).json({
+        detail: `Template ini milik divisi ${crossDeptTpl.department || "lain"} dan tidak dapat dihapus dari divisi Anda.`,
+      });
+    }
+
+    const unauthorizedTpl = matchedTemplates.find((t: any) => {
+      const ownerId = String(t?.created_by || "").trim();
+      return !ownerId || ownerId !== reqUserId;
+    });
+    if (unauthorizedTpl) {
+      const ownerId = String(unauthorizedTpl?.created_by || "").trim();
+      const ownerUser = ownerId ? (db.users || []).find((u: any) => u.user_id === ownerId) : null;
+      const ownerName = String(unauthorizedTpl?.created_by_name || ownerUser?.name || "").trim();
+      return res.status(403).json({
+        detail: ownerId
+          ? `Tidak dapat menghapus. Hanya pembuat template (${ownerName || "user terkait"}) yang dapat menghapus template ini.`
+          : "Template bawaan/bersama ini tidak dapat dihapus.",
+      });
+    }
+
     const removedIds: string[] = [];
     if (targetId) removedIds.push(targetId);
 
     const remaining = list.filter((t: any) => {
       if (!t) return false;
+      const isMatch = matchesTemplate(t);
       const tid = String(t.id || "").trim();
-      const tlabel = String(t.label || "").trim().toLowerCase();
-      const isMatch =
-        (targetId && (tid === targetId || tlabel === targetId.toLowerCase())) ||
-        (queryLabel && tlabel === queryLabel);
       if (isMatch && tid) {
         removedIds.push(tid);
       }
