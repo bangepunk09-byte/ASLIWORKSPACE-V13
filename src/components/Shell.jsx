@@ -595,7 +595,7 @@ function MobileNav({ openSearch }) {
                 <p className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
                   {t("nav_mobile_status_title", "Status Kehadiran")}
                 </p>
-                <div className="grid grid-cols-4 gap-1.5" data-testid="mobile-status-selector">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-1.5" data-testid="mobile-status-selector">
                   {AVAILABILITY_STATUS_OPTIONS.map((opt) => {
                     const isActive = currentStatusMeta.value === opt.value;
                     return (
@@ -604,7 +604,7 @@ function MobileNav({ openSearch }) {
                         type="button"
                         onClick={() => handleMobileStatusSelect(opt.value)}
                         data-testid={`mobile-status-${opt.value}`}
-                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-2 py-1.5 text-[11px] font-semibold transition-colors ${
+                        className={`flex items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 sm:px-2 sm:py-1.5 text-[11px] font-semibold transition-colors ${
                           isActive
                             ? opt.badgeClass
                             : "border-slate-200/70 dark:border-slate-800 bg-surface text-sub hover:text-ink"
@@ -627,7 +627,7 @@ function MobileNav({ openSearch }) {
               <p className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-sub">
                 {t("nav_mobile_sec_collab", "Jadwal & Direktori Drive")}
               </p>
-              <div className={`grid gap-2 ${collabItems.length === 4 ? "grid-cols-2" : "grid-cols-3"}`}>
+              <div className={`grid gap-2 ${collabItems.length % 3 === 0 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3"}`}>
                 {collabItems.map((n) => (
                   <NavLink
                     key={n.id}
@@ -656,7 +656,7 @@ function MobileNav({ openSearch }) {
               <p className="mb-2 px-1 text-[11px] font-bold uppercase tracking-wider text-sub">
                 {t("nav_mobile_sec_org", "Organisasi & Proyek")}
               </p>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {orgItems.map((n) => (
                   <NavLink
                     key={n.id}
@@ -821,7 +821,7 @@ export default function Shell() {
             className={`min-w-0 min-h-0 flex-1 w-full max-w-full bg-background overflow-x-hidden overscroll-y-contain ${
               chatOpen || isMessagesRoot
                 ? "overflow-hidden"
-                : "overflow-y-auto pb-[calc(3.75rem+env(safe-area-inset-bottom))] md:pb-0"
+                : "overflow-y-auto pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0"
             } print:!pb-0 print:overflow-visible`}
           >
             <div className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} w-full max-w-full min-w-0 overflow-x-hidden`}>

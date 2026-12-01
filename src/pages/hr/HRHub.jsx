@@ -678,11 +678,11 @@ export default function HRHub() {
         title={t("hr_page_title", "HR & List Karyawan")}
         subtitle={t("hr_page_subtitle", "Database karyawan aktif, sisa cuti tahunan, statistik izin, pengingat kontrak, serta pipeline rekrutmen & offering gaji.")}
         actions={
-          <div className="flex items-center gap-2.5 sm:gap-3 flex-nowrap whitespace-nowrap">
+          <div className="flex w-full lg:w-auto flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-3 whitespace-nowrap">
             <AppSelect
               value={String(activeYear)}
               onChange={(e) => setActiveYear(Number(e.target.value))}
-              className="h-10 w-24 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink tabular-nums"
+              className="h-10 w-20 sm:w-24 rounded-xl border border-border bg-surface px-2.5 sm:px-3 text-xs font-semibold text-ink tabular-nums"
               aria-label="Pilih Tahun"
             >
               {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1].map((y) => (
@@ -695,7 +695,7 @@ export default function HRHub() {
               title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
               aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
               aria-pressed={wideLayout}
-              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+              className={`hidden md:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
                 wideLayout
                   ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
                   : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
@@ -719,7 +719,7 @@ export default function HRHub() {
               <button
                 type="button"
                 onClick={() => setEmpDrawer({ open: true, mode: "add", employee: null })}
-                className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                className="btn-accent inline-flex h-10 flex-1 sm:flex-initial justify-center items-center gap-1.5 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
                 data-testid="hr-add-employee-btn"
               >
                 <Plus size={15} />
@@ -729,7 +729,7 @@ export default function HRHub() {
               <button
                 type="button"
                 onClick={() => setCandDrawer({ open: true, candidate: null })}
-                className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
+                className="btn-accent inline-flex h-10 flex-1 sm:flex-initial justify-center items-center gap-1.5 px-4 text-xs sm:text-sm font-bold whitespace-nowrap"
                 data-testid="hr-add-candidate-btn"
               >
                 <Plus size={15} />
@@ -741,34 +741,34 @@ export default function HRHub() {
       />
 
       {/* Top 4 KPI Cards (Uniform with Platform Dashboard Style) */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">{t("hr_kpi_active_employees", "Total Karyawan Aktif")}</p>
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
-              <Users size={15} />
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+        <div className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-3.5 sm:p-5 shadow-2xs">
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[11px] sm:text-xs font-semibold text-sub leading-snug">{t("hr_kpi_active_employees", "Total Karyawan Aktif")}</p>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
+              <Users size={14} />
             </span>
           </div>
-          <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
+          <p className="mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold text-ink font-sans tabular-nums">
             {kpi.totalEmp}
           </p>
-          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+          <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
             <span className="font-bold text-emerald-600">{kpi.permanentCount} penuh waktu</span> ·{" "}
             {kpi.divisionCount} divisi
           </p>
         </div>
 
-        <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">{t("hr_kpi_contract_probation", "Kontrak & Probation")}</p>
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
-              <UserCheck size={15} />
+        <div className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-3.5 sm:p-5 shadow-2xs">
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[11px] sm:text-xs font-semibold text-sub leading-snug">{t("hr_kpi_contract_probation", "Kontrak & Probation")}</p>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+              <UserCheck size={14} />
             </span>
           </div>
-          <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
+          <p className="mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold text-ink font-sans tabular-nums">
             {kpi.contractCount}
           </p>
-          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+          <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
             {kpi.contractOnlyCount} kontrak · {kpi.probationCount} probation
           </p>
         </div>
@@ -779,26 +779,26 @@ export default function HRHub() {
             setActiveTab("employees");
             setOnlyExpiring((v) => !v);
           }}
-          className={`rounded-3xl border bg-surface p-5 text-left shadow-2xs transition-colors cursor-pointer hover:bg-surface2/40 ${
+          className={`rounded-2xl sm:rounded-3xl border bg-surface p-3.5 sm:p-5 text-left shadow-2xs transition-colors cursor-pointer hover:bg-surface2/40 ${
             onlyExpiring
               ? "border-amber-400 dark:border-amber-700"
               : "border-slate-200/80 dark:border-slate-800"
           }`}
         >
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">{t("hr_kpi_expiring_contract", "Akhir Kontrak ≤ 30 Hari")}</p>
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
-              <AlertTriangle size={15} />
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[11px] sm:text-xs font-semibold text-sub leading-snug">{t("hr_kpi_expiring_contract", "Akhir Kontrak ≤ 30 Hari")}</p>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
+              <AlertTriangle size={14} />
             </span>
           </div>
           <p
-            className={`mt-3 text-2xl font-extrabold font-sans tabular-nums ${
+            className={`mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold font-sans tabular-nums ${
               kpi.expiringCount > 0 ? "text-amber-600 dark:text-amber-400" : "text-ink"
             }`}
           >
             {kpi.expiringCount}
           </p>
-          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+          <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
             {kpi.urgentExpiringCount} H-14/H-7 · reminder otomatis
           </p>
         </button>
@@ -806,18 +806,18 @@ export default function HRHub() {
         <button
           type="button"
           onClick={() => setActiveTab("recruitment")}
-          className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 text-left shadow-2xs transition-colors cursor-pointer hover:bg-surface2/40"
+          className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-3.5 sm:p-5 text-left shadow-2xs transition-colors cursor-pointer hover:bg-surface2/40"
         >
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-semibold text-sub">{t("hr_kpi_active_recruitment", "Proses Rekrutmen Aktif")}</p>
-            <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
-              <Briefcase size={15} />
+          <div className="flex items-center justify-between gap-1.5">
+            <p className="text-[11px] sm:text-xs font-semibold text-sub leading-snug">{t("hr_kpi_active_recruitment", "Proses Rekrutmen Aktif")}</p>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
+              <Briefcase size={14} />
             </span>
           </div>
-          <p className="mt-3 text-2xl font-extrabold text-brand font-sans tabular-nums">
+          <p className="mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold text-brand font-sans tabular-nums">
             {kpi.activeCandidates}
           </p>
-          <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+          <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
             {kpi.hiredCandidates} hired · {kpi.totalCandidates} total kandidat
           </p>
         </button>
@@ -894,15 +894,15 @@ export default function HRHub() {
       )}
 
       {/* Primary Section Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-2">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2.5 sm:gap-3 border-b border-border pb-2.5 sm:pb-2">
+        <div className="flex w-full sm:w-auto items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5 sm:pb-0">
           <button
             type="button"
             onClick={() => {
               setActiveTab("employees");
               setSearchParams({ tab: "employees" });
             }}
-            className={`inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === "employees"
                 ? "bg-brand text-white"
                 : "text-sub hover:bg-surface2 hover:text-ink"
@@ -918,7 +918,7 @@ export default function HRHub() {
               setActiveTab("recruitment");
               setSearchParams({ tab: "recruitment" });
             }}
-            className={`inline-flex h-9 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-xl px-3.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
               activeTab === "recruitment"
                 ? "bg-brand text-white"
                 : "text-sub hover:bg-surface2 hover:text-ink"
@@ -931,14 +931,14 @@ export default function HRHub() {
         </div>
 
         {activeTab === "employees" && (
-          <div className="flex items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex w-full sm:w-auto items-center gap-2">
             <button
               type="button"
               onClick={() => {
                 exportEmployeesToCsv(filteredEmployees, activeYear);
                 toast.success("Data karyawan diekspor ke CSV.");
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9 sm:h-8 items-center justify-center gap-1.5 rounded-xl sm:rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
               data-testid="hr-export-csv-btn"
             >
               <Download size={13} />
@@ -954,7 +954,7 @@ export default function HRHub() {
                   toast.error("Gagal mengekspor data ke Excel.");
                 }
               }}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9 sm:h-8 items-center justify-center gap-1.5 rounded-xl sm:rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
               data-testid="hr-export-xlsx-btn"
             >
               <FileSpreadsheet size={13} className="text-emerald-600" />
@@ -985,8 +985,8 @@ export default function HRHub() {
         /* ======================== TAB 1: ACTIVE EMPLOYEE SHEET ======================== */
         <div className="space-y-3">
           {/* Compact Filter Bar */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[220px]">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+            <div className="relative col-span-2 sm:col-span-1 sm:flex-1 sm:min-w-[220px]">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
               <input
                 value={empSearch}
@@ -999,7 +999,7 @@ export default function HRHub() {
             <AppSelect
               value={empDiv}
               onChange={(e) => setEmpDiv(e.target.value)}
-              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+              className="h-9 w-full sm:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
               <option value="all">Semua Divisi</option>
               {overview.divisions.map((d) => (
@@ -1009,7 +1009,7 @@ export default function HRHub() {
             <AppSelect
               value={empStatus}
               onChange={(e) => setEmpStatus(e.target.value)}
-              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+              className="h-9 w-full sm:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
               <option value="all">Semua Status</option>
               {EMPLOYMENT_OPTIONS.map(([v, l]) => (
@@ -1020,7 +1020,7 @@ export default function HRHub() {
             <AppSelect
               value={empRole}
               onChange={(e) => setEmpRole(e.target.value)}
-              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+              className="h-9 w-full sm:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
               <option value="all">Semua Role</option>
               {ROLE_OPTIONS.map(([k, l]) => (
@@ -1030,7 +1030,7 @@ export default function HRHub() {
             <button
               type="button"
               onClick={() => setOnlyExpiring((v) => !v)}
-              className={`h-9 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              className={`h-9 w-full sm:w-auto rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                 onlyExpiring
                   ? "border-amber-400 bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-200"
                   : "border-border bg-surface text-sub hover:text-ink"
@@ -1041,7 +1041,7 @@ export default function HRHub() {
           </div>
 
           {/* High-Density Spreadsheet Table with Adjustable / Resizable Columns */}
-          <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
+          <div className="hidden md:flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
             <span>Geser garis batas judul kolom untuk menyesuaikan lebar kolom.</span>
             <button
               type="button"
@@ -1309,11 +1309,11 @@ export default function HRHub() {
         /* ======================== TAB 2: RECRUITMENT & MOM ======================== */
         <div className="space-y-3">
           {/* Pipeline Stage Filter Strip */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
             <button
               type="button"
               onClick={() => setCandStage("all")}
-              className={`h-8 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+              className={`h-8 shrink-0 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                 candStage === "all"
                   ? "border-brand bg-brand text-white"
                   : "border-border bg-surface text-sub hover:text-ink"
@@ -1326,7 +1326,7 @@ export default function HRHub() {
                 key={st.id}
                 type="button"
                 onClick={() => setCandStage(st.id)}
-                className={`h-8 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                className={`h-8 shrink-0 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                   candStage === st.id
                     ? "border-brand bg-brand text-white"
                     : "border-border bg-surface text-sub hover:text-ink"
@@ -1338,8 +1338,8 @@ export default function HRHub() {
           </div>
 
           {/* Search & Division Filter */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[220px]">
+          <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
+            <div className="relative flex-1 sm:min-w-[220px]">
               <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
               <input
                 value={candSearch}
@@ -1352,7 +1352,7 @@ export default function HRHub() {
             <AppSelect
               value={candDiv}
               onChange={(e) => setCandDiv(e.target.value)}
-              className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
+              className="h-9 w-full sm:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
               <option value="all">Semua Divisi</option>
               {overview.divisions.map((d) => (
@@ -1362,7 +1362,7 @@ export default function HRHub() {
           </div>
 
           {/* Recruitment Table with Adjustable / Resizable Columns */}
-          <div className="flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
+          <div className="hidden md:flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
             <span>Geser garis batas judul kolom untuk menyesuaikan lebar kolom.</span>
             <button
               type="button"

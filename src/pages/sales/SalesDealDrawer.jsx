@@ -1044,7 +1044,7 @@ export default function SalesDealDrawer({
         className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-xl"
       >
         {/* Balanced Header */}
-        <SheetHeader className="shrink-0 space-y-0 border-b border-border bg-surface2/35 px-6 pt-6 pb-5 text-left">
+        <SheetHeader className="shrink-0 space-y-0 border-b border-border bg-surface2/35 px-4 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-5 text-left">
           <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-3">
               <div className="flex flex-wrap items-center gap-2 pr-8">
@@ -1131,8 +1131,8 @@ export default function SalesDealDrawer({
         </SheetHeader>
 
         {/* Symmetrical Single-Line Segmented Sub-Tabs (no outline border) */}
-        <div className="shrink-0 border-b border-border bg-surface px-6 py-3">
-          <div className="flex items-center justify-between gap-1 rounded-xl bg-surface2/70 p-1">
+        <div className="shrink-0 border-b border-border bg-surface px-3 py-2.5 sm:px-6 sm:py-3">
+          <div className="flex items-center justify-start sm:justify-between gap-1 overflow-x-auto no-scrollbar rounded-xl bg-surface2/70 p-1">
             {[
               { id: "utama", label: tr("sales_drawer_tab_info", "Info & Follow-Up"), icon: Briefcase },
               { id: "legal", label: tr("sales_drawer_tab_legal", "Legal NDA/PKS"), icon: Scale },
@@ -1146,7 +1146,7 @@ export default function SalesDealDrawer({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`inline-flex h-8 shrink-0 sm:flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
                     active
                       ? "bg-surface text-brand shadow-2xs"
                       : "text-sub hover:text-ink"
@@ -1162,7 +1162,7 @@ export default function SalesDealDrawer({
 
         {/* Flex-Column Form with Independent Scroll Body & Flush Bottom Footer */}
         <form onSubmit={handleSave} noValidate className="flex flex-1 flex-col overflow-hidden">
-          <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+          <div className="flex-1 space-y-4 sm:space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           {activeTab === "utama" && (
             <div className="space-y-4">
               {/* Section 1: Data Klien & Nilai Deal */}
@@ -1577,8 +1577,8 @@ export default function SalesDealDrawer({
           {activeTab === "legal" && (
             <div className="space-y-4">
               {/* NDA Section */}
-              <div className="rounded-2xl border border-border bg-surface2/30 p-5 space-y-4">
-                <div className="flex items-center justify-between gap-3">
+              <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                   <h3 className="min-w-0 text-sm font-extrabold text-ink">
                     Dokumen NDA
                   </h3>
@@ -1665,8 +1665,8 @@ export default function SalesDealDrawer({
               </div>
 
               {/* PKS Section */}
-              <div className="rounded-2xl border border-border bg-surface2/30 p-5 space-y-4">
-                <div className="flex items-center justify-between gap-3">
+              <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                   <h3 className="min-w-0 text-sm font-extrabold text-ink">
                     Dokumen PKS
                   </h3>
@@ -1780,8 +1780,8 @@ export default function SalesDealDrawer({
 
           {activeTab === "invoice" && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-border bg-surface2/30 p-5 space-y-4">
-                <div className="flex items-center justify-between gap-3">
+              <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                   <h3 className="min-w-0 text-sm font-extrabold text-ink">
                     Detail Tagihan Invoice
                   </h3>
@@ -1985,7 +1985,7 @@ export default function SalesDealDrawer({
                     />
                     Masukkan ke Daftar Siklus Nurture
                   </label>
-                  <div className="w-48">
+                  <div className="w-full sm:w-48">
                     <DatePicker
                       value={form.recheck_date}
                       onChange={(v) => setField("recheck_date", v)}
@@ -1998,8 +1998,8 @@ export default function SalesDealDrawer({
 
               {/* Linked Tasks & Stage History */}
               {!isCreate && (
-                <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
-                  <div className="flex items-center justify-between">
+                <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 sm:p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-sub uppercase">
                       <History className="h-3.5 w-3.5 text-brand" />
                       Card Tugas Terhubung & Riwayat Proses
@@ -2188,39 +2188,41 @@ export default function SalesDealDrawer({
           </div>
 
           {/* Flush Bottom Action Bar with zero gap below */}
-          <div className="shrink-0 flex items-center justify-between gap-3 border-t border-border bg-surface px-5 py-3.5">
+          <div className="shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-t border-border bg-surface px-4 py-3 sm:px-5 sm:py-3.5">
             <div>
               {!isCreate && canDelete && (
                 <button
                   type="button"
                   disabled={deleting}
                   onClick={handleDelete}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 sm:px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  {deleting ? "Menghapus..." : "Hapus"}
+                  <span>{deleting ? "Menghapus..." : "Hapus"}</span>
                 </button>
               )}
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2 sm:gap-2.5">
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
+                className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-3 sm:px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
               >
                 Batal
               </button>
               <button
                 type="submit"
                 disabled={saving}
-                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90 disabled:opacity-50 cursor-pointer"
+                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-brand px-3.5 sm:px-4 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90 disabled:opacity-50 cursor-pointer"
               >
-                <Save className="h-3.5 w-3.5" />
-                {saving
-                  ? "Menyimpan..."
-                  : isCreate
-                    ? "Simpan & Buat Card Tugas"
-                    : "Simpan Perubahan"}
+                <Save className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {saving
+                    ? "Menyimpan..."
+                    : isCreate
+                      ? "Simpan & Buat Card"
+                      : "Simpan"}
+                </span>
               </button>
             </div>
           </div>

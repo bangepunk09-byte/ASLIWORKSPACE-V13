@@ -1865,7 +1865,7 @@ function Feed({ wideLayout, toggleWideLayout }) {
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0 w-full sm:w-auto">
                 {topicContributors.length > 0 && (
                   <div className="hidden sm:flex -space-x-2 mr-1">
                     {topicContributors.map((u) => (

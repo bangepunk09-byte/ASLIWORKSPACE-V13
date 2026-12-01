@@ -587,9 +587,9 @@ export function PageHeader({ title, subtitle, actions, icon: Icon, badge, wideAc
       </div>
       {actions && (
         <div
-          className={`flex items-center gap-2.5 shrink-0 max-w-full pb-0.5 lg:pb-0 ${
-            wideActions ? "flex-wrap sm:flex-nowrap overflow-x-auto no-scrollbar" : "flex-nowrap overflow-x-auto no-scrollbar"
-          }`}
+          className={`page-header-actions flex w-full ${
+            wideActions ? "xl:w-auto" : "lg:w-auto"
+          } flex-wrap sm:flex-nowrap items-center gap-2 sm:gap-2.5 shrink-0 max-w-full pb-0.5 lg:pb-0`}
         >
           {actions}
         </div>
@@ -637,7 +637,7 @@ export function ExpandWidthButton({ wideLayout, onToggle, className = "", testid
       aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
       aria-pressed={wideLayout}
       data-testid={testid}
-      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+      className={`expand-width-toggle-btn hidden md:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
         wideLayout
           ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
           : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"

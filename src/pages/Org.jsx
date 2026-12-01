@@ -431,7 +431,7 @@ function Node({ unit, siblingsIndex, siblingsCount, tree, members, depth, ctx })
   const accentColor = unit.color || "#FF5364";
 
   return (
-    <div className={depth ? "ml-2.5 sm:ml-7 border-l pl-2 sm:pl-5" : ""}>
+    <div className={depth ? (depth >= 3 ? "ml-1.5 sm:ml-7 border-l pl-1.5 sm:pl-5" : "ml-2.5 sm:ml-7 border-l pl-2 sm:pl-5") : ""}>
       <div
         draggable={ctx.admin}
         onDragStart={(e) => e.dataTransfer.setData("text/plain", JSON.stringify({ unit: unit.id }))}
@@ -948,7 +948,7 @@ export default function Org() {
         title={t("org_title", "Struktur Organisasi")}
         subtitle={t("org_subtitle", "Struktur organisasi yang selaras otomatis dengan seluruh divisi aktif di workspace. Tambah, edit, geser urutan, atau atur penempatan anggota.")}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex w-full lg:w-auto flex-wrap items-center gap-2">
             {isAdmin && (
               <button
                 type="button"
@@ -1005,7 +1005,7 @@ export default function Org() {
                 <input ref={fileRef} type="file" accept=".csv" hidden onChange={importCsv} />
                 <button
                   onClick={() => setDlg({ parent_id: roots[0]?.id || "" })}
-                  className="btn-accent flex h-10 items-center gap-2 px-4 text-sm font-semibold cursor-pointer"
+                  className="btn-accent flex flex-1 sm:flex-initial h-10 items-center justify-center gap-2 px-3.5 sm:px-4 text-xs sm:text-sm font-semibold whitespace-nowrap cursor-pointer"
                   data-testid="org-add-unit-btn"
                 >
                   <Plus size={16} />
@@ -1024,55 +1024,55 @@ export default function Org() {
         const populatedUnitsCount = units.filter((u) => (members[u.id] || []).length > 0).length;
         const assignedUsersCount = Math.max(0, humanUsers.length - unassigned.length);
         return (
-          <div className="mb-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-sub">{t("org_stat_units", "Total Unit & Divisi")}</p>
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
-                  <Network size={15} />
+          <div className="mb-5 grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+            <div className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-3.5 sm:p-5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("org_stat_units", "Total Unit & Divisi")}</p>
+                <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
+                  <Network size={14} />
                 </span>
               </div>
-              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{units.length}</p>
-              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+              <p className="mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold text-ink font-sans tabular-nums">{units.length}</p>
+              <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums leading-snug">
                 <span className="font-bold text-emerald-600">{roots.length} unit induk</span> · {subUnitsCount} sub-unit
               </p>
             </div>
 
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-sub">{t("org_stat_divisions", "Divisi Terdaftar")}</p>
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
-                  <Building2 size={15} />
+            <div className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-3.5 sm:p-5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("org_stat_divisions", "Divisi Terdaftar")}</p>
+                <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+                  <Building2 size={14} />
                 </span>
               </div>
-              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{(ws?.divisions || []).length}</p>
-              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+              <p className="mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold text-ink font-sans tabular-nums">{(ws?.divisions || []).length}</p>
+              <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums leading-snug">
                 {populatedUnitsCount} unit terisi · sinkron otomatis
               </p>
             </div>
 
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-sub">{t("org_stat_members", "Personel Aktif")}</p>
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
-                  <Users size={15} />
+            <div className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-3.5 sm:p-5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("org_stat_members", "Personel Aktif")}</p>
+                <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
+                  <Users size={14} />
                 </span>
               </div>
-              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{humanUsers.length}</p>
-              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+              <p className="mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold text-ink font-sans tabular-nums">{humanUsers.length}</p>
+              <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums leading-snug">
                 {assignedUsersCount} ditempatkan · {unassigned.length} belum ditempatkan
               </p>
             </div>
 
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold text-sub">{t("org_stat_levels", "Level")}</p>
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
-                  <Layers size={15} />
+            <div className="rounded-2xl sm:rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-3.5 sm:p-5 shadow-2xs min-w-0">
+              <div className="flex items-center justify-between gap-1.5">
+                <p className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("org_stat_levels", "Level")}</p>
+                <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
+                  <Layers size={14} />
                 </span>
               </div>
-              <p className="mt-3 text-2xl font-extrabold text-brand font-sans tabular-nums">{levels.length}</p>
-              <p className="mt-1 text-xs text-sub font-sans leading-relaxed break-words">
+              <p className="mt-2 sm:mt-3 text-xl sm:text-2xl font-extrabold text-brand font-sans tabular-nums">{levels.length}</p>
+              <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans leading-relaxed break-words">
                 {levels.join(" → ")}
               </p>
             </div>

@@ -1100,11 +1100,11 @@ export default function Profile() {
                 </div>
               </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-0.5">
+            <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 shrink-0 sm:pt-0.5">
               {uid !== me.user_id && <>
-                <AccentButton onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
+                <AccentButton className="flex-1 sm:flex-initial justify-center" onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
               </>}
-              {canEdit && <GhostButton onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}
+              {canEdit && <GhostButton className="flex-1 sm:flex-initial justify-center" onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}
               <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
             </div>
           </div>

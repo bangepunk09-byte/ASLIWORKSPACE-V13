@@ -580,4 +580,9 @@ html, body, *, *::before, *::after {
   height: 34px;
 }
 
+@media (max-width: 767px) {
+  .page-header-actions:not(:has(> :not(.expand-width-toggle-btn))) {
+    display: none !important;
+  }
+}
 

@@ -1391,11 +1391,11 @@ export default function EmployeeArchives() {
         }
         subtitle={t("doc_archive_page_subtitle", "Arsip terpusat surat izin, request barang, reimburse & administrasi karyawan per divisi.")}
         actions={
-          <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+          <div className="grid grid-cols-2 sm:flex w-full lg:w-auto items-center gap-2 shrink-0 whitespace-nowrap">
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex h-10 items-center gap-2 rounded-xl border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink transition-colors cursor-pointer"
+              className="inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-xl border bg-surface hover:bg-surface2 px-3 sm:px-3.5 text-xs font-bold text-ink transition-colors cursor-pointer"
               data-testid="archive-export-btn"
             >
               <Download size={15} className="text-sub" />
@@ -1407,7 +1407,7 @@ export default function EmployeeArchives() {
                 playSound("pop");
                 setCreateOpen(true);
               }}
-              className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs sm:text-sm font-bold shadow-xs"
+              className="btn-accent inline-flex h-10 w-full sm:w-auto items-center justify-center gap-1.5 px-3 sm:px-4 text-xs sm:text-sm font-bold shadow-xs"
               data-testid="archive-create-btn"
             >
               <Plus size={16} />
@@ -1419,55 +1419,55 @@ export default function EmployeeArchives() {
       />
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl border bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_total", "Total Terarsip")}</span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand/10 text-brand">
-              <Archive size={16} />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+        <div className="rounded-2xl border bg-surface p-3.5 sm:p-4 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("doc_archive_kpi_total", "Total Terarsip")}</span>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+              <Archive size={15} />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-ink tabular-nums">{kpis.total}</p>
-          <p className="mt-0.5 text-[11px] text-sub">
+          <p className="mt-2 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{kpis.total}</p>
+          <p className="mt-0.5 text-[11px] text-sub leading-snug">
             {kpis.autoCount} dari Chat · {kpis.manualCount} Manual
           </p>
         </div>
 
-        <div className="rounded-2xl border bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_leave", "Surat Izin & Cuti")}</span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
-              <CalendarDays size={16} />
+        <div className="rounded-2xl border bg-surface p-3.5 sm:p-4 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("doc_archive_kpi_leave", "Surat Izin & Cuti")}</span>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl bg-sky-500/12 text-sky-600 dark:text-sky-400">
+              <CalendarDays size={15} />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-ink tabular-nums">{kpis.leaveCount}</p>
-          <p className="mt-0.5 text-[11px] text-sub">Total {kpis.leaveDays} hari izin/cuti</p>
+          <p className="mt-2 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{kpis.leaveCount}</p>
+          <p className="mt-0.5 text-[11px] text-sub leading-snug">Total {kpis.leaveDays} hari izin/cuti</p>
         </div>
 
-        <div className="rounded-2xl border bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_items", "Request Barang")}</span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
-              <Package size={16} />
+        <div className="rounded-2xl border bg-surface p-3.5 sm:p-4 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("doc_archive_kpi_items", "Request Barang")}</span>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400">
+              <Package size={15} />
             </span>
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-ink tabular-nums">{kpis.itemCount}</p>
-          <p className="mt-0.5 text-[11px] text-sub">
+          <p className="mt-2 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{kpis.itemCount}</p>
+          <p className="mt-0.5 text-[11px] text-sub leading-snug">
             {kpis.itemPending > 0 ? `${kpis.itemPending} menunggu persetujuan` : "Semua sudah diproses"}
           </p>
         </div>
 
-        <div className="rounded-2xl border bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-sub">{t("doc_archive_kpi_reimburse", "Reimburse & Dana")}</span>
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400">
-              <RupiahReceiptIcon size={16} />
+        <div className="rounded-2xl border bg-surface p-3.5 sm:p-4 min-w-0">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="text-[11px] sm:text-xs font-semibold text-sub truncate">{t("doc_archive_kpi_reimburse", "Reimburse & Dana")}</span>
+            <span className="flex h-7 w-7 sm:h-8 sm:w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/12 text-amber-600 dark:text-amber-400">
+              <RupiahReceiptIcon size={15} />
             </span>
           </div>
-          <p className="mt-2 text-xl sm:text-2xl font-extrabold text-ink tabular-nums truncate" title={fmtRp(kpis.reimbTotal)}>
+          <p className="mt-2 text-lg sm:text-2xl font-extrabold text-ink tabular-nums truncate" title={fmtRp(kpis.reimbTotal)}>
             {kpis.reimbTotal > 0 ? fmtRp(kpis.reimbTotal) : `${kpis.reimbCount} Klaim`}
           </p>
-          <p className="mt-0.5 text-[11px] text-sub">{kpis.reimbCount} pengajuan tercatat</p>
+          <p className="mt-0.5 text-[11px] text-sub leading-snug">{kpis.reimbCount} pengajuan tercatat</p>
         </div>
       </div>
 
@@ -1568,11 +1568,11 @@ export default function EmployeeArchives() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
             <AppSelect
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
-              className="h-10 rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
+              className="h-10 w-full sm:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
               data-testid="archive-status-filter"
             >
               <option value="all">Semua Status</option>
@@ -1585,7 +1585,7 @@ export default function EmployeeArchives() {
             <AppSelect
               value={monthFilter}
               onChange={(e) => setMonthFilter(e.target.value)}
-              className="h-10 rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
+              className="h-10 w-full sm:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
               data-testid="archive-month-filter"
             >
               <option value="all">Semua Bulan</option>

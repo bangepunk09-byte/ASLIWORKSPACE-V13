@@ -576,15 +576,15 @@ export default function Marketplace() {
         title={storeName}
         subtitle={storeTagline}
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap w-full lg:w-auto items-center gap-2">
             <button
               type="button"
               onClick={() => setCartOpen(true)}
-              className="relative inline-flex h-10 items-center gap-2 rounded-xl border bg-surface px-3.5 text-xs sm:text-sm font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+              className="relative inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-xl border bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
               data-testid="open-cart-btn"
             >
-              <ShoppingCart size={16} className="text-brand" />
-              <span>{mc("cart_btn_label", "Keranjang")}</span>
+              <ShoppingCart size={16} className="text-brand shrink-0" />
+              <span className="truncate">{mc("cart_btn_label", "Keranjang")}</span>
               {cartCount > 0 && (
                 <span className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-full bg-brand px-1.5 text-[10px] font-extrabold text-white tabular-nums">
                   {cartCount}
@@ -597,11 +597,11 @@ export default function Marketplace() {
                 setEditingItem(null);
                 setFormOpen(true);
               }}
-              className="btn-accent h-10 px-4 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              className="btn-accent h-10 w-full sm:w-auto px-3 sm:px-4 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
               data-testid="new-listing-btn"
             >
-              <Plus size={16} />
-              <span>{mc("sell_btn_label", "Jual Barang / Jasa")}</span>
+              <Plus size={16} className="shrink-0" />
+              <span className="truncate">{mc("sell_btn_label", "Jual Barang / Jasa")}</span>
             </button>
             <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
           </div>

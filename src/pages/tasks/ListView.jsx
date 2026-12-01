@@ -1262,13 +1262,13 @@ const ListView = memo(function ListView({
   return (
     <div data-testid="task-list-view">
       {/* Report Mode Switcher + Monthly Period Filter (Bulan & Tahun) */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 print:mb-2">
-        <div className="flex flex-wrap items-center gap-2 print:hidden">
-          <div className="inline-flex h-10 max-w-full items-center gap-0.5 rounded-full border bg-surface p-1 shadow-2xs" data-testid="report-mode-switcher">
+      <div className="mb-3 flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2 print:mb-2">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2 w-full sm:w-auto print:hidden">
+          <div className="grid grid-cols-2 sm:inline-flex h-10 w-full sm:w-auto items-center gap-0.5 rounded-full border bg-surface p-1 shadow-2xs" data-testid="report-mode-switcher">
             <button
               type="button"
               onClick={() => setReportMode("checkpoint")}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
+              className={`inline-flex h-8 w-full sm:w-auto items-center justify-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
                 reportMode === "checkpoint" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface2"
               }`}
               data-testid="report-mode-checkpoint"
@@ -1280,7 +1280,7 @@ const ListView = memo(function ListView({
             <button
               type="button"
               onClick={() => setReportMode("card")}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
+              className={`inline-flex h-8 w-full sm:w-auto items-center justify-center gap-1.5 rounded-full px-3 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors duration-120 cursor-pointer whitespace-nowrap ${
                 reportMode === "card" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface2"
               }`}
               data-testid="report-mode-card"
@@ -1292,17 +1292,19 @@ const ListView = memo(function ListView({
           </div>
 
           {onReportMonthChange && onReportYearChange && (
-            <div className="inline-flex flex-wrap items-center gap-1.5" data-testid="list-period-controls">
+            <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center gap-1.5" data-testid="list-period-controls">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 items-center gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer"
+                    className="group inline-flex h-10 w-full sm:w-auto items-center justify-between sm:justify-start gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer min-w-0"
                     data-testid="list-month-btn"
                   >
-                    <Calendar size={14} className="text-brand shrink-0" />
-                    <span className="text-sub font-medium">{t("tasks_period_month_label", "Bulan")}:</span>
-                    <span>{selectedMonthLabel}</span>
+                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                      <Calendar size={14} className="text-brand shrink-0" />
+                      <span className="text-sub font-medium">{t("tasks_period_month_label", "Bulan")}:</span>
+                      <span className="truncate">{selectedMonthLabel}</span>
+                    </span>
                     <ChevronDown size={14} className="text-sub opacity-75 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180" />
                   </button>
                 </DropdownMenuTrigger>
@@ -1340,11 +1342,13 @@ const ListView = memo(function ListView({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 items-center gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+                    className="group inline-flex h-10 w-full sm:w-auto items-center justify-between sm:justify-start gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
                     data-testid="list-year-btn"
                   >
-                    <span className="text-sub font-medium">{t("tasks_period_year_label", "Tahun")}:</span>
-                    <span className="tabular-nums">{reportYear}</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="text-sub font-medium">{t("tasks_period_year_label", "Tahun")}:</span>
+                      <span className="tabular-nums">{reportYear}</span>
+                    </span>
                     <ChevronDown size={14} className="text-sub opacity-75 shrink-0 transition-transform duration-150 group-data-[state=open]:rotate-180" />
                   </button>
                 </DropdownMenuTrigger>

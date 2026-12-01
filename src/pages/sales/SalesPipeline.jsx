@@ -821,70 +821,72 @@ export default function SalesPipeline() {
         subtitle={t("sales_page_subtitle", "Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Atasan.")}
         wideActions
         actions={
-          <div className="flex shrink-0 flex-wrap sm:flex-nowrap items-center gap-2.5 sm:gap-3 whitespace-nowrap">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:shrink-0 sm:flex-nowrap sm:items-center sm:gap-3 whitespace-nowrap">
             <button
               type="button"
               onClick={() => openSettingsModal("report")}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-brand/30 bg-brand/10 px-3.5 text-xs font-bold text-brand transition hover:bg-brand/15 cursor-pointer"
+              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-xl border border-brand/30 bg-brand/10 px-2.5 sm:px-3.5 text-xs font-bold text-brand transition hover:bg-brand/15 cursor-pointer"
               title="Kirim laporan Sales Pipeline ke Atasan atau atur jadwal report otomatis"
             >
-              <Send className="h-3.5 w-3.5" />
-              <span>{t("sales_btn_report", "Kirim / Jadwal Report")}</span>
+              <Send className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{t("sales_btn_report", "Kirim / Jadwal Report")}</span>
             </button>
 
             <button
               type="button"
               onClick={() => openSettingsModal("jadwal")}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-2.5 sm:px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
               title="Atur jadwal follow-up & batas hari tiap proses"
             >
-              <Settings2 className="h-3.5 w-3.5 text-brand" />
-              <span>{t("sales_btn_reminder", "Atur Reminder")}</span>
+              <Settings2 className="h-3.5 w-3.5 text-brand shrink-0" />
+              <span className="truncate">{t("sales_btn_reminder", "Atur Reminder")}</span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleRunRemindersNow}
-              disabled={runningReminders}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
-              title="Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang"
-            >
-              <Bell
-                className={`h-3.5 w-3.5 text-amber-500 ${runningReminders ? "animate-bounce" : ""}`}
-              />
-              <span>{runningReminders ? "Mengirim..." : t("sales_btn_remind_now", "Ingatkan Sekarang")}</span>
-            </button>
+            <div className="col-span-2 sm:col-span-1 flex items-center gap-2 sm:contents">
+              <button
+                type="button"
+                onClick={handleRunRemindersNow}
+                disabled={runningReminders}
+                className="inline-flex h-10 flex-1 sm:flex-initial shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
+                title="Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang"
+              >
+                <Bell
+                  className={`h-3.5 w-3.5 text-amber-500 shrink-0 ${runningReminders ? "animate-bounce" : ""}`}
+                />
+                <span>{runningReminders ? "Mengirim..." : t("sales_btn_remind_now", "Ingatkan Sekarang")}</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={toggleWideLayout}
-              title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
-              aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
-              aria-pressed={wideLayout}
-              className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
-                wideLayout
-                  ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
-                  : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
-              }`}
-              data-testid="sales-expand-width-btn"
-            >
-              {wideLayout ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-            </button>
+              <button
+                type="button"
+                onClick={toggleWideLayout}
+                title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+                aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
+                aria-pressed={wideLayout}
+                className={`hidden md:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
+                  wideLayout
+                    ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
+                    : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
+                }`}
+                data-testid="sales-expand-width-btn"
+              >
+                {wideLayout ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
 
-            <button
-              type="button"
-              onClick={() => loadOverview({ silent: true })}
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
-              title="Sinkronisasi Data Pipeline"
-              aria-label="Sinkronisasi Data Pipeline"
-            >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-brand" : ""}`} />
-            </button>
+              <button
+                type="button"
+                onClick={() => loadOverview({ silent: true })}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
+                title="Sinkronisasi Data Pipeline"
+                aria-label="Sinkronisasi Data Pipeline"
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-brand" : ""}`} />
+              </button>
+            </div>
 
             <button
               type="button"
               onClick={() => setCreateDrawerOpen(true)}
-              className="btn-accent inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap px-4 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+              className="btn-accent col-span-2 sm:col-span-1 order-first sm:order-none inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-4 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>{t("sales_btn_add_deal", "Tambah Deal")}</span>
@@ -894,7 +896,7 @@ export default function SalesPipeline() {
       />
 
       {/* 4 KPI Cards — Unified with SalesDashboardOverview.jsx */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         <button
           type="button"
           onClick={() => {
@@ -902,20 +904,20 @@ export default function SalesPipeline() {
             setQuickView("all");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_pipeline_title", "Pipeline Aktif")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_pipeline_title", "Pipeline Aktif")}</span>
             <TrendingUp size={15} className="text-brand shrink-0" />
           </div>
           {!overview ? (
-            <div className="mt-3 h-8 w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+            <div className="mt-3 h-7 sm:h-8 w-24 sm:w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
           ) : (
-            <p className="mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums">
+            <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
               {formatCompactIdr(kpiSummary.totalPipelineValue)}
             </p>
           )}
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-sub tabular-nums">
+          <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-sub tabular-nums">
             <span className="whitespace-nowrap">{!overview ? "Memuat..." : `${kpiSummary.activeCount} deal aktif`}</span>
             {overview && (
               <>
@@ -933,25 +935,25 @@ export default function SalesPipeline() {
             setQuickView("late_stage");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_late_stage_title", "Deal Tahap Akhir")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_late_stage_title", "Deal Tahap Akhir")}</span>
             <Flame size={15} className="text-emerald-600 shrink-0" />
           </div>
           {!overview ? (
-            <div className="mt-3 h-8 w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+            <div className="mt-3 h-7 sm:h-8 w-24 sm:w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
           ) : (
-            <div className="mt-2.5 flex items-baseline gap-2.5">
-              <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+            <div className="mt-2 sm:mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="text-lg sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
                 {formatCompactIdr(kpiSummary.lateStageValue)}
               </span>
-              <span className="text-xs font-bold text-ink tabular-nums whitespace-nowrap">
+              <span className="text-[11px] sm:text-xs font-bold text-ink tabular-nums whitespace-nowrap">
                 {kpiSummary.lateStageCount} deal
               </span>
             </div>
           )}
-          <p className="mt-1.5 text-xs text-sub tabular-nums">
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             {!overview
               ? "Memuat..."
               : kpiSummary.lateStageCount > 0
@@ -967,10 +969,10 @@ export default function SalesPipeline() {
             setQuickView("stalled");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_stalled_title", "Deal Tertahan SLA")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_stalled_title", "Deal Tertahan SLA")}</span>
             <AlertTriangle
               size={15}
               className={
@@ -979,10 +981,10 @@ export default function SalesPipeline() {
             />
           </div>
           {!overview ? (
-            <div className="mt-3 h-8 w-20 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+            <div className="mt-3 h-7 sm:h-8 w-20 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
           ) : (
             <p
-              className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+              className={`mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight tabular-nums ${
                 kpiSummary.stalledCount > 0
                   ? "text-rose-600 dark:text-rose-400"
                   : "text-emerald-600 dark:text-emerald-400"
@@ -991,7 +993,7 @@ export default function SalesPipeline() {
               {kpiSummary.stalledCount} Deal
             </p>
           )}
-          <p className="mt-1.5 text-xs text-sub tabular-nums whitespace-nowrap">
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             {!overview
               ? "Memuat..."
               : kpiSummary.stalledCount > 0
@@ -1007,27 +1009,27 @@ export default function SalesPipeline() {
             setQuickView("today_followup");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer"
+          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_followup_title", "Kepatuhan Follow-Up")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_followup_title", "Kepatuhan Follow-Up")}</span>
             <CalendarClock
               size={15}
               className={coverageHealthy ? "text-emerald-600 shrink-0" : "text-amber-600 shrink-0"}
             />
           </div>
           {!overview ? (
-            <div className="mt-3 h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+            <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
           ) : (
             <p
-              className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+              className={`mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight tabular-nums ${
                 coverageHealthy ? "text-ink" : "text-amber-600 dark:text-amber-400"
               }`}
             >
               {kpiSummary.coveragePct}%
             </p>
           )}
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-sub tabular-nums">
+          <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-sub tabular-nums">
             <span className="whitespace-nowrap">
               Target {metrics.next_action_target_pct || 95}%
             </span>
@@ -1128,87 +1130,89 @@ export default function SalesPipeline() {
       )}
 
       {/* Primary Tabs + Layout Switcher & Export Buttons */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
+        <div className="flex w-full sm:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
           <button
             type="button"
             onClick={() => setActiveTab("pipeline")}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
+            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
               activeTab === "pipeline"
                 ? "bg-brand text-white shadow-xs"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
-            <TrendingUp className="h-3.5 w-3.5" />
+            <TrendingUp className="h-3.5 w-3.5 shrink-0" />
             {t("sales_tab_pipeline", "Pipeline Deal")} ({deals.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("legal_invoice")}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
+            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
               activeTab === "legal_invoice"
                 ? "bg-brand text-white shadow-xs"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
-            <Scale className="h-3.5 w-3.5" />
+            <Scale className="h-3.5 w-3.5 shrink-0" />
             {t("sales_tab_legal_invoice", "Antrean Legal & Tagihan Invoice")} ({legalAndInvoiceDeals.length})
           </button>
           <button
             type="button"
             onClick={() => setActiveTab("siklus_klien")}
-            className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
+            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition ${
               activeTab === "siklus_klien"
                 ? "bg-brand text-white shadow-xs"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
-            <CalendarClock className="h-3.5 w-3.5" />
+            <CalendarClock className="h-3.5 w-3.5 shrink-0" />
             {t("sales_tab_client_cycle", "Siklus Klien Aktif & Sapa Ulang")} ({activeClientCycleDeals.length})
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex w-full sm:w-auto flex-wrap items-center justify-between sm:justify-end gap-2">
           {activeTab === "pipeline" && (
-            <div className="inline-flex h-9 items-center rounded-xl border border-border bg-surface p-1">
+            <div className="inline-flex h-9 flex-1 sm:flex-initial items-center rounded-xl border border-border bg-surface p-1">
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
+                className={`inline-flex h-7 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
                   viewMode === "table" ? "bg-brand text-white" : "text-sub hover:text-ink"
                 }`}
               >
-                <Table2 className="h-3.5 w-3.5" />
-                {t("sales_view_table", "Tabel Compact")}
+                <Table2 className="h-3.5 w-3.5 shrink-0" />
+                <span>{t("sales_view_table", "Tabel Compact")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode("kanban")}
-                className={`inline-flex h-7 items-center gap-1.5 rounded-lg px-3 text-xs font-bold transition ${
+                className={`inline-flex h-7 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
                   viewMode === "kanban" ? "bg-brand text-white" : "text-sub hover:text-ink"
                 }`}
               >
-                <LayoutGrid className="h-3.5 w-3.5" />
-                {t("sales_view_kanban", "Papan 10 Proses")}
+                <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
+                <span>{t("sales_view_kanban", "Papan 10 Proses")}</span>
               </button>
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => exportSalesDealsToCsv(filteredDeals)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface2"
-          >
-            <Download className="h-3.5 w-3.5" />
-            CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => exportSalesDealsToExcel(filteredDeals)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink transition hover:bg-surface2"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
-            Excel
-          </button>
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => exportSalesDealsToCsv(filteredDeals)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 sm:px-3 text-xs font-semibold text-ink transition hover:bg-surface2"
+            >
+              <Download className="h-3.5 w-3.5" />
+              CSV
+            </button>
+            <button
+              type="button"
+              onClick={() => exportSalesDealsToExcel(filteredDeals)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 sm:px-3 text-xs font-semibold text-ink transition hover:bg-surface2"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+              Excel
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1217,7 +1221,7 @@ export default function SalesPipeline() {
         <div className="space-y-3.5">
           {/* Quick View Presets + Uniform AppSelect Dropdown Filter Bar */}
           <div className="space-y-2.5">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
               {[
                 { id: "all", label: t("sales_quick_all", "Semua Kasus Klien"), count: deals.length },
                 {
@@ -1265,7 +1269,7 @@ export default function SalesPipeline() {
                     key={v.id}
                     type="button"
                     onClick={() => setQuickView(v.id)}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
+                    className={`inline-flex h-8 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl border px-2.5 text-xs font-semibold transition ${
                       active
                         ? "border-brand/40 bg-brand/10 text-brand"
                         : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
@@ -1289,8 +1293,8 @@ export default function SalesPipeline() {
             </div>
 
             {/* Search & Uniform AppSelect Filter Bar */}
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative min-w-[220px] flex-1">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
+              <div className="relative col-span-2 sm:col-span-1 sm:min-w-[220px] sm:flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
                 <input
                   type="text"
@@ -1305,7 +1309,7 @@ export default function SalesPipeline() {
                 value={stageFilter}
                 onValueChange={setStageFilter}
                 placeholder="Semua Proses"
-                className="h-9 w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="h-9 w-full sm:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua Proses" },
                   ...SALES_STAGES.map((s) => ({
@@ -1319,7 +1323,7 @@ export default function SalesPipeline() {
                 value={ownerFilter}
                 onValueChange={setOwnerFilter}
                 placeholder="Semua PIC Sales"
-                className="h-9 w-40 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="h-9 w-full sm:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua PIC Sales" },
                   ...salesOwnersList.map((o) => ({
@@ -1333,7 +1337,7 @@ export default function SalesPipeline() {
                 value={bottleneckFilter}
                 onValueChange={setBottleneckFilter}
                 placeholder="Semua Kondisi"
-                className="h-9 w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="col-span-2 sm:col-span-1 h-9 w-full sm:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua Kondisi / Hambatan" },
                   ...BOTTLENECK_OPTIONS.map((b) => ({
@@ -1347,7 +1351,7 @@ export default function SalesPipeline() {
                 <button
                   type="button"
                   onClick={resetColWidths}
-                  className="inline-flex h-9 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
+                  className="col-span-2 sm:col-span-1 inline-flex h-9 items-center justify-center sm:justify-start gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
                   title="Kembalikan lebar kolom tabel ke ukuran standar"
                 >
                   Reset Kolom

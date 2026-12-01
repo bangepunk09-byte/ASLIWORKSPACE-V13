@@ -363,11 +363,11 @@ export default function SalesDashboardOverview({
   if (!overview || (loading && deals.length === 0)) {
     return (
       <div className="space-y-5" data-testid="sales-dashboard-loading">
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-28 animate-pulse rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-5"
+              className="h-24 sm:h-28 animate-pulse rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5"
             />
           ))}
         </div>
@@ -385,22 +385,22 @@ export default function SalesDashboardOverview({
     return (
       <section
         key="kpi"
-        className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+        className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4"
         data-testid="sales-widget-kpi"
       >
         <button
           type="button"
           onClick={() => navigate("/sales")}
-          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_pipeline_title", "Pipeline Aktif")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_pipeline_title", "Pipeline Aktif")}</span>
             <TrendingUp size={15} className="text-brand shrink-0" />
           </div>
-          <p className="mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums">
+          <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
             {formatCompactIdr(computed.totalPipelineValue)}
           </p>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-sub tabular-nums">
+          <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-sub tabular-nums">
             <span className="whitespace-nowrap">{computed.activeDeals.length} deal aktif</span>
             <span>·</span>
             <span className="whitespace-nowrap">Rata-rata {computed.avgDaysInStage}h/proses</span>
@@ -410,21 +410,21 @@ export default function SalesDashboardOverview({
         <button
           type="button"
           onClick={() => navigate("/sales?quick=late_stage")}
-          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_late_stage_title", "Deal Tahap Akhir")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_late_stage_title", "Deal Tahap Akhir")}</span>
             <Flame size={15} className="text-emerald-600 shrink-0" />
           </div>
-          <div className="mt-2.5 flex items-baseline gap-2.5">
-            <span className="text-2xl sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
+          <div className="mt-2 sm:mt-2.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span className="text-lg sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums">
               {formatCompactIdr(computed.lateStageValue)}
             </span>
-            <span className="text-xs font-bold text-ink tabular-nums whitespace-nowrap">
+            <span className="text-[11px] sm:text-xs font-bold text-ink tabular-nums whitespace-nowrap">
               {computed.lateStageDeals.length} deal
             </span>
           </div>
-          <p className="mt-1.5 text-xs text-sub tabular-nums">
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             {computed.lateStageDeals.length > 0
               ? `${computed.lateProposalCount} Proposal · ${computed.latePksCount} PKS · ${computed.latePoCount} PO/Inv`
               : t("sales_kpi_late_stage_empty", "Belum ada deal di tahap akhir")}
@@ -434,17 +434,17 @@ export default function SalesDashboardOverview({
         <button
           type="button"
           onClick={() => navigate("/sales?quick=stalled")}
-          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_stalled_title", "Deal Tertahan SLA")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_stalled_title", "Deal Tertahan SLA")}</span>
             <AlertTriangle
               size={15}
               className={computed.stalledDeals.length > 0 ? "text-rose-600 shrink-0" : "text-emerald-600 shrink-0"}
             />
           </div>
           <p
-            className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+            className={`mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight tabular-nums ${
               computed.stalledDeals.length > 0
                 ? "text-rose-600 dark:text-rose-400"
                 : "text-emerald-600 dark:text-emerald-400"
@@ -452,7 +452,7 @@ export default function SalesDashboardOverview({
           >
             {computed.stalledDeals.length} Deal
           </p>
-          <p className="mt-1.5 text-xs text-sub tabular-nums">
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             {computed.stalledDeals.length > 0
               ? `Nilai tertahan ${formatCompactIdr(computed.stalledValue)}`
               : t("sales_kpi_stalled_empty", "Seluruh deal berjalan sesuai SLA")}
@@ -462,23 +462,23 @@ export default function SalesDashboardOverview({
         <button
           type="button"
           onClick={() => navigate("/sales?quick=today_followup")}
-          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer`}
+          className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
-          <div className="flex items-center justify-between gap-2 text-xs font-semibold text-sub">
-            <span>{t("sales_kpi_followup_title", "Kepatuhan Follow-Up")}</span>
+          <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+            <span className="truncate">{t("sales_kpi_followup_title", "Kepatuhan Follow-Up")}</span>
             <CalendarClock
               size={15}
               className={coverageHealthy ? "text-emerald-600 shrink-0" : "text-amber-600 shrink-0"}
             />
           </div>
           <p
-            className={`mt-2.5 text-2xl sm:text-3xl font-extrabold tracking-tight tabular-nums ${
+            className={`mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight tabular-nums ${
               coverageHealthy ? "text-ink" : "text-amber-600 dark:text-amber-400"
             }`}
           >
             {computed.coveragePct}%
           </p>
-          <p className="mt-1.5 text-xs text-sub tabular-nums">
+          <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             Target 95% · {urgentFollowups} agenda prioritas hari ini
           </p>
         </button>

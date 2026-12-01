@@ -185,8 +185,8 @@ export default function Groups() {
         title={t("groups_title", "Grup & Channel")}
         subtitle={t("groups_subtitle", "Daftar grup dan channel yang Anda ikuti di workspace.")}
         actions={
-          <div className="flex items-center gap-2">
-            <AccentButton onClick={() => setOpen(true)} data-testid="create-group-btn"><Plus size={16} />{t("groups_new_btn", "Grup Baru")}</AccentButton>
+          <div className="flex w-full lg:w-auto items-center gap-2">
+            <AccentButton className="w-full sm:w-auto justify-center" onClick={() => setOpen(true)} data-testid="create-group-btn"><Plus size={16} />{t("groups_new_btn", "Grup Baru")}</AccentButton>
             <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
           </div>
         }
