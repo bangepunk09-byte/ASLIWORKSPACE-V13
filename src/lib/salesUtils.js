@@ -147,7 +147,6 @@ export function isLateStageDeal(deal) {
 export const BOTTLENECK_OPTIONS = [
   { key: "none", label: "Lancar (Tanpa Hambatan)", tone: "emerald" },
   { key: "no_response", label: "Klien Belum Membalas", tone: "amber" },
-  { key: "no_reply", label: "Klien Belum Membalas", tone: "amber" },
   { key: "client_slow_response", label: "Respons Klien Lambat (Nurture)", tone: "amber" },
   { key: "waiting_legal", label: "Menunggu Review Legal (NDA / PKS)", tone: "indigo" },
   { key: "waiting_poc", label: "Menunggu Uji Coba Teknis (POC)", tone: "violet" },
@@ -158,7 +157,27 @@ export const BOTTLENECK_OPTIONS = [
   { key: "client_internal_approval", label: "Menunggu Persetujuan Direksi Klien", tone: "sky" },
 ];
 
-export const BOTTLENECK_MAP = Object.fromEntries(BOTTLENECK_OPTIONS.map((b) => [b.key, b]));
+export const BOTTLENECK_MAP = {
+  ...Object.fromEntries(BOTTLENECK_OPTIONS.map((b) => [b.key, b])),
+  no_reply: { key: "no_response", label: "Klien Belum Membalas", tone: "amber" },
+};
+
+export function mergeBottleneckOptions(customList = []) {
+  const seenKeys = new Set(BOTTLENECK_OPTIONS.map((b) => b.key));
+  const seenLabels = new Set(BOTTLENECK_OPTIONS.map((b) => b.label.toLowerCase()));
+  const extras = [];
+  for (const item of Array.isArray(customList) ? customList : []) {
+    if (!item || typeof item !== "object") continue;
+    const key = String(item.key || "").trim();
+    const label = String(item.label || "").trim();
+    if (!key || !label) continue;
+    if (seenKeys.has(key) || seenLabels.has(label.toLowerCase())) continue;
+    seenKeys.add(key);
+    seenLabels.add(label.toLowerCase());
+    extras.push({ key, label, tone: "amber", isCustom: true });
+  }
+  return [...BOTTLENECK_OPTIONS, ...extras];
+}
 
 export const LEGAL_STATUS_OPTIONS = [
   { key: "not_started", label: "Belum Mulai", badgeClass: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300" },
@@ -180,17 +199,20 @@ export const LEGAL_POSITION_OPTIONS = [
 export const LEGAL_POSITION_MAP = Object.fromEntries(LEGAL_POSITION_OPTIONS.map((p) => [p.key, p]));
 
 export const INVOICE_STATUS_OPTIONS = [
-  { key: "not_sent", label: "Belum Dikirim", badgeClass: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300" },
+  { key: "not_sent", label: "Belum Mulai", badgeClass: "bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300" },
   { key: "sent", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
-  { key: "received_by_client", label: "Diterima Klien", badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" },
-  { key: "received", label: "Diterima Finance Klien", badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" },
-  { key: "processing", label: "Sedang Diproses", badgeClass: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" },
-  { key: "partial", label: "Terbayar Sebagian", badgeClass: "bg-cyan-50 text-cyan-700 border-cyan-200 dark:bg-cyan-950/40 dark:text-cyan-300" },
   { key: "paid", label: "Sudah Dibayar", badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" },
   { key: "overdue", label: "Lewat Jatuh Tempo", badgeClass: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300" },
 ];
 
-export const INVOICE_STATUS_MAP = Object.fromEntries(INVOICE_STATUS_OPTIONS.map((s) => [s.key, s]));
+export const INVOICE_STATUS_MAP = {
+  ...Object.fromEntries(INVOICE_STATUS_OPTIONS.map((s) => [s.key, s])),
+  // Legacy display fallbacks for historical deals
+  received_by_client: { key: "sent", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
+  received: { key: "sent", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
+  processing: { key: "sent", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
+  partial: { key: "sent", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
+};
 
 export const FOLLOWUP_QUICK_PRESETS = [
   { label: "Hari Ini", addDays: 0 },

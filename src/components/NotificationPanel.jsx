@@ -266,7 +266,7 @@ export function NotificationRail({ open, setOpen }) {
             {shouldRenderList && <NotificationList onNavigate={() => setOpen(false)} />}
           </div>
         </div>
-        <div className="fixed inset-y-0 right-0 z-50 flex h-screen w-[60px] flex-col items-center border-l bg-sidebar pt-4 shadow-sm">
+        <div className="fixed inset-y-0 right-0 z-[41] flex h-screen w-[60px] flex-col items-center border-l bg-sidebar pt-4 shadow-sm">
           <button
             type="button"
             onClick={() => setOpen(!open)}

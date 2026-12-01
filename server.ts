@@ -8720,10 +8720,20 @@ async function startServer() {
   app.post("/api/labels", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const { name, color, description } = req.body;
-    const lbl = { id: `lbl_${Date.now()}`, name, color, description };
+    const { name, color, description, department } = req.body || {};
+    const cleanName = String(name || "").trim();
+    if (!cleanName) return res.status(400).json({ detail: "Nama label tidak boleh kosong" });
+    const cleanDept = String(department || "").trim();
+    const lbl: any = {
+      id: `lbl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: cleanName,
+      color: color || "#3B82F6",
+      description: description || "",
+    };
+    if (cleanDept) lbl.department = cleanDept;
     db.labels.push(lbl);
     saveDbToFile();
+    broadcast({ type: "labels:changed" });
     res.json(lbl);
   });
 
@@ -8733,15 +8743,28 @@ async function startServer() {
     const l = db.labels.find((x: any) => x.id === req.params.id);
     if (l) Object.assign(l, req.body);
     saveDbToFile();
+    broadcast({ type: "labels:changed" });
     res.json(l || { success: true });
   });
 
   app.delete("/api/labels/:id", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    const deptParam = String(req.query?.department || req.body?.department || "").trim().toLowerCase();
+    const target = db.labels.find((l: any) => l.id === req.params.id);
+    if (target && !target.department && deptParam) {
+      // Legacy global label: hide only for this division so other divisions remain unaffected
+      const hidden = Array.isArray(target.hidden_departments) ? target.hidden_departments : [];
+      if (!hidden.includes(deptParam)) hidden.push(deptParam);
+      target.hidden_departments = hidden;
+      saveDbToFile();
+      broadcast({ type: "labels:changed" });
+      return res.json({ success: true, hidden_for_department: deptParam });
+    }
     db.labels = db.labels.filter((l: any) => l.id !== req.params.id);
     recordServerDeletedIds([req.params.id]);
     saveDbToFile();
+    broadcast({ type: "labels:changed" });
     res.json({ success: true });
   });
 
@@ -11353,19 +11376,65 @@ async function startServer() {
     const actorSafe = sanitizeUser(curUser);
     const taskRef = t.number_str || t.title;
 
+    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "finance"].includes(
+      String(t.sales_task_kind || "").trim().toLowerCase()
+    );
+    const autoRejectedInvites: any[] = [];
+
     if (decision === "accept") {
+      if (isExclusiveTeamTask) {
+        const existingAccepted = (Array.isArray(t.assignee_ids) ? t.assignee_ids : []).filter(
+          (id: any) => id && String(id) !== String(curUser.user_id)
+        );
+        if (existingAccepted.length > 0) {
+          const winnerUser = (db.users || []).find((u: any) => u && u.user_id === existingAccepted[0]);
+          const winnerName = winnerUser?.name || "rekan tim lain";
+          invite.status = "rejected";
+          invite.responded_at = nowIso;
+          invite.note = `Otomatis ditolak — tugas sudah diterima oleh ${winnerName}`;
+          saveDbToFile(true);
+          broadcast({ type: "tasks:changed", task: t });
+          return res.status(409).json({
+            detail: `Tugas ini sudah diterima oleh ${winnerName}.`,
+          });
+        }
+      }
+
       invite.status = "accepted";
       invite.responded_at = nowIso;
       invite.note = note;
 
-      const curAssignees = Array.isArray(t.assignee_ids) ? t.assignee_ids.filter(Boolean) : [];
-      if (!curAssignees.includes(curUser.user_id)) {
-        curAssignees.push(curUser.user_id);
-      }
-      t.assignee_ids = curAssignees;
-      t.assignee_id = curAssignees[0] || curUser.user_id;
+      if (isExclusiveTeamTask) {
+        // Strictly 1 assignee for Legal/Finance team broadcast requests
+        t.assignee_ids = [curUser.user_id];
+        t.assignee_id = curUser.user_id;
 
-      // Activate any checkpoints that were waiting for this assignee
+        const autoRejectReason = `Otomatis ditolak — tugas sudah diterima oleh ${actorName}`;
+        for (const otherInv of t.pending_assignees) {
+          if (
+            otherInv &&
+            otherInv.status === "pending" &&
+            otherInv.user_id &&
+            String(otherInv.user_id) !== String(curUser.user_id)
+          ) {
+            otherInv.status = "rejected";
+            otherInv.responded_at = nowIso;
+            otherInv.note = autoRejectReason;
+            autoRejectedInvites.push(otherInv);
+          }
+        }
+      } else {
+        const curAssignees = Array.isArray(t.assignee_ids) ? t.assignee_ids.filter(Boolean) : [];
+        if (!curAssignees.includes(curUser.user_id)) {
+          curAssignees.push(curUser.user_id);
+        }
+        t.assignee_ids = curAssignees;
+        t.assignee_id = curAssignees[0] || curUser.user_id;
+      }
+
+      const autoRejectedUserIds = new Set(autoRejectedInvites.map((p: any) => String(p.user_id)));
+
+      // Activate any checkpoints that were waiting for this assignee (and clear auto-rejected pending assignees)
       if (Array.isArray(t.checkpoints)) {
         const firstActiveIdx = t.checkpoints.findIndex((c: any) => c && !c.done);
         t.checkpoints = t.checkpoints.map((c: any, idx: number) => {
@@ -11380,6 +11449,11 @@ async function startServer() {
                 t.collaborator_ids.push(curUser.user_id);
               }
             }
+            return nextCp;
+          }
+          if (c.pending_assignee_id && autoRejectedUserIds.has(String(c.pending_assignee_id))) {
+            const nextCp = { ...c };
+            delete nextCp.pending_assignee_id;
             return nextCp;
           }
           return c;
@@ -11472,17 +11546,31 @@ async function startServer() {
       }
     }
 
-    // Sync DM approval card message(s) in real time
+    // Sync DM approval card message(s) in real time (actor + auto-rejected teammates on exclusive Legal/Finance requests)
     const updatedMessages: any[] = [];
+    const autoRejectedByUserId = new Map<string, any>(
+      autoRejectedInvites.map((p: any) => [String(p.user_id), p])
+    );
+    const autoRejectedByMsgId = new Map<string, any>(
+      autoRejectedInvites
+        .filter((p: any) => p.dm_message_id)
+        .map((p: any) => [String(p.dm_message_id), p])
+    );
+    const autoRejectedByInvId = new Map<string, any>(
+      autoRejectedInvites
+        .filter((p: any) => p.id)
+        .map((p: any) => [String(p.id), p])
+    );
+
     (db.messages || []).forEach((m: any) => {
-      if (
-        m &&
-        m.type === "task_assignment_approval" &&
-        m.task_assignment &&
-        ((invite.dm_message_id && m.id === invite.dm_message_id) ||
-          m.task_assignment.invite_id === invite.id ||
-          (m.task_id === t.id && m.task_assignment.assignee_id === curUser.user_id && m.task_assignment.status === "pending"))
-      ) {
+      if (!m || m.type !== "task_assignment_approval" || !m.task_assignment) return;
+
+      const isActorMsg =
+        (invite.dm_message_id && m.id === invite.dm_message_id) ||
+        m.task_assignment.invite_id === invite.id ||
+        (m.task_id === t.id && m.task_assignment.assignee_id === curUser.user_id && m.task_assignment.status === "pending");
+
+      if (isActorMsg) {
         m.task_assignment = {
           ...m.task_assignment,
           status: invite.status,
@@ -11501,6 +11589,33 @@ async function startServer() {
           dmConv.last_message_at = nowIso;
         }
         broadcast({ type: "message:update", data: m });
+        return;
+      }
+
+      if (autoRejectedInvites.length > 0) {
+        const matchedAuto =
+          autoRejectedByMsgId.get(String(m.id || "")) ||
+          autoRejectedByInvId.get(String(m.task_assignment.invite_id || "")) ||
+          (m.task_id === t.id && m.task_assignment.status === "pending"
+            ? autoRejectedByUserId.get(String(m.task_assignment.assignee_id || ""))
+            : null);
+
+        if (matchedAuto) {
+          m.task_assignment = {
+            ...m.task_assignment,
+            status: "rejected",
+            responded_at: nowIso,
+            note: matchedAuto.note || `Otomatis ditolak — tugas sudah diterima oleh ${actorName}`,
+          };
+          m.updated_at = nowIso;
+
+          const dmConv = (db.conversations || []).find((c: any) => c.id === m.conversation_id);
+          if (dmConv) {
+            dmConv.last_message_preview = `✕ Tugas ${taskRef} sudah diambil oleh ${actorName}`;
+            dmConv.last_message_at = nowIso;
+          }
+          broadcast({ type: "message:update", data: m });
+        }
       }
     });
 
@@ -12066,10 +12181,15 @@ async function startServer() {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
 
-    const counts: Record<string, number> = {};
-    (db.tasks || []).forEach((t: any) => {
-      if (t.board_id && !t.archived) {
-        counts[t.board_id] = (counts[t.board_id] || 0) + 1;
+    const activeTasks = (db.tasks || []).filter((t: any) => t && !t.archived);
+    const countsByBoardId: Record<string, number> = {};
+    const countsByDeptNoBoard: Record<string, number> = {};
+    activeTasks.forEach((t: any) => {
+      if (t.board_id) {
+        countsByBoardId[t.board_id] = (countsByBoardId[t.board_id] || 0) + 1;
+      } else {
+        const td = String(t.department || "").trim().toLowerCase();
+        if (td) countsByDeptNoBoard[td] = (countsByDeptNoBoard[td] || 0) + 1;
       }
     });
 
@@ -12093,12 +12213,16 @@ async function startServer() {
         ? isInvited || isAllowedMember || isCreator
         : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
 
+      const boardTaskCount =
+        (countsByBoardId[b.id] || 0) +
+        (!isCollab && boardDept ? countsByDeptNoBoard[boardDept] || 0 : 0);
+
       return {
         ...b,
         board_type: isCollab ? (b.board_type || "collaborative") : "department",
         is_collaborative: isCollab,
         all_workspace_members: false,
-        task_count: counts[b.id] || 0,
+        task_count: boardTaskCount,
         dept_members_count: scopeInfo.deptMemberIds.length,
         invited_members_count: scopeInfo.invitedIds.length,
         linked_group_name: scopeInfo.linkedGroupName,
@@ -15508,9 +15632,14 @@ async function startServer() {
 
     syncDivisionsToBoards();
     const boardCounts: Record<string, number> = {};
+    const deptNoBoardCounts: Record<string, number> = {};
     (db.tasks || []).forEach((t: any) => {
-      if (t.board_id && !t.archived) {
+      if (!t || t.archived) return;
+      if (t.board_id) {
         boardCounts[t.board_id] = (boardCounts[t.board_id] || 0) + 1;
+      } else {
+        const td = String(t.department || "").trim().toLowerCase();
+        if (td) deptNoBoardCounts[td] = (deptNoBoardCounts[td] || 0) + 1;
       }
     });
 
@@ -15532,12 +15661,15 @@ async function startServer() {
         : isCollab
         ? isInvited || isAllowedMember || isCreator
         : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
+      const bootTaskCount =
+        (boardCounts[b.id] || 0) +
+        (!isCollab && boardDept ? deptNoBoardCounts[boardDept] || 0 : 0);
       return {
         ...b,
         board_type: isCollab ? (b.board_type || "collaborative") : "department",
         is_collaborative: isCollab,
         all_workspace_members: false,
-        task_count: boardCounts[b.id] || 0,
+        task_count: bootTaskCount,
         dept_members_count: scopeInfo.deptMemberIds.length,
         invited_members_count: scopeInfo.invitedIds.length,
         linked_group_name: scopeInfo.linkedGroupName,
@@ -20039,22 +20171,59 @@ async function startServer() {
   }, 6 * 60 * 60 * 1000);
 
   app.get("/api/item-types", (req, res) => {
+    const deptKey = String(req.query?.department || "").trim().toLowerCase();
+    const byDiv = db.workspace.item_types_by_division && typeof db.workspace.item_types_by_division === "object"
+      ? db.workspace.item_types_by_division
+      : {};
+    if (deptKey && Array.isArray(byDiv[deptKey])) {
+      return res.json(byDiv[deptKey]);
+    }
     res.json(db.workspace.item_types || DEFAULT_WORKSPACE_ITEM_TYPES);
   });
 
   app.post("/api/item-types", (req, res) => {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    db.workspace.item_types = Array.isArray(db.workspace.item_types)
-      ? db.workspace.item_types
-      : [...DEFAULT_WORKSPACE_ITEM_TYPES];
-    const name = (req.body.name || "").trim();
+    const name = String(req.body?.name || "").trim();
     if (!name) return res.status(400).json({ error: "Nama item tidak boleh kosong" });
 
-    const color = req.body.color || "#E2E8F0";
-    const text_color = req.body.text_color || (isDarkColor(color) ? "#FFFFFF" : "#1E293B");
-    const border_color = req.body.border_color || (isDarkColor(color) ? color : undefined);
+    const color = req.body?.color || "#E2E8F0";
+    const text_color = req.body?.text_color || (isDarkColor(color) ? "#FFFFFF" : "#1E293B");
+    const border_color = req.body?.border_color || (isDarkColor(color) ? color : undefined);
+    const deptKey = String(req.body?.department || "").trim().toLowerCase();
 
+    const baseGlobal = Array.isArray(db.workspace.item_types)
+      ? db.workspace.item_types
+      : [...DEFAULT_WORKSPACE_ITEM_TYPES];
+
+    if (deptKey) {
+      if (!db.workspace.item_types_by_division || typeof db.workspace.item_types_by_division !== "object") {
+        db.workspace.item_types_by_division = {};
+      }
+      if (!Array.isArray(db.workspace.item_types_by_division[deptKey])) {
+        db.workspace.item_types_by_division[deptKey] = baseGlobal.map((x: any) => ({ ...x }));
+      }
+      const divList = db.workspace.item_types_by_division[deptKey];
+      let existing = divList.find((x: any) => String(x?.name || "").toLowerCase() === name.toLowerCase());
+      if (existing) {
+        existing.color = color;
+        if (text_color) existing.text_color = text_color;
+        if (border_color) existing.border_color = border_color;
+      } else {
+        existing = { name, color, text_color, border_color };
+        divList.push(existing);
+      }
+      saveDbToFile(true);
+      broadcast({ type: "workspace:changed" });
+      return res.json({
+        ...existing,
+        department: deptKey,
+        item_types: divList,
+        item_types_by_division: db.workspace.item_types_by_division,
+      });
+    }
+
+    db.workspace.item_types = baseGlobal;
     let existing = db.workspace.item_types.find((x: any) => x.name.toLowerCase() === name.toLowerCase());
     if (existing) {
       existing.color = color;
@@ -20077,10 +20246,39 @@ async function startServer() {
     const rawName = decodeURIComponent(String(req.params.name || "")).trim();
     if (!rawName) return res.status(400).json({ detail: "Nama jenis item tidak valid" });
 
+    const deptKey = String(req.query?.department || req.body?.department || "").trim().toLowerCase();
+    const targetLower = rawName.toLowerCase();
+
+    if (deptKey) {
+      if (!db.workspace.item_types_by_division || typeof db.workspace.item_types_by_division !== "object") {
+        db.workspace.item_types_by_division = {};
+      }
+      const baseGlobal = Array.isArray(db.workspace.item_types)
+        ? db.workspace.item_types
+        : [...DEFAULT_WORKSPACE_ITEM_TYPES];
+      const currentDivList = Array.isArray(db.workspace.item_types_by_division[deptKey])
+        ? db.workspace.item_types_by_division[deptKey]
+        : baseGlobal.map((x: any) => ({ ...x }));
+      const nextDivList = currentDivList.filter(
+        (x: any) => String(x?.name || "").trim().toLowerCase() !== targetLower
+      );
+      if (nextDivList.length === currentDivList.length) {
+        return res.status(404).json({ detail: "Jenis item tidak ditemukan" });
+      }
+      db.workspace.item_types_by_division[deptKey] = nextDivList;
+      saveDbToFile(true);
+      broadcast({ type: "workspace:changed" });
+      return res.json({
+        deleted: rawName,
+        department: deptKey,
+        item_types: nextDivList,
+        item_types_by_division: db.workspace.item_types_by_division,
+      });
+    }
+
     const currentList = Array.isArray(db.workspace.item_types)
       ? db.workspace.item_types
       : [...DEFAULT_WORKSPACE_ITEM_TYPES];
-    const targetLower = rawName.toLowerCase();
     const nextList = currentList.filter(
       (x: any) => String(x?.name || "").trim().toLowerCase() !== targetLower
     );

@@ -65,12 +65,14 @@ import { playSound } from "../lib/sound";
 const MonthlyStats = lazy(loadMonthlyStats);
 const SalesDashboardOverview = lazy(loadSalesDashboardOverview);
 
-// Preload only the active user's default dashboard mode chunk immediately at module eval so there is zero waterfall
+// Preload dashboard mode chunks immediately at module eval so switching between Umum and Sales Pipeline has zero waterfall
 if (typeof window !== "undefined") {
   try {
     const bootUser = getCachedSessionUser();
     if (bootUser && canAccessSalesPipeline(bootUser)) {
       void loadSalesDashboardOverview();
+      void loadMonthlyStats();
+      void loadStickyNotesWidget();
     } else if (bootUser) {
       void loadMonthlyStats();
       void loadStickyNotesWidget();
@@ -195,6 +197,30 @@ export default function Dashboard() {
   }, [hasSalesAccess]);
 
   const isSalesMode = hasSalesAccess && dashboardMode === "sales";
+  const [mountedModes, setMountedModes] = useState(() => ({
+    sales: hasSalesAccess && dashboardMode === "sales",
+    general: !hasSalesAccess || dashboardMode !== "sales",
+  }));
+
+  useEffect(() => {
+    setMountedModes((prev) => {
+      if (isSalesMode && !prev.sales) return { ...prev, sales: true };
+      if (!isSalesMode && !prev.general) return { ...prev, general: true };
+      return prev;
+    });
+  }, [isSalesMode]);
+
+  // Warm the alternate dashboard mode chunks in idle time so the very first switch is instant
+  useEffect(() => {
+    if (!hasSalesAccess) return;
+    const warm = () => {
+      void loadSalesDashboardOverview();
+      void loadMonthlyStats();
+      void loadStickyNotesWidget();
+    };
+    const timer = setTimeout(warm, 250);
+    return () => clearTimeout(timer);
+  }, [hasSalesAccess]);
   const salesLayoutStorageKey = `circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`;
 
   const [salesWidgetLayout, setSalesWidgetLayout] = useState(() => {
@@ -981,9 +1007,12 @@ export default function Dashboard() {
               <div className="mt-2.5 flex w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-surface p-1 shadow-2xs" data-testid="dashboard-mode-switcher">
                 <button
                   type="button"
+                  onMouseEnter={() => void loadSalesDashboardOverview()}
+                  onPointerDown={() => void loadSalesDashboardOverview()}
                   onClick={() => {
                     playSound("click");
                     hasUserSwitchedModeRef.current = true;
+                    setMountedModes((prev) => (prev.sales ? prev : { ...prev, sales: true }));
                     setDashboardMode("sales");
                   }}
                   className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
@@ -998,9 +1027,18 @@ export default function Dashboard() {
                 </button>
                 <button
                   type="button"
+                  onMouseEnter={() => {
+                    void loadMonthlyStats();
+                    void loadStickyNotesWidget();
+                  }}
+                  onPointerDown={() => {
+                    void loadMonthlyStats();
+                    void loadStickyNotesWidget();
+                  }}
                   onClick={() => {
                     playSound("click");
                     hasUserSwitchedModeRef.current = true;
+                    setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
                     setDashboardMode("general");
                   }}
                   className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
@@ -1085,29 +1123,33 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {isSalesMode ? (
-          <Suspense
-            fallback={
-              <div className="space-y-4">
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
-                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
-                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
-                  <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+        {hasSalesAccess && mountedModes.sales && (
+          <div className={isSalesMode ? "block" : "hidden"} aria-hidden={!isSalesMode}>
+            <Suspense
+              fallback={
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                  </div>
+                  <div className="h-64 rounded-3xl border bg-surface2/40 animate-pulse" />
                 </div>
-                <div className="h-64 rounded-3xl border bg-surface2/40 animate-pulse" />
-              </div>
-            }
-          >
-            <SalesDashboardOverview
-              layout={salesWidgetLayout}
-              createOpen={newDealOpen}
-              onCreateOpenChange={setNewDealOpen}
-              onResetLayout={resetSalesLayout}
-            />
-          </Suspense>
-        ) : (
-        <>
+              }
+            >
+              <SalesDashboardOverview
+                layout={salesWidgetLayout}
+                createOpen={newDealOpen}
+                onCreateOpenChange={setNewDealOpen}
+                onResetLayout={resetSalesLayout}
+              />
+            </Suspense>
+          </div>
+        )}
+
+        {mountedModes.general && (
+        <div className={!isSalesMode ? "space-y-4 sm:space-y-6" : "hidden"} aria-hidden={isSalesMode}>
         {/* ============================================================ */}
         {/* TEAM WORKLOAD & MONTHLY PERFORMANCE SECTION (MOVED TO TOP)   */}
         {/* ============================================================ */}
@@ -1366,7 +1408,7 @@ export default function Dashboard() {
             )}
           </div>
         )}
-        </>
+        </div>
         )}
       </div>
 

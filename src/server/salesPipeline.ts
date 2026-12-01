@@ -90,6 +90,7 @@ export const DEFAULT_SALES_SETTINGS = {
   auto_create_sales_tasks: true,
   auto_create_task_from_next_action: true,
   auto_escalate_task_to_manager: true,
+  custom_bottlenecks: [] as Array<{ key: string; label: string }>,
   auto_report_schedule: {
     enabled: false,
     frequency: "daily", // "daily" | "weekly" | "monthly"
@@ -176,14 +177,15 @@ const LEGAL_STATUS_LABEL_MAP: Record<string, string> = {
 };
 
 const INVOICE_STATUS_LABEL_MAP: Record<string, string> = {
-  not_sent: "Belum Terbit / Belum Dikirim",
-  sent: "Sudah Dikirim",
-  received_by_client: "Diterima Finance Klien",
-  received: "Diterima Klien",
-  processing: "Proses Pembayaran",
-  partial: "Terbayar Sebagian",
+  not_sent: "Belum Mulai",
+  sent: "Terkirim ke Klien",
   overdue: "Lewat Jatuh Tempo",
-  paid: "Lunas (Paid)",
+  paid: "Sudah Dibayar",
+  // Legacy display fallbacks
+  received_by_client: "Terkirim ke Klien",
+  received: "Terkirim ke Klien",
+  processing: "Terkirim ke Klien",
+  partial: "Terkirim ke Klien",
 };
 
 const BOTTLENECK_LABEL_MAP: Record<string, string> = {
@@ -200,20 +202,78 @@ const BOTTLENECK_LABEL_MAP: Record<string, string> = {
   client_internal_approval: "Menunggu Persetujuan Direksi Klien",
 };
 
-function normalizeBottleneckHistoryList(deal: any): any[] {
+function resolveBottleneckLabel(code: string, db?: Record<string, any>): string {
+  const cleanCode = String(code || "none").trim() || "none";
+  if (BOTTLENECK_LABEL_MAP[cleanCode]) return BOTTLENECK_LABEL_MAP[cleanCode];
+  const customList = Array.isArray(db?.sales_settings?.custom_bottlenecks)
+    ? db.sales_settings.custom_bottlenecks
+    : [];
+  const found = customList.find(
+    (c: any) =>
+      c &&
+      (String(c.key || "") === cleanCode ||
+        String(c.label || "").trim().toLowerCase() === cleanCode.toLowerCase())
+  );
+  if (found?.label) return String(found.label).trim();
+  return cleanCode;
+}
+
+function ensureCustomBottleneckOption(
+  db: Record<string, any>,
+  rawLabel: string,
+  preferredKey?: string
+): { key: string; label: string } | null {
+  const label = String(rawLabel || "").trim();
+  if (!label) return null;
+  if (!db.sales_settings || typeof db.sales_settings !== "object") {
+    db.sales_settings = JSON.parse(JSON.stringify(DEFAULT_SALES_SETTINGS));
+  }
+  if (!Array.isArray(db.sales_settings.custom_bottlenecks)) {
+    db.sales_settings.custom_bottlenecks = [];
+  }
+  const labelLower = label.toLowerCase();
+  for (const [stdKey, stdLabel] of Object.entries(BOTTLENECK_LABEL_MAP)) {
+    if (stdKey === "no_reply") continue;
+    if (stdLabel.toLowerCase() === labelLower) {
+      return { key: stdKey, label: stdLabel };
+    }
+  }
+  const existing = db.sales_settings.custom_bottlenecks.find(
+    (c: any) => c && String(c.label || "").trim().toLowerCase() === labelLower
+  );
+  if (existing) return existing;
+
+  const slug = label
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .slice(0, 36);
+  let key = String(preferredKey || "").trim();
+  if (!key || key === "none" || BOTTLENECK_LABEL_MAP[key]) {
+    key = `custom_${slug || Date.now()}`;
+  }
+  if (db.sales_settings.custom_bottlenecks.some((c: any) => c && c.key === key)) {
+    key = `${key}_${Date.now().toString(36).slice(-4)}`;
+  }
+  const entry = { key, label };
+  db.sales_settings.custom_bottlenecks.push(entry);
+  return entry;
+}
+
+function normalizeBottleneckHistoryList(deal: any, db?: Record<string, any>): any[] {
   const existing = Array.isArray(deal?.bottleneck_history) ? deal.bottleneck_history : [];
   if (existing.length > 0) {
     return existing
       .filter((item: any) => item && typeof item === "object")
       .map((item: any, idx: number) => {
         const st = String(item.stage || deal?.stage || "lead");
-        const bt = String(item.bottleneck_type || "none");
+        const bt = String(item.bottleneck_type || "none") === "no_reply" ? "no_response" : String(item.bottleneck_type || "none");
         return {
           id: String(item.id || `bn_${deal?.id || "deal"}_${idx}`),
           stage: st,
           stage_label: String(item.stage_label || STAGE_LABEL_BY_ID[st] || st),
           bottleneck_type: bt,
-          bottleneck_label: String(item.bottleneck_label || BOTTLENECK_LABEL_MAP[bt] || bt),
+          bottleneck_label: String(item.bottleneck_label || resolveBottleneckLabel(bt, db) || bt),
           note: String(item.note || "").trim(),
           solved: Boolean(item.solved),
           created_at: item.created_at || deal?.updated_at || deal?.created_at || new Date().toISOString(),
@@ -226,7 +286,8 @@ function normalizeBottleneckHistoryList(deal: any): any[] {
       });
   }
 
-  const bt = String(deal?.bottleneck_type || "none");
+  const rawBt = String(deal?.bottleneck_type || "none");
+  const bt = rawBt === "no_reply" ? "no_response" : rawBt;
   const bnNote = String(deal?.bottleneck_note || "").trim();
   if ((bt && bt !== "none") || bnNote) {
     const st = String(deal?.stage || "lead");
@@ -237,7 +298,7 @@ function normalizeBottleneckHistoryList(deal: any): any[] {
         stage: st,
         stage_label: STAGE_LABEL_BY_ID[st] || st,
         bottleneck_type: effectiveBt,
-        bottleneck_label: BOTTLENECK_LABEL_MAP[effectiveBt] || effectiveBt,
+        bottleneck_label: resolveBottleneckLabel(effectiveBt, db) || effectiveBt,
         note: bnNote,
         solved: false,
         created_at: deal?.updated_at || deal?.created_at || new Date().toISOString(),
@@ -1752,6 +1813,8 @@ export function syncSalesDealOnTaskLinkChange(
     task.sales_task_kind === "finance";
 
   const syncedTargets: string[] = [];
+  const autoMovedToReview: string[] = [];
+  const today = todayIso();
 
   if (isNda) {
     if (!linkedDeal.legal_tracker || typeof linkedDeal.legal_tracker !== "object") {
@@ -1762,6 +1825,15 @@ export function syncSalesDealOnTaskLinkChange(
     }
     linkedDeal.legal_tracker.nda.preview_url = nextLink;
     linkedDeal.legal_tracker.nda.preview_updated_at = nowIso;
+    if (nextLink) {
+      const curNdaStatus = String(linkedDeal.legal_tracker.nda.status || "not_started");
+      if (!curNdaStatus || curNdaStatus === "not_started" || curNdaStatus === "drafting") {
+        linkedDeal.legal_tracker.nda.status = "review";
+        linkedDeal.legal_tracker.nda.updated_at = today;
+        linkedDeal.legal_tracker.nda.started_at = linkedDeal.legal_tracker.nda.started_at || today;
+        autoMovedToReview.push("NDA");
+      }
+    }
     syncedTargets.push("NDA");
   }
 
@@ -1774,6 +1846,15 @@ export function syncSalesDealOnTaskLinkChange(
     }
     linkedDeal.legal_tracker.pks.preview_url = nextLink;
     linkedDeal.legal_tracker.pks.preview_updated_at = nowIso;
+    if (nextLink) {
+      const curPksStatus = String(linkedDeal.legal_tracker.pks.status || "not_started");
+      if (!curPksStatus || curPksStatus === "not_started" || curPksStatus === "drafting") {
+        linkedDeal.legal_tracker.pks.status = "review";
+        linkedDeal.legal_tracker.pks.updated_at = today;
+        linkedDeal.legal_tracker.pks.started_at = linkedDeal.legal_tracker.pks.started_at || today;
+        autoMovedToReview.push("PKS");
+      }
+    }
     syncedTargets.push("PKS");
   }
 
@@ -1792,8 +1873,12 @@ export function syncSalesDealOnTaskLinkChange(
       linkedDeal.activity_logs = [];
     }
     const targetLabel = syncedTargets.join(" & ");
+    const reviewSuffix =
+      autoMovedToReview.length > 0
+        ? ` Status ${autoMovedToReview.join(" & ")} otomatis diperbarui ke Proses Review.`
+        : "";
     const summaryText = nextLink
-      ? `${actorName} melampirkan link Preview ${targetLabel} di Card Tugas ${taskKey}.`
+      ? `${actorName} melampirkan link Preview ${targetLabel} di Card Tugas ${taskKey}.${reviewSuffix}`
       : `${actorName} menghapus link Preview ${targetLabel} di Card Tugas ${taskKey}.`;
     linkedDeal.activity_logs.unshift({
       id: `act_tlink_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
@@ -1920,6 +2005,9 @@ function ensureSalesCollections(db: Record<string, any>) {
     db.sales_settings = {
       ...DEFAULT_SALES_SETTINGS,
       ...db.sales_settings,
+      custom_bottlenecks: Array.isArray(db.sales_settings.custom_bottlenecks)
+        ? db.sales_settings.custom_bottlenecks
+        : [],
       stage_max_days: {
         ...DEFAULT_SALES_SETTINGS.stage_max_days,
         ...(db.sales_settings.stage_max_days || {}),
@@ -3177,12 +3265,12 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     // Flat reminder fields
     remind_before_days: Number(deal.reminder_config?.remind_before_days ?? deal.remind_before_days ?? 0),
     repeat_every_days: Number(deal.reminder_config?.repeat_every_days ?? deal.repeat_every_days ?? 0),
+    // Client requirement / initial message
+    client_message: String(deal.client_message || ""),
     // Per-stage bottleneck checklist history
-    bottleneck_label:
-      BOTTLENECK_LABEL_MAP[deal.bottleneck_type || "none"] ||
-      deal.bottleneck_type ||
-      "Lancar (Tanpa Hambatan)",
-    bottleneck_history: normalizeBottleneckHistoryList(deal),
+    bottleneck_type: deal.bottleneck_type === "no_reply" ? "no_response" : (deal.bottleneck_type || "none"),
+    bottleneck_label: resolveBottleneckLabel(deal.bottleneck_type || "none", db),
+    bottleneck_history: normalizeBottleneckHistoryList(deal, db),
     // Expected close date & month for forecasting
     expected_close_date: deal.expected_close_date || "",
     expected_close_month: deal.expected_close_date ? String(deal.expected_close_date).slice(0, 7) : "",
@@ -5060,6 +5148,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       client_pic_name: clientPicName,
       client_pic_phone: String(body.client_pic_phone || "").trim(),
       client_pic_email: String(body.client_pic_email || "").trim(),
+      client_message: String(body.client_message || "").trim(),
       sales_owner_id: salesOwnerId,
       product_interest: productInterest,
       deal_value: dealValue,
@@ -5089,7 +5178,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
           assistant_dm: body.reminder_config?.channels?.assistant_dm !== false,
         },
       },
-      bottleneck_type: String(body.bottleneck_type || "none"),
+      bottleneck_type: String(body.bottleneck_type || "none") === "no_reply" ? "no_response" : String(body.bottleneck_type || "none"),
       bottleneck_note: String(body.bottleneck_note || "").trim(),
       last_note: String(body.last_note || "").trim(),
       lost_reason: stage === "closed_lost" ? String(body.lost_reason || "").trim() : "",
@@ -5101,21 +5190,21 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
           : null,
       legal_tracker: {
         nda: {
-          status: stage === "nda" ? "drafting" : "not_started",
+          status: "not_started",
           draft_version: "v1.0",
           last_position: "us",
           pic_user_id: "",
-          started_at: stage === "nda" ? today : null,
+          started_at: null,
           updated_at: today,
           custom_followup_date: null,
           notes: "",
         },
         pks: {
-          status: stage === "pks" ? "drafting" : "not_started",
+          status: "not_started",
           draft_version: "v1.0",
           last_position: "us",
           pic_user_id: "",
-          started_at: stage === "pks" ? today : null,
+          started_at: null,
           updated_at: today,
           custom_followup_date: null,
           notes: "",
@@ -5124,9 +5213,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       invoice_tracker: {
         invoice_number: "",
         amount: dealValue,
-        status: stage === "po_invoice" ? "sent" : "not_sent",
-        sent_date: stage === "po_invoice" ? today : null,
-        due_date: stage === "po_invoice" ? addDaysIso(today, 14) : null,
+        status: "not_sent",
+        sent_date: null,
+        due_date: null,
         paid_date: null,
         pic_finance_id: "",
         custom_followup_date: null,
@@ -5170,10 +5259,16 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       updated_at: nowIso,
     };
 
+    if (body.custom_bottleneck_label && String(body.custom_bottleneck_label).trim()) {
+      const savedCustom = ensureCustomBottleneckOption(
+        db,
+        String(body.custom_bottleneck_label),
+        newDeal.bottleneck_type
+      );
+      if (savedCustom) newDeal.bottleneck_type = savedCustom.key;
+    }
+
     applyDealTrackerFieldsFromBody(newDeal, body, today, salesOwnerId, {
-      skipNdaNotStarted: stage === "nda",
-      skipPksNotStarted: stage === "pks",
-      skipInvoiceNotSent: stage === "po_invoice",
       actorUser: reqUser,
     });
     syncBottleneckHistoryEntry(newDeal, {
@@ -5273,24 +5368,6 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         deal.is_nurture = false;
       }
 
-      if (nextStage === "nda" && deal.legal_tracker.nda.status === "not_started") {
-        deal.legal_tracker.nda.status = "drafting";
-        deal.legal_tracker.nda.started_at = today;
-        justAutoPromotedNda = true;
-      }
-      if (nextStage === "pks" && deal.legal_tracker.pks.status === "not_started") {
-        deal.legal_tracker.pks.status = "drafting";
-        deal.legal_tracker.pks.started_at = today;
-        justAutoPromotedPks = true;
-      }
-      if (nextStage === "po_invoice" && (deal.invoice_tracker.status === "not_sent" || !deal.invoice_tracker.status)) {
-        deal.invoice_tracker.status = "sent";
-        deal.invoice_tracker.sent_date = today;
-        if (!deal.invoice_tracker.due_date) {
-          deal.invoice_tracker.due_date = addDaysIso(today, 14);
-        }
-        justAutoPromotedInvoice = true;
-      }
       if (nextStage === "closed_won") {
         deal.bottleneck_type = "none";
         if (!deal.client_lifecycle) deal.client_lifecycle = {};
@@ -5348,6 +5425,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       "client_pic_name",
       "client_pic_phone",
       "client_pic_email",
+      "client_message",
       "sales_owner_id",
       "product_interest",
       "next_action",
@@ -5360,6 +5438,17 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       if (body[f] !== undefined) {
         deal[f] = String(body[f] ?? "").trim();
       }
+    }
+    if (deal.bottleneck_type === "no_reply") {
+      deal.bottleneck_type = "no_response";
+    }
+    if (body.custom_bottleneck_label && String(body.custom_bottleneck_label).trim()) {
+      const savedCustom = ensureCustomBottleneckOption(
+        db,
+        String(body.custom_bottleneck_label),
+        deal.bottleneck_type
+      );
+      if (savedCustom) deal.bottleneck_type = savedCustom.key;
     }
 
     if (body.deal_value !== undefined) {
@@ -5659,22 +5748,29 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       body.stage && SALES_PIPELINE_STAGES.some((s) => s.id === body.stage)
         ? String(body.stage)
         : String(deal.stage || "lead");
-    const rawType = String(body.bottleneck_type || deal.bottleneck_type || "none");
+    const rawTypeRaw = String(body.bottleneck_type || deal.bottleneck_type || "none");
+    let rawType = rawTypeRaw === "no_reply" ? "no_response" : rawTypeRaw;
+    const customLabel = String(body.custom_label || body.bottleneck_label || "").trim();
     const note = String(body.note ?? body.bottleneck_note ?? "").trim();
+
+    if (customLabel) {
+      const savedCustom = ensureCustomBottleneckOption(db, customLabel, rawType);
+      if (savedCustom) rawType = savedCustom.key;
+    }
 
     if (rawType === "none" && !note) {
       return res.status(400).json({ detail: "Pilih kategori hambatan atau isi detail hambatan terlebih dahulu." });
     }
 
     const effectiveType = rawType !== "none" ? rawType : "client_slow_response";
-    deal.bottleneck_history = normalizeBottleneckHistoryList(deal);
+    deal.bottleneck_history = normalizeBottleneckHistoryList(deal, db);
 
     const newItem = {
       id: `bn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       stage: targetStage,
       stage_label: STAGE_LABEL_BY_ID[targetStage] || targetStage,
       bottleneck_type: effectiveType,
-      bottleneck_label: BOTTLENECK_LABEL_MAP[effectiveType] || effectiveType,
+      bottleneck_label: customLabel || resolveBottleneckLabel(effectiveType, db),
       note,
       solved: false,
       created_at: nowIso,
@@ -5703,7 +5799,47 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     saveDbToFile(false);
     broadcast({ type: "sales:changed", deal_id: deal.id });
 
-    res.json({ item: newItem, deal: decorateSalesDeal(deal, db) });
+    res.json({
+      item: newItem,
+      deal: decorateSalesDeal(deal, db),
+      custom_bottlenecks: db.sales_settings?.custom_bottlenecks || [],
+    });
+  });
+
+  // POST /api/sales/custom-bottlenecks — Add a reusable custom bottleneck option
+  app.post("/api/sales/custom-bottlenecks", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+    const label = String(req.body?.label || "").trim();
+    if (!label) {
+      return res.status(400).json({ detail: "Nama kategori hambatan wajib diisi." });
+    }
+    const created = ensureCustomBottleneckOption(db, label);
+    saveDbToFile(false);
+    broadcast({ type: "sales:changed" });
+    res.status(201).json({
+      item: created,
+      custom_bottlenecks: db.sales_settings?.custom_bottlenecks || [],
+    });
+  });
+
+  // DELETE /api/sales/custom-bottlenecks/:key — Remove a custom bottleneck option
+  app.delete("/api/sales/custom-bottlenecks/:key", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+    const targetKey = decodeURIComponent(String(req.params.key || "")).trim();
+    const list = Array.isArray(db.sales_settings?.custom_bottlenecks)
+      ? db.sales_settings.custom_bottlenecks
+      : [];
+    db.sales_settings.custom_bottlenecks = list.filter((c: any) => c && c.key !== targetKey);
+    saveDbToFile(false);
+    broadcast({ type: "sales:changed" });
+    res.json({
+      deleted: targetKey,
+      custom_bottlenecks: db.sales_settings.custom_bottlenecks,
+    });
   });
 
   // PATCH /api/sales/deals/:id/bottlenecks/:bnId — Toggle solved state (or update note) on a bottleneck record
@@ -5804,17 +5940,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (kindRaw === "legal_nda") {
       kind = "legal_nda";
       docType = "nda";
-      if (deal.legal_tracker?.nda && deal.legal_tracker.nda.status === "not_started") {
-        deal.legal_tracker.nda.status = "drafting";
-        deal.legal_tracker.nda.started_at = deal.legal_tracker.nda.started_at || today;
-      }
     } else if (kindRaw === "legal_pks") {
       kind = "legal_pks";
       docType = "pks";
-      if (deal.legal_tracker?.pks && deal.legal_tracker.pks.status === "not_started") {
-        deal.legal_tracker.pks.status = "drafting";
-        deal.legal_tracker.pks.started_at = deal.legal_tracker.pks.started_at || today;
-      }
     } else if (kindRaw === "legal") {
       kind = "legal";
     } else if (kindRaw === "finance" || kindRaw === "finance_invoice") {

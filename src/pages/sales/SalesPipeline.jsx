@@ -49,6 +49,7 @@ import {
   isLateStageDeal,
   BOTTLENECK_OPTIONS,
   BOTTLENECK_MAP,
+  mergeBottleneckOptions,
   LEGAL_STATUS_MAP,
   LEGAL_POSITION_MAP,
   INVOICE_STATUS_MAP,
@@ -1340,7 +1341,7 @@ export default function SalesPipeline() {
                 className="col-span-2 sm:col-span-1 h-9 w-full lg:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua Kondisi / Hambatan" },
-                  ...BOTTLENECK_OPTIONS.map((b) => ({
+                  ...mergeBottleneckOptions(overview?.settings?.custom_bottlenecks).map((b) => ({
                     value: b.key,
                     label: b.label,
                   })),
@@ -1479,7 +1480,11 @@ export default function SalesPipeline() {
                   ) : (
                     filteredDeals.map((d) => {
                       const st = STAGE_MAP[d.stage] || SALES_STAGES[0];
-                      const bn = BOTTLENECK_MAP[d.bottleneck_type];
+                      const bn =
+                        BOTTLENECK_MAP[d.bottleneck_type] ||
+                        (d.bottleneck_type && d.bottleneck_type !== "none"
+                          ? { key: d.bottleneck_type, label: d.bottleneck_label || d.bottleneck_type }
+                          : null);
                       const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
                       const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
                       const nextActionUrgent =
@@ -2485,6 +2490,20 @@ export default function SalesPipeline() {
         open={Boolean(selectedDeal) || createDrawerOpen}
         deal={createDrawerOpen ? null : selectedDeal}
         directory={directory}
+        customBottlenecks={overview?.settings?.custom_bottlenecks || []}
+        onCustomBottlenecksChanged={(nextCustom) => {
+          updateOverviewState((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  settings: {
+                    ...(prev.settings || {}),
+                    custom_bottlenecks: nextCustom,
+                  },
+                }
+              : prev
+          );
+        }}
         me={me}
         canDelete={Boolean(overview?.can_manage_settings)}
         onClose={() => {

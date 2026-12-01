@@ -607,8 +607,8 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
               />
             </Row>
 
-            <Row label={tr("task_field_brand", "IP / Brand")}><LabelPicker value={f.label_ids} onChange={set("label_ids")} testid="task-label-picker" /></Row>
-            <Row label={tr("task_field_item_type", "Jenis Item")}><ItemPicker value={f.item_type} onChange={set("item_type")} testid="task-item-picker" /></Row>
+            <Row label={tr("task_field_brand", "IP / Brand")}><LabelPicker value={f.label_ids} onChange={set("label_ids")} department={f.department || activeTargetBoard?.department || ""} testid="task-label-picker" /></Row>
+            <Row label={tr("task_field_item_type", "Jenis Item")}><ItemPicker value={f.item_type} onChange={set("item_type")} department={f.department || activeTargetBoard?.department || ""} testid="task-item-picker" /></Row>
             <Row label={tr("task_field_link_url", "Preview")}>
               <div className="space-y-1.5">
                 <input value={f.link_url} onChange={set("link_url")} placeholder="https://…" className={inp} data-testid="task-link-input" />

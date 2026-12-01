@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { MessageSquare, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil, ImagePlus, Loader2, Download } from "lucide-react";
 import { toast } from "sonner";
@@ -1731,46 +1732,49 @@ export function CommentItem({ c, t, reload, showCheckpoint }) {
         </div>
       </div>
 
-      {previewImg && (
-        <div
-          className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
-          onClick={() => setPreviewImg(null)}
-          role="dialog"
-          aria-modal="true"
-        >
+      {previewImg &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="relative flex max-h-[90vh] max-w-[90vw] flex-col items-center gap-3"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-[100] !m-0 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-xs"
+            onClick={() => setPreviewImg(null)}
+            role="dialog"
+            aria-modal="true"
           >
-            <div className="flex w-full items-center justify-between gap-3 rounded-xl bg-slate-900/90 px-4 py-2 text-xs text-white">
-              <span className="truncate font-semibold">{previewImg.name}</span>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={`${previewImg.src}${previewImg.src.includes("?") ? "&" : "?"}download=1`}
-                  download={previewImg.name}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-semibold hover:bg-white/25"
-                >
-                  <Download size={13} />
-                  <span>Unduh</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setPreviewImg(null)}
-                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
-                  aria-label="Tutup pratinjau"
-                >
-                  <X size={15} />
-                </button>
+            <div
+              className="relative flex max-h-[90vh] max-w-[90vw] flex-col items-center gap-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex w-full items-center justify-between gap-3 rounded-xl bg-slate-900/90 px-4 py-2 text-xs text-white">
+                <span className="truncate font-semibold">{previewImg.name}</span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={`${previewImg.src}${previewImg.src.includes("?") ? "&" : "?"}download=1`}
+                    download={previewImg.name}
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-semibold hover:bg-white/25"
+                  >
+                    <Download size={13} />
+                    <span>Unduh</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewImg(null)}
+                    className="flex h-7 w-7 items-center justify-center rounded-lg bg-white/15 hover:bg-white/25 cursor-pointer"
+                    aria-label="Tutup pratinjau"
+                  >
+                    <X size={15} />
+                  </button>
+                </div>
               </div>
+              <img
+                src={previewImg.src}
+                alt={previewImg.name}
+                className="max-h-[78vh] max-w-[88vw] rounded-2xl object-contain shadow-2xl"
+              />
             </div>
-            <img
-              src={previewImg.src}
-              alt={previewImg.name}
-              className="max-h-[78vh] max-w-[88vw] rounded-2xl object-contain shadow-2xl"
-            />
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }

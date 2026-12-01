@@ -7,7 +7,7 @@ import { PRIORITY, fmtDate, Avatar, AvatarStack, getTaskCompliance, getTaskCompl
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { TaskCard } from "./Board";
-import { ItemPicker, ItemChip, getItemMeta, itemStyle } from "./fields";
+import { ItemPicker, ItemChip, getItemMeta, getItemTypesForDivision, itemStyle } from "./fields";
 import { getBoardAssigneeScope } from "./boardScope";
 
 const MONTH_OPTIONS = [
@@ -153,7 +153,7 @@ function LazyPopover({
   );
 }
 
-function LazyItemPickerCell({ value, onChange, testid, itemMeta, itemBtnStyle }) {
+function LazyItemPickerCell({ value, onChange, department = "", testid, itemMeta, itemBtnStyle }) {
   const [mounted, setMounted] = useState(false);
   const triggerClass = `flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full px-2.5 text-xs font-semibold cursor-pointer outline-none focus:outline-none transition-colors duration-100 hover:opacity-90 border ${
     itemMeta ? "" : "border-transparent bg-surface2 text-sub hover:bg-surface2/80 font-medium"
@@ -184,6 +184,7 @@ function LazyItemPickerCell({ value, onChange, testid, itemMeta, itemBtnStyle })
       defaultOpen
       value={value}
       onChange={onChange}
+      department={department}
       testid={testid}
       trigger={
         <button
@@ -596,12 +597,17 @@ const Cell = memo(function Cell({
       );
     }
     case "item_type": {
-      const itemMeta = taskItem.item_type ? getItemMeta(taskItem.item_type, ws?.item_types) : null;
+      const taskDept = taskItem.department || "";
+      const divItemTypes = getItemTypesForDivision(ws, taskDept);
+      const itemMeta = taskItem.item_type
+        ? getItemMeta(taskItem.item_type, [...divItemTypes, ...(ws?.item_types || [])])
+        : null;
       const itemBtnStyle = itemMeta ? itemStyle(itemMeta) : undefined;
       return (
         <LazyItemPickerCell
           value={taskItem.item_type}
           onChange={(v) => patch(taskItem, { item_type: v })}
+          department={taskDept}
           testid={`sheet-item-${taskItem.id}`}
           itemMeta={itemMeta}
           itemBtnStyle={itemBtnStyle}

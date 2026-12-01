@@ -1463,6 +1463,13 @@ export function AppProvider({ children }) {
           emit(evt);
           return;
         }
+        if (evt.type === "labels:changed") {
+          api.get("/labels").then((r) => {
+            if (Array.isArray(r.data)) setLabels(r.data);
+          }).catch(() => {});
+          emit(evt);
+          return;
+        }
         if (evt.type === "workspace:changed" || evt.type === "workspace:updated") {
           if (evt.data && typeof evt.data === "object") {
             if (Array.isArray(evt.data.deleted_checkpoint_template_ids) && evt.data.deleted_checkpoint_template_ids.length > 0) {

@@ -831,6 +831,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       const delSet = new Set(delList.map(String));
       setTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
       setArchivedTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
+      loadBoards();
       return;
     }
     if (e.type !== "tasks:changed") return;
@@ -840,6 +841,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       const delSet = new Set(delList.map(String));
       setTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
       setArchivedTasks((prev) => prev.filter((x) => !delSet.has(String(x.id))));
+      loadBoards();
       return;
     }
     if (e.task?.id) {
@@ -848,7 +850,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     }
     load({ archiveOnly: isArchiveMode });
     if (isListReportMode) loadArchived();
-  }), [subscribe, load, loadArchived, upsertTaskImmediately, isArchiveMode, isListReportMode]);
+    loadBoards();
+  }), [subscribe, load, loadArchived, loadBoards, upsertTaskImmediately, isArchiveMode, isListReportMode]);
   const open = useCallback((id) => {
     if (!id) return;
     setParams((prev) => {
@@ -978,6 +981,49 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
   const activeBoardObj = useMemo(() => boards.find((b) => b.id === boardId), [boards, boardId]);
   const activeBoardName = activeBoardObj?.name || t("tasks_all_boards", "Semua Board");
   const activeDivisionName = activeBoardObj?.department || (!boardId && !isAdmin ? me?.department : "") || "";
+  const liveBoardTaskCounts = useMemo(() => {
+    const source = isArchiveMode
+      ? (Array.isArray(ctxTasks) ? ctxTasks : [])
+      : (Array.isArray(tasks) && tasks.length > 0 ? tasks : Array.isArray(ctxTasks) ? ctxTasks : []);
+    if (!Array.isArray(source) || !Array.isArray(boards)) return null;
+    if (source.length === 0 && !hasCompletedInitialHydrate()) return null;
+
+    const counts = new Map();
+    const activeItems = source.filter((item) => {
+      if (!item || item.archived) return false;
+      if (projectId && item.project_id !== projectId) return false;
+      return true;
+    });
+
+    for (const b of boards) {
+      if (!b?.id) continue;
+      const bDept = String(b.department || "").trim().toLowerCase();
+      const isCollab = isBoardCollaborative(b);
+      let c = 0;
+      for (const item of activeItems) {
+        if (item.board_id === b.id) {
+          c += 1;
+        } else if (!item.board_id && !isCollab && bDept) {
+          const tDept = String(item.department || "").trim().toLowerCase();
+          if (tDept && tDept === bDept) c += 1;
+        }
+      }
+      counts.set(b.id, c);
+    }
+    return counts;
+  }, [isArchiveMode, tasks, ctxTasks, boards, projectId]);
+
+  const getBoardTaskCount = useCallback(
+    (b) => {
+      if (!b?.id) return 0;
+      if (liveBoardTaskCounts && liveBoardTaskCounts.has(b.id)) {
+        return liveBoardTaskCounts.get(b.id);
+      }
+      return b.task_count || 0;
+    },
+    [liveBoardTaskCounts]
+  );
+
   const activeStatuses = useMemo(
     () => (getStatusesForDivision ? getStatusesForDivision(activeDivisionName) : statuses),
     [getStatusesForDivision, activeDivisionName, statuses]
@@ -1216,7 +1262,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           const divisionBoards = displayedBoards.filter((b) => !isBoardCollaborative(b));
           const projectBoards = displayedBoards.filter((b) => isBoardCollaborative(b));
           const allBoardsLabel = projectId ? t("tasks_all_project_boards", "Semua Board Proyek") : t("tasks_all_boards", "Semua Board");
-          const currentLabel = currentBoard ? `${currentBoard.name} · ${currentBoard.task_count || 0}` : allBoardsLabel;
+          const currentLabel = currentBoard ? `${currentBoard.name} · ${getBoardTaskCount(currentBoard)}` : allBoardsLabel;
 
           const renderBoardOption = (b, isProjectBoard = false) => {
             const selected = boardId === b.id;
@@ -1241,7 +1287,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 >
                   <span className="truncate">
                     {b.name}
-                    {isProjectBoard ? ` · ${t("board_project_tag", "Proyek")}` : ""} · {b.task_count || 0}
+                    {isProjectBoard ? ` · ${t("board_project_tag", "Proyek")}` : ""} · {getBoardTaskCount(b)}
                   </span>
                   {selected && <Check className="h-3.5 w-3.5 shrink-0 text-brand ml-auto" />}
                 </button>

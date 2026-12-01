@@ -42,6 +42,7 @@ import {
   STAGE_MAP,
   BOTTLENECK_OPTIONS,
   BOTTLENECK_MAP,
+  mergeBottleneckOptions,
   LEGAL_STATUS_OPTIONS,
   LEGAL_POSITION_OPTIONS,
   INVOICE_STATUS_OPTIONS,
@@ -65,6 +66,7 @@ const EMPTY_FORM = {
   client_pic_name: "",
   client_pic_phone: "",
   client_pic_email: "",
+  client_message: "",
   sales_owner_id: "",
   product_interest: "",
   deal_value: "",
@@ -129,6 +131,7 @@ function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, 
       client_pic_name: deal.client_pic_name || "",
       client_pic_phone: deal.client_pic_phone || "",
       client_pic_email: deal.client_pic_email || "",
+      client_message: deal.client_message || "",
       sales_owner_id: deal.sales_owner_id || me?.user_id || "",
       product_interest: deal.product_interest || "",
       deal_value:
@@ -146,7 +149,7 @@ function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, 
       remind_before_days: Number(deal.remind_before_days ?? 0),
       repeat_every_days: Number(deal.repeat_every_days ?? 0),
       custom_reminder_note: deal.custom_reminder_note || "",
-      bottleneck_type: deal.bottleneck_type || "none",
+      bottleneck_type: deal.bottleneck_type === "no_reply" ? "no_response" : (deal.bottleneck_type || "none"),
       bottleneck_note: deal.bottleneck_note || "",
       bottleneck_history: Array.isArray(deal.bottleneck_history) ? deal.bottleneck_history : [],
       last_note: deal.last_note || "",
@@ -172,7 +175,11 @@ function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, 
           : deal.deal_value !== null && deal.deal_value !== undefined && deal.deal_value !== ""
             ? parseIdrDigits(Number(deal.deal_value))
             : "",
-      invoice_status: deal.invoice_status || "not_sent",
+      invoice_status: ["not_sent", "sent", "paid", "overdue"].includes(deal.invoice_status)
+        ? deal.invoice_status
+        : deal.invoice_status
+        ? "sent"
+        : "not_sent",
       invoice_sent_date: deal.invoice_sent_date ? String(deal.invoice_sent_date).slice(0, 10) : "",
       invoice_due_date: deal.invoice_due_date ? String(deal.invoice_due_date).slice(0, 10) : "",
       invoice_paid_date: deal.invoice_paid_date ? String(deal.invoice_paid_date).slice(0, 10) : "",
@@ -506,6 +513,8 @@ export default function SalesDealDrawer({
   open,
   deal,
   directory = [],
+  customBottlenecks = [],
+  onCustomBottlenecksChanged,
   me,
   canDelete = false,
   onClose,
@@ -523,9 +532,41 @@ export default function SalesDealDrawer({
   const [justAssignedKinds, setJustAssignedKinds] = useState({});
   const [savingBottleneck, setSavingBottleneck] = useState(false);
   const [togglingBnId, setTogglingBnId] = useState(null);
+  const [localCustomBottlenecks, setLocalCustomBottlenecks] = useState([]);
+  const [showCustomBnInput, setShowCustomBnInput] = useState(false);
+  const [customBnDraft, setCustomBnDraft] = useState("");
+  const [savingCustomBn, setSavingCustomBn] = useState(false);
   const [sendingFeedbackTarget, setSendingFeedbackTarget] = useState(null);
   const [localFeedbackLogs, setLocalFeedbackLogs] = useState({ nda: null, pks: null, invoice: null });
   const [deleting, setDeleting] = useState(false);
+
+  const mergedBottleneckOptions = useMemo(() => {
+    const combined = mergeBottleneckOptions([
+      ...(Array.isArray(customBottlenecks) ? customBottlenecks : []),
+      ...localCustomBottlenecks,
+    ]);
+    if (
+      form.bottleneck_type &&
+      form.bottleneck_type !== "none" &&
+      !combined.some((b) => b.key === form.bottleneck_type)
+    ) {
+      combined.push({
+        key: form.bottleneck_type,
+        label: deal?.bottleneck_label || form.bottleneck_type,
+        tone: "amber",
+        isCustom: true,
+      });
+    }
+    return combined;
+  }, [customBottlenecks, localCustomBottlenecks, form.bottleneck_type, deal?.bottleneck_label]);
+
+  const mergedBottleneckMap = useMemo(
+    () => ({
+      ...BOTTLENECK_MAP,
+      ...Object.fromEntries(mergedBottleneckOptions.map((b) => [b.key, b])),
+    }),
+    [mergedBottleneckOptions]
+  );
 
   // Track active drawer session & user-edited fields so background WebSocket/overview
   // refreshes never overwrite unsaved edits or kick the user back to Tab 1.
@@ -662,26 +703,6 @@ export default function SalesDealDrawer({
     setForm((prev) => {
       const next = { ...prev, [key]: val };
       if (key === "stage") {
-        if (val === "nda" && next.nda_status === "not_started") {
-          next.nda_status = "drafting";
-          dirtyFieldsRef.current.add("nda_status");
-        }
-        if (val === "pks" && next.pks_status === "not_started") {
-          next.pks_status = "drafting";
-          dirtyFieldsRef.current.add("pks_status");
-        }
-        if (val === "po_invoice" && (!next.invoice_status || next.invoice_status === "not_sent")) {
-          next.invoice_status = "sent";
-          dirtyFieldsRef.current.add("invoice_status");
-          if (!next.invoice_sent_date) {
-            next.invoice_sent_date = addDaysIsoDate(0);
-            dirtyFieldsRef.current.add("invoice_sent_date");
-          }
-          if (!next.invoice_due_date) {
-            next.invoice_due_date = addDaysIsoDate(14);
-            dirtyFieldsRef.current.add("invoice_due_date");
-          }
-        }
         if (val === "closed_won") {
           if (!next.contract_start_date) {
             next.contract_start_date = addDaysIsoDate(0);
@@ -707,6 +728,35 @@ export default function SalesDealDrawer({
       }
       return next;
     });
+  };
+
+  const handleAddCustomBottleneckOption = async () => {
+    const clean = customBnDraft.trim();
+    if (!clean || savingCustomBn) return;
+    setSavingCustomBn(true);
+    try {
+      const { data } = await api.post("/sales/custom-bottlenecks", { label: clean });
+      const created = data?.item;
+      const nextList = Array.isArray(data?.custom_bottlenecks)
+        ? data.custom_bottlenecks
+        : created
+        ? [...localCustomBottlenecks, created]
+        : localCustomBottlenecks;
+      setLocalCustomBottlenecks(nextList);
+      onCustomBottlenecksChanged?.(nextList);
+      if (created?.key) {
+        setField("bottleneck_type", created.key);
+      }
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+      setCustomBnDraft("");
+      setShowCustomBnInput(false);
+      toast.success(`Kategori hambatan "${created?.label || clean}" ditambahkan`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal menambahkan hambatan custom");
+    } finally {
+      setSavingCustomBn(false);
+    }
   };
 
   const handleSave = async (e) => {
@@ -808,7 +858,7 @@ export default function SalesDealDrawer({
         stage: form.stage || "lead",
         stage_label: stageMeta.label,
         bottleneck_type: effectiveBt,
-        bottleneck_label: BOTTLENECK_MAP[effectiveBt]?.label || effectiveBt,
+        bottleneck_label: mergedBottleneckMap[effectiveBt]?.label || effectiveBt,
         note,
         solved: false,
         created_at: new Date().toISOString(),
@@ -1527,6 +1577,19 @@ export default function SalesDealDrawer({
                       className={dateCls}
                     />
                   </div>
+
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      Pesan / Kebutuhan Klien
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={form.client_message}
+                      onChange={(e) => setField("client_message", e.target.value)}
+                      placeholder="Catat pesan awal dari klien atau detail kebutuhan, ruang lingkup, dan permintaan khusus mereka..."
+                      className={`${areaCls} min-h-[88px] resize-y leading-relaxed`}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -1696,16 +1759,53 @@ export default function SalesDealDrawer({
 
                 <div className="space-y-3">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Kategori Hambatan
-                    </label>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <label className="text-xs font-semibold text-sub">
+                        Kategori Hambatan
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setShowCustomBnInput((v) => !v)}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold text-brand transition hover:bg-brand/10 cursor-pointer"
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>{showCustomBnInput ? "Tutup" : "Tambah Hambatan Custom"}</span>
+                      </button>
+                    </div>
+
+                    {showCustomBnInput && (
+                      <div className="mb-2.5 flex items-center gap-2 rounded-xl border border-brand/25 bg-surface p-2">
+                        <input
+                          type="text"
+                          value={customBnDraft}
+                          onChange={(e) => setCustomBnDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleAddCustomBottleneckOption();
+                            }
+                          }}
+                          placeholder="Ketik kategori hambatan baru..."
+                          className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface2/50 px-2.5 text-xs font-medium text-ink outline-none focus:border-brand"
+                        />
+                        <button
+                          type="button"
+                          disabled={!customBnDraft.trim() || savingCustomBn}
+                          onClick={handleAddCustomBottleneckOption}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-brand px-3 text-xs font-bold text-white transition hover:opacity-95 disabled:opacity-45 cursor-pointer"
+                        >
+                          {savingCustomBn ? "..." : "Simpan"}
+                        </button>
+                      </div>
+                    )}
+
                     <div className="flex items-center gap-2">
                       <div className="min-w-0 flex-1">
                         <AppSelect
                           value={form.bottleneck_type}
                           onValueChange={(v) => setField("bottleneck_type", v)}
                           className={selCls}
-                          options={BOTTLENECK_OPTIONS.map((b) => ({
+                          options={mergedBottleneckOptions.map((b) => ({
                             value: b.key,
                             label: b.label,
                           }))}
@@ -1755,7 +1855,7 @@ export default function SalesDealDrawer({
                         const stLabel = item.stage_label || stMeta?.label || item.stage;
                         const bnLabel =
                           item.bottleneck_label ||
-                          BOTTLENECK_MAP[item.bottleneck_type]?.label ||
+                          mergedBottleneckMap[item.bottleneck_type]?.label ||
                           item.bottleneck_type;
                         return (
                           <label

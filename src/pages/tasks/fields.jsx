@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Plus, X, FileText, Check, ChevronDown, Palette, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
@@ -277,13 +277,62 @@ export function StatusSelect({ value, onChange, testid, statuses: propStatuses }
   );
 }
 
-export function LabelPicker({ value = [], onChange, testid = "label-picker" }) {
+export function LabelPicker({ value = [], onChange, department = "", testid = "label-picker" }) {
   const { labels, reloadLabels, t: tr } = useApp();
   const [name, setName] = useState("");
   const [color, setColor] = useState(CARD_COLORS[5]);
+  const [deletingId, setDeletingId] = useState(null);
+
+  const cleanDept = String(department || "").trim();
+  const deptKey = cleanDept.toLowerCase();
+
+  const visibleLabels = useMemo(() => {
+    return (Array.isArray(labels) ? labels : []).filter((l) => {
+      if (!l || l.archived) return false;
+      const lblDept = String(l.department || "").trim().toLowerCase();
+      if (deptKey) {
+        if (lblDept) return lblDept === deptKey;
+        const hiddenDepts = Array.isArray(l.hidden_departments)
+          ? l.hidden_departments.map((d) => String(d || "").trim().toLowerCase())
+          : [];
+        return !hiddenDepts.includes(deptKey);
+      }
+      return !lblDept;
+    });
+  }, [labels, deptKey]);
+
   const create = async () => {
-    try { const { data } = await api.post("/labels", { name, color }); await reloadLabels(); onChange([...value, data.id]); setName(""); } catch (e) { toast.error(errMsg(e)); }
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    try {
+      const payload = { name: trimmed, color, ...(cleanDept ? { department: cleanDept } : {}) };
+      const { data } = await api.post("/labels", payload);
+      await reloadLabels();
+      onChange([...value, data.id]);
+      setName("");
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
   };
+
+  const removeLabel = async (lbl) => {
+    if (!lbl?.id || deletingId) return;
+    setDeletingId(lbl.id);
+    try {
+      const query = cleanDept ? `?department=${encodeURIComponent(cleanDept)}` : "";
+      await api.delete(`/labels/${encodeURIComponent(lbl.id)}${query}`);
+      if (value.includes(lbl.id)) {
+        onChange(value.filter((x) => x !== lbl.id));
+      }
+      await reloadLabels();
+      toast.success(`Label "${lbl.name}" dihapus${cleanDept ? ` untuk divisi ${cleanDept}` : ""}`);
+    } catch (e) {
+      toast.error(errMsg(e, "Gagal menghapus label"));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   return (
     <Popover>
       <PopoverTrigger asChild>
@@ -292,14 +341,63 @@ export function LabelPicker({ value = [], onChange, testid = "label-picker" }) {
         </button>
       </PopoverTrigger>
       <PopoverContent className="w-72 bg-surface p-2" align="start">
-        <div className="max-h-56 overflow-y-auto">
-          {labels.filter((l) => !l.archived).map((l) => { const on = value.includes(l.id); return (
-            <button key={l.id} type="button" onClick={() => onChange(on ? value.filter((x) => x !== l.id) : [...value, l.id])} className="flex w-full items-center gap-2 rounded-lg p-1.5 hover:bg-surface2" data-testid={`label-option-${l.id}`}>
-              <span className="flex h-4 w-4 items-center justify-center rounded border">{on && <Check size={12} />}</span><LabelChip label={l} small />
-            </button>); })}
+        {cleanDept && (
+          <div className="mb-1.5 flex items-center justify-between border-b border-border/60 px-1.5 pb-1.5">
+            <span className="text-[11px] font-bold text-sub">
+              IP / Brand · <span className="text-ink">{cleanDept}</span>
+            </span>
+          </div>
+        )}
+        <div className="max-h-56 overflow-y-auto space-y-0.5">
+          {visibleLabels.length > 0 ? (
+            visibleLabels.map((l) => {
+              const on = value.includes(l.id);
+              return (
+                <div key={l.id} className="group flex w-full items-center gap-1 rounded-lg hover:bg-surface2">
+                  <button
+                    type="button"
+                    onClick={() => onChange(on ? value.filter((x) => x !== l.id) : [...value, l.id])}
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-lg p-1.5 text-left cursor-pointer"
+                    data-testid={`label-option-${l.id}`}
+                  >
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded border">{on && <Check size={12} />}</span>
+                    <LabelChip label={l} small />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={deletingId === l.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeLabel(l);
+                    }}
+                    title={`Hapus "${l.name}"${cleanDept ? ` dari divisi ${cleanDept}` : ""}`}
+                    className="mr-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-sub/50 opacity-0 transition group-hover:opacity-100 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              );
+            })
+          ) : (
+            <p className="py-3 text-center text-xs text-sub">
+              Belum ada IP / Brand{cleanDept ? ` untuk divisi ${cleanDept}` : ""}.
+            </p>
+          )}
         </div>
         <div className="mt-2 flex items-center gap-1 border-t pt-2">
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={tr("task_field_new_label_ph", "Label baru")} className="h-8 min-w-0 flex-1 rounded-lg border bg-surface2 px-3 text-xs" data-testid="new-label-input" />
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                create();
+              }
+            }}
+            placeholder={cleanDept ? `Tambah IP / Brand (${cleanDept})` : tr("task_field_new_label_ph", "Label baru")}
+            className="h-8 min-w-0 flex-1 rounded-lg border bg-surface2 px-3 text-xs"
+            data-testid="new-label-input"
+          />
           <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="h-8 w-8 rounded" aria-label={tr("task_field_label_color_aria", "Warna label")} />
           <button type="button" onClick={create} disabled={!name.trim()} className="btn-accent h-8 px-2 text-xs disabled:opacity-40" data-testid="create-label-btn">{tr("task_field_add_btn", "Tambah")}</button>
         </div>
@@ -371,10 +469,22 @@ export const itemStyle = (c) => {
   };
 };
 
-export function ItemChip({ name, small, className = "" }) {
+export function getItemTypesForDivision(ws, department = "") {
+  const deptKey = String(department || "").trim().toLowerCase();
+  if (deptKey && ws?.item_types_by_division && Array.isArray(ws.item_types_by_division[deptKey])) {
+    return ws.item_types_by_division[deptKey];
+  }
+  const hasConfiguredGlobal =
+    Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured);
+  return hasConfiguredGlobal ? ws.item_types : DEFAULT_ITEM_TYPES;
+}
+
+export function ItemChip({ name, department = "", small, className = "" }) {
   const { ws } = useApp();
   if (!name) return null;
-  const meta = getItemMeta(name, ws?.item_types);
+  const divList = getItemTypesForDivision(ws, department);
+  const allFallback = [...divList, ...(Array.isArray(ws?.item_types) ? ws.item_types : [])];
+  const meta = getItemMeta(name, allFallback);
   const style = itemStyle(meta);
   return (
     <span
@@ -389,7 +499,7 @@ export function ItemChip({ name, small, className = "" }) {
   );
 }
 
-export function ItemPicker({ value, onChange, testid = "item-picker", trigger, defaultOpen = false }) {
+export function ItemPicker({ value, onChange, department = "", testid = "item-picker", trigger, defaultOpen = false }) {
   const { ws, reloadWs, setSession, t: tr } = useApp();
   const [open, setOpen] = useState(defaultOpen);
   const [q, setQ] = useState("");
@@ -399,10 +509,11 @@ export function ItemPicker({ value, onChange, testid = "item-picker", trigger, d
   const [confirmDeleteName, setConfirmDeleteName] = useState(null);
   const [deletingName, setDeletingName] = useState(null);
 
-  // Authoritative workspace item_types when configured, fallback to DEFAULT_ITEM_TYPES
-  const hasConfiguredList =
-    Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured);
-  const sourceList = hasConfiguredList ? ws.item_types : DEFAULT_ITEM_TYPES;
+  const cleanDept = String(department || "").trim();
+  const deptKey = cleanDept.toLowerCase();
+
+  // Authoritative per-division item_types when configured, fallback to global workspace item_types / DEFAULT_ITEM_TYPES
+  const sourceList = getItemTypesForDivision(ws, cleanDept);
   const combinedMap = new Map();
   sourceList.forEach((item) => item?.name && combinedMap.set(item.name.toLowerCase(), item));
   const all = Array.from(combinedMap.values());
@@ -427,12 +538,28 @@ export function ItemPicker({ value, onChange, testid = "item-picker", trigger, d
       name: finalName,
       color: finalColor,
       text_color: isDark ? "#FFFFFF" : "#1E293B",
-      border_color: isDark ? finalColor : undefined
+      border_color: isDark ? finalColor : undefined,
+      ...(cleanDept ? { department: cleanDept } : {}),
     };
     try {
-      await api.post("/item-types", payload);
+      const { data } = await api.post("/item-types", payload);
+      if (setSession && data?.item_types_by_division && deptKey) {
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                workspace: {
+                  ...(prev.workspace || {}),
+                  item_types_by_division: data.item_types_by_division,
+                },
+              }
+            : prev
+        );
+      }
       await reloadWs();
-      toast.success(`${tr("task_field_item_added_prefix", "Item")} "${finalName}" ${tr("task_field_item_added_suffix", "berhasil ditambahkan!")}`);
+      toast.success(
+        `${tr("task_field_item_added_prefix", "Item")} "${finalName}" ${tr("task_field_item_added_suffix", "berhasil ditambahkan!")}${cleanDept ? ` (${cleanDept})` : ""}`
+      );
       pick(finalName);
     } catch (e) {
       toast.error(errMsg(e));
@@ -444,29 +571,41 @@ export function ItemPicker({ value, onChange, testid = "item-picker", trigger, d
     if (!targetName || deletingName) return;
     setDeletingName(targetName);
     try {
-      const { data } = await api.delete(`/item-types/${encodeURIComponent(targetName)}`);
+      const query = cleanDept ? `?department=${encodeURIComponent(cleanDept)}` : "";
+      const { data } = await api.delete(`/item-types/${encodeURIComponent(targetName)}${query}`);
       const nextTypes = Array.isArray(data?.item_types)
         ? data.item_types
         : all.filter((x) => x.name.toLowerCase() !== targetName.toLowerCase());
       if (setSession) {
-        setSession((prev) =>
-          prev
-            ? {
-                ...prev,
-                workspace: {
-                  ...(prev.workspace || {}),
-                  item_types: nextTypes,
-                  item_types_configured: true,
+        setSession((prev) => {
+          if (!prev) return prev;
+          if (deptKey) {
+            return {
+              ...prev,
+              workspace: {
+                ...(prev.workspace || {}),
+                item_types_by_division: data?.item_types_by_division || {
+                  ...(prev.workspace?.item_types_by_division || {}),
+                  [deptKey]: nextTypes,
                 },
-              }
-            : prev
-        );
+              },
+            };
+          }
+          return {
+            ...prev,
+            workspace: {
+              ...(prev.workspace || {}),
+              item_types: nextTypes,
+              item_types_configured: true,
+            },
+          };
+        });
       }
       if (value && value.toLowerCase() === targetName.toLowerCase()) {
         onChange(null);
       }
       setConfirmDeleteName(null);
-      toast.success(`Jenis item "${targetName}" dihapus`);
+      toast.success(`Jenis item "${targetName}" dihapus${cleanDept ? ` untuk divisi ${cleanDept}` : ""}`);
       reloadWs().catch(() => {});
     } catch (e) {
       toast.error(errMsg(e, "Gagal menghapus jenis item"));
@@ -519,12 +658,19 @@ export function ItemPicker({ value, onChange, testid = "item-picker", trigger, d
             className={`${inp} flex items-center justify-between text-left cursor-pointer transition-colors hover:border-brand/40`}
             data-testid={testid}
           >
-            {value ? <ItemChip name={value} /> : <span className="text-sub text-xs">{tr("task_field_item_ph", "Pilih jenis item...")}</span>}
+            {value ? <ItemChip name={value} department={cleanDept} /> : <span className="text-sub text-xs">{tr("task_field_item_ph", "Pilih jenis item...")}</span>}
             <ChevronDown size={14} className="text-sub shrink-0 ml-1.5" />
           </button>
         )}
       </PopoverTrigger>
       <PopoverContent className="w-80 bg-surface p-3 shadow-xl rounded-2xl border border-slate-200 dark:border-slate-800" align="start">
+        {cleanDept && (
+          <div className="mb-2 flex items-center justify-between px-0.5">
+            <span className="text-[11px] font-bold text-sub">
+              Jenis Item · <span className="text-ink">{cleanDept}</span>
+            </span>
+          </div>
+        )}
         {/* Search header */}
         <div className="relative">
           <input
@@ -570,7 +716,7 @@ export function ItemPicker({ value, onChange, testid = "item-picker", trigger, d
                     }`}
                     data-testid={`${testid}-option-${slugTestId}`}
                   >
-                    <ItemChip name={i.name} />
+                    <ItemChip name={i.name} department={cleanDept} />
                     {isSelected && !isConfirming && (
                       <Check size={14} className="text-brand shrink-0 ml-1.5" strokeWidth={2.5} />
                     )}

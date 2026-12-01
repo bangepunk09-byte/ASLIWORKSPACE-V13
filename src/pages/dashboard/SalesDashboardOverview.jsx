@@ -1174,6 +1174,7 @@ export default function SalesDashboardOverview({
             open={Boolean(selectedDealId) || Boolean(createOpen)}
             deal={selectedDealId ? selectedDeal : null}
             directory={directory}
+            customBottlenecks={overview?.settings?.custom_bottlenecks || []}
             me={me}
             canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
             onClose={() => {
