@@ -24,7 +24,7 @@ import {
   Minimize2,
   Flame,
 } from "lucide-react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
@@ -62,6 +62,8 @@ import {
   formatRelativeDayLabel,
   buildSalesWhatsAppUrl,
   buildSalesMailtoUrl,
+  resolveDealFollowUpTarget,
+  buildSalesLegalFollowUpMessage,
   exportSalesDealsToCsv,
   exportSalesDealsToExcel,
   readCachedSalesOverview,
@@ -115,11 +117,12 @@ const DEFAULT_PIPELINE_COL_WIDTHS = {
   followup: 255,
   legal: 145,
   pic: 80,
-  aksi: 76,
+  aksi: 84,
 };
 
 export default function SalesPipeline() {
-  const { me, users, canAccessSales, salesPersona, subscribe, reloadTasks, t } = useApp();
+  const { me, users, tasks = [], canAccessSales, salesPersona, subscribe, reloadTasks, t } = useApp();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const currentUserId = me?.user_id || null;
@@ -128,6 +131,7 @@ export default function SalesPipeline() {
   const [refreshing, setRefreshing] = useState(false);
   const [runningReminders, setRunningReminders] = useState(false);
   const [creatingTaskForDealId, setCreatingTaskForDealId] = useState(null);
+  const [openingLegalDmDealId, setOpeningLegalDmDealId] = useState(null);
   const [updatingStageDealId, setUpdatingStageDealId] = useState(null);
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_sales_wide_layout");
 
@@ -150,6 +154,7 @@ export default function SalesPipeline() {
 
   // Modals / Drawers
   const [selectedDealId, setSelectedDealId] = useState(null);
+  const [selectedDealInitialTab, setSelectedDealInitialTab] = useState("utama");
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState("jadwal");
@@ -632,6 +637,64 @@ export default function SalesPipeline() {
     }
   };
 
+  const handleFollowUpLegalTeam = async (dealObj, targetInfo, e) => {
+    e?.stopPropagation?.();
+    if (!dealObj) return;
+    const target =
+      targetInfo || resolveDealFollowUpTarget(dealObj, { liveTasks: tasks, directory });
+    const pic = target.assignedPic;
+
+    if (pic?.user_id) {
+      if (pic.user_id === me?.user_id) {
+        if (target.taskId) {
+          toast.info(`Anda ditugaskan sebagai PIC Legal untuk ${target.docLabel} deal ini`);
+          navigate(`/tasks?task=${target.taskId}`);
+        } else {
+          setSelectedDealInitialTab("legal");
+          setSelectedDealId(dealObj.id);
+          toast.info(`Anda ditugaskan sebagai PIC Legal untuk ${target.docLabel} deal ini`);
+        }
+        return;
+      }
+
+      setOpeningLegalDmDealId(dealObj.id);
+      try {
+        const draftMsg = buildSalesLegalFollowUpMessage(dealObj, {
+          docLabel: target.docLabel,
+          draftVersion: target.draftVersion,
+          taskKey: target.taskKey,
+          picName: pic.name,
+        });
+        const { data } = await api.post("/conversations/dm", { user_id: pic.user_id });
+        if (data?.id) {
+          toast.success(
+            `Membuka pesan langsung ke ${pic.name} (${target.docLabel} Di Internal)`
+          );
+          navigate(`/messages/${data.id}?draft=${encodeURIComponent(draftMsg)}`);
+          return;
+        }
+      } catch (err) {
+        toast.error(err?.response?.data?.detail || "Gagal membuka chat dengan Tim Legal");
+      } finally {
+        setOpeningLegalDmDealId(null);
+      }
+    }
+
+    if (target.taskId) {
+      toast.info(
+        `Belum ada tim Legal yang menerima ${target.taskKey || target.docLabel} — membuka card tugas`
+      );
+      navigate(`/tasks?task=${target.taskId}`);
+      return;
+    }
+
+    setSelectedDealInitialTab("legal");
+    setSelectedDealId(dealObj.id);
+    toast.info(
+      `Belum ada tim Legal yang ditugaskan untuk ${target.docLabel || "dokumen"} — silakan buat task di tab Legal`
+    );
+  };
+
   const handleQuickStageChange = async (dealObj, nextStage) => {
     if (!dealObj?.id || dealObj.stage === nextStage) return;
     if (nextStage === "closed_lost" && !dealObj.lost_reason) {
@@ -1073,6 +1136,10 @@ export default function SalesPipeline() {
 
           <div className="mt-2.5 flex flex-wrap gap-1.5">
             {urgentBannerDeals.slice(0, 6).map((d) => {
+              const followTarget = resolveDealFollowUpTarget(d, {
+                liveTasks: tasks,
+                directory,
+              });
               let badgeText = "Follow-Up Hari Ini";
               let badgeColor = "bg-amber-100 text-amber-800";
               if (d.is_invoice_overdue) {
@@ -1084,18 +1151,20 @@ export default function SalesPipeline() {
               } else if (d.is_next_action_overdue) {
                 badgeText = `Terlewat ${Math.abs(d.next_action_days_from_today || 1)}h`;
                 badgeColor = "bg-rose-100 text-rose-700";
+              } else if (followTarget.docLabel && d.is_waiting_legal) {
+                const daysStr = d.is_aging_breached ? ` ${d.days_in_stage}h ·` : "";
+                badgeText = `${followTarget.docLabel}${daysStr} ${followTarget.positionLabel}`;
+                badgeColor =
+                  followTarget.mode === "internal_legal"
+                    ? "bg-indigo-100 text-indigo-800"
+                    : "bg-sky-100 text-sky-800";
               } else if (d.is_aging_breached) {
                 badgeText = `${STAGE_MAP[d.stage]?.shortLabel || d.stage} ${d.days_in_stage}h`;
                 badgeColor = "bg-amber-100 text-amber-800";
-              } else if (d.is_waiting_legal) {
-                badgeText =
-                  d.nda_status !== "signed" && d.nda_status !== "not_started"
-                    ? `NDA ${d.nda_position === "client" ? "Di Klien" : "Di Internal"}`
-                    : `PKS ${d.pks_position === "client" ? "Di Klien" : "Di Internal"}`;
-                badgeColor = "bg-indigo-100 text-indigo-800";
               }
 
               const waHref = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
+              const mailHref = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
 
               return (
                 <div
@@ -1104,7 +1173,10 @@ export default function SalesPipeline() {
                 >
                   <button
                     type="button"
-                    onClick={() => setSelectedDealId(d.id)}
+                    onClick={() => {
+                      setSelectedDealInitialTab("utama");
+                      setSelectedDealId(d.id);
+                    }}
                     className="flex items-center gap-1.5 text-left font-bold text-ink hover:text-brand"
                   >
                     <span className="max-w-[155px] truncate">{d.company_name}</span>
@@ -1112,16 +1184,42 @@ export default function SalesPipeline() {
                       {badgeText}
                     </span>
                   </button>
-                  <div className="flex items-center border-l border-border pl-1.5">
-                    <a
-                      href={waHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Kirim pesan follow-up WhatsApp"
-                      className="rounded-md p-1 text-emerald-600 transition hover:bg-emerald-50"
-                    >
-                      <MessageCircle className="h-3.5 w-3.5" />
-                    </a>
+                  <div className="flex items-center gap-0.5 border-l border-border pl-1.5">
+                    {followTarget.mode === "internal_legal" ? (
+                      <button
+                        type="button"
+                        disabled={openingLegalDmDealId === d.id}
+                        onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
+                        title={`Follow-Up ${followTarget.docLabel} Di Internal langsung ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <Scale className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {followTarget.assignedPic?.name
+                            ? followTarget.assignedPic.name.split(" ")[0]
+                            : "Legal"}
+                        </span>
+                      </button>
+                    ) : (
+                      <>
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Kirim pesan follow-up WhatsApp ke Klien"
+                          className="rounded-md p-1 text-emerald-600 transition hover:bg-emerald-50"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5" />
+                        </a>
+                        <a
+                          href={mailHref}
+                          title="Kirim email follow-up ke Klien"
+                          className="rounded-md p-1 text-sky-600 transition hover:bg-sky-50"
+                        >
+                          <Mail className="h-3.5 w-3.5" />
+                        </a>
+                      </>
+                    )}
                   </div>
                 </div>
               );
@@ -1487,6 +1585,10 @@ export default function SalesPipeline() {
                           : null);
                       const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
                       const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
+                      const followTarget = resolveDealFollowUpTarget(d, {
+                        liveTasks: tasks,
+                        directory,
+                      });
                       const nextActionUrgent =
                         d.is_missing_next_action || d.is_next_action_overdue;
                       const ownerFirstName = String(d.sales_owner_name || "—").split(" ")[0];
@@ -1723,28 +1825,43 @@ export default function SalesPipeline() {
                             </div>
                           </td>
 
-                          {/* 7. Tindakan Cepat (WA & Email) — Clean 2-Button Layout With Breathing Room */}
+                          {/* 7. Tindakan Cepat (Di Internal -> Tim Legal, Di Klien -> WA & Email) */}
                           <td
                             className="py-3.5 pr-4 pl-2 text-right"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <div className="inline-flex items-center justify-end gap-1.5">
-                              <a
-                                href={waUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                title="1-Klik Follow-Up via WhatsApp"
-                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100"
-                              >
-                                <MessageCircle className="h-3.5 w-3.5" />
-                              </a>
-                              <a
-                                href={mailUrl}
-                                title="1-Klik Follow-Up via Email"
-                                className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-700 transition hover:bg-sky-100"
-                              >
-                                <Mail className="h-3.5 w-3.5" />
-                              </a>
+                              {followTarget.mode === "internal_legal" ? (
+                                <button
+                                  type="button"
+                                  disabled={openingLegalDmDealId === d.id}
+                                  onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
+                                  title={`Follow-Up ${followTarget.docLabel} Di Internal ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                                  className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
+                                >
+                                  <Scale className="h-3 w-3 shrink-0" />
+                                  <span>Legal</span>
+                                </button>
+                              ) : (
+                                <>
+                                  <a
+                                    href={waUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="1-Klik Follow-Up via WhatsApp"
+                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100"
+                                  >
+                                    <MessageCircle className="h-3.5 w-3.5" />
+                                  </a>
+                                  <a
+                                    href={mailUrl}
+                                    title="1-Klik Follow-Up via Email"
+                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-700 transition hover:bg-sky-100"
+                                  >
+                                    <Mail className="h-3.5 w-3.5" />
+                                  </a>
+                                </>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -1849,6 +1966,10 @@ export default function SalesPipeline() {
                         {stageDeals.map((d) => {
                           const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
                           const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
+                          const followTarget = resolveDealFollowUpTarget(d, {
+                            liveTasks: tasks,
+                            directory,
+                          });
                           const isDragging = draggingDealId === d.id;
                           const isDone = d.stage === "closed_won";
                           const progressPct = st.progressPct ?? 20;
@@ -1911,22 +2032,37 @@ export default function SalesPipeline() {
                                   className="flex items-center gap-1"
                                   onClick={(e) => e.stopPropagation()}
                                 >
-                                  <a
-                                    href={waUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    title="WhatsApp PIC"
-                                    className="rounded-full p-1.5 text-emerald-600 transition-colors hover:bg-emerald-50 dark:hover:bg-slate-800"
-                                  >
-                                    <MessageCircle size={13} strokeWidth={2.2} />
-                                  </a>
-                                  <a
-                                    href={mailUrl}
-                                    title="Email PIC"
-                                    className="rounded-full p-1.5 text-sky-600 transition-colors hover:bg-sky-50 dark:hover:bg-slate-800"
-                                  >
-                                    <Mail size={13} strokeWidth={2.2} />
-                                  </a>
+                                  {followTarget.mode === "internal_legal" ? (
+                                    <button
+                                      type="button"
+                                      disabled={openingLegalDmDealId === d.id}
+                                      onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
+                                      title={`Follow-Up ${followTarget.docLabel} Di Internal ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                                      className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                                    >
+                                      <Scale size={11} strokeWidth={2.2} />
+                                      <span>Legal</span>
+                                    </button>
+                                  ) : (
+                                    <>
+                                      <a
+                                        href={waUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        title="WhatsApp PIC"
+                                        className="rounded-full p-1.5 text-emerald-600 transition-colors hover:bg-emerald-50 dark:hover:bg-slate-800"
+                                      >
+                                        <MessageCircle size={13} strokeWidth={2.2} />
+                                      </a>
+                                      <a
+                                        href={mailUrl}
+                                        title="Email PIC"
+                                        className="rounded-full p-1.5 text-sky-600 transition-colors hover:bg-sky-50 dark:hover:bg-slate-800"
+                                      >
+                                        <Mail size={13} strokeWidth={2.2} />
+                                      </a>
+                                    </>
+                                  )}
                                 </div>
                               </div>
 
@@ -2115,11 +2251,20 @@ export default function SalesPipeline() {
                     const pksSt = LEGAL_STATUS_MAP[d.pks_status] || LEGAL_STATUS_MAP.not_started;
                     const ndaPos = LEGAL_POSITION_MAP[d.nda_position] || LEGAL_POSITION_MAP.us;
                     const pksPos = LEGAL_POSITION_MAP[d.pks_position] || LEGAL_POSITION_MAP.us;
+                    const followTarget = resolveDealFollowUpTarget(d, {
+                      liveTasks: tasks,
+                      directory,
+                    });
+                    const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
+                    const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
 
                     return (
                       <tr
                         key={d.id}
-                        onClick={() => setSelectedDealId(d.id)}
+                        onClick={() => {
+                          setSelectedDealInitialTab("legal");
+                          setSelectedDealId(d.id);
+                        }}
                         className="cursor-pointer transition hover:bg-surface2/50"
                       >
                         <td className="px-4 py-3">
@@ -2196,12 +2341,43 @@ export default function SalesPipeline() {
                           className="px-4 py-3 text-right"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            {followTarget.mode === "internal_legal" ? (
+                              <button
+                                type="button"
+                                disabled={openingLegalDmDealId === d.id}
+                                onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
+                                title={`Follow-Up ${followTarget.docLabel} Di Internal ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                                className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
+                              >
+                                <Scale className="h-3 w-3 shrink-0" />
+                                Follow-Up Legal
+                              </button>
+                            ) : (
+                              <>
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  title="Follow-Up Klien via WhatsApp"
+                                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                </a>
+                                <a
+                                  href={mailUrl}
+                                  title="Follow-Up Klien via Email"
+                                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"
+                                >
+                                  <Mail className="h-3.5 w-3.5" />
+                                </a>
+                              </>
+                            )}
                             <button
                               type="button"
                               disabled={creatingTaskForDealId === `${d.id}:legal_nda`}
                               onClick={(e) => handleOneClickCreateTask(d.id, "legal_nda", e)}
-                              className="inline-flex h-8 items-center rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
+                              className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
                             >
                               + Task NDA
                             </button>
@@ -2209,7 +2385,7 @@ export default function SalesPipeline() {
                               type="button"
                               disabled={creatingTaskForDealId === `${d.id}:legal_pks`}
                               onClick={(e) => handleOneClickCreateTask(d.id, "legal_pks", e)}
-                              className="inline-flex h-8 items-center rounded-xl border border-purple-200 bg-purple-50 px-3 text-[11px] font-bold text-purple-700 hover:bg-purple-100"
+                              className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-xl border border-purple-200 bg-purple-50 px-3 text-[11px] font-bold text-purple-700 hover:bg-purple-100"
                             >
                               + Task PKS
                             </button>
@@ -2489,6 +2665,7 @@ export default function SalesPipeline() {
       <SalesDealDrawer
         open={Boolean(selectedDeal) || createDrawerOpen}
         deal={createDrawerOpen ? null : selectedDeal}
+        initialTab={selectedDealInitialTab}
         directory={directory}
         customBottlenecks={overview?.settings?.custom_bottlenecks || []}
         onCustomBottlenecksChanged={(nextCustom) => {
@@ -2508,6 +2685,7 @@ export default function SalesPipeline() {
         canDelete={Boolean(overview?.can_manage_settings)}
         onClose={() => {
           setSelectedDealId(null);
+          setSelectedDealInitialTab("utama");
           setCreateDrawerOpen(false);
         }}
         onSaved={(savedDeal) => {

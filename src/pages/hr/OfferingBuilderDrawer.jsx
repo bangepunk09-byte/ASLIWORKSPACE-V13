@@ -1,22 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   Send,
-  Copy,
-  Check,
   Plus,
   Trash2,
-  ExternalLink,
   Mail,
   Calculator,
-  Calendar,
   AlertTriangle,
   Loader2,
-  Sparkles,
   CheckCircle2,
   Clock,
   XCircle,
+  Eye,
+  Download,
+  Printer,
+  MessageCircle,
+  FileText,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useApp } from "../../context/AppContext";
 import { api, errMsg } from "../../lib/api";
 import { getGmailAccessToken, googleGmailOAuthSignIn, clearGmailAuth } from "../../lib/auth";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
@@ -30,6 +31,12 @@ import {
   formatRupiah,
   parseCurrencyInput,
   formatShortDateId,
+  isContractOrProbation,
+  getContractPeriodLabel,
+  validateContractDatesClient,
+  buildOfferingShareMessage,
+  buildOfferingWhatsAppUrl,
+  buildOfferingDocumentHtml,
 } from "../../lib/hrUtils";
 
 function pctDiff(target, base) {
@@ -57,6 +64,9 @@ export default function OfferingBuilderDrawer({
   existingOfferings = [],
   onOfferingUpdated,
 }) {
+  const { ws } = useApp();
+  const workspaceName = String(ws?.name || "ASLI Workspace").trim();
+
   const latestOffer = useMemo(() => {
     if (!Array.isArray(existingOfferings) || !existingOfferings.length) return null;
     return existingOfferings[0];
@@ -66,6 +76,8 @@ export default function OfferingBuilderDrawer({
     position: "",
     department: "",
     employment_status: "Probation",
+    contract_start: "",
+    contract_end: "",
     previous_salary: "",
     expected_salary: "",
     offered_base_salary: "",
@@ -77,22 +89,32 @@ export default function OfferingBuilderDrawer({
   const [periodMode, setPeriodMode] = useState("monthly"); // "monthly" | "annual"
   const [saving, setSaving] = useState(false);
   const [activeOffering, setActiveOffering] = useState(null);
-  const [copiedToken, setCopiedToken] = useState(false);
+
+  // Interactive document preview modal
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState("monthly"); // "monthly" | "annual"
 
   // Explicit Gmail send confirmation modal state
   const [confirmSendOpen, setConfirmSendOpen] = useState(false);
   const [sendingEmail, setSendingEmail] = useState(false);
   const [customSubject, setCustomSubject] = useState("");
+  const [customMessage, setCustomMessage] = useState("");
 
   useEffect(() => {
     if (!open || !candidate) return;
     const baseOffer = latestOffer;
     const defaultExpiry = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
-    setActiveOffering(baseOffer || null);
-    setForm({
+    const defaultStatus = baseOffer?.employment_status || "Probation";
+    const defaultStart = baseOffer?.start_date || "";
+    const defaultContractStart =
+      baseOffer?.contract_start || candidate.contract_start || defaultStart || "";
+    const defaultContractEnd = baseOffer?.contract_end || candidate.contract_end || "";
+    const initialForm = {
       position: baseOffer?.position || candidate.position || "",
       department: baseOffer?.department || candidate.department || divisions[0] || "General",
-      employment_status: baseOffer?.employment_status || "Probation",
+      employment_status: defaultStatus,
+      contract_start: defaultContractStart,
+      contract_end: defaultContractEnd,
       previous_salary: baseOffer?.previous_salary ?? candidate.previous_salary ?? 0,
       expected_salary: baseOffer?.expected_salary ?? candidate.expected_salary ?? 0,
       offered_base_salary:
@@ -104,16 +126,36 @@ export default function OfferingBuilderDrawer({
             { label: "Tunjangan Transport", amount: 0 },
             { label: "Tunjangan Makan", amount: 0 },
           ],
-      start_date: baseOffer?.start_date || "",
-      expires_at: baseOffer?.expires_at || defaultExpiry,
-      notes: baseOffer?.notes || "",
-    });
-    setCustomSubject(`Penawaran Kerja (Offering Letter) — ${baseOffer?.position || candidate.position || "Posisi Baru"}`);
-  }, [open, candidate, latestOffer, divisions]);
+      start_date: defaultStart,
+      expires_at: baseOffer?.valid_until || baseOffer?.expires_at || defaultExpiry,
+      notes: baseOffer?.benefits_note ?? baseOffer?.notes ?? "",
+    };
+    setActiveOffering(baseOffer || null);
+    setForm(initialForm);
+    setCustomSubject(
+      `Penawaran Kerja (Offering Letter) — ${initialForm.position || "Posisi Baru"} di ${workspaceName}`
+    );
+    setCustomMessage(
+      baseOffer?.message_to_candidate ||
+        buildOfferingShareMessage({ candidate, form: initialForm, workspaceName })
+    );
+  }, [open, candidate, latestOffer, divisions, workspaceName]);
+
+  const needsContractPeriod = isContractOrProbation(form.employment_status);
+  const periodLabel = getContractPeriodLabel(form.employment_status);
+  const contractErr = validateContractDatesClient(
+    form.employment_status,
+    form.contract_start,
+    form.contract_end
+  );
 
   const prevSalary = Number(form.previous_salary) || 0;
   const expectedSalary = Number(form.expected_salary) || 0;
   const baseSalary = Number(form.offered_base_salary) || 0;
+  const activeAllowances = useMemo(
+    () => (form.allowances || []).filter((a) => String(a?.label || "").trim() && Number(a?.amount) > 0),
+    [form.allowances]
+  );
   const totalAllowances = useMemo(
     () => (form.allowances || []).reduce((acc, a) => acc + (Number(a.amount) || 0), 0),
     [form.allowances]
@@ -132,10 +174,41 @@ export default function OfferingBuilderDrawer({
 
   const maxBar = Math.max(dispPrev, dispExpected, dispOffered, 1);
 
-  const offerUrl = useMemo(() => {
-    if (!activeOffering?.token || typeof window === "undefined") return "";
-    return `${window.location.origin}/offer/${activeOffering.token}`;
-  }, [activeOffering?.token]);
+  const previewMult = previewMode === "annual" ? 13 : 1;
+  const previewMaxBar = Math.max(
+    prevSalary * previewMult,
+    expectedSalary * previewMult,
+    offeredTotal * previewMult,
+    1
+  );
+
+  const autoShareMessage = useMemo(
+    () => buildOfferingShareMessage({ candidate, form, workspaceName }),
+    [candidate, form, workspaceName]
+  );
+
+  const waOfferUrl = useMemo(
+    () => buildOfferingWhatsAppUrl(candidate?.phone, autoShareMessage),
+    [candidate?.phone, autoShareMessage]
+  );
+
+  const docRefNo = useMemo(() => {
+    const year = new Date().getFullYear();
+    const suffix = String(activeOffering?.id || candidate?.id || "001")
+      .slice(-4)
+      .toUpperCase();
+    return `OL/${year}/${suffix}`;
+  }, [activeOffering?.id, candidate?.id]);
+
+  const handleEmploymentStatusChange = (nextStatus) => {
+    setForm((prev) => {
+      const next = { ...prev, employment_status: nextStatus };
+      if (isContractOrProbation(nextStatus) && !prev.contract_start) {
+        next.contract_start = prev.start_date || new Date().toISOString().slice(0, 10);
+      }
+      return next;
+    });
+  };
 
   const addAllowance = () => {
     setForm((prev) => ({
@@ -162,65 +235,126 @@ export default function OfferingBuilderDrawer({
     }));
   };
 
-  const handleSaveDraft = async ({ openConfirmAfter = false } = {}) => {
-    if (!candidate?.id) return null;
+  const validateOfferingForm = () => {
     if (baseSalary <= 0) {
       toast.error("Masukkan nominal gaji pokok yang ditawarkan terlebih dahulu.");
-      return null;
+      return false;
     }
+    if (contractErr) {
+      toast.error(contractErr);
+      return false;
+    }
+    return true;
+  };
+
+  const saveOfferingSnapshot = async ({ silent = true } = {}) => {
+    if (!candidate?.id) return null;
+    if (!validateOfferingForm()) return null;
     setSaving(true);
     try {
       const payload = {
+        id: activeOffering?.id || undefined,
         position: form.position.trim() || candidate.position,
         department: form.department || candidate.department,
         employment_status: form.employment_status,
+        contract_start: needsContractPeriod ? form.contract_start : null,
+        contract_end: needsContractPeriod ? form.contract_end : null,
         previous_salary: prevSalary,
         expected_salary: expectedSalary,
         offered_base_salary: baseSalary,
-        allowances: (form.allowances || [])
-          .filter((a) => String(a.label || "").trim() && Number(a.amount) > 0)
-          .map((a) => ({ label: String(a.label).trim(), amount: Number(a.amount) })),
+        allowances: activeAllowances.map((a) => ({
+          label: String(a.label).trim(),
+          amount: Number(a.amount),
+        })),
         start_date: form.start_date || null,
+        valid_until: form.expires_at || null,
         expires_at: form.expires_at || null,
+        benefits_note: form.notes || "",
         notes: form.notes || "",
+        message_to_candidate: customMessage.trim() || autoShareMessage,
       };
       const { data } = await api.post(`/hr/candidates/${candidate.id}/offerings`, payload);
-      const created = data?.offering;
+      const created = data?.offering || (data?.id ? data : null);
       if (created) {
         setActiveOffering(created);
         onOfferingUpdated?.();
-        if (!openConfirmAfter) {
-          toast.success("Paket offering disimpan & tautan interaktif siap digunakan.");
-        } else {
-          setCustomSubject(`Penawaran Kerja (Offering Letter) — ${created.position || candidate.position}`);
-          setConfirmSendOpen(true);
+        if (!silent) {
+          toast.success("Draft Offering Letter disimpan.");
         }
         return created;
       }
       return null;
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan offering"));
+      toast.error(errMsg(err, "Gagal menyimpan dokumen offering"));
       return null;
     } finally {
       setSaving(false);
     }
   };
 
-  const handleCopyLink = async () => {
-    let targetOffer = activeOffering;
-    if (!targetOffer?.token) {
-      targetOffer = await handleSaveDraft({ openConfirmAfter: false });
+  const handleOpenPreview = async () => {
+    if (!validateOfferingForm()) return;
+    setPreviewMode(periodMode);
+    setPreviewOpen(true);
+    await saveOfferingSnapshot({ silent: true });
+  };
+
+  const handleDownloadDocument = async () => {
+    if (!validateOfferingForm()) return;
+    const html = buildOfferingDocumentHtml({
+      candidate,
+      form,
+      workspaceName,
+      docRef: docRefNo,
+    });
+    const safeSlug = String(candidate?.name || "Kandidat")
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `Offering_Letter_${safeSlug || "Kandidat"}.html`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    toast.success("Dokumen Offering Letter interaktif berhasil diunduh.");
+    await saveOfferingSnapshot({ silent: true });
+  };
+
+  const handlePrintPdf = () => {
+    if (typeof window === "undefined") return;
+    document.body.classList.add("printing-offering-doc");
+    const cleanup = () => {
+      document.body.classList.remove("printing-offering-doc");
+      window.removeEventListener("afterprint", cleanup);
+    };
+    window.addEventListener("afterprint", cleanup);
+    setTimeout(() => {
+      window.print();
+      setTimeout(cleanup, 1200);
+    }, 60);
+  };
+
+  const handleWhatsAppClick = (e) => {
+    if (!validateOfferingForm()) {
+      e.preventDefault();
+      return;
     }
-    if (!targetOffer?.token) return;
-    const url = `${window.location.origin}/offer/${targetOffer.token}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopiedToken(true);
-      toast.success("Tautan Offering interaktif disalin ke clipboard.");
-      setTimeout(() => setCopiedToken(false), 2000);
-    } catch {
-      toast.error("Gagal menyalin tautan.");
-    }
+    toast.success("Membuka WhatsApp dengan pesan penawaran otomatis.");
+    saveOfferingSnapshot({ silent: true }).then((saved) => {
+      if (saved?.id) {
+        api
+          .post(`/hr/offerings/${saved.id}/mark-sent`, { delivery_method: "whatsapp" })
+          .then(({ data }) => {
+            if (data?.offering) setActiveOffering(data.offering);
+            onOfferingUpdated?.();
+          })
+          .catch(() => {});
+      }
+    });
   };
 
   const handleOpenSendConfirmation = async () => {
@@ -228,8 +362,14 @@ export default function OfferingBuilderDrawer({
       toast.error("Kandidat belum memiliki alamat email yang valid. Lengkapi email kandidat terlebih dahulu.");
       return;
     }
-    // Always save latest edits as a fresh offering snapshot before confirming send
-    await handleSaveDraft({ openConfirmAfter: true });
+    const saved = await saveOfferingSnapshot({ silent: true });
+    if (!saved) return;
+    setCustomSubject(
+      `Penawaran Kerja (Offering Letter) — ${saved.position || form.position || candidate.position} di ${workspaceName}`
+    );
+    setCustomMessage(autoShareMessage);
+    setPreviewOpen(false);
+    setConfirmSendOpen(true);
   };
 
   const handleConfirmSendGmail = async () => {
@@ -238,7 +378,7 @@ export default function OfferingBuilderDrawer({
     try {
       let gmailToken = getGmailAccessToken();
       if (!gmailToken) {
-        toast.info("Menghubungkan akun Gmail Anda untuk mengirim email offering...");
+        toast.info("Menghubungkan akun Gmail Anda untuk mengirim dokumen offering...");
         const authRes = await googleGmailOAuthSignIn();
         gmailToken = authRes?.accessToken || getGmailAccessToken();
       }
@@ -251,15 +391,15 @@ export default function OfferingBuilderDrawer({
       const sendWithToken = async (token) => {
         return api.post(`/hr/offerings/${activeOffering.id}/send-email`, {
           gmail_access_token: token,
-          offer_url: `${window.location.origin}/offer/${activeOffering.token}`,
           custom_subject: customSubject.trim() || undefined,
+          custom_message: customMessage.trim() || undefined,
         });
       };
 
       try {
         const { data } = await sendWithToken(gmailToken);
         if (data?.offering) setActiveOffering(data.offering);
-        toast.success(`Email Offering berhasil dikirim ke ${candidate.email}`);
+        toast.success(`Dokumen Offering berhasil dikirim via Gmail ke ${candidate.email}`);
         setConfirmSendOpen(false);
         onOfferingUpdated?.();
       } catch (firstErr) {
@@ -272,7 +412,7 @@ export default function OfferingBuilderDrawer({
           if (!freshToken) throw firstErr;
           const { data } = await sendWithToken(freshToken);
           if (data?.offering) setActiveOffering(data.offering);
-          toast.success(`Email Offering berhasil dikirim ke ${candidate.email}`);
+          toast.success(`Dokumen Offering berhasil dikirim via Gmail ke ${candidate.email}`);
           setConfirmSendOpen(false);
           onOfferingUpdated?.();
         } else {
@@ -301,7 +441,7 @@ export default function OfferingBuilderDrawer({
               <div className="min-w-0">
                 <SheetTitle className="text-base font-bold text-ink flex items-center gap-2">
                   <Calculator size={17} className="text-brand shrink-0" />
-                  <span>Offering Gaji Interaktif</span>
+                  <span>Offering Letter &amp; Paket Kompensasi</span>
                 </SheetTitle>
                 <SheetDescription className="text-xs text-sub mt-0.5 truncate">
                   {candidate.name} · {candidate.email || "Email belum diisi"} · {candidate.position}
@@ -348,12 +488,16 @@ export default function OfferingBuilderDrawer({
                     {latestOffer.status === "accepted"
                       ? "Offering Diterima"
                       : latestOffer.status === "negotiating"
-                      ? `Mengajukan Counter-Offer ${formatRupiah(latestOffer.counter_offer_amount)}`
+                      ? `Mengajukan Counter-Offer ${formatRupiah(
+                          latestOffer.counter_offer_salary || latestOffer.counter_offer_amount
+                        )}`
                       : "Offering Ditolak"}
                   </span>
                 </div>
-                {latestOffer.candidate_feedback && (
-                  <p className="mt-1 opacity-90 whitespace-pre-wrap">{latestOffer.candidate_feedback}</p>
+                {(latestOffer.candidate_response_note || latestOffer.candidate_feedback) && (
+                  <p className="mt-1 opacity-90 whitespace-pre-wrap">
+                    {latestOffer.candidate_response_note || latestOffer.candidate_feedback}
+                  </p>
                 )}
               </div>
             )}
@@ -483,8 +627,9 @@ export default function OfferingBuilderDrawer({
                 <label className="mb-1 block text-xs font-semibold text-sub">Status Kepegawaian</label>
                 <AppSelect
                   value={form.employment_status}
-                  onChange={(e) => setForm((p) => ({ ...p, employment_status: e.target.value }))}
+                  onChange={(e) => handleEmploymentStatusChange(e.target.value)}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm text-ink"
+                  data-testid="offering-employment-status-select"
                 >
                   {EMPLOYMENT_OPTIONS.map(([v, l]) => (
                     <option key={v} value={v}>{l}</option>
@@ -501,7 +646,44 @@ export default function OfferingBuilderDrawer({
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
                 />
               </div>
+
+              {needsContractPeriod && (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      Tanggal Mulai {periodLabel} <span className="text-rose-500">*</span>
+                    </label>
+                    <DatePicker
+                      showQuickPresets={false}
+                      value={form.contract_start}
+                      onChange={(val) => setForm((p) => ({ ...p, contract_start: val }))}
+                      placeholder={`Mulai ${periodLabel.toLowerCase()}`}
+                      className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
+                      data-testid="offering-contract-start-input"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      Tanggal Akhir {periodLabel} <span className="text-rose-500">*</span>
+                    </label>
+                    <DatePicker
+                      showQuickPresets={false}
+                      value={form.contract_end}
+                      onChange={(val) => setForm((p) => ({ ...p, contract_end: val }))}
+                      placeholder={`Akhir ${periodLabel.toLowerCase()}`}
+                      className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
+                      data-testid="offering-contract-end-input"
+                    />
+                  </div>
+                </>
+              )}
             </div>
+
+            {needsContractPeriod && contractErr && (
+              <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                {contractErr}
+              </p>
+            )}
 
             {/* Salary Inputs */}
             <div className="space-y-3 border-t border-border pt-4">
@@ -579,7 +761,7 @@ export default function OfferingBuilderDrawer({
               </div>
             </div>
 
-            {/* Expiry & Notes */}
+            {/* Expiry & Total Package (matched box height & alignment) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 border-t border-border pt-4">
               <div>
                 <label className="mb-1 block text-xs font-semibold text-sub">Batas Waktu Respon</label>
@@ -591,81 +773,60 @@ export default function OfferingBuilderDrawer({
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
                 />
               </div>
-              <div className="flex flex-col justify-end">
-                <div className="rounded-xl border border-border bg-surface2/50 px-3 py-2 text-xs">
-                  <span className="text-sub">Total Paket Bulanan: </span>
-                  <strong className="text-ink tabular-nums">{formatRupiah(offeredTotal)}</strong>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">Total Paket Bulanan</label>
+                <div
+                  className="flex h-10 w-full items-center justify-between rounded-xl border border-border bg-surface2/70 px-3 text-sm"
+                  data-testid="offering-total-monthly-box"
+                >
+                  <span className="text-xs text-sub">Take-Home / bln</span>
+                  <strong className="font-bold text-ink tabular-nums">{formatRupiah(offeredTotal)}</strong>
                 </div>
               </div>
             </div>
 
+            {/* Vertically adjustable Notes / Benefits */}
             <div>
-              <label className="mb-1 block text-xs font-semibold text-sub">Catatan / Benefit Tambahan untuk Kandidat</label>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                Catatan / Benefit Tambahan untuk Kandidat
+              </label>
               <textarea
-                rows={3}
+                rows={4}
                 value={form.notes}
                 onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
                 placeholder="mis. Termasuk BPJS Kesehatan & Ketenagakerjaan, THR 1x gaji, bonus performa tahunan..."
-                className="w-full rounded-xl border border-border bg-surface2/70 p-3 text-xs text-ink outline-none focus:border-brand resize-none"
+                className="w-full min-h-[104px] rounded-xl border border-border bg-surface2/70 p-3 text-xs leading-relaxed text-ink outline-none focus:border-brand resize-y"
+                data-testid="offering-notes-textarea"
               />
             </div>
-
-            {/* Active Public Offer Link Bar */}
-            {offerUrl && (
-              <div className="rounded-xl border border-border bg-surface2/50 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                    Tautan Box Offering Interaktif
-                  </span>
-                  <a
-                    href={offerUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline whitespace-nowrap"
-                  >
-                    <span>Buka Preview</span>
-                    <ExternalLink size={12} />
-                  </a>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    readOnly
-                    value={offerUrl}
-                    className="h-8 flex-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-mono text-sub outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleCopyLink}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
-                  >
-                    {copiedToken ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                    <span>{copiedToken ? "Disalin" : "Salin Link"}</span>
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* Sticky Footer */}
+          {/* Sticky Footer: Preview + WhatsApp + Kirim via Gmail */}
           <div className="border-t border-border bg-surface px-6 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <button
               type="button"
               disabled={saving}
-              onClick={() => handleSaveDraft({ openConfirmAfter: false })}
-              className="h-10 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+              onClick={handleOpenPreview}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-50 cursor-pointer whitespace-nowrap shrink-0"
+              data-testid="offering-preview-doc-btn"
             >
-              {saving ? "Menyimpan..." : "Simpan & Buat Link"}
+              <Eye size={14} />
+              <span>Preview</span>
             </button>
+
             <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={saving}
-                onClick={handleCopyLink}
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap shrink-0"
+              <a
+                href={waOfferUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleWhatsAppClick}
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors whitespace-nowrap shrink-0"
+                data-testid="offering-send-wa-btn"
               >
-                <Copy size={14} />
-                <span>Salin Link</span>
-              </button>
+                <MessageCircle size={14} />
+                <span>WhatsApp</span>
+              </a>
+
               <button
                 type="button"
                 disabled={saving}
@@ -673,7 +834,7 @@ export default function OfferingBuilderDrawer({
                 className="btn-accent inline-flex h-10 items-center gap-1.5 px-4 text-xs font-bold whitespace-nowrap shrink-0"
                 data-testid="offering-open-send-gmail-btn"
               >
-                <Mail size={14} />
+                {saving ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
                 <span>Kirim via Gmail</span>
               </button>
             </div>
@@ -681,16 +842,309 @@ export default function OfferingBuilderDrawer({
         </SheetContent>
       </Sheet>
 
-      {/* Explicit Confirmation Dialog before sending email via Gmail */}
+      {/* Interactive Document Preview Modal */}
+      <Dialog open={previewOpen} onOpenChange={setPreviewOpen}>
+        <DialogContent className="bg-surface2 rounded-2xl max-w-4xl max-h-[92vh] overflow-y-auto p-4 sm:p-6">
+          <DialogHeader className="no-print">
+            <div className="flex flex-wrap items-center justify-between gap-3 pr-6">
+              <div>
+                <DialogTitle className="flex items-center gap-2 text-base font-bold text-ink">
+                  <FileText size={17} className="text-brand" />
+                  <span>Preview Dokumen Offering Letter Interaktif</span>
+                </DialogTitle>
+                <DialogDescription className="text-xs text-sub">
+                  Tinjau dokumen rapi sebelum mencetak PDF, mengunduh file HTML interaktif, atau mengirim ke kandidat.
+                </DialogDescription>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-[11px] font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode("monthly")}
+                    className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap ${
+                      previewMode === "monthly" ? "bg-brand text-white" : "text-sub hover:text-ink"
+                    }`}
+                  >
+                    Bulanan (1x)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewMode("annual")}
+                    className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer whitespace-nowrap ${
+                      previewMode === "annual" ? "bg-brand text-white" : "text-sub hover:text-ink"
+                    }`}
+                  >
+                    Tahunan (13x)
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadDocument}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+                  data-testid="offering-download-html-btn"
+                >
+                  <Download size={13} />
+                  <span>Unduh Dokumen (.html)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintPdf}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+                  data-testid="offering-print-pdf-btn"
+                >
+                  <Printer size={13} />
+                  <span>Export PDF / Cetak</span>
+                </button>
+              </div>
+            </div>
+          </DialogHeader>
+
+          {/* Printable Formal Interactive Document Sheet */}
+          <article
+            data-offering-print-sheet="true"
+            className="mt-3 rounded-2xl border border-border bg-white text-slate-900 shadow-sm overflow-hidden"
+          >
+            <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-6 py-6 sm:px-8">
+              <div>
+                <p className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-rose-600">
+                  Official Offering Letter
+                </p>
+                <h2 className="mt-1 text-xl font-extrabold text-slate-900">
+                  Penawaran Kerja — {form.position || candidate.position || "Posisi Baru"}
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600">
+                  {workspaceName} · Divisi {form.department || candidate.department || "Umum"}
+                </p>
+              </div>
+              <div className="text-left sm:text-right text-xs text-slate-600 space-y-0.5">
+                <p>
+                  <strong className="text-slate-900">No. Ref:</strong> {docRefNo}
+                </p>
+                <p>
+                  <strong className="text-slate-900">Tanggal:</strong>{" "}
+                  {formatShortDateId(new Date().toISOString().slice(0, 10))}
+                </p>
+              </div>
+            </header>
+
+            <div className="px-6 py-6 sm:px-8 space-y-5 text-[13px] leading-relaxed text-slate-700">
+              <p>
+                Kepada Yth. <strong className="text-slate-900">{candidate.name}</strong>
+                {candidate.email ? ` (${candidate.email})` : ""}
+                {candidate.phone ? ` · ${candidate.phone}` : ""},
+              </p>
+              <p>
+                Terima kasih telah mengikuti seluruh tahapan seleksi bersama{" "}
+                <strong className="text-slate-900">{workspaceName}</strong>. Dengan senang hati kami mengajukan
+                penawaran resmi untuk bergabung bersama tim kami dengan rincian sebagai berikut:
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Posisi &amp; Divisi</p>
+                  <p className="mt-0.5 text-xs font-bold text-slate-900">
+                    {form.position || candidate.position || "Posisi Baru"} · {form.department || "Umum"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Status Kepegawaian</p>
+                  <p className="mt-0.5 text-xs font-bold text-slate-900">
+                    {EMPLOYMENT_LABELS[form.employment_status] || form.employment_status}
+                  </p>
+                </div>
+                {needsContractPeriod && (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                      Periode {periodLabel}
+                    </p>
+                    <p className="mt-0.5 text-xs font-bold text-slate-900 tabular-nums">
+                      {formatShortDateId(form.contract_start)} – {formatShortDateId(form.contract_end)}
+                    </p>
+                  </div>
+                )}
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Rencana Mulai Kerja
+                  </p>
+                  <p className="mt-0.5 text-xs font-bold text-slate-900 tabular-nums">
+                    {form.start_date ? formatShortDateId(form.start_date) : "Disepakati bersama"}
+                  </p>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Batas Waktu Respon
+                  </p>
+                  <p className="mt-0.5 text-xs font-bold text-rose-600 tabular-nums">
+                    {form.expires_at ? formatShortDateId(form.expires_at) : "7 hari kerja"}
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">
+                  Rincian Paket Kompensasi {previewMode === "annual" ? "(Tahunan 13x)" : "(Bulanan)"}
+                </h3>
+                <div className="overflow-hidden rounded-xl border border-slate-200">
+                  <table className="w-full border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                        <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider">Komponen</th>
+                        <th className="px-4 py-2.5 text-right font-bold uppercase tracking-wider">Nominal</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      <tr>
+                        <td className="px-4 py-2.5 text-slate-700">Gaji Pokok</td>
+                        <td className="px-4 py-2.5 text-right font-bold text-slate-900 tabular-nums">
+                          {formatRupiah(baseSalary * previewMult)}
+                        </td>
+                      </tr>
+                      {activeAllowances.map((a, i) => (
+                        <tr key={i}>
+                          <td className="px-4 py-2.5 text-slate-700">{a.label}</td>
+                          <td className="px-4 py-2.5 text-right font-semibold text-slate-900 tabular-nums">
+                            {formatRupiah(Number(a.amount || 0) * previewMult)}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr className="bg-rose-50/70">
+                        <td className="px-4 py-3 font-extrabold text-slate-900">
+                          Total Paket Take-Home {previewMode === "annual" ? "per Tahun (13x)" : "per Bulan"}
+                        </td>
+                        <td className="px-4 py-3 text-right font-extrabold text-rose-600 tabular-nums text-sm">
+                          {formatRupiah(offeredTotal * previewMult)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Gaji Sebelumnya</p>
+                  <p className="mt-0.5 text-sm font-extrabold text-slate-900 tabular-nums">
+                    {formatRupiah(prevSalary * previewMult)}
+                  </p>
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-slate-400"
+                      style={{
+                        width: `${Math.min(100, Math.round(((prevSalary * previewMult) / previewMaxBar) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-[11px] font-semibold text-slate-500">Ekspektasi Kandidat</p>
+                  <p className="mt-0.5 text-sm font-extrabold text-slate-900 tabular-nums">
+                    {formatRupiah(expectedSalary * previewMult)}
+                  </p>
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-amber-500"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(((expectedSalary * previewMult) / previewMaxBar) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
+                  <p className="text-[11px] font-bold text-rose-600">Penawaran Perusahaan</p>
+                  <p className="mt-0.5 text-sm font-extrabold text-rose-600 tabular-nums">
+                    {formatRupiah(offeredTotal * previewMult)}
+                  </p>
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-rose-200/70 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-rose-600"
+                      style={{
+                        width: `${Math.min(
+                          100,
+                          Math.round(((offeredTotal * previewMult) / previewMaxBar) * 100)
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {String(form.notes || "").trim() && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    Catatan &amp; Benefit Tambahan
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap text-xs text-slate-800">{form.notes.trim()}</p>
+                </div>
+              )}
+
+              <p className="text-xs text-slate-600">
+                Mohon meninjau rincian penawaran di atas dan menyampaikan konfirmasi persetujuan atau jadwal diskusi
+                lanjutan kepada tim HR <strong className="text-slate-900">{workspaceName}</strong> sebelum batas waktu
+                respon.
+              </p>
+
+              <div className="grid grid-cols-2 gap-6 pt-4 border-t border-dashed border-slate-200 text-xs">
+                <div>
+                  <p className="text-slate-500">Hormat kami,</p>
+                  <div className="mt-12 border-t border-slate-400 pt-1.5 font-bold text-slate-900">
+                    Human Resource · {workspaceName}
+                  </div>
+                </div>
+                <div>
+                  <p className="text-slate-500">Disetujui oleh Kandidat,</p>
+                  <div className="mt-12 border-t border-slate-400 pt-1.5 font-bold text-slate-900">
+                    {candidate.name}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <div className="no-print mt-3 flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(false)}
+              className="h-9 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+            >
+              Tutup Preview
+            </button>
+            <div className="flex items-center gap-2">
+              <a
+                href={waOfferUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleWhatsAppClick}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors whitespace-nowrap"
+              >
+                <MessageCircle size={14} />
+                <span>Kirim via WhatsApp</span>
+              </a>
+              <button
+                type="button"
+                onClick={handleOpenSendConfirmation}
+                className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold whitespace-nowrap"
+              >
+                <Mail size={14} />
+                <span>Kirim via Gmail</span>
+              </button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Explicit Confirmation Dialog before sending document email via Gmail */}
       <Dialog open={confirmSendOpen} onOpenChange={setConfirmSendOpen}>
-        <DialogContent className="bg-surface rounded-2xl max-w-lg p-5 sm:p-6">
+        <DialogContent className="bg-surface rounded-2xl max-w-xl max-h-[90vh] overflow-y-auto p-5 sm:p-6">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-ink">
               <Mail size={18} className="text-brand" />
-              <span>Konfirmasi Kirim Email Offering</span>
+              <span>Kirim Dokumen Offering via Gmail</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              Periksa rincian penerima dan isi penawaran sebelum email dikirim melalui akun Gmail Anda.
+              Pesan penawaran otomatis sudah disiapkan bersama rincian lengkap Offering Letter untuk dikirim via Gmail.
             </DialogDescription>
           </DialogHeader>
 
@@ -706,6 +1160,14 @@ export default function OfferingBuilderDrawer({
                   {form.position || candidate.position} · {EMPLOYMENT_LABELS[form.employment_status] || form.employment_status}
                 </span>
               </div>
+              {needsContractPeriod && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sub">Periode {periodLabel}</span>
+                  <span className="font-medium text-ink tabular-nums">
+                    {formatShortDateId(form.contract_start)} – {formatShortDateId(form.contract_end)}
+                  </span>
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2">
                 <span className="text-sub">Total Penawaran / Bulan</span>
                 <span className="font-extrabold text-brand tabular-nums">{formatRupiah(offeredTotal)}</span>
@@ -722,13 +1184,27 @@ export default function OfferingBuilderDrawer({
                 value={customSubject}
                 onChange={(e) => setCustomSubject(e.target.value)}
                 className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink outline-none focus:border-brand"
+                data-testid="offering-gmail-subject-input"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                Pesan Otomatis Email (Dapat Disesuaikan)
+              </label>
+              <textarea
+                rows={6}
+                value={customMessage}
+                onChange={(e) => setCustomMessage(e.target.value)}
+                className="w-full min-h-[140px] rounded-xl border border-border bg-surface2/70 p-3 text-xs leading-relaxed text-ink outline-none focus:border-brand resize-y"
+                data-testid="offering-gmail-message-textarea"
               />
             </div>
 
             <div className="flex items-start gap-2 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-[11px] text-amber-900 dark:text-amber-200">
               <AlertTriangle size={14} className="shrink-0 mt-0.5" />
               <span>
-                Email akan dikirim dari akun Gmail Anda dengan ringkasan komparasi gaji dan tombol menuju Box Offering Interaktif khusus kandidat ini.
+                Email akan dikirim dari akun Gmail Anda berisi pesan di atas beserta tabel lengkap Offering Letter (gaji pokok, tunjangan, benefit, dan periode kontrak/probation/magang).
               </span>
             </div>
           </div>

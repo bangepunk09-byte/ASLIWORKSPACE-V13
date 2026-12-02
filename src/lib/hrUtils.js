@@ -4,7 +4,6 @@ export const EMPLOYMENT_OPTIONS = [
   ["Contract", "Kontrak"],
   ["Probation", "Probation"],
   ["Intern", "Magang"],
-  ["On leave", "Sedang Cuti"],
 ];
 
 export const EMPLOYMENT_LABELS = Object.fromEntries(EMPLOYMENT_OPTIONS);
@@ -43,14 +42,27 @@ export const RECRUITMENT_STAGES = [
 
 export function isContractOrProbation(status) {
   const s = String(status || "").trim().toLowerCase();
-  return s === "contract" || s === "kontrak" || s === "probation";
+  return (
+    s === "contract" ||
+    s === "kontrak" ||
+    s === "probation" ||
+    s === "intern" ||
+    s === "magang"
+  );
+}
+
+export function getContractPeriodLabel(status) {
+  const s = String(status || "").trim().toLowerCase();
+  if (s === "probation") return "Probation";
+  if (s === "intern" || s === "magang") return "Magang";
+  return "Kontrak";
 }
 
 export function validateContractDatesClient(status, start, end) {
   if (!isContractOrProbation(status)) return null;
   const s = String(start || "").trim();
   const e = String(end || "").trim();
-  const label = String(status || "").toLowerCase() === "probation" ? "Probation" : "Kontrak";
+  const label = getContractPeriodLabel(status);
   if (!s || !e) {
     return `Status ${label} wajib mengisi Tanggal Mulai dan Tanggal Berakhir.`;
   }
@@ -205,3 +217,312 @@ export async function exportEmployeesToExcel(employees = [], filenamePrefix = "d
   XLSX.writeFile(wb, `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.xlsx`);
   return true;
 }
+
+function escapeHtmlClient(val) {
+  return String(val ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function normalizeWaPhone(rawPhone) {
+  const digits = String(rawPhone || "").replace(/[^0-9]/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("0")) return `62${digits.slice(1)}`;
+  if (digits.startsWith("8")) return `62${digits}`;
+  return digits;
+}
+
+export function buildOfferingShareMessage({
+  candidate,
+  form,
+  workspaceName = "ASLI Workspace",
+}) {
+  const candName = String(candidate?.name || "Kandidat").trim();
+  const pos = String(form?.position || candidate?.position || "Posisi Baru").trim();
+  const dept = String(form?.department || candidate?.department || "Umum").trim();
+  const empStatus = form?.employment_status || "Probation";
+  const empLabel = EMPLOYMENT_LABELS[empStatus] || empStatus;
+  const needsPeriod = isContractOrProbation(empStatus);
+  const periodLabel = getContractPeriodLabel(empStatus);
+
+  const baseSalary = Math.max(0, Number(form?.offered_base_salary) || 0);
+  const allowances = Array.isArray(form?.allowances)
+    ? form.allowances.filter((a) => String(a?.label || "").trim() && Number(a?.amount) > 0)
+    : [];
+  const totalAllowances = allowances.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
+  const totalMonthly = baseSalary + totalAllowances;
+
+  const lines = [
+    `Halo ${candName},`,
+    "",
+    `Terima kasih telah mengikuti seluruh rangkaian proses rekrutmen bersama *${workspaceName}*. Dengan senang hati kami menyampaikan penawaran kerja (Offering Letter) resmi untuk bergabung bersama tim kami:`,
+    "",
+    `*Posisi:* ${pos} (Divisi ${dept})`,
+    `*Status Kepegawaian:* ${empLabel}`,
+  ];
+
+  if (needsPeriod && (form?.contract_start || form?.contract_end)) {
+    lines.push(
+      `*Periode ${periodLabel}:* ${formatShortDateId(form.contract_start)} – ${formatShortDateId(form.contract_end)}`
+    );
+  }
+  if (form?.start_date) {
+    lines.push(`*Rencana Mulai Kerja:* ${formatShortDateId(form.start_date)}`);
+  }
+
+  lines.push("");
+  lines.push("*Rincian Kompensasi (Bulanan):*");
+  lines.push(`- Gaji Pokok: ${formatRupiah(baseSalary)}`);
+  for (const a of allowances) {
+    lines.push(`- ${String(a.label).trim()}: ${formatRupiah(a.amount)}`);
+  }
+  lines.push(`- *Total Paket Bulanan:* ${formatRupiah(totalMonthly)}`);
+  lines.push(`- Estimasi Tahunan (13x): ${formatRupiah(totalMonthly * 13)}`);
+
+  const cleanNotes = String(form?.notes || "").trim();
+  if (cleanNotes) {
+    lines.push("");
+    lines.push("*Catatan & Benefit Tambahan:*");
+    lines.push(cleanNotes);
+  }
+
+  if (form?.expires_at) {
+    lines.push("");
+    lines.push(`Penawaran ini berlaku hingga *${formatShortDateId(form.expires_at)}*.`);
+  }
+
+  lines.push("");
+  lines.push(
+    `Dokumen lengkap Offering Letter turut kami lampirkan/kirimkan. Mohon konfirmasi apabila penawaran ini sudah sesuai atau jika ada hal yang ingin didiskusikan lebih lanjut.`
+  );
+  lines.push("");
+  lines.push(`Salam hangat,\nTim HR ${workspaceName}`);
+
+  return lines.join("\n");
+}
+
+export function buildOfferingWhatsAppUrl(phone, message) {
+  const digits = normalizeWaPhone(phone);
+  const encoded = encodeURIComponent(String(message || ""));
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
+}
+
+export function buildOfferingDocumentHtml({
+  candidate,
+  form,
+  workspaceName = "ASLI Workspace",
+  docRef = "",
+}) {
+  const candName = String(candidate?.name || "Kandidat").trim();
+  const candEmail = String(candidate?.email || "").trim();
+  const candPhone = String(candidate?.phone || "").trim();
+  const pos = String(form?.position || candidate?.position || "Posisi Baru").trim();
+  const dept = String(form?.department || candidate?.department || "Umum").trim();
+  const empStatus = form?.employment_status || "Probation";
+  const empLabel = EMPLOYMENT_LABELS[empStatus] || empStatus;
+  const needsPeriod = isContractOrProbation(empStatus);
+  const periodLabel = getContractPeriodLabel(empStatus);
+
+  const prevSalary = Math.max(0, Number(form?.previous_salary) || 0);
+  const expectedSalary = Math.max(0, Number(form?.expected_salary) || 0);
+  const baseSalary = Math.max(0, Number(form?.offered_base_salary) || 0);
+  const allowances = Array.isArray(form?.allowances)
+    ? form.allowances.filter((a) => String(a?.label || "").trim() && Number(a?.amount) > 0)
+    : [];
+  const totalAllowances = allowances.reduce((sum, a) => sum + (Number(a.amount) || 0), 0);
+  const totalMonthly = baseSalary + totalAllowances;
+  const maxBar = Math.max(prevSalary, expectedSalary, totalMonthly, 1);
+
+  const issuedDate = formatShortDateId(new Date().toISOString().slice(0, 10));
+  const refNo = docRef || `OL/${new Date().getFullYear()}/${String(candidate?.id || "001").slice(-4).toUpperCase()}`;
+  const cleanNotes = String(form?.notes || "").trim();
+
+  const allowanceRowsHtml = allowances
+    .map(
+      (a) => `
+      <tr>
+        <td style="padding:10px 14px;border-bottom:1px solid #e2e8f0;color:#334155;">${escapeHtmlClient(a.label)}</td>
+        <td style="padding:10px 14px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:600;font-variant-numeric:tabular-nums;" data-money="${Number(a.amount) || 0}">${escapeHtmlClient(formatRupiah(a.amount))}</td>
+      </tr>`
+    )
+    .join("");
+
+  return `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Offering Letter — ${escapeHtmlClient(candName)} (${escapeHtmlClient(pos)})</title>
+  <style>
+    :root { --brand:#e11d48; --ink:#0f172a; --sub:#475569; --line:#e2e8f0; --bg:#f8fafc; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:24px 16px; background:var(--bg); color:var(--ink); font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; line-height:1.6; }
+    .toolbar { max-width:820px; margin:0 auto 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 14px; }
+    .toggle-group { display:inline-flex; background:#f1f5f9; padding:3px; border-radius:8px; gap:4px; }
+    .toggle-btn { border:0; background:transparent; padding:6px 12px; font-size:12px; font-weight:700; border-radius:6px; cursor:pointer; color:var(--sub); }
+    .toggle-btn.active { background:var(--brand); color:#fff; }
+    .print-btn { border:1px solid var(--line); background:#fff; color:var(--ink); padding:7px 14px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; }
+    .print-btn:hover { background:#f8fafc; }
+    .sheet { max-width:820px; margin:0 auto; background:#fff; border:1px solid var(--line); border-radius:16px; overflow:hidden; box-shadow:0 6px 24px rgba(15,23,42,.05); }
+    .hdr { padding:28px 36px; border-bottom:2px solid #f1f5f9; display:flex; justify-content:space-between; align-items:flex-start; gap:16px; }
+    .eyebrow { font-size:11px; font-weight:800; letter-spacing:.08em; text-transform:uppercase; color:var(--brand); }
+    h1 { margin:6px 0 4px; font-size:22px; line-height:1.25; }
+    .meta { font-size:12px; color:var(--sub); }
+    .body { padding:28px 36px; }
+    .grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:18px 0; }
+    .box { background:#f8fafc; border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+    .lbl { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#64748b; }
+    .val { font-size:13.5px; font-weight:700; color:var(--ink); margin-top:2px; }
+    table { width:100%; border-collapse:collapse; margin:14px 0 18px; border:1px solid var(--line); border-radius:10px; overflow:hidden; font-size:13px; }
+    th { background:#f8fafc; text-align:left; padding:10px 14px; font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:#64748b; border-bottom:1px solid var(--line); }
+    .total-row td { background:#fff1f2; font-weight:800; color:var(--ink); padding:12px 14px; font-size:14px; }
+    .bar-wrap { margin-top:6px; height:6px; background:#e2e8f0; border-radius:999px; overflow:hidden; }
+    .bar-fill { height:100%; border-radius:999px; }
+    .sig { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:28px; margin-top:32px; padding-top:20px; border-top:1px dashed var(--line); }
+    .sig-line { margin-top:52px; border-top:1px solid #94a3b8; padding-top:6px; font-size:12px; font-weight:700; }
+    @media print {
+      body { background:#fff; padding:0; }
+      .toolbar { display:none !important; }
+      .sheet { box-shadow:none; border:0; border-radius:0; max-width:none; }
+    }
+    @media (max-width:640px) {
+      .hdr, .body { padding:20px; }
+      .grid2, .sig { grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div style="display:flex;align-items:center;gap:10px;">
+      <span style="font-size:12px;font-weight:700;color:#475569;">Mode Tampilan Kompensasi:</span>
+      <div class="toggle-group">
+        <button type="button" class="toggle-btn active" id="btn-monthly" onclick="setMode('monthly')">Bulanan (1x)</button>
+        <button type="button" class="toggle-btn" id="btn-annual" onclick="setMode('annual')">Tahunan (13x)</button>
+      </div>
+    </div>
+    <button type="button" class="print-btn" onclick="window.print()">Cetak / Simpan PDF</button>
+  </div>
+
+  <article class="sheet">
+    <header class="hdr">
+      <div>
+        <div class="eyebrow">Official Offering Letter</div>
+        <h1>Penawaran Kerja — ${escapeHtmlClient(pos)}</h1>
+        <div class="meta">${escapeHtmlClient(workspaceName)} · Divisi ${escapeHtmlClient(dept)}</div>
+      </div>
+      <div style="text-align:right;font-size:12px;color:#475569;">
+        <div><strong>No. Ref:</strong> ${escapeHtmlClient(refNo)}</div>
+        <div><strong>Tanggal:</strong> ${escapeHtmlClient(issuedDate)}</div>
+      </div>
+    </header>
+
+    <section class="body">
+      <p style="margin-top:0;">Kepada Yth. <strong>${escapeHtmlClient(candName)}</strong>${candEmail ? ` (${escapeHtmlClient(candEmail)})` : ""}${candPhone ? ` · ${escapeHtmlClient(candPhone)}` : ""},</p>
+      <p>Terima kasih atas partisipasi Anda dalam proses seleksi di <strong>${escapeHtmlClient(workspaceName)}</strong>. Dengan senang hati kami mengajukan penawaran resmi untuk bergabung bersama tim kami dengan rincian sebagai berikut:</p>
+
+      <div class="grid2">
+        <div class="box">
+          <div class="lbl">Posisi &amp; Divisi</div>
+          <div class="val">${escapeHtmlClient(pos)} · ${escapeHtmlClient(dept)}</div>
+        </div>
+        <div class="box">
+          <div class="lbl">Status Kepegawaian</div>
+          <div class="val">${escapeHtmlClient(empLabel)}</div>
+        </div>
+        ${needsPeriod ? `
+        <div class="box">
+          <div class="lbl">Periode ${escapeHtmlClient(periodLabel)}</div>
+          <div class="val">${escapeHtmlClient(formatShortDateId(form?.contract_start))} – ${escapeHtmlClient(formatShortDateId(form?.contract_end))}</div>
+        </div>` : ""}
+        <div class="box">
+          <div class="lbl">Rencana Mulai Kerja</div>
+          <div class="val">${escapeHtmlClient(form?.start_date ? formatShortDateId(form.start_date) : "Disepakati bersama")}</div>
+        </div>
+        <div class="box">
+          <div class="lbl">Batas Waktu Respon</div>
+          <div class="val">${escapeHtmlClient(form?.expires_at ? formatShortDateId(form.expires_at) : "7 hari kerja")}</div>
+        </div>
+      </div>
+
+      <h3 style="margin:20px 0 6px;font-size:14px;">Rincian Paket Kompensasi <span id="mode-label">(Bulanan)</span></h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Komponen Kompensasi</th>
+            <th style="text-align:right;">Nominal</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="padding:10px 14px;border-bottom:1px solid #e2e8f0;color:#334155;">Gaji Pokok</td>
+            <td style="padding:10px 14px;border-bottom:1px solid #e2e8f0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;" data-money="${baseSalary}">${escapeHtmlClient(formatRupiah(baseSalary))}</td>
+          </tr>
+          ${allowanceRowsHtml}
+          <tr class="total-row">
+            <td>Total Paket Take-Home <span id="total-suffix">per Bulan</span></td>
+            <td style="text-align:right;color:var(--brand);font-variant-numeric:tabular-nums;" data-money="${totalMonthly}">${escapeHtmlClient(formatRupiah(totalMonthly))}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div class="grid2" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+        <div class="box">
+          <div class="lbl">Gaji Sebelumnya</div>
+          <div class="val" style="font-variant-numeric:tabular-nums;" data-money="${prevSalary}">${escapeHtmlClient(formatRupiah(prevSalary))}</div>
+          <div class="bar-wrap"><div class="bar-fill" style="background:#94a3b8;width:${Math.min(100, Math.round((prevSalary / maxBar) * 100))}%;"></div></div>
+        </div>
+        <div class="box">
+          <div class="lbl">Ekspektasi Kandidat</div>
+          <div class="val" style="font-variant-numeric:tabular-nums;" data-money="${expectedSalary}">${escapeHtmlClient(formatRupiah(expectedSalary))}</div>
+          <div class="bar-wrap"><div class="bar-fill" style="background:#f59e0b;width:${Math.min(100, Math.round((expectedSalary / maxBar) * 100))}%;"></div></div>
+        </div>
+        <div class="box" style="border-color:#fecdd3;background:#fff1f2;">
+          <div class="lbl" style="color:var(--brand);">Penawaran Kami</div>
+          <div class="val" style="color:var(--brand);font-variant-numeric:tabular-nums;" data-money="${totalMonthly}">${escapeHtmlClient(formatRupiah(totalMonthly))}</div>
+          <div class="bar-wrap"><div class="bar-fill" style="background:var(--brand);width:${Math.min(100, Math.round((totalMonthly / maxBar) * 100))}%;"></div></div>
+        </div>
+      </div>
+
+      ${cleanNotes ? `
+      <div class="box" style="margin-top:16px;">
+        <div class="lbl">Catatan &amp; Benefit Tambahan</div>
+        <div style="margin-top:6px;font-size:13px;white-space:pre-wrap;color:#1e293b;">${escapeHtmlClient(cleanNotes)}</div>
+      </div>` : ""}
+
+      <p style="margin-top:20px;font-size:13px;color:#334155;">Mohon meninjau rincian penawaran di atas dan menyampaikan konfirmasi persetujuan atau diskusi lanjutan kepada tim HR <strong>${escapeHtmlClient(workspaceName)}</strong> sebelum batas waktu respon.</p>
+
+      <div class="sig">
+        <div>
+          <div style="font-size:12px;color:#64748b;">Hormat kami,</div>
+          <div class="sig-line">Human Resource · ${escapeHtmlClient(workspaceName)}</div>
+        </div>
+        <div>
+          <div style="font-size:12px;color:#64748b;">Disetujui oleh Kandidat,</div>
+          <div class="sig-line">${escapeHtmlClient(candName)}</div>
+        </div>
+      </div>
+    </section>
+  </article>
+
+  <script>
+    function fmtRp(n) { return 'Rp ' + Math.round(n).toLocaleString('id-ID'); }
+    function setMode(mode) {
+      var mult = mode === 'annual' ? 13 : 1;
+      document.getElementById('btn-monthly').classList.toggle('active', mode === 'monthly');
+      document.getElementById('btn-annual').classList.toggle('active', mode === 'annual');
+      document.getElementById('mode-label').textContent = mode === 'annual' ? '(Tahunan 13x)' : '(Bulanan)';
+      document.getElementById('total-suffix').textContent = mode === 'annual' ? 'per Tahun (13x)' : 'per Bulan';
+      var els = document.querySelectorAll('[data-money]');
+      for (var i = 0; i < els.length; i++) {
+        var base = Number(els[i].getAttribute('data-money') || 0);
+        els[i].textContent = fmtRp(base * mult);
+      }
+    }
+  </script>
+</body>
+</html>`;
+}
+

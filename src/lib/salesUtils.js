@@ -393,6 +393,199 @@ export function formatRelativeDayLabel(daysFromToday) {
   return `Terlewat ${Math.abs(delta)} hari`;
 }
 
+export function resolveDealFollowUpTarget(deal, { liveTasks = [], directory = [] } = {}) {
+  if (!deal) {
+    return {
+      mode: "client",
+      docType: null,
+      docLabel: null,
+      position: null,
+      positionLabel: null,
+      draftVersion: "",
+      taskId: null,
+      taskKey: null,
+      assignedPic: null,
+      hasTask: false,
+    };
+  }
+
+  const stage = deal.stage || "lead";
+  if (stage === "closed_won" || stage === "closed_lost" || stage === "po_invoice" || deal.is_invoice_overdue) {
+    return {
+      mode: "client",
+      docType: null,
+      docLabel: null,
+      position: null,
+      positionLabel: null,
+      draftVersion: "",
+      taskId: null,
+      taskKey: null,
+      assignedPic: null,
+      hasTask: false,
+    };
+  }
+
+  const taskArr = Array.isArray(liveTasks) ? liveTasks : [];
+  const dirArr = Array.isArray(directory) ? directory : [];
+  const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
+
+  const resolveUserObj = (uid, fallbackPics = []) => {
+    const cleanId = String(uid || "").trim();
+    if (!cleanId) return null;
+    const fromDir = dirArr.find((u) => u && String(u.user_id) === cleanId);
+    if (fromDir) {
+      return {
+        user_id: fromDir.user_id,
+        name: fromDir.name || fromDir.email || cleanId,
+        avatar: fromDir.avatar || fromDir.picture || "",
+      };
+    }
+    const fromPics = (Array.isArray(fallbackPics) ? fallbackPics : []).find(
+      (p) => p && String(p.user_id) === cleanId
+    );
+    if (fromPics) return fromPics;
+    if (deal.legal_pic_id && String(deal.legal_pic_id) === cleanId) {
+      return {
+        user_id: cleanId,
+        name: deal.legal_pic_name || "Tim Legal",
+        avatar: "",
+      };
+    }
+    return { user_id: cleanId, name: "Tim Legal", avatar: "" };
+  };
+
+  const inspectDoc = (docType) => {
+    const isNda = docType === "nda";
+    const status = (isNda ? deal.nda_status : deal.pks_status) || "not_started";
+    const pos = (isNda ? deal.nda_position : deal.pks_position) === "client" ? "client" : "us";
+    const draftVersion = (isNda ? deal.nda_draft_version : deal.pks_draft_version) || "";
+    const kind = isNda ? "legal_nda" : "legal_pks";
+    const baseTaskId = isNda
+      ? deal.nda_task_id || lt.legal_nda_task_id || null
+      : deal.pks_task_id || lt.legal_pks_task_id || null;
+    const baseTaskKey = isNda
+      ? deal.nda_task_key || lt.legal_nda_task_key || null
+      : deal.pks_task_key || lt.legal_pks_task_key || null;
+
+    let liveTask = baseTaskId ? taskArr.find((t) => t && t.id === baseTaskId) : null;
+    if (!liveTask && deal.id) {
+      liveTask =
+        taskArr.find(
+          (t) => t && t.sales_deal_id === deal.id && t.sales_task_kind === kind
+        ) || null;
+    }
+
+    const taskId = liveTask?.id || baseTaskId || null;
+    const taskKey = liveTask?.key || liveTask?.number_str || baseTaskKey || null;
+    const reviewApproved = Boolean(isNda ? deal.nda_review_approved : deal.pks_review_approved);
+    const isDone = status === "signed" || liveTask?.status === "done" || reviewApproved;
+    const docAssigned = Boolean(
+      taskId || (isNda ? deal.nda_assigned : deal.pks_assigned)
+    );
+    const active = !isDone && (status !== "not_started" || stage === docType || docAssigned);
+
+    let acceptedPics = Array.isArray(isNda ? deal.nda_accepted_pics : deal.pks_accepted_pics)
+      ? isNda
+        ? deal.nda_accepted_pics
+        : deal.pks_accepted_pics
+      : [];
+
+    if (liveTask) {
+      const liveIds = Array.from(
+        new Set(
+          [
+            ...(Array.isArray(liveTask.assignee_ids) ? liveTask.assignee_ids : []),
+            ...(liveTask.assignee_id ? [liveTask.assignee_id] : []),
+          ]
+            .map((id) => String(id || "").trim())
+            .filter(Boolean)
+        )
+      );
+      if (liveIds.length > 0) {
+        acceptedPics = liveIds.map((uid) => resolveUserObj(uid, acceptedPics)).filter(Boolean);
+      }
+    }
+
+    const legalAccepted = Array.isArray(deal.legal_accepted_pics) ? deal.legal_accepted_pics : [];
+    const fallbackId = !docAssigned && deal.legal_pic_id ? deal.legal_pic_id : null;
+    const assignedPic =
+      acceptedPics[0] ||
+      legalAccepted[0] ||
+      (fallbackId ? resolveUserObj(fallbackId, legalAccepted) : null);
+
+    return {
+      docType,
+      docLabel: isNda ? "NDA" : "PKS",
+      status,
+      position: pos,
+      positionLabel: pos === "client" ? "Di Klien" : "Di Internal",
+      draftVersion,
+      taskId,
+      taskKey,
+      hasTask: docAssigned,
+      assignedPic,
+      active,
+    };
+  };
+
+  const ndaInfo = inspectDoc("nda");
+  const pksInfo = inspectDoc("pks");
+
+  let activeDoc = null;
+  if (stage === "pks") {
+    activeDoc = pksInfo.active ? pksInfo : ndaInfo.active ? ndaInfo : null;
+  } else if (stage === "nda") {
+    activeDoc = ndaInfo.active ? ndaInfo : pksInfo.active ? pksInfo : null;
+  } else if (ndaInfo.active && ndaInfo.position === "us") {
+    activeDoc = ndaInfo;
+  } else if (pksInfo.active && pksInfo.position === "us") {
+    activeDoc = pksInfo;
+  } else if (ndaInfo.active) {
+    activeDoc = ndaInfo;
+  } else if (pksInfo.active) {
+    activeDoc = pksInfo;
+  }
+
+  if (!activeDoc) {
+    return {
+      mode: "client",
+      docType: null,
+      docLabel: null,
+      position: null,
+      positionLabel: null,
+      draftVersion: "",
+      taskId: null,
+      taskKey: null,
+      assignedPic: null,
+      hasTask: false,
+    };
+  }
+
+  return {
+    mode: activeDoc.position === "client" ? "client" : "internal_legal",
+    docType: activeDoc.docType,
+    docLabel: activeDoc.docLabel,
+    position: activeDoc.position,
+    positionLabel: activeDoc.positionLabel,
+    draftVersion: activeDoc.draftVersion,
+    taskId: activeDoc.taskId,
+    taskKey: activeDoc.taskKey,
+    assignedPic: activeDoc.assignedPic,
+    hasTask: activeDoc.hasTask,
+  };
+}
+
+export function buildSalesLegalFollowUpMessage(
+  deal,
+  { docLabel = "Dokumen Legal", draftVersion = "", taskKey = "", picName = "" } = {}
+) {
+  const firstPic = String(picName || "").trim().split(/\s+/)[0] || "Tim Legal";
+  const company = deal?.company_name || "klien";
+  const verStr = draftVersion ? ` (${draftVersion})` : "";
+  const taskStr = taskKey ? ` [${taskKey}]` : "";
+  return `Halo ${firstPic}, izin follow-up progres dokumen ${docLabel}${verStr} untuk ${company}${taskStr} yang posisinya saat ini masih Di Internal. Boleh dibantu update progresnya ya? Terima kasih.`;
+}
+
 export function buildSalesFollowUpCopy(deal, senderName = "Tim ASLI RI") {
   const pic = deal?.client_pic_name || "Bapak/Ibu";
   const company = deal?.company_name || "Perusahaan Bapak/Ibu";
@@ -400,19 +593,32 @@ export function buildSalesFollowUpCopy(deal, senderName = "Tim ASLI RI") {
   const stage = deal?.stage || "lead";
   const nextAction = deal?.next_action ? `\n\nTerkait agenda berikutnya (${deal.next_action}), ` : "\n\n";
 
+  const hasNdaAtClient =
+    deal?.nda_position === "client" &&
+    deal?.nda_status &&
+    deal.nda_status !== "not_started" &&
+    deal.nda_status !== "signed";
+  const hasPksAtClient =
+    deal?.pks_position === "client" &&
+    deal?.pks_status &&
+    deal.pks_status !== "not_started" &&
+    deal.pks_status !== "signed";
+
+  if (stage === "nda" || stage === "pks" || hasNdaAtClient || hasPksAtClient) {
+    const isPks =
+      stage === "pks" || (!hasNdaAtClient && hasPksAtClient && stage !== "nda");
+    const docName = isPks ? "Perjanjian Kerja Sama (PKS)" : "dokumen kerahasiaan (NDA)";
+    const draftVer = isPks ? deal?.pks_draft_version : deal?.nda_draft_version;
+    return {
+      subject: `Update Review ${docName.toUpperCase()} (${draftVer || "Draf Terbaru"}) — ${company}`,
+      message: `Halo ${pic}, semoga hari Anda menyenangkan.\n\nSaya ${senderName} ingin menanyakan perkembangan review ${docName} ${draftVer ? `versi ${draftVer} ` : ""}untuk kerja sama ${product} dengan ${company}. Apakah ada poin dari tim Legal ${company} yang perlu disesuaikan bersama tim Legal Internal? Terima kasih.`,
+    };
+  }
+
   if (stage === "lead" || stage === "initial_meeting" || stage === "qualification") {
     return {
       subject: `Tindak Lanjut Diskusi Kerja Sama ${product} — ${company}`,
       message: `Halo ${pic} dari ${company}, semoga sehat dan lancar selalu.\n\nSaya ${senderName} ingin menindaklanjuti diskusi sebelumnya bersama tim Internal mengenai kebutuhan ${product} untuk mendukung operasional di ${company}.${nextAction}kira-kira apakah Bapak/Ibu ada waktu luang minggu ini untuk berdiskusi singkat? Terima kasih banyak.`,
-    };
-  }
-
-  if (stage === "nda" || stage === "pks") {
-    const docName = stage === "nda" ? "dokumen kerahasiaan (NDA)" : "Perjanjian Kerja Sama (PKS)";
-    const draftVer = stage === "nda" ? deal?.nda_draft_version : deal?.pks_draft_version;
-    return {
-      subject: `Update Review ${docName.toUpperCase()} (${draftVer || "Draf Terbaru"}) — ${company}`,
-      message: `Halo ${pic}, semoga hari Anda menyenangkan.\n\nSaya ${senderName} ingin menanyakan perkembangan review ${docName} ${draftVer ? `versi ${draftVer} ` : ""}untuk kerja sama ${product} dengan ${company}. Apakah ada poin dari tim Legal ${company} yang perlu disesuaikan bersama tim Legal Internal? Terima kasih.`,
     };
   }
 
@@ -462,6 +668,51 @@ export function buildSalesWhatsAppUrl(deal, senderName) {
 export function buildSalesMailtoUrl(deal, senderName) {
   const email = String(deal?.client_pic_email || "").trim();
   const { subject, message } = buildSalesFollowUpCopy(deal, senderName);
+  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+}
+
+export function buildSalesDocumentCopy(
+  deal,
+  { docLabel = "Dokumen", draftVersion = "", docUrl = "", senderName = "Tim ASLI RI" } = {}
+) {
+  const pic = deal?.client_pic_name || "Bapak/Ibu";
+  const company = deal?.company_name || "Perusahaan Bapak/Ibu";
+  const product = deal?.product_interest || "solusi layanan kami";
+  const isInvoice = String(docLabel).toLowerCase() === "invoice";
+  const invNum = deal?.invoice_number ? ` ${deal.invoice_number}` : "";
+  const verStr = !isInvoice && draftVersion ? ` (${draftVersion})` : "";
+  const docTitle = isInvoice ? `Invoice${invNum}` : `dokumen ${docLabel}${verStr}`;
+  const subject = isInvoice
+    ? `Pengiriman Invoice${invNum} — ${company}`
+    : `Pengiriman ${docLabel}${verStr} — ${company}`;
+  const linkLine = docUrl ? `\n\nBerikut tautan ${isInvoice ? `Invoice${invNum}` : docLabel} yang dapat diakses:\n${docUrl}` : "";
+  const closingLine = isInvoice
+    ? "\n\nMohon konfirmasinya apabila dokumen sudah diterima oleh tim terkait. Terima kasih atas kerja samanya."
+    : "\n\nMohon kesediaannya untuk meninjau dokumen tersebut. Apabila ada masukan atau revisi dari tim Bapak/Ibu, silakan informasikan kepada kami. Terima kasih.";
+
+  return {
+    subject,
+    message: `Halo ${pic} dari ${company}, semoga sehat dan lancar selalu.\n\nSaya ${senderName} ingin mengirimkan ${docTitle} terkait kerja sama ${product}.${linkLine}${closingLine}`,
+  };
+}
+
+export function buildSalesDocumentWhatsAppUrl(deal, opts = {}) {
+  const rawPhone = String(deal?.client_pic_phone || "").replace(/[^\d+]/g, "");
+  let cleanPhone = rawPhone.replace(/^\+/, "");
+  if (cleanPhone.startsWith("0")) {
+    cleanPhone = `62${cleanPhone.slice(1)}`;
+  }
+  const { message } = buildSalesDocumentCopy(deal, opts);
+  const encoded = encodeURIComponent(message);
+  if (!cleanPhone) {
+    return `https://wa.me/?text=${encoded}`;
+  }
+  return `https://wa.me/${cleanPhone}?text=${encoded}`;
+}
+
+export function buildSalesDocumentMailtoUrl(deal, opts = {}) {
+  const email = String(deal?.client_pic_email || "").trim();
+  const { subject, message } = buildSalesDocumentCopy(deal, opts);
   return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
 }
 

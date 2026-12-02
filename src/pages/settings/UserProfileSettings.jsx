@@ -13,6 +13,7 @@ import { DEFAULT_ORG_LEVELS, inferUserOrgLevel } from "../../lib/orgLevels";
 import {
   EMPLOYMENT_OPTIONS,
   isContractOrProbation,
+  getContractPeriodLabel,
   validateContractDatesClient,
 } from "../../lib/hrUtils";
 
@@ -395,7 +396,7 @@ export function UserProfileSettings() {
             <>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-sub">
-                  Mulai {f.employment_status === "Probation" ? "Probation" : "Kontrak"} <span className="text-rose-500">*</span>
+                  Mulai {getContractPeriodLabel(f.employment_status)} <span className="text-rose-500">*</span>
                 </label>
                 <DatePicker
                   showQuickPresets={false}
@@ -408,7 +409,7 @@ export function UserProfileSettings() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-sub">
-                  Akhir {f.employment_status === "Probation" ? "Probation" : "Kontrak"} <span className="text-rose-500">*</span>
+                  Akhir {getContractPeriodLabel(f.employment_status)} <span className="text-rose-500">*</span>
                 </label>
                 <DatePicker
                   showQuickPresets={false}

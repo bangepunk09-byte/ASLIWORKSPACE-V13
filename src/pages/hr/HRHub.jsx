@@ -40,6 +40,7 @@ import {
   RECRUITMENT_STAGES,
   getHrRoleLabel,
   isContractOrProbation,
+  getContractPeriodLabel,
   validateContractDatesClient,
   formatRupiah,
   formatShortDateId,
@@ -616,9 +617,10 @@ export default function HRHub() {
       email: cand.email || "",
       employee_id: "",
       employment_status: defaultStatus,
-      contract_start: latestOff?.start_date || today,
-      contract_end: isContractOrProbation(defaultStatus) ? threeMonths : "",
-      join_date: latestOff?.start_date || today,
+      contract_start: latestOff?.contract_start || latestOff?.start_date || today,
+      contract_end:
+        latestOff?.contract_end || (isContractOrProbation(defaultStatus) ? threeMonths : ""),
+      join_date: latestOff?.start_date || latestOff?.contract_start || today,
       org_level: "Staff",
       annual_leave_quota: 12,
     });
@@ -1529,7 +1531,11 @@ export default function HRHub() {
                           {latestOff ? (
                             <div className="tabular-nums">
                               <p className="font-bold text-ink">
-                                {formatRupiah(latestOff.offered_total_salary || latestOff.offered_base_salary)}
+                                {formatRupiah(
+                                  latestOff.total_monthly_salary ||
+                                    latestOff.offered_total_salary ||
+                                    latestOff.offered_base_salary
+                                )}
                               </p>
                               <p
                                 className={`text-[10.5px] font-semibold break-words ${
@@ -1543,8 +1549,11 @@ export default function HRHub() {
                                 }`}
                               >
                                 {OFFER_STATUS_LABELS[latestOff.status] || latestOff.status}
-                                {latestOff.status === "negotiating" && latestOff.counter_offer_amount
-                                  ? ` (${formatRupiah(latestOff.counter_offer_amount)})`
+                                {latestOff.status === "negotiating" &&
+                                (latestOff.counter_offer_salary || latestOff.counter_offer_amount)
+                                  ? ` (${formatRupiah(
+                                      latestOff.counter_offer_salary || latestOff.counter_offer_amount
+                                    )})`
                                   : ""}
                               </p>
                             </div>
@@ -1807,7 +1816,7 @@ export default function HRHub() {
                 <>
                   <div>
                     <label className="mb-1 block font-semibold text-sub">
-                      Mulai {convertForm.employment_status === "Probation" ? "Probation" : "Kontrak"} *
+                      Mulai {getContractPeriodLabel(convertForm.employment_status)} *
                     </label>
                     <DatePicker
                       showQuickPresets={false}
@@ -1818,7 +1827,7 @@ export default function HRHub() {
                   </div>
                   <div>
                     <label className="mb-1 block font-semibold text-sub">
-                      Akhir {convertForm.employment_status === "Probation" ? "Probation" : "Kontrak"} *
+                      Akhir {getContractPeriodLabel(convertForm.employment_status)} *
                     </label>
                     <DatePicker
                       showQuickPresets={false}

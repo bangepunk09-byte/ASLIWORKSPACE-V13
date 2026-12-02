@@ -8,6 +8,7 @@ import { DatePicker } from "../components/ui/date-picker";
 import {
   EMPLOYMENT_OPTIONS,
   isContractOrProbation,
+  getContractPeriodLabel,
   validateContractDatesClient,
 } from "../lib/hrUtils";
 
@@ -81,10 +82,10 @@ export default function Onboarding() {
           <Field label={t("onb_empstatus_label", "Status Kepegawaian")}><AppSelect value={f.employment_status} onChange={set("employment_status")} placeholder={t("onb_empstatus_ph", "Pilih status")} className={inp} data-testid="onb-empstatus-select">{EMPLOYMENT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</AppSelect></Field>
           {needsContractPeriod && (
             <>
-              <Field label={`Mulai ${f.employment_status === "Probation" ? "Probation" : "Kontrak"}`} req>
+              <Field label={`Mulai ${getContractPeriodLabel(f.employment_status)}`} req>
                 <DatePicker showQuickPresets={false} value={f.contract_start} onChange={(val) => setF({ ...f, contract_start: val })} placeholder="Pilih tanggal mulai" className={inp} data-testid="onb-contract-start-input" />
               </Field>
-              <Field label={`Akhir ${f.employment_status === "Probation" ? "Probation" : "Kontrak"}`} req>
+              <Field label={`Akhir ${getContractPeriodLabel(f.employment_status)}`} req>
                 <DatePicker showQuickPresets={false} value={f.contract_end} onChange={(val) => setF({ ...f, contract_end: val })} placeholder="Pilih tanggal berakhir" className={inp} data-testid="onb-contract-end-input" />
               </Field>
             </>

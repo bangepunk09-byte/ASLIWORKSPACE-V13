@@ -555,6 +555,45 @@ html, body, *, *::before, *::after {
     border: none !important;
     box-shadow: none !important;
   }
+
+  @page offering-portrait {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+
+  body.printing-offering-doc > #root,
+  body.printing-offering-doc > *:not([data-radix-portal]) {
+    display: none !important;
+  }
+
+  body.printing-offering-doc [data-radix-portal],
+  body.printing-offering-doc [role="dialog"] {
+    position: static !important;
+    inset: auto !important;
+    transform: none !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+  }
+
+  body.printing-offering-doc [data-offering-print-sheet="true"] {
+    page: offering-portrait;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    width: 100% !important;
+  }
+
+  body.printing-offering-doc .no-print {
+    display: none !important;
+  }
 }
 
 .expandable-page-container {

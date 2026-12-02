@@ -28,6 +28,7 @@ import {
   EMPLOYMENT_OPTIONS,
   EMPLOYMENT_LABELS,
   isContractOrProbation,
+  getContractPeriodLabel,
   validateContractDatesClient,
   formatShortDateId,
 } from "../lib/hrUtils";
@@ -202,7 +203,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
           <Field label={tr("profile_field_employment", "Status Kepegawaian")}><AppSelect value={f.employment_status || ""} onChange={set("employment_status")} placeholder="Pilih status" className={inp} data-testid="profile-employment-status-select">{EMPLOYMENT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</AppSelect></Field>
           {needsContractPeriod && (
             <>
-              <Field label={`Mulai ${f.employment_status === "Probation" ? "Probation" : "Kontrak"} *`}>
+              <Field label={`Mulai ${getContractPeriodLabel(f.employment_status)} *`}>
                 <DatePicker
                   showQuickPresets={false}
                   value={f.contract_start || ""}
@@ -212,7 +213,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
                   data-testid="profile-contract-start-input"
                 />
               </Field>
-              <Field label={`Akhir ${f.employment_status === "Probation" ? "Probation" : "Kontrak"} *`}>
+              <Field label={`Akhir ${getContractPeriodLabel(f.employment_status)} *`}>
                 <DatePicker
                   showQuickPresets={false}
                   value={f.contract_end || ""}
@@ -948,7 +949,7 @@ export default function Profile() {
     [IdCard, tr("profile_info_empid", "ID Employee"), p.employee_id, "employee_id"],
     [Briefcase, tr("profile_info_employment", "Kepegawaian"), EMPLOYMENT_LABELS[p.employment_status] || p.employment_status, "employment_status"],
     ...(isContractOrProbation(p.employment_status) && (p.contract_start || p.contract_end)
-      ? [[Calendar, `Periode ${p.employment_status === "Probation" ? "Probation" : "Kontrak"}`, `${formatShortDateId(p.contract_start)} – ${formatShortDateId(p.contract_end)}`, "employment_status"]]
+      ? [[Calendar, `Periode ${getContractPeriodLabel(p.employment_status)}`, `${formatShortDateId(p.contract_start)} – ${formatShortDateId(p.contract_end)}`, "employment_status"]]
       : []),
     [Calendar, tr("profile_info_join", "Bergabung"), p.join_date, "join_date"],
     [MapPin, tr("profile_info_location", "Lokasi"), [p.office, p.city, (p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode].filter(Boolean).join(" · ")],

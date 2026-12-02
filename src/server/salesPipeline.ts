@@ -846,6 +846,13 @@ export function mapDealProgressToTaskStatus(
 
   if (canonical === "legal_nda" || canonical === "legal_pks") {
     if (stage === "closed_lost") return resolveBoardStatusKey(db, board, "done");
+    const docObj =
+      canonical === "legal_pks" || opts.docType === "pks"
+        ? deal?.legal_tracker?.pks
+        : deal?.legal_tracker?.nda;
+    if (docObj?.review_approved) {
+      return resolveBoardStatusKey(db, board, "done");
+    }
     const pksStatus = String(deal?.legal_tracker?.pks?.status || "not_started");
     const ndaStatus = String(deal?.legal_tracker?.nda?.status || "not_started");
     const activeStatus =
@@ -877,6 +884,9 @@ export function mapDealProgressToTaskStatus(
 
   if (kind === "finance") {
     if (stage === "closed_lost") return resolveBoardStatusKey(db, board, "done");
+    if (deal?.invoice_tracker?.review_approved) {
+      return resolveBoardStatusKey(db, board, "done");
+    }
     const invStatus = String(deal?.invoice_tracker?.status || "not_sent");
     if (invStatus === "paid") return resolveBoardStatusKey(db, board, "done");
     if (
@@ -3223,6 +3233,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     nda_task_id: ndaTask?.id || rawLinked.legal_nda_task_id || null,
     nda_task_key: ndaTask ? ndaTask.key || ndaTask.number_str || "Task" : rawLinked.legal_nda_task_key || null,
     nda_task_status: ndaTask?.status || null,
+    nda_review_approved: Boolean(ndaObj.review_approved || ndaTask?.status === "done"),
     pks_status: pksStatus,
     pks_draft_version: pksDraftVersion,
     pks_position: pksPosition,
@@ -3236,6 +3247,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     pks_task_id: pksTask?.id || rawLinked.legal_pks_task_id || null,
     pks_task_key: pksTask ? pksTask.key || pksTask.number_str || "Task" : rawLinked.legal_pks_task_key || null,
     pks_task_status: pksTask?.status || null,
+    pks_review_approved: Boolean(pksObj.review_approved || pksTask?.status === "done"),
     // Flat invoice fields for frontend convenience
     invoice_number: invObj.invoice_number ?? deal.invoice_number ?? "",
     invoice_amount: Number(invObj.amount ?? deal.invoice_amount ?? deal.deal_value ?? 0),
@@ -3252,6 +3264,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     invoice_task_id: financeTask?.id || rawLinked.finance_task_id || null,
     invoice_task_key: financeTask ? financeTask.key || financeTask.number_str || "Task" : rawLinked.finance_task_key || null,
     invoice_task_status: financeTask?.status || null,
+    invoice_review_approved: Boolean(invObj.review_approved || financeTask?.status === "done"),
     // Flat client lifecycle fields
     contract_start_date: contractStartDate || "",
     contract_end_date: contractEndDate || "",
@@ -6068,7 +6081,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
   });
 
-  // POST /api/sales/deals/:id/review-feedback — Send review feedback for NDA, PKS, or Invoice to linked Legal/Finance task comments & notify team
+  // POST /api/sales/deals/:id/review-feedback — Send revision feedback for NDA, PKS, or Invoice to linked Legal/Finance task comments & notify teams
   app.post("/api/sales/deals/:id/review-feedback", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
@@ -6086,7 +6099,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const target = rawTarget as "nda" | "pks" | "invoice";
     const cleanText = String(body.text || "").trim();
     if (!cleanText) {
-      return res.status(400).json({ detail: "Isi catatan feedback tidak boleh kosong." });
+      return res.status(400).json({ detail: "Isi catatan revisi tidak boleh kosong." });
     }
 
     const nowIso = new Date().toISOString();
@@ -6128,6 +6141,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const taskKey = targetTask ? targetTask.key || targetTask.number_str || "Task" : null;
     let commentObj: any = null;
+    let reopenedFromDone = false;
 
     if (targetTask) {
       if (!Array.isArray(targetTask.comments)) targetTask.comments = [];
@@ -6135,7 +6149,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         id: `cmt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
         user_id: reqUser.user_id,
         author_id: reqUser.user_id,
-        text: `[Feedback ${docLabel} · ${companyName}]\n${cleanText}`,
+        text: `[Revisi ${docLabel} · ${companyName}]\n${cleanText}`,
         mention_ids: [],
         source: "sales_review_feedback",
         sales_deal_id: deal.id,
@@ -6143,6 +6157,33 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         created_at: nowIso,
       };
       targetTask.comments.push(commentObj);
+
+      const approvedArr = Array.isArray(targetTask.approvals?.approved_by)
+        ? targetTask.approvals.approved_by
+        : Array.isArray(targetTask.approval?.approved_by)
+        ? targetTask.approval.approved_by
+        : [];
+      const isLocked2of2 = approvedArr.length >= 2;
+      if (targetTask.status === "done" && !isLocked2of2) {
+        const targetBoard =
+          (Array.isArray(db.boards) ? db.boards : []).find((b: any) => b && b.id === targetTask.board_id) ||
+          null;
+        const reopenKey = resolveBoardStatusKey(db, targetBoard, "in_progress");
+        targetTask.status = reopenKey;
+        targetTask.progress = 40;
+        targetTask.completed_at = null;
+        targetTask.completed_by = null;
+        targetTask.sales_review_approved = false;
+        targetTask.deadline_compliance =
+          targetTask.deadline && new Date() > new Date(targetTask.deadline) ? "Overdue" : "In Progress";
+        if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
+        deal.linked_tasks[`${canonicalKind}_task_done`] = false;
+        if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
+          deal.linked_tasks.legal_task_done = false;
+        }
+        reopenedFromDone = true;
+      }
+
       targetTask.updated_at = nowIso;
 
       const taskAct = {
@@ -6152,7 +6193,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         task_id: targetTask.id,
         task_key: taskKey || "",
         task_title: targetTask.title || "",
-        text: `mengirim feedback ${docLabel} dari Sales Pipeline`,
+        text: reopenedFromDone
+          ? `mengirim catatan revisi ${docLabel} dari Sales Pipeline & membuka kembali tugas`
+          : `mengirim catatan revisi ${docLabel} dari Sales Pipeline`,
         created_at: nowIso,
       };
       if (!Array.isArray(targetTask.activity)) targetTask.activity = [];
@@ -6161,6 +6204,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       db.activity.unshift(taskAct);
 
       broadcast({ type: "tasks:changed", task: targetTask });
+      if (reopenedFromDone) broadcast({ type: "boards:changed" });
     }
 
     const feedbackEntry = {
@@ -6180,18 +6224,21 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       if (!Array.isArray(deal.legal_tracker.nda.feedback_log)) deal.legal_tracker.nda.feedback_log = [];
       deal.legal_tracker.nda.feedback_log.push(feedbackEntry);
       deal.legal_tracker.nda.notes = cleanText;
+      deal.legal_tracker.nda.review_approved = false;
       deal.legal_tracker.nda.updated_at = today;
       deal.nda_note = cleanText;
     } else if (target === "pks") {
       if (!Array.isArray(deal.legal_tracker.pks.feedback_log)) deal.legal_tracker.pks.feedback_log = [];
       deal.legal_tracker.pks.feedback_log.push(feedbackEntry);
       deal.legal_tracker.pks.notes = cleanText;
+      deal.legal_tracker.pks.review_approved = false;
       deal.legal_tracker.pks.updated_at = today;
       deal.pks_note = cleanText;
     } else {
       if (!Array.isArray(deal.invoice_tracker.feedback_log)) deal.invoice_tracker.feedback_log = [];
       deal.invoice_tracker.feedback_log.push(feedbackEntry);
       deal.invoice_tracker.notes = cleanText;
+      deal.invoice_tracker.review_approved = false;
       deal.invoice_note = cleanText;
     }
 
@@ -6199,7 +6246,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     deal.activity_logs.unshift({
       id: `act_sfb_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       type: "review_feedback",
-      text: `${actorName} mengirim feedback ${docLabel}${taskKey ? ` ke komentar ${taskKey}` : ""}: "${cleanText.slice(0, 120)}${cleanText.length > 120 ? "..." : ""}"`,
+      text: `${actorName} mengirim revisi ${docLabel}${taskKey ? ` ke komentar ${taskKey}` : ""}: "${cleanText.slice(0, 120)}${cleanText.length > 120 ? "..." : ""}"`,
       task_id: targetTask?.id || undefined,
       task_key: taskKey || undefined,
       actor_id: reqUser.user_id,
@@ -6237,8 +6284,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     recipientSet.delete(String(reqUser.user_id));
 
     const previewSnippet = cleanText.length > 140 ? `${cleanText.slice(0, 137)}...` : cleanText;
-    const notifTitle = `Feedback ${docLabel} — ${companyName}`;
-    const notifBody = `${actorName} mengirim feedback untuk ${docLabel} ${companyName}${taskKey ? ` (${taskKey})` : ""}: "${previewSnippet}"`;
+    const notifTitle = `Revisi ${docLabel} — ${companyName}`;
+    const notifBody = `${actorName} mengirim catatan revisi untuk ${docLabel} ${companyName}${taskKey ? ` (${taskKey})` : ""}: "${previewSnippet}"`;
     const notifLink = targetTask ? `/tasks?task=${targetTask.id}` : `/sales?deal=${deal.id}`;
 
     const notifiedIds = Array.from(recipientSet).filter(Boolean);
@@ -6258,13 +6305,291 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       });
     }
 
-    saveDbToFile(false);
+    saveDbToFile(true);
     broadcast({ type: "sales:changed", deal_id: deal.id });
 
     res.json({
       entry: feedbackEntry,
       deal: decorateSalesDeal(deal, db),
+      task: targetTask || null,
       task_commented: Boolean(targetTask),
+      task_id: targetTask?.id || null,
+      task_key: taskKey,
+      team_label: teamLabel,
+      notified_count: notifiedIds.length,
+    });
+  });
+
+  // POST /api/sales/deals/:id/review-approve — Approve NDA, PKS, or Invoice review and automatically move linked Legal/Finance task card to Done
+  app.post("/api/sales/deals/:id/review-approve", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const rawTarget = String(body.target || "").trim().toLowerCase();
+    if (rawTarget !== "nda" && rawTarget !== "pks" && rawTarget !== "invoice") {
+      return res.status(400).json({ detail: "Target approval harus berupa nda, pks, atau invoice." });
+    }
+    const target = rawTarget as "nda" | "pks" | "invoice";
+    const optionalNote = String(body.text || "").trim();
+
+    const nowIso = new Date().toISOString();
+    const today = todayIso();
+    const canonicalKind: SalesTaskKind =
+      target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
+    const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+    const teamLabel = target === "invoice" ? "Tim Finance" : "Tim Legal";
+    const actorName = reqUser.name || "Tim Sales";
+    const actorAvatar = reqUser.avatar || reqUser.picture || "";
+    const companyName = deal.company_name || "Klien";
+
+    if (!deal.legal_tracker || typeof deal.legal_tracker !== "object") deal.legal_tracker = {};
+    if (!deal.legal_tracker.nda || typeof deal.legal_tracker.nda !== "object") deal.legal_tracker.nda = {};
+    if (!deal.legal_tracker.pks || typeof deal.legal_tracker.pks !== "object") deal.legal_tracker.pks = {};
+    if (!deal.invoice_tracker || typeof deal.invoice_tracker !== "object") deal.invoice_tracker = {};
+    if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
+
+    // Locate linked Legal / Finance task card
+    const lt = deal.linked_tasks;
+    const idField = `${canonicalKind}_task_id`;
+    const primaryTaskId = lt[idField];
+    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
+
+    let targetTask =
+      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived)) ||
+      allTasks.find(
+        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived
+      ) ||
+      null;
+
+    // Fallback to legacy shared legal_task_id if matching doc type
+    if (!targetTask && (target === "nda" || target === "pks") && lt.legal_task_id) {
+      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived);
+      if (legacyTask) {
+        const matchesDoc = target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
+        if (matchesDoc) targetTask = legacyTask;
+      }
+    }
+
+    const taskKey = targetTask ? targetTask.key || targetTask.number_str || "Task" : null;
+    let commentObj: any = null;
+    let taskMovedToDone = false;
+
+    if (targetTask) {
+      const targetBoard =
+        (Array.isArray(db.boards) ? db.boards : []).find((b: any) => b && b.id === targetTask.board_id) ||
+        null;
+      const doneKey = resolveBoardStatusKey(db, targetBoard, "done");
+      const wasAlreadyDone = targetTask.status === doneKey || targetTask.status === "done";
+
+      targetTask.status = doneKey;
+      targetTask.progress = 100;
+      targetTask.completed_at = targetTask.completed_at || nowIso;
+      targetTask.completed_by = targetTask.completed_by || reqUser.user_id;
+      targetTask.sales_review_approved = true;
+      targetTask.deadline_compliance = targetTask.deadline
+        ? new Date(targetTask.completed_at) > new Date(targetTask.deadline)
+          ? "Overdue"
+          : "On time"
+        : "On time";
+      if (Array.isArray(targetTask.checkpoints) && targetTask.checkpoints.length > 0) {
+        targetTask.checkpoints = targetTask.checkpoints.map((cp: any) =>
+          cp && !cp.done
+            ? { ...cp, done: true, done_at: cp.done_at || nowIso, done_by: reqUser.user_id }
+            : cp
+        );
+      }
+
+      if (!Array.isArray(targetTask.comments)) targetTask.comments = [];
+      const commentBody = optionalNote
+        ? `[Approved ${docLabel} · ${companyName}]\nDokumen ${docLabel} di-approve oleh ${actorName}.\n${optionalNote}`
+        : `[Approved ${docLabel} · ${companyName}]\nDokumen ${docLabel} telah di-approve oleh ${actorName}. Card tugas otomatis dipindahkan ke Done.`;
+      commentObj = {
+        id: `cmt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        user_id: reqUser.user_id,
+        author_id: reqUser.user_id,
+        text: commentBody,
+        mention_ids: [],
+        source: "sales_review_approve",
+        sales_deal_id: deal.id,
+        sales_feedback_target: target,
+        created_at: nowIso,
+      };
+      targetTask.comments.push(commentObj);
+      targetTask.updated_at = nowIso;
+
+      deal.linked_tasks[`${canonicalKind}_task_id`] = targetTask.id;
+      deal.linked_tasks[`${canonicalKind}_task_key`] = taskKey;
+      deal.linked_tasks[`${canonicalKind}_task_done`] = true;
+      if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
+        deal.linked_tasks.legal_task_done = true;
+      }
+
+      const taskAct = {
+        id: `act_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        type: "status",
+        user_id: reqUser.user_id,
+        actor_id: reqUser.user_id,
+        task_id: targetTask.id,
+        task_key: taskKey || "",
+        task_title: targetTask.title || "",
+        action: `meng-approve ${docLabel} dari Sales Pipeline — status tugas otomatis dipindah ke Done`,
+        text: `meng-approve ${docLabel} dari Sales Pipeline — status tugas otomatis dipindah ke Done`,
+        created_at: nowIso,
+      };
+      if (!Array.isArray(targetTask.activity)) targetTask.activity = [];
+      targetTask.activity.unshift(taskAct);
+      if (!Array.isArray(db.activity)) db.activity = [];
+      db.activity.unshift(taskAct);
+      if (Array.isArray(db.audit_logs)) {
+        db.audit_logs.unshift({
+          id: `log_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+          actor_id: reqUser.user_id,
+          actor_name: actorName,
+          action: `meng-approve ${docLabel} ${companyName} — card ${taskKey} dipindah ke Done`,
+          created_at: nowIso,
+        });
+      }
+
+      taskMovedToDone = !wasAlreadyDone || targetTask.status === doneKey;
+      broadcast({ type: "tasks:changed", task: targetTask });
+      broadcast({ type: "boards:changed" });
+    }
+
+    let feedbackEntry: any = null;
+    if (optionalNote) {
+      feedbackEntry = {
+        id: `sfb_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        target,
+        text: `[Approved] ${optionalNote}`,
+        author_id: reqUser.user_id,
+        author_name: actorName,
+        author_avatar: actorAvatar,
+        created_at: nowIso,
+        task_id: targetTask?.id || null,
+        task_key: taskKey,
+        comment_id: commentObj?.id || null,
+      };
+    }
+
+    if (target === "nda") {
+      deal.legal_tracker.nda.review_approved = true;
+      deal.legal_tracker.nda.review_approved_at = nowIso;
+      deal.legal_tracker.nda.review_approved_by = reqUser.user_id;
+      deal.legal_tracker.nda.review_approved_by_name = actorName;
+      deal.legal_tracker.nda.updated_at = today;
+      if (feedbackEntry) {
+        if (!Array.isArray(deal.legal_tracker.nda.feedback_log)) deal.legal_tracker.nda.feedback_log = [];
+        deal.legal_tracker.nda.feedback_log.push(feedbackEntry);
+        deal.legal_tracker.nda.notes = optionalNote;
+        deal.nda_note = optionalNote;
+      }
+    } else if (target === "pks") {
+      deal.legal_tracker.pks.review_approved = true;
+      deal.legal_tracker.pks.review_approved_at = nowIso;
+      deal.legal_tracker.pks.review_approved_by = reqUser.user_id;
+      deal.legal_tracker.pks.review_approved_by_name = actorName;
+      deal.legal_tracker.pks.updated_at = today;
+      if (feedbackEntry) {
+        if (!Array.isArray(deal.legal_tracker.pks.feedback_log)) deal.legal_tracker.pks.feedback_log = [];
+        deal.legal_tracker.pks.feedback_log.push(feedbackEntry);
+        deal.legal_tracker.pks.notes = optionalNote;
+        deal.pks_note = optionalNote;
+      }
+    } else {
+      deal.invoice_tracker.review_approved = true;
+      deal.invoice_tracker.review_approved_at = nowIso;
+      deal.invoice_tracker.review_approved_by = reqUser.user_id;
+      deal.invoice_tracker.review_approved_by_name = actorName;
+      if (feedbackEntry) {
+        if (!Array.isArray(deal.invoice_tracker.feedback_log)) deal.invoice_tracker.feedback_log = [];
+        deal.invoice_tracker.feedback_log.push(feedbackEntry);
+        deal.invoice_tracker.notes = optionalNote;
+        deal.invoice_note = optionalNote;
+      }
+    }
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_sap_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "review_approve",
+      text: targetTask
+        ? `${actorName} meng-approve ${docLabel} — Card Tugas ${taskKey} di ${teamLabel} otomatis dipindah ke status Done.`
+        : `${actorName} meng-approve ${docLabel}.`,
+      task_id: targetTask?.id || undefined,
+      task_key: taskKey || undefined,
+      actor_id: reqUser.user_id,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+    deal.last_contact_at = today;
+    deal.last_followup_at = nowIso;
+    deal.updated_at = nowIso;
+
+    // Notify Team Legal / Finance
+    const recipientSet = new Set<string>();
+    if (targetTask) {
+      if (targetTask.assignee_id) recipientSet.add(String(targetTask.assignee_id));
+      if (Array.isArray(targetTask.assignee_ids)) {
+        for (const uid of targetTask.assignee_ids) {
+          if (uid) recipientSet.add(String(uid));
+        }
+      }
+      if (Array.isArray(targetTask.pending_assignees)) {
+        for (const p of targetTask.pending_assignees) {
+          if (p && p.status === "pending" && p.user_id) recipientSet.add(String(p.user_id));
+        }
+      }
+    }
+    if (target === "invoice") {
+      if (deal.invoice_tracker?.pic_finance_id) recipientSet.add(String(deal.invoice_tracker.pic_finance_id));
+      if (deal.finance_pic_id) recipientSet.add(String(deal.finance_pic_id));
+    } else {
+      const docObj = target === "nda" ? deal.legal_tracker?.nda : deal.legal_tracker?.pks;
+      if (docObj?.pic_user_id) recipientSet.add(String(docObj.pic_user_id));
+      if (deal.legal_pic_id) recipientSet.add(String(deal.legal_pic_id));
+    }
+    for (const uid of getActiveDepartmentMemberIds(db, canonicalKind)) {
+      if (uid) recipientSet.add(String(uid));
+    }
+    recipientSet.delete(String(reqUser.user_id));
+
+    const notifTitle = `${docLabel} Approved — ${companyName}`;
+    const notifBody = targetTask
+      ? `${actorName} meng-approve ${docLabel} ${companyName}. Card ${taskKey} otomatis dipindah ke status Done.`
+      : `${actorName} meng-approve ${docLabel} ${companyName}.`;
+    const notifLink = targetTask ? `/tasks?task=${targetTask.id}` : `/sales?deal=${deal.id}`;
+
+    const notifiedIds = Array.from(recipientSet).filter(Boolean);
+    for (const uid of notifiedIds) {
+      deps.createNotification({
+        user_id: uid,
+        title: notifTitle,
+        body: notifBody,
+        type: "sales_review_approve",
+        category: "tasks",
+        actor_id: reqUser.user_id,
+        task_id: targetTask?.id || undefined,
+        deal_id: deal.id,
+        company_name: companyName,
+        link: notifLink,
+        sender: sanitizeUser(reqUser),
+      });
+    }
+
+    saveDbToFile(true);
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+
+    res.json({
+      entry: feedbackEntry,
+      deal: decorateSalesDeal(deal, db),
+      task: targetTask || null,
+      task_completed: taskMovedToDone,
       task_id: targetTask?.id || null,
       task_key: taskKey,
       team_label: teamLabel,

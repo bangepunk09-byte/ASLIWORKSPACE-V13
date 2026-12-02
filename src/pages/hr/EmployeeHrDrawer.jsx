@@ -23,6 +23,7 @@ import {
   LEAVE_CATEGORIES,
   getHrRoleLabel,
   isContractOrProbation,
+  getContractPeriodLabel,
   validateContractDatesClient,
   formatShortDateId,
 } from "../../lib/hrUtils";
@@ -471,7 +472,7 @@ export default function EmployeeHrDrawer({
                     <>
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-sub">
-                          Mulai {form.employment_status === "Probation" ? "Probation" : "Kontrak"}{" "}
+                          Mulai {getContractPeriodLabel(form.employment_status)}{" "}
                           <span className="text-rose-500">*</span>
                         </label>
                         <DatePicker
@@ -485,7 +486,7 @@ export default function EmployeeHrDrawer({
                       </div>
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-sub">
-                          Akhir {form.employment_status === "Probation" ? "Probation" : "Kontrak"}{" "}
+                          Akhir {getContractPeriodLabel(form.employment_status)}{" "}
                           <span className="text-rose-500">*</span>
                         </label>
                         <DatePicker

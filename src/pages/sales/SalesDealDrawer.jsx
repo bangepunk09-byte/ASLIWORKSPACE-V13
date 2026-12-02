@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   AlertTriangle,
   MessageCircle,
+  Mail,
   Send,
   ListTodo,
   Trash2,
@@ -56,6 +57,10 @@ import {
   formatShortDateId,
   buildSalesWhatsAppUrl,
   buildSalesMailtoUrl,
+  buildSalesDocumentWhatsAppUrl,
+  buildSalesDocumentMailtoUrl,
+  resolveDealFollowUpTarget,
+  buildSalesLegalFollowUpMessage,
   clearCachedSalesOverview,
 } from "../../lib/salesUtils";
 import { partitionSalesDirectory } from "../../lib/orgLevels";
@@ -216,9 +221,13 @@ function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, 
 function SyncedTaskPreviewField({
   label,
   teamLabel,
+  docLabel = "Dokumen",
   previewUrl,
   taskId,
   taskKey,
+  waDocUrl,
+  mailDocUrl,
+  onSendDocument,
   onCloseDrawer,
   isCreate,
 }) {
@@ -242,15 +251,41 @@ function SyncedTaskPreviewField({
       {safeUrl ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-2.5">
           <SmartLinkChip href={safeUrl} autoResolve className="min-w-0" />
-          <a
-            href={safeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border bg-surface2/60 px-2.5 py-1 text-[11px] font-bold text-ink transition hover:border-brand/40 hover:text-brand"
-          >
-            Buka Link
-            <ArrowUpRight className="h-3 w-3" />
-          </a>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <a
+              href={safeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-border bg-surface2/60 px-3 text-[11px] font-bold text-ink transition hover:border-brand/40 hover:text-brand"
+            >
+              Buka Link
+              <ArrowUpRight className="h-3 w-3" />
+            </a>
+            {waDocUrl && (
+              <a
+                href={waDocUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onSendDocument?.("whatsapp", safeUrl)}
+                title={`Kirim ${docLabel} ke Klien via WhatsApp (otomatis ubah posisi ke Di Klien)`}
+                aria-label={`Kirim ${docLabel} ke Klien via WhatsApp`}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
+              >
+                <MessageCircle className="h-4 w-4" />
+              </a>
+            )}
+            {mailDocUrl && (
+              <a
+                href={mailDocUrl}
+                onClick={() => onSendDocument?.("email", safeUrl)}
+                title={`Kirim ${docLabel} ke Klien via Email (otomatis ubah posisi ke Di Klien)`}
+                aria-label={`Kirim ${docLabel} ke Klien via Email`}
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-200 bg-sky-50 text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/60 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-900/50"
+              >
+                <Mail className="h-4 w-4" />
+              </a>
+            )}
+          </div>
         </div>
       ) : (
         <div className="flex items-center gap-2 rounded-xl border border-dashed border-border bg-surface/60 px-3.5 py-2.5 text-xs text-sub">
@@ -347,7 +382,10 @@ function ReviewFeedbackComposer({
   feedbackLog = [],
   legacyNote = "",
   sending = false,
+  approving = false,
+  isApproved = false,
   onSend,
+  onApprove,
   onCloseDrawer,
 }) {
   const [draft, setDraft] = useState("");
@@ -371,7 +409,7 @@ function ReviewFeedbackComposer({
 
   const handleSubmit = async () => {
     const clean = draft.trim();
-    if (!clean || sending || isCreate) return;
+    if (!clean || sending || approving || isCreate) return;
     const ok = await onSend?.(clean);
     if (ok) {
       setDraft("");
@@ -381,6 +419,18 @@ function ReviewFeedbackComposer({
       setTimeout(() => {
         listEndRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }, 60);
+    }
+  };
+
+  const handleApproveClick = async () => {
+    if (approving || sending || isApproved || isCreate) return;
+    const clean = draft.trim();
+    const ok = await onApprove?.(clean);
+    if (ok && clean) {
+      setDraft("");
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "84px";
+      }
     }
   };
 
@@ -486,22 +536,39 @@ function ReviewFeedbackComposer({
                 ) : (
                   <span className="font-bold text-ink">{taskKey}</span>
                 )}{" "}
-                & notifikasi {teamLabel} · Ctrl+Enter kirim
+                & notifikasi {teamLabel} · Ctrl+Enter revisi
               </>
             ) : (
               `Kirim notifikasi ke ${teamLabel} (buat card ${docLabel} agar otomatis masuk komentar)`
             )}
           </span>
           {!isCreate && (
-            <button
-              type="button"
-              disabled={!draft.trim() || sending}
-              onClick={handleSubmit}
-              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5 shrink-0" />
-              <span>{sending ? "Mengirim..." : "Kirim"}</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                disabled={!draft.trim() || sending || approving}
+                onClick={handleSubmit}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5 shrink-0" />
+                <span>{sending ? "Mengirim..." : "Revisi"}</span>
+              </button>
+              <button
+                type="button"
+                disabled={approving || sending || isApproved}
+                onClick={handleApproveClick}
+                className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold shadow-xs transition ${
+                  isApproved
+                    ? "border border-emerald-200 bg-emerald-50 text-emerald-700 cursor-default"
+                    : "bg-emerald-600 text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                }`}
+              >
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {approving ? "Menyimpan..." : isApproved ? "Approved" : "Approve"}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -512,6 +579,7 @@ function ReviewFeedbackComposer({
 export default function SalesDealDrawer({
   open,
   deal,
+  initialTab = "utama",
   directory = [],
   customBottlenecks = [],
   onCustomBottlenecksChanged,
@@ -522,12 +590,13 @@ export default function SalesDealDrawer({
   onDeleted,
   onTaskCreated,
 }) {
-  const { t: tr, tasks: ctxTasks = [], users: ctxUsers = [] } = useApp();
+  const { t: tr, tasks: ctxTasks = [], users: ctxUsers = [], reloadTasks } = useApp();
   const navigate = useNavigate();
   const isCreate = !deal?.id;
-  const [activeTab, setActiveTab] = useState("utama");
+  const [activeTab, setActiveTab] = useState(initialTab || "utama");
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [openingLegalDm, setOpeningLegalDm] = useState(false);
   const [creatingTaskKind, setCreatingTaskKind] = useState(null);
   const [justAssignedKinds, setJustAssignedKinds] = useState({});
   const [savingBottleneck, setSavingBottleneck] = useState(false);
@@ -537,6 +606,8 @@ export default function SalesDealDrawer({
   const [customBnDraft, setCustomBnDraft] = useState("");
   const [savingCustomBn, setSavingCustomBn] = useState(false);
   const [sendingFeedbackTarget, setSendingFeedbackTarget] = useState(null);
+  const [approvingTarget, setApprovingTarget] = useState(null);
+  const [localApprovedTargets, setLocalApprovedTargets] = useState({});
   const [localFeedbackLogs, setLocalFeedbackLogs] = useState({ nda: null, pks: null, invoice: null });
   const [deleting, setDeleting] = useState(false);
 
@@ -660,8 +731,9 @@ export default function SalesDealDrawer({
     if (isNewSession) {
       activeSessionRef.current = sessionKey;
       dirtyFieldsRef.current.clear();
-      setActiveTab("utama");
+      setActiveTab(initialTab || "utama");
       setJustAssignedKinds({});
+      setLocalApprovedTargets({});
       setLocalFeedbackLogs({ nda: null, pks: null, invoice: null });
       setForm(fresh);
       return;
@@ -1099,6 +1171,7 @@ export default function SalesDealDrawer({
       if (data?.deal) {
         const nextLog = Array.isArray(data.deal[logKey]) ? data.deal[logKey] : null;
         setLocalFeedbackLogs((prev) => ({ ...prev, [target]: nextLog }));
+        setLocalApprovedTargets((prev) => ({ ...prev, [target]: false }));
         setForm((prev) => ({ ...prev, [noteKey]: clean }));
         dirtyFieldsRef.current.delete(noteKey);
         onSaved?.(data.deal);
@@ -1109,27 +1182,80 @@ export default function SalesDealDrawer({
             (Array.isArray(deal?.[logKey]) ? deal[logKey] : []);
           return { ...prev, [target]: [...base, data.entry] };
         });
+        setLocalApprovedTargets((prev) => ({ ...prev, [target]: false }));
         setForm((prev) => ({ ...prev, [noteKey]: clean }));
         dirtyFieldsRef.current.delete(noteKey);
       }
+      reloadTasks?.();
 
       const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
       const teamLabel = data?.team_label || (target === "invoice" ? "Tim Finance" : "Tim Legal");
       if (data?.task_commented && data?.task_key) {
         toast.success(
-          `Feedback ${docLabel} terkirim ke komentar ${data.task_key} & notifikasi ${teamLabel}`
+          `Catatan revisi ${docLabel} terkirim ke komentar ${data.task_key} & notifikasi ${teamLabel}`
         );
       } else {
         toast.success(
-          `Feedback ${docLabel} tersimpan & notifikasi dikirim ke ${teamLabel}`
+          `Catatan revisi ${docLabel} tersimpan & notifikasi dikirim ke ${teamLabel}`
         );
       }
       return true;
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal mengirim feedback review");
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal mengirim catatan revisi");
       return false;
     } finally {
       setSendingFeedbackTarget(null);
+    }
+  };
+
+  const handleApproveReview = async (target, optionalText = "") => {
+    if (!deal?.id) return false;
+    const clean = String(optionalText || "").trim();
+    setApprovingTarget(target);
+    try {
+      const { data } = await api.post(`/sales/deals/${deal.id}/review-approve`, {
+        target,
+        text: clean,
+      });
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+
+      const noteKey =
+        target === "nda" ? "nda_note" : target === "pks" ? "pks_note" : "invoice_note";
+      const logKey =
+        target === "nda"
+          ? "nda_feedback_log"
+          : target === "pks"
+          ? "pks_feedback_log"
+          : "invoice_feedback_log";
+
+      setLocalApprovedTargets((prev) => ({ ...prev, [target]: true }));
+      if (data?.deal) {
+        if (clean) {
+          const nextLog = Array.isArray(data.deal[logKey]) ? data.deal[logKey] : null;
+          setLocalFeedbackLogs((prev) => ({ ...prev, [target]: nextLog }));
+          setForm((prev) => ({ ...prev, [noteKey]: clean }));
+          dirtyFieldsRef.current.delete(noteKey);
+        }
+        onSaved?.(data.deal);
+      }
+      reloadTasks?.();
+
+      const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+      const teamLabel = data?.team_label || (target === "invoice" ? "Tim Finance" : "Tim Legal");
+      if (data?.task_completed && data?.task_key) {
+        toast.success(
+          `${docLabel} di-approve & card ${data.task_key} di ${teamLabel} otomatis pindah ke Done`
+        );
+      } else {
+        toast.success(`${docLabel} di-approve & notifikasi dikirim ke ${teamLabel}`);
+      }
+      return true;
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal menyetujui review");
+      return false;
+    } finally {
+      setApprovingTarget(null);
     }
   };
 
@@ -1150,8 +1276,79 @@ export default function SalesDealDrawer({
     }
   };
 
-  const waUrl = buildSalesWhatsAppUrl(form, me?.name || "Tim ASLI RI");
-  const mailUrl = buildSalesMailtoUrl(form, me?.name || "Tim ASLI RI");
+  const handleSendDocumentToClient = async (docType, channel) => {
+    const channelLabel = channel === "whatsapp" ? "WhatsApp" : "Email";
+    if (docType === "nda" || docType === "pks") {
+      const posField = docType === "nda" ? "nda_position" : "pks_position";
+      const docName = docType === "nda" ? "NDA" : "PKS";
+      const draftVer = docType === "nda" ? form.nda_draft_version : form.pks_draft_version;
+      const alreadyAtClient = form[posField] === "client";
+
+      setField(posField, "client");
+
+      if (!isCreate && deal?.id) {
+        try {
+          const { data } = await api.patch(`/sales/deals/${deal.id}`, {
+            [posField]: "client",
+            sync_task: false,
+            activity_type: "doc_sent",
+            activity_note: `Dokumen ${docName}${draftVer ? ` (${draftVer})` : ""} dikirim ke klien via ${channelLabel} — posisi dokumen otomatis diatur ke Di Klien.`,
+          });
+          dirtyFieldsRef.current.delete(posField);
+          invalidateApiGetCache("/sales");
+          clearCachedSalesOverview(me?.user_id);
+          if (data?.deal) onSaved?.(data.deal);
+          if (!alreadyAtClient) {
+            toast.success(`Posisi Dokumen ${docName} otomatis diubah ke "Di Klien"`);
+          }
+        } catch (err) {
+          toast.error(err?.response?.data?.detail || err?.message || `Gagal memperbarui posisi dokumen ${docName}`);
+        }
+      } else if (!alreadyAtClient) {
+        toast.success(`Posisi Dokumen ${docName} otomatis diubah ke "Di Klien"`);
+      }
+      return;
+    }
+
+    if (docType === "invoice") {
+      const shouldMarkSent = !form.invoice_status || form.invoice_status === "not_sent";
+      const sentDate = form.invoice_sent_date || addDaysIsoDate(0);
+      if (shouldMarkSent) {
+        setField("invoice_status", "sent");
+        if (!form.invoice_sent_date) setField("invoice_sent_date", sentDate);
+      }
+      if (!isCreate && deal?.id) {
+        try {
+          const patchPayload = {
+            sync_task: false,
+            activity_type: "doc_sent",
+            activity_note: `Link Invoice${form.invoice_number ? ` ${form.invoice_number}` : ""} dikirim ke klien via ${channelLabel}.`,
+            ...(shouldMarkSent ? { invoice_status: "sent", invoice_sent_date: sentDate } : {}),
+          };
+          const { data } = await api.patch(`/sales/deals/${deal.id}`, patchPayload);
+          if (shouldMarkSent) {
+            dirtyFieldsRef.current.delete("invoice_status");
+            dirtyFieldsRef.current.delete("invoice_sent_date");
+          }
+          invalidateApiGetCache("/sales");
+          clearCachedSalesOverview(me?.user_id);
+          if (data?.deal) onSaved?.(data.deal);
+          if (shouldMarkSent) {
+            toast.success('Status Invoice otomatis diperbarui ke "Terkirim ke Klien"');
+          }
+        } catch {
+          // non-blocking
+        }
+      }
+    }
+  };
+
+  const mergedDealForCopy = useMemo(
+    () => ({ ...(deal || {}), ...form }),
+    [deal, form]
+  );
+  const waUrl = buildSalesWhatsAppUrl(mergedDealForCopy, me?.name || "Tim ASLI RI");
+  const mailUrl = buildSalesMailtoUrl(mergedDealForCopy, me?.name || "Tim ASLI RI");
 
   const linkedTaskList = useMemo(() => {
     if (Array.isArray(deal?.linked_task_list)) return deal.linked_task_list;
@@ -1204,6 +1401,8 @@ export default function SalesDealDrawer({
       serverAssigned,
       serverAcceptedPics,
       serverPendingCount,
+      serverTaskStatus,
+      serverReviewApproved,
     }) => {
       const listItem = listArr.find((item) => item && item.kind === kind);
       const opt = justAssignedKinds[optimisticKey];
@@ -1238,6 +1437,8 @@ export default function SalesDealDrawer({
         : String(serverLink || listItem?.link_url || trackerFallbackLink || "").trim();
 
       const assigned = Boolean(opt || liveTask || serverAssigned || taskId);
+      const taskStatus = liveTask ? liveTask.status : serverTaskStatus || listItem?.status || null;
+      const isDone = taskStatus === "done" || Boolean(serverReviewApproved);
 
       let acceptedPics = Array.isArray(serverAcceptedPics) ? serverAcceptedPics : [];
       let pendingCount = Number(serverPendingCount || 0);
@@ -1267,7 +1468,7 @@ export default function SalesDealDrawer({
         pendingCount = Math.max(pendingCount, Number(opt.invitedCount || 0));
       }
 
-      return { previewUrl, taskId, taskKey, assigned, acceptedPics, pendingCount };
+      return { previewUrl, taskId, taskKey, assigned, acceptedPics, pendingCount, taskStatus, isDone };
     };
 
     const nda = resolveOne({
@@ -1281,6 +1482,8 @@ export default function SalesDealDrawer({
       serverAssigned: deal?.nda_assigned,
       serverAcceptedPics: deal?.nda_accepted_pics,
       serverPendingCount: deal?.nda_pending_count,
+      serverTaskStatus: deal?.nda_task_status,
+      serverReviewApproved: deal?.nda_review_approved,
     });
 
     const pks = resolveOne({
@@ -1294,6 +1497,8 @@ export default function SalesDealDrawer({
       serverAssigned: deal?.pks_assigned,
       serverAcceptedPics: deal?.pks_accepted_pics,
       serverPendingCount: deal?.pks_pending_count,
+      serverTaskStatus: deal?.pks_task_status,
+      serverReviewApproved: deal?.pks_review_approved,
     });
 
     const invoice = resolveOne({
@@ -1307,6 +1512,8 @@ export default function SalesDealDrawer({
       serverAssigned: deal?.invoice_assigned,
       serverAcceptedPics: deal?.invoice_accepted_pics,
       serverPendingCount: deal?.invoice_pending_count,
+      serverTaskStatus: deal?.invoice_task_status,
+      serverReviewApproved: deal?.invoice_review_approved,
     });
 
     const legalAcceptedMap = new Map();
@@ -1337,6 +1544,88 @@ export default function SalesDealDrawer({
       },
     };
   }, [deal, ctxTasks, ctxUsers, directory, justAssignedKinds]);
+
+  const followUpTarget = useMemo(
+    () =>
+      resolveDealFollowUpTarget(
+        {
+          ...(deal || {}),
+          ...form,
+          nda_task_id: syncedTaskPreviews.nda.taskId || deal?.nda_task_id,
+          nda_task_key: syncedTaskPreviews.nda.taskKey || deal?.nda_task_key,
+          nda_assigned: syncedTaskPreviews.nda.assigned || deal?.nda_assigned,
+          nda_accepted_pics: syncedTaskPreviews.nda.acceptedPics,
+          nda_review_approved:
+            typeof localApprovedTargets.nda === "boolean"
+              ? localApprovedTargets.nda
+              : syncedTaskPreviews.nda.isDone,
+          pks_task_id: syncedTaskPreviews.pks.taskId || deal?.pks_task_id,
+          pks_task_key: syncedTaskPreviews.pks.taskKey || deal?.pks_task_key,
+          pks_assigned: syncedTaskPreviews.pks.assigned || deal?.pks_assigned,
+          pks_accepted_pics: syncedTaskPreviews.pks.acceptedPics,
+          pks_review_approved:
+            typeof localApprovedTargets.pks === "boolean"
+              ? localApprovedTargets.pks
+              : syncedTaskPreviews.pks.isDone,
+          legal_accepted_pics: syncedTaskPreviews.legal.acceptedPics,
+        },
+        { liveTasks: ctxTasks, directory }
+      ),
+    [deal, form, syncedTaskPreviews, localApprovedTargets, ctxTasks, directory]
+  );
+
+  const handleFollowUpLegalDirect = async () => {
+    const pic = followUpTarget.assignedPic;
+    if (pic?.user_id) {
+      if (pic.user_id === me?.user_id) {
+        if (followUpTarget.taskId) {
+          onClose?.();
+          navigate(`/tasks?task=${followUpTarget.taskId}`);
+          toast.info(`Anda adalah PIC Legal untuk ${followUpTarget.docLabel} deal ini`);
+        } else {
+          setActiveTab("legal");
+          toast.info(`Anda adalah PIC Legal untuk ${followUpTarget.docLabel} deal ini`);
+        }
+        return;
+      }
+      setOpeningLegalDm(true);
+      try {
+        const draftMsg = buildSalesLegalFollowUpMessage(mergedDealForCopy, {
+          docLabel: followUpTarget.docLabel,
+          draftVersion: followUpTarget.draftVersion,
+          taskKey: followUpTarget.taskKey,
+          picName: pic.name,
+        });
+        const { data } = await api.post("/conversations/dm", { user_id: pic.user_id });
+        if (data?.id) {
+          toast.success(
+            `Membuka pesan langsung ke ${pic.name} (${followUpTarget.docLabel} Di Internal)`
+          );
+          onClose?.();
+          navigate(`/messages/${data.id}?draft=${encodeURIComponent(draftMsg)}`);
+          return;
+        }
+      } catch (err) {
+        toast.error(err?.response?.data?.detail || "Gagal membuka chat dengan Tim Legal");
+      } finally {
+        setOpeningLegalDm(false);
+      }
+    }
+
+    if (followUpTarget.taskId) {
+      toast.info(
+        `Tim Legal belum menerima tugas ${followUpTarget.taskKey || followUpTarget.docLabel} — membuka card tugas`
+      );
+      onClose?.();
+      navigate(`/tasks?task=${followUpTarget.taskId}`);
+      return;
+    }
+
+    setActiveTab("legal");
+    toast.info(
+      `Belum ada tim Legal yang ditugaskan untuk ${followUpTarget.docLabel} — silakan buat task di tab Legal`
+    );
+  };
 
   return (
     <Sheet open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
@@ -1386,22 +1675,43 @@ export default function SalesDealDrawer({
             {!isCreate && (
               <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border/70 pt-4">
                 <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={waUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                    WhatsApp PIC
-                  </a>
-                  <a
-                    href={mailUrl}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 transition hover:bg-sky-100"
-                  >
-                    <Send className="h-3.5 w-3.5 shrink-0" />
-                    Email
-                  </a>
+                  {followUpTarget.mode === "internal_legal" ? (
+                    <button
+                      type="button"
+                      disabled={openingLegalDm}
+                      onClick={handleFollowUpLegalDirect}
+                      title={`Status ${followUpTarget.docLabel} masih Di Internal — langsung follow-up ke ${followUpTarget.assignedPic?.name || "Tim Legal"}`}
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
+                    >
+                      <Scale className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {openingLegalDm
+                          ? "Membuka Chat..."
+                          : followUpTarget.assignedPic?.name
+                            ? `Follow-Up Legal (${followUpTarget.assignedPic.name.split(" ")[0]})`
+                            : `Follow-Up Tim Legal (${followUpTarget.docLabel})`}
+                      </span>
+                    </button>
+                  ) : (
+                    <>
+                      <a
+                        href={waUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                        WhatsApp PIC
+                      </a>
+                      <a
+                        href={mailUrl}
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 transition hover:bg-sky-100"
+                      >
+                        <Send className="h-3.5 w-3.5 shrink-0" />
+                        Email
+                      </a>
+                    </>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
@@ -1996,9 +2306,23 @@ export default function SalesDealDrawer({
                 <SyncedTaskPreviewField
                   label="Attachment Link dari Tim Legal"
                   teamLabel="Tim Legal"
+                  docLabel="NDA"
                   previewUrl={syncedTaskPreviews.nda.previewUrl}
                   taskId={syncedTaskPreviews.nda.taskId}
                   taskKey={syncedTaskPreviews.nda.taskKey}
+                  waDocUrl={buildSalesDocumentWhatsAppUrl(form, {
+                    docLabel: "NDA",
+                    draftVersion: form.nda_draft_version,
+                    docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.nda.previewUrl) || syncedTaskPreviews.nda.previewUrl,
+                    senderName: me?.name || "Tim ASLI RI",
+                  })}
+                  mailDocUrl={buildSalesDocumentMailtoUrl(form, {
+                    docLabel: "NDA",
+                    draftVersion: form.nda_draft_version,
+                    docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.nda.previewUrl) || syncedTaskPreviews.nda.previewUrl,
+                    senderName: me?.name || "Tim ASLI RI",
+                  })}
+                  onSendDocument={(channel) => handleSendDocumentToClient("nda", channel)}
                   onCloseDrawer={onClose}
                   isCreate={isCreate}
                 />
@@ -2019,7 +2343,14 @@ export default function SalesDealDrawer({
                   }
                   legacyNote={deal?.nda_note || form.nda_note}
                   sending={sendingFeedbackTarget === "nda"}
+                  approving={approvingTarget === "nda"}
+                  isApproved={
+                    typeof localApprovedTargets.nda === "boolean"
+                      ? localApprovedTargets.nda
+                      : syncedTaskPreviews.nda.isDone
+                  }
                   onSend={(text) => handleSendReviewFeedback("nda", text)}
+                  onApprove={(text) => handleApproveReview("nda", text)}
                   onCloseDrawer={onClose}
                 />
               </div>
@@ -2093,9 +2424,23 @@ export default function SalesDealDrawer({
                 <SyncedTaskPreviewField
                   label="Attachment Link dari Tim Legal"
                   teamLabel="Tim Legal"
+                  docLabel="PKS"
                   previewUrl={syncedTaskPreviews.pks.previewUrl}
                   taskId={syncedTaskPreviews.pks.taskId}
                   taskKey={syncedTaskPreviews.pks.taskKey}
+                  waDocUrl={buildSalesDocumentWhatsAppUrl(form, {
+                    docLabel: "PKS",
+                    draftVersion: form.pks_draft_version,
+                    docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.pks.previewUrl) || syncedTaskPreviews.pks.previewUrl,
+                    senderName: me?.name || "Tim ASLI RI",
+                  })}
+                  mailDocUrl={buildSalesDocumentMailtoUrl(form, {
+                    docLabel: "PKS",
+                    draftVersion: form.pks_draft_version,
+                    docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.pks.previewUrl) || syncedTaskPreviews.pks.previewUrl,
+                    senderName: me?.name || "Tim ASLI RI",
+                  })}
+                  onSendDocument={(channel) => handleSendDocumentToClient("pks", channel)}
                   onCloseDrawer={onClose}
                   isCreate={isCreate}
                 />
@@ -2116,7 +2461,14 @@ export default function SalesDealDrawer({
                   }
                   legacyNote={deal?.pks_note || form.pks_note}
                   sending={sendingFeedbackTarget === "pks"}
+                  approving={approvingTarget === "pks"}
+                  isApproved={
+                    typeof localApprovedTargets.pks === "boolean"
+                      ? localApprovedTargets.pks
+                      : syncedTaskPreviews.pks.isDone
+                  }
                   onSend={(text) => handleSendReviewFeedback("pks", text)}
+                  onApprove={(text) => handleApproveReview("pks", text)}
                   onCloseDrawer={onClose}
                 />
               </div>
@@ -2258,9 +2610,21 @@ export default function SalesDealDrawer({
                 <SyncedTaskPreviewField
                   label="Attachment Link dari Tim Finance"
                   teamLabel="Tim Finance"
+                  docLabel="Invoice"
                   previewUrl={syncedTaskPreviews.invoice.previewUrl}
                   taskId={syncedTaskPreviews.invoice.taskId}
                   taskKey={syncedTaskPreviews.invoice.taskKey}
+                  waDocUrl={buildSalesDocumentWhatsAppUrl(form, {
+                    docLabel: "Invoice",
+                    docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.invoice.previewUrl) || syncedTaskPreviews.invoice.previewUrl,
+                    senderName: me?.name || "Tim ASLI RI",
+                  })}
+                  mailDocUrl={buildSalesDocumentMailtoUrl(form, {
+                    docLabel: "Invoice",
+                    docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.invoice.previewUrl) || syncedTaskPreviews.invoice.previewUrl,
+                    senderName: me?.name || "Tim ASLI RI",
+                  })}
+                  onSendDocument={(channel) => handleSendDocumentToClient("invoice", channel)}
                   onCloseDrawer={onClose}
                   isCreate={isCreate}
                 />
@@ -2281,7 +2645,14 @@ export default function SalesDealDrawer({
                   }
                   legacyNote={deal?.invoice_note || form.invoice_note}
                   sending={sendingFeedbackTarget === "invoice"}
+                  approving={approvingTarget === "invoice"}
+                  isApproved={
+                    typeof localApprovedTargets.invoice === "boolean"
+                      ? localApprovedTargets.invoice
+                      : syncedTaskPreviews.invoice.isDone
+                  }
                   onSend={(text) => handleSendReviewFeedback("invoice", text)}
+                  onApprove={(text) => handleApproveReview("invoice", text)}
                   onCloseDrawer={onClose}
                 />
               </div>

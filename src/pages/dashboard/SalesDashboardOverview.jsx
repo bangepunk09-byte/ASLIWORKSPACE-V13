@@ -1182,8 +1182,6 @@ export default function SalesDashboardOverview({
               onCreateOpenChange?.(false);
             }}
             onSaved={() => {
-              setSelectedDealId(null);
-              onCreateOpenChange?.(false);
               handleDealSaved();
             }}
             onDeleted={() => {

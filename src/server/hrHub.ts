@@ -18,7 +18,20 @@ const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function isContractOrProbationStatus(status: any): boolean {
   const s = String(status || "").trim().toLowerCase();
-  return s === "contract" || s === "kontrak" || s === "probation";
+  return (
+    s === "contract" ||
+    s === "kontrak" ||
+    s === "probation" ||
+    s === "intern" ||
+    s === "magang"
+  );
+}
+
+export function getContractPeriodLabelServer(status: any): string {
+  const s = String(status || "").trim().toLowerCase();
+  if (s === "probation") return "Probation";
+  if (s === "intern" || s === "magang") return "Magang";
+  return "Kontrak";
 }
 
 export function validateContractDateRange(
@@ -37,7 +50,7 @@ export function validateContractDateRange(
     };
   }
 
-  const label = String(employmentStatus || "").toLowerCase() === "probation" ? "Probation" : "Kontrak";
+  const label = getContractPeriodLabelServer(employmentStatus);
   if (!cleanStart || !cleanEnd) {
     return {
       ok: false,
@@ -549,7 +562,7 @@ export function evaluateContractReminders(deps: HrHubDeps) {
     const milestone = getContractMilestone(daysRemaining);
     if (!milestone) continue;
 
-    const statusLabel = String(u.employment_status || "").toLowerCase() === "probation" ? "Probation" : "Kontrak";
+    const statusLabel = getContractPeriodLabelServer(u.employment_status);
     const reminderKey = `${u.user_id}:${String(u.contract_end).slice(0, 10)}`;
 
     let tracking = (db.hr_contract_reminders || []).find((r: any) => r && r.key === reminderKey);
@@ -638,6 +651,14 @@ export function evaluateContractReminders(deps: HrHubDeps) {
   return alerts;
 }
 
+function formatShortDateServer(isoStr?: string | null): string {
+  if (!isoStr) return "—";
+  const str = String(isoStr).slice(0, 10);
+  const d = new Date(`${str}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return str;
+  return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
+}
+
 function buildOfferingEmailHtml(opts: {
   workspaceName: string;
   candidateName: string;
@@ -646,61 +667,124 @@ function buildOfferingEmailHtml(opts: {
   previousSalary: number;
   expectedSalary: number;
   offeredBase: number;
+  allowances?: Array<{ label: string; amount: number }>;
   totalAllowances: number;
   totalMonthly: number;
   startDate: string;
   validUntil: string;
+  contractStart?: string;
+  contractEnd?: string;
+  employmentStatus?: string;
   employmentLabel: string;
+  benefitsNote?: string;
   message: string;
-  offerUrl: string;
 }) {
   const vsPrev = opts.previousSalary > 0 ? opts.totalMonthly - opts.previousSalary : null;
   const vsPrevPct =
     opts.previousSalary > 0 ? Math.round(((opts.totalMonthly - opts.previousSalary) / opts.previousSalary) * 100) : null;
+  const needsPeriod = isContractOrProbationStatus(opts.employmentStatus || opts.employmentLabel);
+  const periodLabel = getContractPeriodLabelServer(opts.employmentStatus || opts.employmentLabel);
+  const allowancesList = Array.isArray(opts.allowances)
+    ? opts.allowances.filter((a) => String(a?.label || "").trim() && Number(a?.amount) > 0)
+    : [];
+  const messageHtml = opts.message
+    ? escapeHtml(opts.message).replace(/\r?\n/g, "<br/>")
+    : `Terima kasih telah mengikuti proses rekrutmen bersama <strong>${escapeHtml(opts.workspaceName)}</strong>. Dengan senang hati kami mengirimkan dokumen resmi Offering Letter untuk posisi <strong>${escapeHtml(opts.position)}</strong>.`;
+  const cleanBenefits = String(opts.benefitsNote || "").trim();
+
+  const allowanceRows = allowancesList
+    .map(
+      (a) => `
+        <tr>
+          <td style="padding:5px 0;font-size:13px;color:#475569;">${escapeHtml(a.label)}</td>
+          <td align="right" style="padding:5px 0;font-size:13px;font-weight:600;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtml(formatRupiahServer(a.amount))}</td>
+        </tr>`
+    )
+    .join("");
 
   return `
 <!DOCTYPE html>
 <html>
 <head><meta charset="utf-8" /></head>
 <body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:32px 16px;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:28px 14px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
+        <table role="presentation" width="620" cellspacing="0" cellpadding="0" style="max-width:620px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
           <tr>
-            <td style="padding:28px 32px 20px;border-bottom:1px solid #f1f5f9;">
-              <div style="font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#e11d48;">OFFERING PENAWARAN KERJA</div>
-              <h1 style="margin:8px 0 4px;font-size:22px;line-height:1.3;color:#0f172a;">Penawaran Bergabung — ${escapeHtml(opts.position)}</h1>
-              <p style="margin:0;font-size:14px;color:#475569;">${escapeHtml(opts.workspaceName)} · Divisi ${escapeHtml(opts.department || "Umum")}</p>
+            <td style="padding:26px 32px 18px;border-bottom:1px solid #f1f5f9;">
+              <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#e11d48;">OFFICIAL OFFERING LETTER</div>
+              <h1 style="margin:6px 0 4px;font-size:21px;line-height:1.3;color:#0f172a;">Penawaran Kerja — ${escapeHtml(opts.position)}</h1>
+              <p style="margin:0;font-size:13px;color:#475569;">${escapeHtml(opts.workspaceName)} · Divisi ${escapeHtml(opts.department || "Umum")}</p>
             </td>
           </tr>
           <tr>
-            <td style="padding:24px 32px;">
-              <p style="margin:0 0 14px;font-size:14px;line-height:1.6;color:#334155;">Halo <strong>${escapeHtml(opts.candidateName)}</strong>,</p>
-              <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;">
-                ${opts.message ? escapeHtml(opts.message) : `Terima kasih telah mengikuti proses rekrutmen bersama ${escapeHtml(opts.workspaceName)}. Dengan senang hati kami mengirimkan penawaran resmi untuk posisi ${escapeHtml(opts.position)}.`}
-              </p>
+            <td style="padding:22px 32px;">
+              <div style="margin:0 0 18px;font-size:13.5px;line-height:1.65;color:#334155;">${messageHtml}</div>
 
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:20px;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:16px;">
                 <tr>
-                  <td style="padding:18px 20px;">
-                    <div style="font-size:12px;font-weight:600;color:#64748b;margin-bottom:10px;">RINGKASAN KOMPENSASI BULANAN</div>
+                  <td style="padding:14px 18px;">
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#64748b;margin-bottom:8px;">DETAIL KEPEGAWAIAN</div>
                     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                       <tr>
-                        <td style="padding:4px 0;font-size:13px;color:#475569;">Gaji Pokok Ditawarkan</td>
-                        <td align="right" style="padding:4px 0;font-size:14px;font-weight:700;color:#0f172a;">${escapeHtml(formatRupiahServer(opts.offeredBase))}</td>
+                        <td style="padding:3px 0;font-size:13px;color:#475569;">Nama Kandidat</td>
+                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(opts.candidateName)}</td>
                       </tr>
-                      ${opts.totalAllowances > 0 ? `
                       <tr>
-                        <td style="padding:4px 0;font-size:13px;color:#475569;">Total Tunjangan</td>
-                        <td align="right" style="padding:4px 0;font-size:14px;font-weight:600;color:#0f172a;">${escapeHtml(formatRupiahServer(opts.totalAllowances))}</td>
+                        <td style="padding:3px 0;font-size:13px;color:#475569;">Posisi &amp; Divisi</td>
+                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(opts.position)} · ${escapeHtml(opts.department || "Umum")}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:3px 0;font-size:13px;color:#475569;">Status Kepegawaian</td>
+                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(opts.employmentLabel)}</td>
+                      </tr>
+                      ${needsPeriod && (opts.contractStart || opts.contractEnd) ? `
+                      <tr>
+                        <td style="padding:3px 0;font-size:13px;color:#475569;">Periode ${escapeHtml(periodLabel)}</td>
+                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(formatShortDateServer(opts.contractStart))} – ${escapeHtml(formatShortDateServer(opts.contractEnd))}</td>
+                      </tr>` : ""}
+                      ${opts.startDate ? `
+                      <tr>
+                        <td style="padding:3px 0;font-size:13px;color:#475569;">Rencana Mulai Kerja</td>
+                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#0f172a;">${escapeHtml(formatShortDateServer(opts.startDate))}</td>
+                      </tr>` : ""}
+                      ${opts.validUntil ? `
+                      <tr>
+                        <td style="padding:3px 0;font-size:13px;color:#475569;">Batas Waktu Respon</td>
+                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#e11d48;">${escapeHtml(formatShortDateServer(opts.validUntil))}</td>
+                      </tr>` : ""}
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:16px;">
+                <tr>
+                  <td style="padding:16px 18px;">
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#64748b;margin-bottom:8px;">RINCIAN KOMPENSASI BULANAN</div>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                      <tr>
+                        <td style="padding:5px 0;font-size:13px;color:#475569;">Gaji Pokok</td>
+                        <td align="right" style="padding:5px 0;font-size:14px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtml(formatRupiahServer(opts.offeredBase))}</td>
+                      </tr>
+                      ${allowanceRows}
+                      ${!allowanceRows && opts.totalAllowances > 0 ? `
+                      <tr>
+                        <td style="padding:5px 0;font-size:13px;color:#475569;">Total Tunjangan Tetap</td>
+                        <td align="right" style="padding:5px 0;font-size:13px;font-weight:600;color:#0f172a;font-variant-numeric:tabular-nums;">${escapeHtml(formatRupiahServer(opts.totalAllowances))}</td>
                       </tr>` : ""}
                       <tr>
-                        <td style="padding:10px 0 4px;border-top:1px solid #e2e8f0;font-size:14px;font-weight:700;color:#0f172a;">Total Take-Home Bulanan</td>
-                        <td align="right" style="padding:10px 0 4px;border-top:1px solid #e2e8f0;font-size:17px;font-weight:800;color:#e11d48;">${escapeHtml(formatRupiahServer(opts.totalMonthly))}</td>
+                        <td style="padding:10px 0 4px;border-top:1px solid #cbd5e1;font-size:14px;font-weight:700;color:#0f172a;">Total Paket Bulanan</td>
+                        <td align="right" style="padding:10px 0 4px;border-top:1px solid #cbd5e1;font-size:17px;font-weight:800;color:#e11d48;font-variant-numeric:tabular-nums;">${escapeHtml(formatRupiahServer(opts.totalMonthly))}</td>
+                      </tr>
+                      <tr>
+                        <td style="padding:2px 0 0;font-size:12px;color:#64748b;">Estimasi Tahunan (13x termasuk THR)</td>
+                        <td align="right" style="padding:2px 0 0;font-size:12px;font-weight:700;color:#334155;font-variant-numeric:tabular-nums;">${escapeHtml(formatRupiahServer(opts.totalMonthly * 13))}</td>
                       </tr>
                     </table>
-                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:12px;padding-top:12px;border-top:1px dashed #cbd5e1;">
+                    ${opts.previousSalary > 0 || opts.expectedSalary > 0 ? `
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:10px;padding-top:10px;border-top:1px dashed #cbd5e1;">
                       <tr>
                         <td style="font-size:12px;color:#64748b;">Gaji Sebelumnya: <strong style="color:#334155;">${escapeHtml(formatRupiahServer(opts.previousSalary))}</strong></td>
                         <td align="right" style="font-size:12px;color:#64748b;">Ekspektasi: <strong style="color:#334155;">${escapeHtml(formatRupiahServer(opts.expectedSalary))}</strong></td>
@@ -711,33 +795,29 @@ function buildOfferingEmailHtml(opts: {
                           Perubahan dibanding gaji sebelumnya: ${vsPrev >= 0 ? "+" : ""}${escapeHtml(formatRupiahServer(vsPrev))} (${vsPrevPct >= 0 ? "+" : ""}${vsPrevPct}%)
                         </td>
                       </tr>` : ""}
-                    </table>
+                    </table>` : ""}
                   </td>
                 </tr>
               </table>
 
-              <p style="margin:0 0 18px;font-size:13px;color:#475569;">
-                Status: <strong>${escapeHtml(opts.employmentLabel)}</strong>${opts.startDate ? ` · Mulai Kerja: <strong>${escapeHtml(opts.startDate)}</strong>` : ""}${opts.validUntil ? ` · Berlaku s/d: <strong>${escapeHtml(opts.validUntil)}</strong>` : ""}
-              </p>
-
-              <table role="presentation" cellspacing="0" cellpadding="0" style="margin:24px 0 16px;">
+              ${cleanBenefits ? `
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;margin-bottom:16px;">
                 <tr>
-                  <td align="center" style="border-radius:10px;background-color:#e11d48;">
-                    <a href="${escapeHtml(opts.offerUrl)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:13px 24px;font-size:14px;font-weight:700;color:#ffffff;text-decoration:none;border-radius:10px;">
-                      Buka Box Offering Interaktif &amp; Konfirmasi →
-                    </a>
+                  <td style="padding:14px 18px;">
+                    <div style="font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#64748b;margin-bottom:6px;">CATATAN &amp; BENEFIT TAMBAHAN</div>
+                    <div style="font-size:13px;line-height:1.6;color:#334155;">${escapeHtml(cleanBenefits).replace(/\r?\n/g, "<br/>")}</div>
                   </td>
                 </tr>
-              </table>
+              </table>` : ""}
 
-              <p style="margin:0;font-size:12px;line-height:1.5;color:#64748b;">
-                Di halaman Offering Interaktif, Anda dapat melihat simulasi kompensasi bulanan/tahunan, membandingkan rincian tunjangan, serta langsung mengonfirmasi <strong>Terima Penawaran</strong> atau <strong>Ajukan Negosiasi</strong>.
+              <p style="margin:0;font-size:12.5px;line-height:1.6;color:#475569;">
+                Mohon meninjau dokumen penawaran di atas dan menyampaikan konfirmasi persetujuan atau jadwal diskusi lanjutan dengan membalas email ini sebelum batas waktu respon.
               </p>
             </td>
           </tr>
           <tr>
-            <td style="padding:16px 32px;background:#f8fafc;border-top:1px solid #f1f5f9;font-size:11px;color:#94a3b8;">
-              Dikirim melalui ${escapeHtml(opts.workspaceName)} HR Hub · Tautan ini bersifat pribadi khusus untuk ${escapeHtml(opts.candidateName)}.
+            <td style="padding:14px 32px;background:#f8fafc;border-top:1px solid #f1f5f9;font-size:11px;color:#94a3b8;">
+              Dikirim oleh Tim HR ${escapeHtml(opts.workspaceName)} · Dokumen Offering Letter resmi untuk ${escapeHtml(opts.candidateName)}.
             </td>
           </tr>
         </table>
@@ -1254,7 +1334,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     if (!target) return res.status(404).json({ detail: "Karyawan tidak ditemukan." });
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const statusLabel = String(target.employment_status || "").toLowerCase() === "probation" ? "Probation" : "Kontrak";
+    const statusLabel = getContractPeriodLabelServer(target.employment_status);
     const contractEnd = String(target.contract_end || "").slice(0, 10);
     const contractStart = String(target.contract_start || "").slice(0, 10);
     const daysRem = computeDaysRemaining(contractEnd);
@@ -1675,6 +1755,12 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       return res.status(400).json({ detail: contractCheck.detail });
     }
 
+    const pos = String(body.position || cand.position || "").trim();
+    const dept = String(body.department || cand.department || "General").trim() || "General";
+    const validUntil = String(body.valid_until || body.expires_at || "").slice(0, 10) || null;
+    const benefitsNote = String(body.benefits_note ?? body.notes ?? "").trim();
+    const totalMonthlySalary = offeredBase + totalAllowances;
+
     const nowIso = new Date().toISOString();
     const existingId = String(body.id || "").trim();
     let offering = existingId
@@ -1682,19 +1768,24 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       : null;
 
     if (offering) {
+      offering.position = pos;
+      offering.department = dept;
       offering.previous_salary = previousSalary;
       offering.expected_salary = expectedSalary;
       offering.offered_base_salary = offeredBase;
       offering.allowances = allowances;
       offering.total_allowances = totalAllowances;
-      offering.total_monthly_salary = offeredBase + totalAllowances;
+      offering.total_monthly_salary = totalMonthlySalary;
+      offering.offered_total_salary = totalMonthlySalary;
       offering.thr_months = Math.max(0, Math.min(6, Number(body.thr_months ?? 1) || 0));
       offering.employment_status = employmentStatus;
       offering.contract_start = contractCheck.contract_start;
       offering.contract_end = contractCheck.contract_end;
       offering.start_date = String(body.start_date || "").slice(0, 10) || null;
-      offering.valid_until = String(body.valid_until || "").slice(0, 10) || null;
-      offering.benefits_note = String(body.benefits_note || "").trim();
+      offering.valid_until = validUntil;
+      offering.expires_at = validUntil;
+      offering.benefits_note = benefitsNote;
+      offering.notes = benefitsNote;
       offering.message_to_candidate = String(body.message_to_candidate || "").trim();
       offering.updated_at = nowIso;
     } else {
@@ -1705,21 +1796,24 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         candidate_id: cand.id,
         candidate_name: cand.name,
         candidate_email: cand.email || "",
-        position: cand.position || "",
-        department: cand.department || "General",
+        position: pos,
+        department: dept,
         previous_salary: previousSalary,
         expected_salary: expectedSalary,
         offered_base_salary: offeredBase,
         allowances,
         total_allowances: totalAllowances,
-        total_monthly_salary: offeredBase + totalAllowances,
+        total_monthly_salary: totalMonthlySalary,
+        offered_total_salary: totalMonthlySalary,
         thr_months: Math.max(0, Math.min(6, Number(body.thr_months ?? 1) || 0)),
         employment_status: employmentStatus,
         contract_start: contractCheck.contract_start,
         contract_end: contractCheck.contract_end,
         start_date: String(body.start_date || "").slice(0, 10) || null,
-        valid_until: String(body.valid_until || "").slice(0, 10) || null,
-        benefits_note: String(body.benefits_note || "").trim(),
+        valid_until: validUntil,
+        expires_at: validUntil,
+        benefits_note: benefitsNote,
+        notes: benefitsNote,
         message_to_candidate: String(body.message_to_candidate || "").trim(),
         status: "draft",
         sent_at: null,
@@ -1741,7 +1835,40 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
 
     saveDbToFile(true);
     broadcast({ type: "hr:changed" });
-    res.status(existingId ? 200 : 201).json(offering);
+    res.status(existingId ? 200 : 201).json({ ...offering, offering });
+  });
+
+  app.post("/api/hr/offerings/:id/mark-sent", (req, res) => {
+    const reqUser = requireHr(req, res);
+    if (!reqUser) return;
+    ensureHrCollections(db);
+
+    const offering = db.hr_offerings.find((o: any) => o && o.id === req.params.id);
+    if (!offering) return res.status(404).json({ detail: "Data offering tidak ditemukan." });
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const nowIso = new Date().toISOString();
+    offering.sent_at = offering.sent_at || nowIso;
+    offering.sent_by = reqUser.user_id;
+    offering.status = offering.status === "accepted" ? "accepted" : "sent";
+    offering.delivery_method = String(body.delivery_method || "whatsapp").trim() || "whatsapp";
+    offering.updated_at = nowIso;
+
+    const cand = db.hr_candidates.find((c: any) => c && c.id === offering.candidate_id);
+    if (cand) {
+      if (cand.stage === "screening" || cand.stage === "interview") {
+        cand.stage = "offering";
+      }
+      cand.updated_at = nowIso;
+    }
+
+    createAuditLog?.(
+      reqUser.user_id,
+      `mengirim offering dokumen untuk ${offering.candidate_name} via ${offering.delivery_method}`
+    );
+    saveDbToFile(true);
+    broadcast({ type: "hr:changed" });
+    res.json({ success: true, offering });
   });
 
   app.post("/api/hr/offerings/:id/send-email", async (req, res) => {
@@ -1759,12 +1886,6 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       return res.status(400).json({ detail: "Email calon karyawan belum valid atau kosong." });
     }
 
-    const originHeader = String(body.public_origin || req.headers.origin || "").replace(/\/+$/, "");
-    const safeOrigin = /^https?:\/\//i.test(originHeader)
-      ? originHeader
-      : `${req.protocol}://${req.get("host") || "localhost:3000"}`;
-    const offerUrl = `${safeOrigin}/offer/${offering.token}`;
-
     const wsName = String(db.workspace?.name || "ASLI Workspace").trim();
     const empLabelMap: Record<string, string> = {
       "Full-time": "Penuh Waktu",
@@ -1775,7 +1896,14 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     };
     const employmentLabel = empLabelMap[offering.employment_status] || offering.employment_status || "Probation";
 
-    const emailSubject = `Penawaran Kerja (Offering) — ${offering.position || cand?.position || "Posisi Baru"} di ${wsName}`;
+    const customSubject = typeof body.custom_subject === "string" ? body.custom_subject.trim() : "";
+    const emailSubject =
+      customSubject || `Penawaran Kerja (Offering Letter) — ${offering.position || cand?.position || "Posisi Baru"} di ${wsName}`;
+
+    const customMessage =
+      typeof body.custom_message === "string" ? body.custom_message.trim() : "";
+    const finalMessage = customMessage || offering.message_to_candidate || "";
+
     const emailHtml = buildOfferingEmailHtml({
       workspaceName: wsName,
       candidateName: cand?.name || offering.candidate_name || "Kandidat",
@@ -1784,18 +1912,22 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       previousSalary: Number(offering.previous_salary || 0),
       expectedSalary: Number(offering.expected_salary || 0),
       offeredBase: Number(offering.offered_base_salary || 0),
+      allowances: Array.isArray(offering.allowances) ? offering.allowances : [],
       totalAllowances: Number(offering.total_allowances || 0),
       totalMonthly: Number(offering.total_monthly_salary || offering.offered_base_salary || 0),
       startDate: offering.start_date || "",
-      validUntil: offering.valid_until || "",
+      validUntil: offering.valid_until || offering.expires_at || "",
+      contractStart: offering.contract_start || "",
+      contractEnd: offering.contract_end || "",
+      employmentStatus: offering.employment_status || "",
       employmentLabel,
-      message: offering.message_to_candidate || "",
-      offerUrl,
+      benefitsNote: offering.benefits_note || offering.notes || "",
+      message: finalMessage,
     });
 
     const gmailAccessToken = typeof body.gmail_access_token === "string" ? body.gmail_access_token.trim() : "";
     let emailDelivered = false;
-    let deliveryMethod = "link_ready";
+    let deliveryMethod = "document_ready";
     let emailError = "";
 
     if (gmailAccessToken) {
@@ -1830,14 +1962,25 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         } else {
           const errJson: any = await gRes.json().catch(() => ({}));
           emailError = errJson?.error?.message || `Gmail API HTTP ${gRes.status}`;
+          if (gRes.status === 401 || gRes.status === 403) {
+            return res.status(gRes.status).json({
+              detail: emailError,
+              gmail_auth_expired: true,
+            });
+          }
+          return res.status(502).json({ detail: emailError || "Gagal mengirim email melalui Gmail." });
         }
       } catch (err: any) {
         emailError = err?.message || "Gagal menghubungi Gmail API";
+        return res.status(502).json({ detail: emailError });
       }
     }
 
     const nowIso = new Date().toISOString();
     offering.candidate_email = recipientEmail;
+    if (customMessage) {
+      offering.message_to_candidate = customMessage;
+    }
     offering.sent_at = nowIso;
     offering.sent_by = reqUser.user_id;
     offering.status = offering.status === "accepted" ? "accepted" : "sent";
@@ -1854,7 +1997,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
 
     createAuditLog?.(
       reqUser.user_id,
-      `mengirim offering gaji untuk ${offering.candidate_name} (${recipientEmail})`
+      `mengirim dokumen offering gaji untuk ${offering.candidate_name} (${recipientEmail})`
     );
     saveDbToFile(true);
     broadcast({ type: "hr:changed" });
@@ -1862,7 +2005,6 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     res.json({
       success: true,
       offering,
-      offer_url: offerUrl,
       email_delivered: emailDelivered,
       delivery_method: deliveryMethod,
       email_error: emailError || null,

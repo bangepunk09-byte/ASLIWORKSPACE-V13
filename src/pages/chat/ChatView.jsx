@@ -792,24 +792,6 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     return () => window.removeEventListener("circle:composer-prefill", onPrefill);
   }, [cid]);
 
-  useEffect(() => {
-    const reviseTask = searchParams.get("reviseTask");
-    if (!reviseTask || !cid) return;
-    const taskNum = searchParams.get("taskNum") || "";
-    const taskTitle = searchParams.get("taskTitle") || "";
-    const label = [taskNum, taskTitle ? `(${taskTitle})` : ""].filter(Boolean).join(" ");
-    const prefillText = `Revisi ${label}: `.replace(/\s+/g, " ");
-    const t = setTimeout(() => {
-      window.dispatchEvent(
-        new CustomEvent("circle:composer-prefill", {
-          detail: { conversationId: cid, text: prefillText }
-        })
-      );
-      navigate(`/messages/${cid}`, { replace: true });
-    }, 60);
-    return () => clearTimeout(t);
-  }, [searchParams, cid, navigate]);
-
   useEffect(() => subscribe((e) => {
     const d = e.data;
     if ((e.type === "group:updated" || e.type === "conversation:upsert") && d?.id === cid) {
@@ -946,6 +928,35 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
   };
 
   const activeConv = useMemo(() => conv || getInitialConv(cid, me), [conv, cid, me]);
+
+  useEffect(() => {
+    const reviseTask = searchParams.get("reviseTask");
+    const draftText = searchParams.get("draft");
+    if ((!reviseTask && !draftText) || !cid) return;
+    if (activeConv?.id !== cid || activeConv?.is_member === false) return;
+
+    let prefillText = "";
+    if (reviseTask) {
+      const taskNum = searchParams.get("taskNum") || "";
+      const taskTitle = searchParams.get("taskTitle") || "";
+      const label = [taskNum, taskTitle ? `(${taskTitle})` : ""].filter(Boolean).join(" ");
+      prefillText = `Revisi ${label}: `.replace(/\s+/g, " ");
+    } else if (draftText) {
+      prefillText = draftText;
+    }
+    if (!prefillText) return;
+
+    const t = setTimeout(() => {
+      window.dispatchEvent(
+        new CustomEvent("circle:composer-prefill", {
+          detail: { conversationId: cid, text: prefillText },
+        })
+      );
+      navigate(`/messages/${cid}`, { replace: true });
+    }, 80);
+    return () => clearTimeout(t);
+  }, [searchParams, cid, activeConv?.id, activeConv?.is_member, navigate]);
+
   const memList = useMemo(
     () => (Array.isArray(activeConv.member_ids) ? activeConv.member_ids : (Array.isArray(activeConv.members) ? activeConv.members : [])),
     [activeConv.member_ids, activeConv.members]
