@@ -36,6 +36,17 @@ import {
   syncSalesDealOnTaskAssignmentChange,
 } from './src/server/salesPipeline.js';
 import {
+  makeMeetingKey,
+  extractCanonicalGcalId,
+  extractCanonicalIcalUid,
+  areMeetingsDuplicate,
+  dedupeMeetingsList,
+} from './src/lib/meetingDedupe.js';
+import {
+  executeLeaveTaskDelegation,
+  restoreLeaveTaskDelegation,
+} from './src/server/leaveDelegation.js';
+import {
   getMasterKey,
   hashPassword,
   isPasswordHashed,
@@ -453,26 +464,39 @@ async function startServer() {
   }
 
   function migrateLegacyCircleBranding() {
+    const replaceCircleWords = (val: string, replacement = 'ASLIWORKSPACE') =>
+      val
+        .replace(/\bcircle\s+workspace\b/gi, replacement)
+        .replace(/\bcircle\s*os\b/gi, replacement)
+        .replace(/\bcircle\b/gi, replacement);
     if (db.workspace && typeof db.workspace === 'object') {
       const wsName = String(db.workspace.name || '').trim();
-      if (!wsName || /^circle(\s+workspace)?$/i.test(wsName)) {
-        db.workspace.name = 'ASLI Workspace';
+      if (!wsName || /\bcircle\b|circleos/i.test(wsName)) {
+        db.workspace.name = wsName ? replaceCircleWords(wsName, 'ASLIWORKSPACE') : 'ASLI Workspace';
       }
       const wsBrand = String(db.workspace.brand_name || '').trim();
-      if (!wsBrand || /^circle(\s+workspace)?$/i.test(wsBrand)) {
+      if (!wsBrand || /\bcircle\b|circleos/i.test(wsBrand)) {
         db.workspace.brand_name = 'ASLI';
       }
       const asstName = String(db.workspace.assistant_name || '').trim();
-      if (!asstName || /^circle(\s*(assistant|ai))?$/i.test(asstName)) {
+      if (!asstName || /^circle(\s*(assistant|ai|\(workspace assistant\)))?$/i.test(asstName)) {
         db.workspace.assistant_name = 'Asli';
       }
       if (typeof db.workspace.assistant_avatar === 'string' && db.workspace.assistant_avatar.includes('seed=CircleWorkspace')) {
         db.workspace.assistant_avatar = db.workspace.assistant_avatar.replace('seed=CircleWorkspace', 'seed=AsliWorkspace');
       }
       if (db.workspace.marketplace_config && typeof db.workspace.marketplace_config === 'object') {
-        if (/^circle\s+market$/i.test(String(db.workspace.marketplace_config.store_name || '').trim())) {
+        if (/\bcircle\b/i.test(String(db.workspace.marketplace_config.store_name || '').trim())) {
           db.workspace.marketplace_config.store_name = 'ASLI Market';
         }
+      }
+      if (db.workspace.custom_copywriting && typeof db.workspace.custom_copywriting === 'object') {
+        Object.keys(db.workspace.custom_copywriting).forEach((k) => {
+          const v = db.workspace.custom_copywriting[k];
+          if (typeof v === 'string' && /\bcircle\b|circleos/i.test(v)) {
+            db.workspace.custom_copywriting[k] = replaceCircleWords(v, 'ASLIWORKSPACE');
+          }
+        });
       }
       if (!Array.isArray(db.workspace.allowed_domains) || db.workspace.allowed_domains.length === 0) {
         db.workspace.allowed_domains = ['asliri.id'];
@@ -487,7 +511,7 @@ async function startServer() {
     if (Array.isArray(db.users)) {
       const botUser = db.users.find((u: any) => u?.user_id === 'user_circle_assistant');
       if (botUser) {
-        if (!botUser.name || /^circle(\s*\(workspace assistant\))?$/i.test(String(botUser.name).trim())) {
+        if (!botUser.name || /^circle(\s*(assistant|ai|\(workspace assistant\)))?$/i.test(String(botUser.name).trim())) {
           botUser.name = db.workspace?.assistant_name || 'Asli';
         }
         if (typeof botUser.avatar === 'string' && botUser.avatar.includes('seed=CircleWorkspace')) {
@@ -502,7 +526,7 @@ async function startServer() {
       db.conversations.forEach((c: any) => {
         if (c && String(c.id || '').startsWith('conv_circle_')) {
           const nm = String(c.name || '').trim();
-          if (!nm || /^circle(\s*\(workspace assistant\))?$/i.test(nm)) {
+          if (!nm || /^circle(\s*(assistant|ai|\(workspace assistant\)))?$/i.test(nm)) {
             c.name = db.workspace?.assistant_name || 'Asli';
           }
         }
@@ -2323,6 +2347,40 @@ async function startServer() {
   });
 
   // Remove Circle Assistant from ALL group conversations and groups (Circle is strictly a DM chat bot)
+  // Also ensure users invited "board_only" are never left inside collaborative board-linked group chats
+  const boardByIdForGroupSync = new Map<string, any>();
+  (Array.isArray(db.boards) ? db.boards : []).forEach((b: any) => {
+    if (b?.id) boardByIdForGroupSync.set(String(b.id), b);
+  });
+  const stripStrayBoardOnlyMembers = (g: any) => {
+    if (!g || (!g.board_id && !String(g.id || "").startsWith("grp_board_"))) return;
+    const bId = String(g.board_id || String(g.id || "").replace(/^grp_board_/, ""));
+    const b = boardByIdForGroupSync.get(bId);
+    if (!b || !Array.isArray(b.chat_invited_member_ids)) return;
+    const isDeptGroup = g.group_type === "department" || String(g.id || "").startsWith("group_official_");
+    if (isDeptGroup) return;
+    const chatAllowed = new Set<string>([
+      ...b.chat_invited_member_ids.map(String),
+      ...(Array.isArray(g.manually_joined_ids) ? g.manually_joined_ids.map(String) : []),
+      ...(b.created_by ? [String(b.created_by)] : []),
+      ...(g.created_by ? [String(g.created_by)] : []),
+      ...(Array.isArray(g.admin_ids) ? g.admin_ids.map(String) : []),
+    ]);
+    const boardOnlySet = new Set<string>(
+      (Array.isArray(b.invited_member_ids) ? b.invited_member_ids : [])
+        .map((x: any) => String(x))
+        .filter((id: string) => !chatAllowed.has(id))
+    );
+    if (boardOnlySet.size > 0) {
+      if (Array.isArray(g.member_ids)) {
+        g.member_ids = g.member_ids.filter((id: string) => !boardOnlySet.has(String(id)));
+      }
+      if (Array.isArray(g.members)) {
+        g.members = g.members.filter((id: string) => !boardOnlySet.has(String(id)));
+      }
+      g.member_count = (g.member_ids || []).length;
+    }
+  };
   if (Array.isArray(db.groups)) {
     db.groups.forEach((g: any) => {
       if (Array.isArray(g.member_ids)) {
@@ -2331,6 +2389,7 @@ async function startServer() {
       if (Array.isArray(g.members)) {
         g.members = g.members.filter((id: string) => id !== CIRCLE_BOT_ID);
       }
+      stripStrayBoardOnlyMembers(g);
       g.member_count = (g.member_ids || []).length;
     });
   }
@@ -2343,6 +2402,7 @@ async function startServer() {
         if (Array.isArray(c.members)) {
           c.members = c.members.filter((id: string) => id !== CIRCLE_BOT_ID);
         }
+        stripStrayBoardOnlyMembers(c);
       }
     });
   }
@@ -6214,7 +6274,14 @@ async function startServer() {
         created_at: new Date().toISOString()
       };
       db.messages.push(msg);
-      broadcast({ type: "message:new", data: msg });
+      broadcast({
+        type: "message:new",
+        data: {
+          ...msg,
+          member_ids: [CIRCLE_BOT_ID, admin.user_id],
+          conversation_type: "dm",
+        },
+      });
 
       createNotification({
         user_id: admin.user_id,
@@ -7409,7 +7476,7 @@ async function startServer() {
         created_at: new Date().toISOString()
       };
       db.messages.push(msg);
-      broadcast({ type: "message:new", data: msg });
+      broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id], conversation_type: "dm" } });
 
       createNotification({
         user_id: admin.user_id,
@@ -8604,7 +8671,7 @@ async function startServer() {
         created_at: new Date().toISOString()
       };
       db.messages.push(msg);
-      broadcast({ type: "message:new", data: msg });
+      broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, manager.user_id], conversation_type: "dm" } });
     });
 
     saveDbToFile();
@@ -8700,7 +8767,7 @@ async function startServer() {
         db.messages.push(welcomeMsg);
         conv.last_message_preview = welcomeMsg.text;
         conv.last_message_at = welcomeMsg.created_at;
-        broadcast({ type: "message:new", data: welcomeMsg });
+        broadcast({ type: "message:new", data: { ...welcomeMsg, member_ids: [botId, userId], conversation_type: "dm" } });
         broadcast({ type: "conversations:changed" });
       }
 
@@ -12278,10 +12345,16 @@ async function startServer() {
     if (!group && !conv && createIfMissing) {
       const newGroupId = officialId || `grp_board_${b.id}`;
       const groupName = isSpecificDept ? cleanDept : (b.name || "Grup Kolaborasi");
+      const deptMemsForNewGrp = isSpecificDept
+        ? (db.users || [])
+            .filter((u: any) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== CIRCLE_BOT_ID && String(u.department || "").trim().toLowerCase() === cleanDeptLower)
+            .map((u: any) => u.user_id)
+        : [];
       const baseMembers = Array.from(
         new Set([
-          ...(Array.isArray(b.member_ids) ? b.member_ids : []),
-          ...(Array.isArray(b.invited_member_ids) ? b.invited_member_ids : []),
+          ...deptMemsForNewGrp,
+          ...(Array.isArray(b.chat_invited_member_ids) ? b.chat_invited_member_ids : []),
+          ...(!isSpecificDept && b.created_by ? [b.created_by] : []),
           ...(actorId ? [actorId] : []),
         ].filter((id) => Boolean(id) && id !== CIRCLE_BOT_ID))
       );
@@ -12668,10 +12741,33 @@ async function startServer() {
         }
       });
     } else {
-      // Ensure board-only invite does NOT mark them in chat_invited_member_ids if they weren't already
-      // (unless req.body.keep_existing_chat is set)
+      // Board-only invite: NEVER add these users to any linked Group Chat
       if (req.body.invite_scope === "board_only") {
         b.chat_invited_member_ids = b.chat_invited_member_ids.filter((id: string) => !userIdsToAdd.includes(id));
+        const { group, conv } = findBoardLinkedGroup(b, false);
+        const boardDeptLower = String(b.department || "").trim().toLowerCase();
+        [group, conv].forEach((targetGrp: any) => {
+          if (!targetGrp) return;
+          const isDeptGrp = targetGrp.group_type === "department" || String(targetGrp.id || "").startsWith("group_official_");
+          const manualSet = new Set(Array.isArray(targetGrp.manually_joined_ids) ? targetGrp.manually_joined_ids : []);
+          const removableSet = new Set(
+            userIdsToAdd.filter((uid: string) => {
+              if (manualSet.has(uid)) return false;
+              if (isDeptGrp) {
+                const u = (db.users || []).find((x: any) => x && x.user_id === uid);
+                if (u && boardDeptLower && String(u.department || "").trim().toLowerCase() === boardDeptLower) {
+                  return false;
+                }
+              }
+              return true;
+            })
+          );
+          if (removableSet.size > 0 && Array.isArray(targetGrp.member_ids)) {
+            targetGrp.member_ids = targetGrp.member_ids.filter((id: string) => !removableSet.has(id));
+            targetGrp.members = targetGrp.member_ids;
+            targetGrp.member_count = targetGrp.member_ids.length;
+          }
+        });
       }
     }
 
@@ -14519,10 +14615,6 @@ async function startServer() {
     );
   }
 
-  function makeMeetingKey(m: any) {
-    return `${String(m?.title || "").trim().toLowerCase()}__${String(m?.date || "")}__${String(m?.start_time || "")}`;
-  }
-
   function isMeetingVisibleToUser(m: any, targetUid: string, targetEmail: string | string[]): boolean {
     if (!m || !m.id) return false;
     if (!targetUid) return true;
@@ -14555,6 +14647,19 @@ async function startServer() {
     return false;
   }
 
+  function isMeetingGloballyDeleted(m: any, deletedIds: Set<string>, deletedGcal: Set<string>, deletedKeys: Set<string>): boolean {
+    if (!m || !m.id) return true;
+    const canonicalGcal = extractCanonicalGcalId(m);
+    const rawGcal = String(m.gcal_event_id || (String(m.id).startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "")).trim();
+    const key = makeMeetingKey(m);
+    return (
+      deletedIds.has(m.id) ||
+      Boolean(canonicalGcal && (deletedGcal.has(canonicalGcal) || deletedIds.has(`gcal_${canonicalGcal}`))) ||
+      Boolean(rawGcal && (deletedGcal.has(rawGcal) || deletedIds.has(`gcal_${rawGcal}`))) ||
+      Boolean(key && deletedKeys.has(key))
+    );
+  }
+
   function getFilteredMeetingsForUser(targetUid: string, targetEmail: string | string[]) {
     const deletedIds = new Set([
       ...(Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : []),
@@ -14565,50 +14670,36 @@ async function startServer() {
     const emailToUserId = buildEmailToUserIdMap();
 
     // First clean globally deleted meetings from db.meetings without dropping other users' events
-    db.meetings = (db.meetings || []).filter((m: any) => {
-      if (!m || !m.id) return false;
-      const gcalId = String(
-        m.gcal_event_id || (String(m.id).startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "")
-      );
-      const key = makeMeetingKey(m);
-      return !deletedIds.has(m.id) && !(gcalId && deletedGcal.has(gcalId)) && !deletedKeys.has(key);
-    });
+    db.meetings = (db.meetings || []).filter((m: any) => !isMeetingGloballyDeleted(m, deletedIds, deletedGcal, deletedKeys));
 
-    const seenKeys = new Set<string>();
-    const userList = db.meetings
-      .filter((m: any) => {
-        if (!isMeetingVisibleToUser(m, targetUid, targetEmail)) return false;
-        const key = makeMeetingKey(m);
-        if (seenKeys.has(key)) return false;
-        seenKeys.add(key);
-        return true;
-      })
-      .map((m: any) => {
-        const resolvedIds = new Set<string>(Array.isArray(m.attendee_ids) ? m.attendee_ids.filter(Boolean) : []);
-        const rawEmails = Array.isArray(m.attendee_emails) ? m.attendee_emails : [];
-        rawEmails.forEach((em: any) => {
-          const clean = String(em || "").toLowerCase().trim();
+    const visibleForUser = db.meetings.filter((m: any) =>
+      isMeetingVisibleToUser(m, targetUid, targetEmail)
+    );
+
+    const dedupedList = dedupeMeetingsList(visibleForUser, { currentUid: targetUid });
+
+    const userList = dedupedList.map((m: any) => {
+      const resolvedIds = new Set<string>(Array.isArray(m.attendee_ids) ? m.attendee_ids.filter(Boolean) : []);
+      const rawEmails = Array.isArray(m.attendee_emails) ? m.attendee_emails : [];
+      rawEmails.forEach((em: any) => {
+        const clean = String(em || "").toLowerCase().trim();
+        const matchedUid = clean ? emailToUserId.get(clean) : undefined;
+        if (matchedUid) resolvedIds.add(matchedUid);
+      });
+      if (Array.isArray(m.attendees)) {
+        m.attendees.forEach((att: any) => {
+          const clean = String(att?.email || "").toLowerCase().trim();
           const matchedUid = clean ? emailToUserId.get(clean) : undefined;
           if (matchedUid) resolvedIds.add(matchedUid);
         });
-        if (Array.isArray(m.attendees)) {
-          m.attendees.forEach((att: any) => {
-            const clean = String(att?.email || "").toLowerCase().trim();
-            const matchedUid = clean ? emailToUserId.get(clean) : undefined;
-            if (matchedUid) resolvedIds.add(matchedUid);
-          });
-        }
-        return {
-          ...m,
-          meet_link: sanitizeMeetingUrlServer(m.meet_link) || "",
-          attendee_ids: Array.from(resolvedIds),
-        };
-      });
+      }
+      return {
+        ...m,
+        meet_link: sanitizeMeetingUrlServer(m.meet_link) || "",
+        attendee_ids: Array.from(resolvedIds),
+      };
+    });
 
-    userList.sort(
-      (a: any, b: any) =>
-        new Date(`${a.date}T${a.start_time}`).getTime() - new Date(`${b.date}T${b.start_time}`).getTime()
-    );
     return userList;
   }
 
@@ -14659,7 +14750,13 @@ async function startServer() {
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const uid = reqUser.user_id;
     const userEmails = resolveUserEmailsList(reqUser);
+    const userEmailSet = new Set(userEmails);
     const incoming = Array.isArray(req.body?.events) ? req.body.events : [];
+    const syncWindowStart = String(req.body?.sync_window_start || "").slice(0, 10);
+    const completeWindow = Boolean(req.body?.complete_window) && /^\d{4}-\d{2}-\d{2}$/.test(syncWindowStart);
+    const syncedEmail = String(req.body?.synced_email || "").trim().toLowerCase();
+    const isWorkspaceEmailSync = !syncedEmail || userEmailSet.has(syncedEmail);
+
     db.meetings = Array.isArray(db.meetings) ? db.meetings : [];
     db.deleted_meeting_ids = Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : [];
     db.deleted_gcal_ids = Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : [];
@@ -14669,10 +14766,13 @@ async function startServer() {
     const deletedSet = new Set(db.deleted_gcal_ids);
     const deletedKeys = new Set(db.deleted_meeting_keys);
     const emailToUserId = buildEmailToUserIdMap();
+    const nowIso = new Date().toISOString();
 
     let changed = false;
+    const activeIncomingCandidates: any[] = [];
+
     incoming.forEach((ev: any) => {
-      const rawGcalId = String(ev.gcal_event_id || ev.id || "").replace(/^gcal_/, "");
+      const rawGcalId = String(ev.gcal_event_id || ev.id || "").replace(/^gcal_/, "").trim();
       if (!rawGcalId) return;
       const scopedId = `gcal_${uid}_${rawGcalId}`;
       const evKey = makeMeetingKey(ev);
@@ -14726,13 +14826,35 @@ async function startServer() {
         sanitizeMeetingUrlServer(ev.meet_link) ||
         extractMeetUrlFromTextServer(`${ev.location || ""} ${ev.description || ""}`) ||
         "";
+      const nextIcalUid = String(ev.ical_uid || "").trim().toLowerCase() || extractCanonicalIcalUid({ ...ev, gcal_event_id: rawGcalId, is_gcal: true });
+      const nextRecurringId = ev.recurring_event_id ? String(ev.recurring_event_id).trim() : undefined;
+      const nextGcalUpdated = ev.gcal_updated_at ? String(ev.gcal_updated_at).trim() : undefined;
 
-      const existing = db.meetings.find(
-        (m: any) =>
-          m.id === scopedId ||
-          ((m.owner_user_id === uid || (!m.owner_user_id && m.created_by === uid)) &&
-            (m.gcal_event_id === rawGcalId || m.id === `gcal_${rawGcalId}` || makeMeetingKey(m) === evKey))
-      );
+      const candidateEvent = {
+        ...ev,
+        id: scopedId,
+        owner_user_id: uid,
+        gcal_event_id: rawGcalId,
+        ical_uid: nextIcalUid || undefined,
+        recurring_event_id: nextRecurringId,
+        meet_link: nextMeetLink,
+      };
+      activeIncomingCandidates.push(candidateEvent);
+
+      const matchesOwnedRecord = (m: any) =>
+        m.id === scopedId ||
+        ((m.owner_user_id === uid || (!m.owner_user_id && m.created_by === uid)) &&
+          areMeetingsDuplicate(m, candidateEvent));
+
+      const ownedMatches = db.meetings.filter(matchesOwnedRecord);
+      const existing = ownedMatches[0];
+
+      // Remove any secondary duplicate copies owned by this user for the same calendar event
+      if (ownedMatches.length > 1) {
+        const dropSet = new Set(ownedMatches.slice(1));
+        db.meetings = db.meetings.filter((m: any) => !dropSet.has(m));
+        changed = true;
+      }
 
       if (existing) {
         const cleanedExistingMeet = sanitizeMeetingUrlServer(existing.meet_link);
@@ -14748,7 +14870,9 @@ async function startServer() {
         if (
           !existing.gcal_synced ||
           existing.owner_user_id !== uid ||
+          existing.sync_source !== "gcal_oauth" ||
           existing.gcal_event_id !== rawGcalId ||
+          existing.ical_uid !== (nextIcalUid || existing.ical_uid) ||
           existing.title !== (ev.title || existing.title) ||
           existing.description !== (ev.description ?? existing.description) ||
           existing.date !== (ev.date || existing.date) ||
@@ -14762,6 +14886,11 @@ async function startServer() {
           prevAttStr !== nextAttStr
         ) {
           existing.gcal_synced = true;
+          existing.sync_source = "gcal_oauth";
+          existing.synced_at = nowIso;
+          if (nextGcalUpdated) existing.gcal_updated_at = nextGcalUpdated;
+          if (nextIcalUid) existing.ical_uid = nextIcalUid;
+          if (nextRecurringId) existing.recurring_event_id = nextRecurringId;
           existing.owner_user_id = existing.owner_user_id || uid;
           existing.gcal_event_id = rawGcalId;
           existing.title = ev.title || existing.title;
@@ -14774,9 +14903,7 @@ async function startServer() {
           existing.html_link = ev.html_link || existing.html_link || null;
           existing.attendee_ids = mergedAttendeeIds;
           existing.attendee_emails = attendeeEmails;
-          if (normalizedAttendees.length > 0) {
-            existing.attendees = normalizedAttendees;
-          }
+          existing.attendees = normalizedAttendees;
           changed = true;
         }
       } else {
@@ -14796,13 +14923,86 @@ async function startServer() {
           owner_user_id: uid,
           is_gcal: true,
           gcal_synced: true,
+          sync_source: "gcal_oauth",
+          synced_at: nowIso,
+          ...(nextGcalUpdated ? { gcal_updated_at: nextGcalUpdated } : {}),
+          ...(nextIcalUid ? { ical_uid: nextIcalUid } : {}),
+          ...(nextRecurringId ? { recurring_event_id: nextRecurringId } : {}),
           gcal_event_id: rawGcalId,
           created_by: uid,
-          created_at: new Date().toISOString()
+          created_at: nowIso,
         });
         changed = true;
       }
     });
+
+    // Reconcile deleted/cancelled Google Calendar events when the client sent a complete time window
+    if (completeWindow) {
+      const userPrefs = (db.user_preferences && db.user_preferences[uid]) || {};
+      const hasSavedIcs = Boolean(userPrefs.gcal_ics_url);
+      const nextMeetings: any[] = [];
+
+      for (const m of db.meetings) {
+        if (!m) continue;
+        const mDate = String(m.date || "").slice(0, 10);
+        const inWindow = Boolean(mDate && mDate >= syncWindowStart);
+        const matchesIncoming = activeIncomingCandidates.some((cand) => areMeetingsDuplicate(m, cand));
+
+        // 1. Prune stale GCal-synced copies owned by `uid` that no longer exist in their Google Calendar
+        if (
+          m.owner_user_id === uid &&
+          m.is_gcal === true &&
+          (m.sync_source === "gcal_oauth" || (!m.sync_source && !hasSavedIcs)) &&
+          inWindow &&
+          !matchesIncoming
+        ) {
+          changed = true;
+          continue;
+        }
+
+        // 2. If a teammate's stale GCal copy still lists `uid` as attendee in this window even though it's absent from `uid`'s own primary Google Calendar, remove `uid` from its attendee lists
+        if (
+          isWorkspaceEmailSync &&
+          m.owner_user_id &&
+          m.owner_user_id !== uid &&
+          m.is_gcal === true &&
+          inWindow &&
+          !matchesIncoming &&
+          isMeetingVisibleToUser(m, uid, userEmails)
+        ) {
+          if (Array.isArray(m.attendee_ids)) {
+            const filteredIds = m.attendee_ids.filter((id: string) => id !== uid);
+            if (filteredIds.length !== m.attendee_ids.length) {
+              m.attendee_ids = filteredIds;
+              changed = true;
+            }
+          }
+          if (Array.isArray(m.attendee_emails)) {
+            const filteredEmails = m.attendee_emails.filter(
+              (em: string) => !userEmailSet.has(String(em || "").toLowerCase().trim())
+            );
+            if (filteredEmails.length !== m.attendee_emails.length) {
+              m.attendee_emails = filteredEmails;
+              changed = true;
+            }
+          }
+          if (Array.isArray(m.attendees)) {
+            const filteredAtts = m.attendees.filter((att: any) => {
+              const attEmail = String(att?.email || "").toLowerCase().trim();
+              return att?.user_id !== uid && (!attEmail || !userEmailSet.has(attEmail));
+            });
+            if (filteredAtts.length !== m.attendees.length) {
+              m.attendees = filteredAtts;
+              changed = true;
+            }
+          }
+        }
+
+        nextMeetings.push(m);
+      }
+
+      db.meetings = nextMeetings;
+    }
 
     const userList = getFilteredMeetingsForUser(uid, userEmails);
     if (changed) {
@@ -14826,7 +15026,10 @@ async function startServer() {
     const match = cleanVal.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i);
     if (!match) return null;
     const [, y, mo, da, hh, mm, ss = "00", isUtc] = match;
-    if (isUtc) {
+    const tzMatch = String(rawProp || "").match(/;TZID=([^;:]+)/i);
+    const tzName = tzMatch ? tzMatch[1].replace(/^"|"$/g, "").trim().toLowerCase() : "";
+    const treatAsUtc = Boolean(isUtc) || tzName === "utc" || tzName === "etc/utc" || tzName === "gmt";
+    if (treatAsUtc) {
       const utcMs = Date.UTC(Number(y), Number(mo) - 1, Number(da), Number(hh), Number(mm), Number(ss));
       // Convert UTC to WIB (UTC+7 / Asia/Jakarta)
       const wibDate = new Date(utcMs + 7 * 3600 * 1000);
@@ -14838,6 +15041,16 @@ async function startServer() {
       return { date: `${wy}-${wmo}-${wda}`, time: `${whh}:${wmm}` };
     }
     return { date: `${y}-${mo}-${da}`, time: `${hh}:${mm}` };
+  }
+
+  function parseIcsUpdatedIso(rawVal: string): string {
+    const clean = String(rawVal || "").trim();
+    const m = clean.match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z)?$/i);
+    if (!m) return "";
+    const [, y, mo, da, hh, mm, ss = "00", z] = m;
+    return z
+      ? new Date(Date.UTC(Number(y), Number(mo) - 1, Number(da), Number(hh), Number(mm), Number(ss))).toISOString()
+      : new Date(`${y}-${mo}-${da}T${hh}:${mm}:${ss}`).toISOString();
   }
 
   function parseIcsCalendarEvents(icsRaw: string) {
@@ -14874,12 +15087,23 @@ async function startServer() {
               const desc = unescapeIcsText(current.DESCRIPTION?.val || "");
               const loc = unescapeIcsText(current.LOCATION?.val || "");
               const conf = unescapeIcsText(current["X-GOOGLE-CONFERENCE"]?.val || current.CONFERENCE?.val || current.URL?.val || "");
-              const uidVal = unescapeIcsText(current.UID?.val || `${summary}_${startInfo.date}_${startInfo.time}`).replace(/[^a-zA-Z0-9_-]/g, "_");
+              const rawUid = unescapeIcsText(current.UID?.val || `${summary}_${startInfo.date}_${startInfo.time}`);
+              const cleanRecId = unescapeIcsText(current["RECURRENCE-ID"]?.val || "").replace(/[^a-zA-Z0-9TZ]/g, "");
+              const baseGoogleId = rawUid.toLowerCase().endsWith("@google.com")
+                ? rawUid.slice(0, -11).replace(/[^a-zA-Z0-9_-]/g, "_")
+                : rawUid.replace(/[^a-zA-Z0-9_-]/g, "_");
+              const uidVal = cleanRecId ? `${baseGoogleId}_${cleanRecId}` : baseGoogleId;
+              const isRecurring = Boolean(current.RRULE?.val || cleanRecId);
+              const updatedIso = parseIcsUpdatedIso(current["LAST-MODIFIED"]?.val || current.DTSTAMP?.val || "");
               const meetLink = extractMeetUrlFromTextServer(`${conf} ${loc} ${desc}`);
               const attendees = Array.isArray(current.ATTENDEE?.attendees) ? current.ATTENDEE.attendees : [];
               events.push({
                 id: `gcal_${uidVal}`,
                 gcal_event_id: uidVal,
+                ical_uid: rawUid.toLowerCase(),
+                ...(cleanRecId ? { recurrence_id: cleanRecId } : {}),
+                ...(isRecurring ? { recurring_event_id: baseGoogleId } : {}),
+                ...(updatedIso ? { gcal_updated_at: updatedIso } : {}),
                 title: summary,
                 description: desc,
                 date: startInfo.date,
@@ -14890,7 +15114,8 @@ async function startServer() {
                 attendee_emails: attendees.map((a) => a.email),
                 attendees,
                 is_gcal: true,
-                gcal_synced: true
+                gcal_synced: true,
+                sync_source: "gcal_ics",
               });
             }
           }
@@ -15092,10 +15317,13 @@ async function startServer() {
       const deletedKeys = new Set(db.deleted_meeting_keys);
       const userEmails = resolveUserEmailsList(reqUser);
       const emailToUserId = buildEmailToUserIdMap();
+      const nowIso = new Date().toISOString();
+      const cutoffDate = new Date(Date.now() - 90 * 86400 * 1000).toISOString().slice(0, 10);
 
       let importedCount = 0;
+      const importedCandidates: any[] = [];
       parsedEvents.forEach((ev: any) => {
-        const rawGcalId = String(ev.gcal_event_id || ev.id || "").replace(/^gcal_/, "");
+        const rawGcalId = String(ev.gcal_event_id || ev.id || "").replace(/^gcal_/, "").trim();
         if (!rawGcalId) return;
         const scopedId = `gcal_${uid}_${rawGcalId}`;
         const evKey = makeMeetingKey(ev);
@@ -15138,15 +15366,35 @@ async function startServer() {
 
         const attendeeEmails = Array.from(attendeeEmailsSet);
         const nextMeetLink = sanitizeMeetingUrlServer(ev.meet_link) || "";
+        const candidateEvent = {
+          ...ev,
+          id: scopedId,
+          owner_user_id: uid,
+          gcal_event_id: rawGcalId,
+          meet_link: nextMeetLink,
+        };
+        importedCandidates.push(candidateEvent);
 
-        const existing = db.meetings.find(
+        const ownedMatches = db.meetings.filter(
           (m: any) =>
             m.id === scopedId ||
             ((m.owner_user_id === uid || (!m.owner_user_id && m.created_by === uid)) &&
-              (m.gcal_event_id === rawGcalId || m.id === `gcal_${rawGcalId}` || makeMeetingKey(m) === evKey))
+              areMeetingsDuplicate(m, candidateEvent))
         );
+        const existing = ownedMatches[0];
+        if (ownedMatches.length > 1) {
+          const dropSet = new Set(ownedMatches.slice(1));
+          db.meetings = db.meetings.filter((m: any) => !dropSet.has(m));
+        }
+
         if (existing) {
           existing.gcal_synced = true;
+          existing.sync_source = existing.sync_source === "gcal_oauth" ? "gcal_oauth" : "gcal_ics";
+          existing.synced_at = nowIso;
+          if (ev.gcal_updated_at) existing.gcal_updated_at = ev.gcal_updated_at;
+          if (ev.ical_uid) existing.ical_uid = ev.ical_uid;
+          if (ev.recurring_event_id) existing.recurring_event_id = ev.recurring_event_id;
+          if (ev.recurrence_id) existing.recurrence_id = ev.recurrence_id;
           existing.owner_user_id = existing.owner_user_id || uid;
           existing.gcal_event_id = rawGcalId;
           existing.title = ev.title || existing.title;
@@ -15156,13 +15404,9 @@ async function startServer() {
           existing.end_time = ev.end_time || existing.end_time;
           existing.location = ev.location || existing.location;
           existing.meet_link = nextMeetLink || sanitizeMeetingUrlServer(existing.meet_link) || "";
-          existing.attendee_ids = Array.from(new Set([...(existing.attendee_ids || []), ...Array.from(mappedAttendees)]));
-          if (attendeeEmails.length > 0) {
-            existing.attendee_emails = Array.from(new Set([...(existing.attendee_emails || []), ...attendeeEmails]));
-          }
-          if (normalizedAttendees.length > 0) {
-            existing.attendees = normalizedAttendees;
-          }
+          existing.attendee_ids = Array.from(mappedAttendees);
+          existing.attendee_emails = attendeeEmails;
+          existing.attendees = normalizedAttendees;
           importedCount++;
         } else {
           db.meetings.push({
@@ -15180,13 +15424,35 @@ async function startServer() {
             owner_user_id: uid,
             is_gcal: true,
             gcal_synced: true,
+            sync_source: "gcal_ics",
+            synced_at: nowIso,
+            ...(ev.gcal_updated_at ? { gcal_updated_at: ev.gcal_updated_at } : {}),
+            ...(ev.ical_uid ? { ical_uid: ev.ical_uid } : {}),
+            ...(ev.recurring_event_id ? { recurring_event_id: ev.recurring_event_id } : {}),
+            ...(ev.recurrence_id ? { recurrence_id: ev.recurrence_id } : {}),
             gcal_event_id: rawGcalId,
             created_by: uid,
-            created_at: new Date().toISOString()
+            created_at: nowIso,
           });
           importedCount++;
         }
       });
+
+      // When syncing via live ICS feed URL, prune stale `gcal_ics` entries removed from the feed
+      if (ics_url && typeof ics_url === "string") {
+        db.meetings = db.meetings.filter((m: any) => {
+          if (!m) return false;
+          if (
+            m.owner_user_id === uid &&
+            m.is_gcal === true &&
+            m.sync_source === "gcal_ics" &&
+            String(m.date || "").slice(0, 10) >= cutoffDate
+          ) {
+            return importedCandidates.some((cand) => areMeetingsDuplicate(m, cand));
+          }
+          return true;
+        });
+      }
 
       const userList = getFilteredMeetingsForUser(uid, userEmails);
 
@@ -15202,7 +15468,7 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const uid = reqUser.user_id;
-    const { id: clientId, title, description, date, start_time, end_time, location, meet_link, html_link, attendee_ids, attendee_emails, attendees, gcal_synced, gcal_event_id } = req.body;
+    const { id: clientId, title, description, date, start_time, end_time, location, meet_link, html_link, attendee_ids, attendee_emails, attendees, gcal_synced, gcal_event_id, sales_deal_id } = req.body;
     const m = {
       id: clientId || `mtg_${Date.now()}`,
       title: title || "Internal Discussion",
@@ -15216,26 +15482,29 @@ async function startServer() {
       attendee_ids: Array.isArray(attendee_ids) && attendee_ids.length > 0 ? attendee_ids : [uid],
       ...(Array.isArray(attendee_emails) ? { attendee_emails } : {}),
       ...(Array.isArray(attendees) ? { attendees } : {}),
+      ...(sales_deal_id ? { sales_deal_id: String(sales_deal_id) } : {}),
       gcal_synced: !!gcal_synced,
       gcal_event_id: gcal_event_id || null,
       created_by: uid,
-      created_at: new Date().toISOString()
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
     };
 
     const mKey = makeMeetingKey(m);
+    const canonicalGcal = extractCanonicalGcalId(m);
     if (Array.isArray(db.deleted_meeting_keys)) {
       db.deleted_meeting_keys = db.deleted_meeting_keys.filter((k: string) => k !== mKey);
     }
     if (Array.isArray(db.deleted_meeting_ids)) {
       db.deleted_meeting_ids = db.deleted_meeting_ids.filter((x: string) => x !== m.id);
     }
-    if (m.gcal_event_id && Array.isArray(db.deleted_gcal_ids)) {
-      db.deleted_gcal_ids = db.deleted_gcal_ids.filter((x: string) => x !== m.gcal_event_id);
+    if ((m.gcal_event_id || canonicalGcal) && Array.isArray(db.deleted_gcal_ids)) {
+      db.deleted_gcal_ids = db.deleted_gcal_ids.filter(
+        (x: string) => x !== m.gcal_event_id && x !== canonicalGcal
+      );
     }
 
-    const existingIdx = (db.meetings || []).findIndex(
-      (x: any) => x.id === m.id || (m.gcal_event_id && x.gcal_event_id === m.gcal_event_id) || makeMeetingKey(x) === mKey
-    );
+    const existingIdx = (db.meetings || []).findIndex((x: any) => areMeetingsDuplicate(x, m));
     if (existingIdx !== -1) {
       db.meetings[existingIdx] = { ...db.meetings[existingIdx], ...m, id: m.id };
     } else {
@@ -15269,30 +15538,39 @@ async function startServer() {
     db.deleted_meeting_keys = Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : [];
 
     if (!db.deleted_meeting_ids.includes(paramId)) db.deleted_meeting_ids.push(paramId);
-    const paramGcal = String(paramId).startsWith("gcal_") ? String(paramId).replace(/^gcal_/, "") : qGcal;
+    const paramGcal = extractCanonicalGcalId({ id: paramId, gcal_event_id: qGcal }) || (String(paramId).startsWith("gcal_") ? String(paramId).replace(/^gcal_/, "") : qGcal);
     if (paramGcal && !db.deleted_gcal_ids.includes(paramGcal)) {
       db.deleted_gcal_ids.push(paramGcal);
+    }
+    if (qGcal && !db.deleted_gcal_ids.includes(qGcal)) {
+      db.deleted_gcal_ids.push(qGcal);
     }
     if (qTitle && qDate && qStart) {
       const qKey = makeMeetingKey({ title: qTitle, date: qDate, start_time: qStart });
       if (!db.deleted_meeting_keys.includes(qKey)) db.deleted_meeting_keys.push(qKey);
     }
 
-    const targets = (db.meetings || []).filter(
-      (m: any) =>
-        m.id === paramId ||
-        (paramGcal && (m.gcal_event_id === paramGcal || m.id === `gcal_${paramGcal}`)) ||
-        (qTitle && qDate && qStart && makeMeetingKey(m) === makeMeetingKey({ title: qTitle, date: qDate, start_time: qStart }))
-    );
+    const qCandidate = {
+      id: paramId,
+      gcal_event_id: qGcal || paramGcal,
+      title: qTitle,
+      date: qDate,
+      start_time: qStart,
+    };
+
+    const targets = (db.meetings || []).filter((m: any) => areMeetingsDuplicate(m, qCandidate));
 
     targets.forEach((target: any) => {
       if (target.id && !db.deleted_meeting_ids.includes(target.id)) {
         db.deleted_meeting_ids.push(target.id);
       }
-      const gcalId = target.gcal_event_id || (String(target.id).startsWith("gcal_") ? String(target.id).replace(/^gcal_/, "") : null);
-      if (gcalId && !db.deleted_gcal_ids.includes(gcalId)) {
-        db.deleted_gcal_ids.push(gcalId);
-      }
+      const canonical = extractCanonicalGcalId(target);
+      const rawGcal = target.gcal_event_id || (String(target.id).startsWith("gcal_") ? String(target.id).replace(/^gcal_/, "") : null);
+      [canonical, rawGcal].forEach((gId) => {
+        if (gId && !db.deleted_gcal_ids.includes(gId)) {
+          db.deleted_gcal_ids.push(gId);
+        }
+      });
       const tKey = makeMeetingKey(target);
       if (tKey && !db.deleted_meeting_keys.includes(tKey)) {
         db.deleted_meeting_keys.push(tKey);
@@ -15304,11 +15582,7 @@ async function startServer() {
     const deletedKeySet = new Set<string>(db.deleted_meeting_keys || []);
     recordServerDeletedIds([...Array.from(deletedIdSet), ...Array.from(deletedGcalSet)], "deleted_meeting_ids");
 
-    db.meetings = (db.meetings || []).filter((m: any) => {
-      const gId = m.gcal_event_id || (String(m.id).startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "");
-      const mKey = makeMeetingKey(m);
-      return !deletedIdSet.has(m.id) && !(gId && deletedGcalSet.has(gId)) && !deletedKeySet.has(mKey);
-    });
+    db.meetings = (db.meetings || []).filter((m: any) => !isMeetingGloballyDeleted(m, deletedIdSet, deletedGcalSet, deletedKeySet));
 
     saveDbToFile(true);
     broadcast({ type: "meeting:delete", id: paramId, deleted_ids: Array.from(deletedIdSet), deleted_keys: Array.from(deletedKeySet) });
@@ -15608,25 +15882,9 @@ async function startServer() {
     if (!Array.isArray(db.drive_shortcuts)) db.drive_shortcuts = [...INITIAL_DRIVE_SHORTCUTS];
 
     const buildActiveMeetings = (daysBack: number, limit: number) => {
-      const deletedMeetingIds = new Set(Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : []);
-      const deletedGcalIds = new Set(Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : []);
-      const deletedMeetingKeys = new Set(Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : []);
-      const seenMeetingKeys = new Set<string>();
       const meetingCutoffIso = new Date(nowMs - daysBack * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
-      return (db.meetings || [])
-        .filter((m: any) => {
-          if (!m || !m.id) return false;
-          if (m.date && String(m.date) < meetingCutoffIso) return false;
-          const gcalId = String(m.gcal_event_id || (String(m.id).startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : ""));
-          const key = makeMeetingKey(m);
-          if (deletedMeetingIds.has(m.id) || (gcalId && deletedGcalIds.has(gcalId)) || deletedMeetingKeys.has(key)) {
-            return false;
-          }
-          if (seenMeetingKeys.has(key)) return false;
-          seenMeetingKeys.add(key);
-          return true;
-        })
-        .sort((a: any, b: any) => new Date(`${a.date}T${a.start_time}`).getTime() - new Date(`${b.date}T${b.start_time}`).getTime())
+      return getFilteredMeetingsForUser(uid, resolveUserEmailsList(reqUser))
+        .filter((m: any) => !m.date || String(m.date).slice(0, 10) >= meetingCutoffIso)
         .slice(0, limit);
     };
 
@@ -16048,7 +16306,14 @@ async function startServer() {
 
     const grpMeta = (db.groups || []).find((g: any) => g.id === id);
     const msgGroupType = conv.group_type || grpMeta?.group_type || (String(id).startsWith("group_official_") ? "department" : undefined);
-    const mems = Array.isArray(conv.member_ids) ? conv.member_ids : (Array.isArray(conv.members) ? conv.members : []);
+    const leftSet = new Set([
+      ...(Array.isArray(conv.left_member_ids) ? conv.left_member_ids : []),
+      ...(Array.isArray(grpMeta?.left_member_ids) ? grpMeta.left_member_ids : []),
+    ]);
+    const rawMems = Array.isArray(conv.member_ids) ? conv.member_ids : (Array.isArray(conv.members) ? conv.members : []);
+    const mems = conv.type === "group"
+      ? Array.from(new Set(rawMems.filter((mid: any) => Boolean(mid) && mid !== CIRCLE_BOT_ID && !leftSet.has(mid))))
+      : rawMems;
     if (!mems.includes(sender_id)) {
       return res.status(403).json({
         detail: msgGroupType === "department"
@@ -17421,7 +17686,9 @@ async function startServer() {
     };
     db.polls.push(newPoll);
     const formatted = formatPollForUser(newPoll, uid);
-    const targetMems = mems.length > 0 ? mems : [uid];
+    const leftSet = new Set(Array.isArray(conv.left_member_ids) ? conv.left_member_ids : []);
+    const cleanPollMems = mems.filter((mid: any) => Boolean(mid) && mid !== CIRCLE_BOT_ID && !leftSet.has(mid));
+    const targetMems = cleanPollMems.length > 0 ? cleanPollMems : [uid];
     const msg = {
       id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       conversation_id: req.params.id,
@@ -17440,7 +17707,15 @@ async function startServer() {
     conv.reads = conv.reads || {};
     conv.reads[uid] = Date.now();
     saveDbToFile();
-    broadcast({ type: "message:new", data: { ...msg, member_ids: targetMems } });
+    broadcast({
+      type: "message:new",
+      data: {
+        ...msg,
+        member_ids: targetMems,
+        conversation_type: conv.type,
+        conversation_name: conv.name,
+      },
+    });
     res.json({ ...formatted, poll: formatted, message: msg });
   });
 
@@ -17479,6 +17754,15 @@ async function startServer() {
     task.updated_at = new Date().toISOString();
 
     if (conversation_id) {
+      const shareConv = (db.conversations || []).find((c: any) => c && c.id === conversation_id) ||
+        (db.groups || []).find((g: any) => g && g.id === conversation_id);
+      const shareLeft = new Set(Array.isArray(shareConv?.left_member_ids) ? shareConv.left_member_ids : []);
+      const rawShareMems = Array.isArray(shareConv?.member_ids)
+        ? shareConv.member_ids
+        : (Array.isArray(shareConv?.members) ? shareConv.members : [actorId]);
+      const shareMems = Array.from(
+        new Set(rawShareMems.filter((mid: any) => Boolean(mid) && mid !== CIRCLE_BOT_ID && !shareLeft.has(mid)))
+      );
       const msg = {
         id: `msg_${Date.now()}`,
         conversation_id,
@@ -17492,7 +17776,21 @@ async function startServer() {
         created_at: new Date().toISOString()
       };
       db.messages.push(msg);
-      broadcast({ type: "message:new", data: msg });
+      if (shareConv) {
+        shareConv.last_message_preview = msg.text;
+        shareConv.last_message_at = msg.created_at;
+        shareConv.reads = shareConv.reads || {};
+        shareConv.reads[actorId] = Date.now();
+      }
+      broadcast({
+        type: "message:new",
+        data: {
+          ...msg,
+          member_ids: shareMems,
+          conversation_type: shareConv?.type || "group",
+          conversation_name: shareConv?.name || "",
+        },
+      });
     }
 
     const shareAct = {
@@ -18812,6 +19110,30 @@ async function startServer() {
       cleanFields.end_date = eStr;
       cleanFields.duration_days = resolvedDays;
       cleanFields.days = resolvedDays;
+
+      const rawDelegateId = String(cleanFields.delegate_id || "").trim();
+      if (rawDelegateId) {
+        const validDelegate = (db.users || []).find(
+          (u: any) =>
+            u &&
+            u.user_id === rawDelegateId &&
+            !u.is_bot &&
+            u.role !== "assistant" &&
+            !u.archived &&
+            u.status !== "rejected" &&
+            u.user_id !== reqUser.user_id
+        );
+        if (validDelegate) {
+          cleanFields.delegate_id = validDelegate.user_id;
+          cleanFields.delegate_name = validDelegate.name || "Anggota Tim";
+        } else {
+          cleanFields.delegate_id = null;
+          cleanFields.delegate_name = null;
+        }
+      } else {
+        cleanFields.delegate_id = null;
+        cleanFields.delegate_name = null;
+      }
     }
     if (cleanAttachments.length > 0) {
       cleanFields.attachments = cleanAttachments;
@@ -18988,6 +19310,36 @@ async function startServer() {
     msg.updated_at = nowIso;
     db.messages[msgIdx] = msg;
 
+    // Automatic task delegation when a leave/sick/off request reaches 100% approval,
+    // or automatic rollback if an already-approved leave is unapproved/rejected.
+    let delegationExecResult: ReturnType<typeof executeLeaveTaskDelegation> | null = null;
+    let delegationRevertResult: ReturnType<typeof restoreLeaveTaskDelegation> | null = null;
+    if (appr.form_type === "leave") {
+      if (status === "approved" && msg.form_approval.fields?.delegate_id) {
+        delegationExecResult = executeLeaveTaskDelegation({
+          db,
+          msg,
+          actorUser: reqUser,
+          nowIso,
+          isProtectedSalesPipelineBoard,
+          canAccessSalesPipeline: canAccessSalesPipelineServer,
+        });
+      } else if (
+        status !== "approved" &&
+        msg.form_approval.delegation &&
+        (msg.form_approval.delegation.status === "active" ||
+          msg.form_approval.delegation.status === "no_active_tasks")
+      ) {
+        delegationRevertResult = restoreLeaveTaskDelegation({
+          db,
+          msg,
+          actorUser: reqUser,
+          nowIso,
+          mode: "reverted",
+        });
+      }
+    }
+
     if (conv) {
       const convMsgs = (db.messages || []).filter((m: any) => m.conversation_id === conv.id && !m.deleted);
       const lastConvMsg = convMsgs[convMsgs.length - 1];
@@ -19008,14 +19360,104 @@ async function startServer() {
       broadcast({ type: "hr:changed", user_id: appr.requester_id || msg.sender_id });
     }
 
+    // Broadcast task & presence changes caused by automatic delegation / rollback
+    if (delegationExecResult?.executed) {
+      if (delegationExecResult.changedTasks.length > 0) {
+        broadcast({ type: "tasks:changed" });
+      }
+      if (delegationExecResult.statusChangedUser) {
+        const u = delegationExecResult.statusChangedUser;
+        broadcast({
+          type: "presence",
+          data: {
+            user_id: u.user_id,
+            online: true,
+            availability_status: u.availability_status,
+          },
+        });
+        broadcast({ type: "users:changed", user: sanitizeUser(u) });
+      }
+      const del = delegationExecResult.delegation;
+      if (del && del.delegate_id && del.delegate_id !== reqUser.user_id) {
+        const reqName =
+          delegationExecResult.requesterUser?.name || appr.requester_name || "Rekan Kerja";
+        const previewTitles = del.task_titles.slice(0, 3).join(", ");
+        const moreSuffix = del.task_count > 3 ? ` (+${del.task_count - 3} lainnya)` : "";
+        createNotification({
+          user_id: del.delegate_id,
+          title:
+            del.task_count > 0
+              ? `Delegasi ${del.task_count} tugas aktif dari ${reqName}`
+              : `Anda ditunjuk sebagai delegasi ${reqName}`,
+          body:
+            del.task_count > 0
+              ? `${appr.title} · Tugas dialihkan: ${previewTitles}${moreSuffix}`
+              : `${appr.title} telah disetujui. Belum ada tugas aktif yang perlu dialihkan.`,
+          type: "task_delegated",
+          category: "tasks",
+          actor_id: reqUser.user_id,
+          sender: sanitizeUser(reqUser),
+          link: del.task_count > 0 ? `/tasks?assignee=${encodeURIComponent(del.delegate_id)}` : `/messages/${msg.conversation_id}`,
+          conversation_id: msg.conversation_id,
+        });
+      }
+    }
+
+    if (delegationRevertResult?.restored) {
+      if (delegationRevertResult.restoredTasks.length > 0) {
+        broadcast({ type: "tasks:changed" });
+      }
+      if (delegationRevertResult.statusChangedUser) {
+        const u = delegationRevertResult.statusChangedUser;
+        broadcast({
+          type: "presence",
+          data: {
+            user_id: u.user_id,
+            online: true,
+            availability_status: u.availability_status,
+          },
+        });
+        broadcast({ type: "users:changed", user: sanitizeUser(u) });
+      }
+      const del = delegationRevertResult.delegation;
+      if (
+        del &&
+        del.delegate_id &&
+        del.delegate_id !== reqUser.user_id &&
+        delegationRevertResult.restoredTasks.length > 0
+      ) {
+        const reqName =
+          delegationRevertResult.requesterUser?.name || appr.requester_name || "Rekan Kerja";
+        createNotification({
+          user_id: del.delegate_id,
+          title: `Delegasi tugas dari ${reqName} dibatalkan`,
+          body: `${delegationRevertResult.restoredTasks.length} tugas dikembalikan ke ${reqName} karena approval dibatalkan.`,
+          type: "task_delegation_restored",
+          category: "tasks",
+          actor_id: reqUser.user_id,
+          sender: sanitizeUser(reqUser),
+          link: `/messages/${msg.conversation_id}`,
+          conversation_id: msg.conversation_id,
+        });
+      }
+    }
+
     if (decision !== "unapprove" && appr.requester_id && appr.requester_id !== reqUser.user_id) {
+      const delCount = delegationExecResult?.executed ? (delegationExecResult.delegation?.task_count || 0) : 0;
+      const delName = delegationExecResult?.delegation?.delegate_name || "";
+      const delegationSuffix =
+        decision === "approve" && delCount > 0 && delName
+          ? ` · ${delCount} tugas aktif dialihkan ke ${delName}`
+          : "";
       createNotification({
         user_id: appr.requester_id,
         title:
           decision === "approve"
             ? `${reqUser.name || "Approver"} menyetujui ${appr.form_label} (${progress}%)`
             : `${reqUser.name || "Approver"} menolak / minta revisi ${appr.form_label}`,
-        body: note ? `${appr.title} · Catatan: "${note}"` : appr.title,
+        body: note
+          ? `${appr.title}${delegationSuffix} · Catatan: "${note}"`
+          : `${appr.title}${delegationSuffix}`,
         type: "approval_decision",
         category: "messages",
         actor_id: reqUser.user_id,
@@ -19025,7 +19467,99 @@ async function startServer() {
       });
     }
 
-    res.json({ success: true, message: msg, form_approval: msg.form_approval });
+    res.json({
+      success: true,
+      message: msg,
+      form_approval: msg.form_approval,
+      delegation: msg.form_approval.delegation || null,
+    });
+  });
+
+  app.post("/api/messages/:id/form-approval-restore-delegation", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+
+    const msgIdx = (db.messages || []).findIndex((m: any) => m && m.id === req.params.id);
+    if (msgIdx === -1) return res.status(404).json({ detail: "Pesan tidak ditemukan." });
+
+    const msg = db.messages[msgIdx];
+    const appr = msg?.form_approval;
+    if (!appr || appr.form_type !== "leave") {
+      return res.status(400).json({ detail: "Pesan ini bukan pengajuan cuti/izin." });
+    }
+
+    const approverIds: string[] = Array.isArray(appr.approver_ids) ? appr.approver_ids : [];
+    const isAdminOrSuper = ["super_admin", "workspace_admin"].includes(reqUser.role);
+    const isRequester = appr.requester_id === reqUser.user_id || msg.sender_id === reqUser.user_id;
+    const isApprover = approverIds.includes(reqUser.user_id);
+
+    if (!isAdminOrSuper && !isRequester && !isApprover) {
+      return res.status(403).json({
+        detail: "Hanya pengaju cuti, approver, atau Admin yang dapat mengembalikan tugas delegasi.",
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const restoreResult = restoreLeaveTaskDelegation({
+      db,
+      msg,
+      actorUser: reqUser,
+      nowIso,
+      mode: "restored",
+    });
+
+    if (!restoreResult.restored) {
+      return res.status(400).json({ detail: "Tidak ada delegasi aktif yang dapat dikembalikan." });
+    }
+
+    msg.updated_at = nowIso;
+    db.messages[msgIdx] = msg;
+    saveDbToFile(true);
+
+    broadcast({ type: "message:update", data: msg });
+    broadcast({ type: "employee_archives:changed", data: { message_id: msg.id, status: appr.status } });
+    if (restoreResult.restoredTasks.length > 0) {
+      broadcast({ type: "tasks:changed" });
+    }
+    if (restoreResult.statusChangedUser) {
+      const u = restoreResult.statusChangedUser;
+      broadcast({
+        type: "presence",
+        data: {
+          user_id: u.user_id,
+          online: true,
+          availability_status: u.availability_status,
+        },
+      });
+      broadcast({ type: "users:changed", user: sanitizeUser(u) });
+    }
+
+    const del = restoreResult.delegation;
+    if (del && del.delegate_id && del.delegate_id !== reqUser.user_id) {
+      const reqName = restoreResult.requesterUser?.name || appr.requester_name || "Rekan Kerja";
+      createNotification({
+        user_id: del.delegate_id,
+        title: `Tugas delegasi dikembalikan ke ${reqName}`,
+        body:
+          restoreResult.restoredTasks.length > 0
+            ? `${restoreResult.restoredTasks.length} tugas yang belum selesai telah dikembalikan ke ${reqName}.`
+            : `Periode delegasi untuk ${reqName} telah ditutup.`,
+        type: "task_delegation_restored",
+        category: "tasks",
+        actor_id: reqUser.user_id,
+        sender: sanitizeUser(reqUser),
+        link: `/messages/${msg.conversation_id}`,
+        conversation_id: msg.conversation_id,
+      });
+    }
+
+    res.json({
+      success: true,
+      message: msg,
+      form_approval: msg.form_approval,
+      delegation: restoreResult.delegation,
+      restored_count: restoreResult.restoredTasks.length,
+    });
   });
 
   // ---------------------------------------------------------------------------

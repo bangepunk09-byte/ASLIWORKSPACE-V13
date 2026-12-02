@@ -14,6 +14,12 @@ import { initAuth, googleCalendarOAuthSignIn, getAccessToken, getConnectedCalend
 import { listEvents, createEvent, deleteEvent, sanitizeMeetUrl, extractMeetUrlFromEvent, attachMeetToEvent } from "../lib/calendar";
 import { prewarmImages } from "../lib/imagePreloader";
 import { recordDeletedEntityIds, syncWorkspaceMirror } from "../lib/persistentMirror";
+import {
+  makeMeetingKey,
+  extractCanonicalGcalId,
+  areMeetingsDuplicate,
+  dedupeMeetingsList,
+} from "../lib/meetingDedupe";
 
 const DELETED_MEETING_IDS = new Set();
 const DELETED_MEETING_KEYS = new Set();
@@ -36,69 +42,24 @@ function persistDeletedMeetings() {
   } catch {}
 }
 
-function makeMeetingKey(m) {
-  if (!m) return "";
-  return `${String(m.title || "").trim().toLowerCase()}__${String(m.date || "")}__${String(m.start_time || "")}`;
-}
-
 function isMeetingDeleted(m) {
   if (!m) return true;
-  const gcalId = String(m.gcal_event_id || (String(m.id || "").startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : ""));
+  const canonicalGcal = extractCanonicalGcalId(m);
+  const rawGcal = String(m.gcal_event_id || (String(m.id || "").startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "")).trim();
   const key = makeMeetingKey(m);
   return (
     (m.id && DELETED_MEETING_IDS.has(String(m.id))) ||
-    (gcalId && (DELETED_MEETING_IDS.has(gcalId) || DELETED_MEETING_IDS.has(`gcal_${gcalId}`))) ||
+    (canonicalGcal && (DELETED_MEETING_IDS.has(canonicalGcal) || DELETED_MEETING_IDS.has(`gcal_${canonicalGcal}`))) ||
+    (rawGcal && (DELETED_MEETING_IDS.has(rawGcal) || DELETED_MEETING_IDS.has(`gcal_${rawGcal}`))) ||
     (key && DELETED_MEETING_KEYS.has(key))
   );
 }
 
-function filterAndDedupeMeetings(list = []) {
-  if (!Array.isArray(list)) return [];
-  const byKey = new Map();
-  for (const m of list) {
-    if (!m || isMeetingDeleted(m)) continue;
-    const key = makeMeetingKey(m) || m.id;
-    const existing = byKey.get(key);
-    if (existing) {
-      const nextAttendeeIds =
-        Array.isArray(m.attendee_ids) && m.attendee_ids.length > 0
-          ? m.attendee_ids
-          : (Array.isArray(existing.attendee_ids) ? existing.attendee_ids : []);
-      const nextAttendeeEmails =
-        Array.isArray(m.attendee_emails) && m.attendee_emails.length > 0
-          ? m.attendee_emails
-          : (Array.isArray(existing.attendee_emails) ? existing.attendee_emails : []);
-      const nextAttendees =
-        Array.isArray(m.attendees) && m.attendees.length > 0
-          ? m.attendees
-          : (Array.isArray(existing.attendees) ? existing.attendees : []);
-      const nextMeetLink = sanitizeMeetUrl(m.meet_link) || sanitizeMeetUrl(existing.meet_link) || "";
-      byKey.set(key, {
-        ...existing,
-        ...m,
-        id: existing.id && !String(existing.id).startsWith("gcal_") ? existing.id : (m.id || existing.id),
-        gcal_event_id: m.gcal_event_id || existing.gcal_event_id || null,
-        gcal_synced: Boolean(m.gcal_synced || existing.gcal_synced),
-        meet_link: nextMeetLink,
-        html_link: m.html_link || existing.html_link || "",
-        attendee_ids: nextAttendeeIds,
-        attendee_emails: nextAttendeeEmails,
-        attendees: nextAttendees,
-      });
-    } else {
-      byKey.set(key, {
-        ...m,
-        meet_link: sanitizeMeetUrl(m.meet_link) || "",
-      });
-    }
-  }
-  const result = Array.from(byKey.values());
-  result.sort((a, b) => {
-    const ta = new Date(`${a.date}T${a.start_time || "00:00"}`).getTime();
-    const tb = new Date(`${b.date}T${b.start_time || "00:00"}`).getTime();
-    return (Number.isFinite(ta) ? ta : 0) - (Number.isFinite(tb) ? tb : 0);
+function filterAndDedupeMeetings(list = [], currentUid = null) {
+  return dedupeMeetingsList(list, {
+    currentUid,
+    isDeletedFn: isMeetingDeleted,
   });
-  return result;
 }
 
 const MEETINGS_CACHE_BY_UID = new Map();
@@ -110,7 +71,7 @@ function getMeetingsCacheForUid(uid) {
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed)) {
-        const clean = filterAndDedupeMeetings(parsed);
+        const clean = filterAndDedupeMeetings(parsed, uid);
         MEETINGS_CACHE_BY_UID.set(key, clean);
         return clean;
       }
@@ -210,9 +171,16 @@ function normalizeGCalItems(items = [], workspaceUsers = [], currentUid = null) 
         attendeeIds.unshift(currentUid);
       }
 
+      const syncedNowIso = new Date().toISOString();
       return {
-        id: `gcal_${ev.id}`,
+        id: `gcal_${currentUid && currentUid !== "default" ? `${currentUid}_` : ""}${ev.id}`,
         gcal_event_id: ev.id,
+        ical_uid: ev.iCalUID ? String(ev.iCalUID).trim().toLowerCase() : "",
+        recurring_event_id: ev.recurringEventId ? String(ev.recurringEventId).trim() : "",
+        gcal_updated_at: ev.updated || "",
+        synced_at: syncedNowIso,
+        sync_source: "gcal_oauth",
+        ...(currentUid && currentUid !== "default" ? { owner_user_id: currentUid } : {}),
         title: ev.summary || "Agenda Google Calendar",
         description: ev.description || "",
         date: startDateStr,
@@ -422,7 +390,7 @@ export default function Schedule() {
 
   const updateMeetingsList = useCallback((nextList) => {
     if (!Array.isArray(nextList)) return;
-    const cleaned = filterAndDedupeMeetings(nextList);
+    const cleaned = filterAndDedupeMeetings(nextList, uid);
     setMeetingsCacheForUid(uid, cleaned);
     setMeetings(cleaned);
   }, [uid]);
@@ -457,18 +425,42 @@ export default function Schedule() {
             const gcalRes = await listEvents({ uid });
             if (gcalRes?.items && Array.isArray(gcalRes.items)) {
               const normalized = normalizeGCalItems(gcalRes.items, usersRef.current, uid);
+              const syncWindowStartDate = gcalRes.timeMin
+                ? format(new Date(gcalRes.timeMin), "yyyy-MM-dd")
+                : format(addDays(new Date(), -60), "yyyy-MM-dd");
+              const completeWindow = Boolean(gcalRes.completeWindow);
+              const email = getConnectedCalendarEmail(uid);
+
               setMeetings((prev) => {
-                const merged = filterAndDedupeMeetings([...prev, ...normalized]);
+                const keptPrev = completeWindow
+                  ? prev.filter((m) => {
+                      if (!m) return false;
+                      if (
+                        m.is_gcal &&
+                        m.sync_source !== "gcal_ics" &&
+                        String(m.date || "").slice(0, 10) >= syncWindowStartDate
+                      ) {
+                        return normalized.some((ev) => areMeetingsDuplicate(m, ev));
+                      }
+                      return true;
+                    })
+                  : prev;
+                const merged = filterAndDedupeMeetings([...keptPrev, ...normalized], uid);
                 setMeetingsCacheForUid(uid, merged);
                 return merged;
               });
 
-              const { data: syncedServerList } = await api.post("/meetings/sync-gcal", { events: normalized });
+              const { data: syncedServerList } = await api.post("/meetings/sync-gcal", {
+                events: normalized,
+                sync_window_start: syncWindowStartDate,
+                complete_window: completeWindow,
+                synced_email: email || me?.email || "",
+              });
               syncEpochRef.current += 1;
               if (Array.isArray(syncedServerList)) {
                 updateMeetingsList(syncedServerList);
               }
-              setConnectedEmail(getConnectedCalendarEmail(uid));
+              setConnectedEmail(email);
               setNeedsAuth(false);
               setLastSyncedAt(new Date());
               syncedSuccess = true;
@@ -617,7 +609,7 @@ export default function Schedule() {
               (Array.isArray(m.attendee_ids) && m.attendee_ids.includes(uid));
         if (!isInvolved) return;
         setMeetings((prev) => {
-          const next = filterAndDedupeMeetings([...prev, evt.data]);
+          const next = filterAndDedupeMeetings([...prev, evt.data], uid);
           setMeetingsCacheForUid(uid, next);
           return next;
         });
@@ -632,7 +624,7 @@ export default function Schedule() {
           ...(Array.isArray(evt.deleted_ids) ? evt.deleted_ids : []),
         ]);
         setMeetings((prev) => {
-          const next = filterAndDedupeMeetings(prev.filter((m) => m.id !== evt.id));
+          const next = filterAndDedupeMeetings(prev.filter((m) => m.id !== evt.id), uid);
           setMeetingsCacheForUid(uid, next);
           return next;
         });
@@ -640,7 +632,7 @@ export default function Schedule() {
       if (evt.type === "meeting:update" && evt.data) {
         if (isMeetingDeleted(evt.data)) return;
         setMeetings((prev) => {
-          const next = filterAndDedupeMeetings(prev.map((m) => (m.id === evt.data.id ? { ...m, ...evt.data } : m)));
+          const next = filterAndDedupeMeetings(prev.map((m) => (m.id === evt.data.id ? { ...m, ...evt.data } : m)), uid);
           setMeetingsCacheForUid(uid, next);
           return next;
         });
@@ -657,14 +649,36 @@ export default function Schedule() {
       const gcalRes = await listEvents({ uid });
       const items = Array.isArray(gcalRes?.items) ? gcalRes.items : [];
       const normalized = normalizeGCalItems(items, usersRef.current, uid);
+      const syncWindowStartDate = gcalRes?.timeMin
+        ? format(new Date(gcalRes.timeMin), "yyyy-MM-dd")
+        : format(addDays(new Date(), -60), "yyyy-MM-dd");
+      const completeWindow = Boolean(gcalRes?.completeWindow);
 
       setMeetings((prev) => {
-        const merged = filterAndDedupeMeetings([...prev, ...normalized]);
+        const keptPrev = completeWindow
+          ? prev.filter((m) => {
+              if (!m) return false;
+              if (
+                m.is_gcal &&
+                m.sync_source !== "gcal_ics" &&
+                String(m.date || "").slice(0, 10) >= syncWindowStartDate
+              ) {
+                return normalized.some((ev) => areMeetingsDuplicate(m, ev));
+              }
+              return true;
+            })
+          : prev;
+        const merged = filterAndDedupeMeetings([...keptPrev, ...normalized], uid);
         setMeetingsCacheForUid(uid, merged);
         return merged;
       });
 
-      const { data: syncedServerList } = await api.post("/meetings/sync-gcal", { events: normalized });
+      const { data: syncedServerList } = await api.post("/meetings/sync-gcal", {
+        events: normalized,
+        sync_window_start: syncWindowStartDate,
+        complete_window: completeWindow,
+        synced_email: email || me?.email || "",
+      });
       syncEpochRef.current += 1;
       if (Array.isArray(syncedServerList)) {
         updateMeetingsList(syncedServerList);
@@ -821,7 +835,7 @@ export default function Schedule() {
 
     // 100% Optimistic UI update (0ms delay)
     setMeetings((prev) => {
-      const next = filterAndDedupeMeetings([...prev, newMeeting]);
+      const next = filterAndDedupeMeetings([...prev, newMeeting], uid);
       setMeetingsCacheForUid(uid, next);
       return next;
     });
@@ -896,7 +910,10 @@ export default function Schedule() {
         const res = await api.post("/meetings", payload);
         if (res.data && !isMeetingDeleted(res.data)) {
           setMeetings((prev) => {
-            const next = filterAndDedupeMeetings(prev.map((m) => (m.id === tempId ? res.data : m)));
+            const replaced = prev.some((m) => m.id === tempId)
+              ? prev.map((m) => (m.id === tempId ? res.data : m))
+              : [...prev, res.data];
+            const next = filterAndDedupeMeetings(replaced, uid);
             setMeetingsCacheForUid(uid, next);
             return next;
           });
@@ -916,7 +933,7 @@ export default function Schedule() {
       return;
     }
 
-    const gcalId = m.gcal_event_id || (String(m.id || "").startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "");
+    const gcalId = extractCanonicalGcalId(m) || (String(m.id || "").startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "");
     const token = gcalId ? await getAccessToken(uid) : null;
 
     if (!gcalId || !token) {
@@ -943,7 +960,8 @@ export default function Schedule() {
               item.id === m.id
                 ? { ...item, meet_link: newMeetUrl, html_link: nextHtmlLink }
                 : item
-            )
+            ),
+            uid
           );
           setMeetingsCacheForUid(uid, next);
           return next;
@@ -981,23 +999,29 @@ export default function Schedule() {
   const confirmDeleteMeeting = () => {
     if (!deleteConfirmMeeting) return;
     const { id, gcal_event_id, is_gcal, title, date, start_time } = deleteConfirmMeeting;
-    const gcalId = gcal_event_id || (is_gcal || String(id).startsWith("gcal_") ? String(id).replace(/^gcal_/, "") : null);
+    const canonicalGcal = extractCanonicalGcalId(deleteConfirmMeeting);
+    const gcalId = canonicalGcal || gcal_event_id || (is_gcal || String(id).startsWith("gcal_") ? String(id).replace(/^gcal_/, "") : null);
     const mKey = makeMeetingKey(deleteConfirmMeeting);
 
     // Record permanent deletion locally so in-flight requests or GCal sync can never resurrect it
     if (id) DELETED_MEETING_IDS.add(String(id));
+    if (canonicalGcal) {
+      DELETED_MEETING_IDS.add(String(canonicalGcal));
+      DELETED_MEETING_IDS.add(`gcal_${canonicalGcal}`);
+    }
     if (gcalId) {
       DELETED_MEETING_IDS.add(String(gcalId));
       DELETED_MEETING_IDS.add(`gcal_${gcalId}`);
     }
     if (mKey) DELETED_MEETING_KEYS.add(mKey);
     persistDeletedMeetings();
-    recordDeletedEntityIds([id, gcalId, gcalId ? `gcal_${gcalId}` : null].filter(Boolean));
+    recordDeletedEntityIds([id, canonicalGcal, gcalId, gcalId ? `gcal_${gcalId}` : null].filter(Boolean));
 
     // 100% Optimistic deletion (0ms delay)
     setMeetings((prev) => {
       const next = filterAndDedupeMeetings(
-        prev.filter((m) => m.id !== id && (!mKey || makeMeetingKey(m) !== mKey))
+        prev.filter((m) => m.id !== id && (!mKey || makeMeetingKey(m) !== mKey) && !areMeetingsDuplicate(m, deleteConfirmMeeting)),
+        uid
       );
       setMeetingsCacheForUid(uid, next);
       return next;
@@ -1007,7 +1031,7 @@ export default function Schedule() {
     toast.success("Jadwal meeting berhasil dihapus");
 
     if (gcalId) {
-      deleteEvent(gcalId).catch((err) => console.warn("GCal delete note:", err));
+      deleteEvent(gcalId, { uid }).catch((err) => console.warn("GCal delete note:", err));
     }
 
     const qs = new URLSearchParams({

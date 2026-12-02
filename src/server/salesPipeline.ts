@@ -2902,7 +2902,14 @@ function sendNaturalAssistantDm(
   db.messages.push(msg);
   conv.last_message_preview = opts.naturalMessage;
   conv.last_message_at = nowIso;
-  broadcast({ type: "message:new", data: msg });
+  broadcast({
+    type: "message:new",
+    data: {
+      ...msg,
+      member_ids: [CIRCLE_BOT_ID, recipientUserId],
+      conversation_type: "dm",
+    },
+  });
   broadcast({ type: "conversations:changed" });
 }
 
@@ -4735,7 +4742,14 @@ export function dispatchExecutiveSalesReport(
     db.messages.push(msg);
     conv.last_message_preview = personalizedSummaryText;
     conv.last_message_at = nowIso;
-    broadcast({ type: "message:new", data: msg });
+    broadcast({
+      type: "message:new",
+      data: {
+        ...msg,
+        member_ids: [CIRCLE_BOT_ID, uid],
+        conversation_type: "dm",
+      },
+    });
   }
   broadcast({ type: "conversations:changed" });
 
@@ -6025,7 +6039,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         if (deptMemberIds.includes(reqUser.user_id)) {
           const botActor = (db.users || []).find((u: any) => u && u.user_id === CIRCLE_BOT_ID) || {
             user_id: CIRCLE_BOT_ID,
-            name: "Circle Assistant",
+            name: db.workspace?.assistant_name || "Asli",
             role: "assistant",
           };
           sentInvites.push(...deps.sendTaskAssignmentInvites(result.task, [reqUser.user_id], botActor));

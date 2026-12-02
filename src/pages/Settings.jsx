@@ -414,7 +414,7 @@ function NotificationPrefs() {
         await showSystemNotification(
           {
             id: `welcome_sys_${Date.now()}`,
-            title: "Notifikasi Sistem CIRCLE Aktif!",
+            title: "Notifikasi Sistem ASLIWORKSPACE Aktif!",
             body: standalone
               ? "Mode PWA siap menerima notifikasi langsung ke perangkat Anda."
               : "Notifikasi sistem perangkat berhasil diaktifkan.",
@@ -799,7 +799,7 @@ function CopywritingSettings() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", "circle-copywriting-template.csv");
+    link.setAttribute("download", "asliworkspace-copywriting-template.csv");
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

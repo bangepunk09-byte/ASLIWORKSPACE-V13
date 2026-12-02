@@ -19,7 +19,12 @@ export default function BackgroundEditor() {
     if (!f) return;
     if (!f.type.startsWith("image/")) return toast.error("Pilih file gambar");
     try {
-      const up = await uploadFile(f);
+      const up = await uploadFile(f, {
+        maxDim: 2560,
+        quality: 0.91,
+        minBytesToCompress: 450 * 1024,
+        preservePngThresholdBytes: 1500 * 1024,
+      });
       await set({ type: "image", file_id: up.id });
       toast.success("Gambar latar berhasil diunggah & disimpan!");
     } catch (er) {

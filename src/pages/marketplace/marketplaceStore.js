@@ -343,7 +343,7 @@ export function getCachedMarketplaceListings() {
 }
 
 export const DEFAULT_MARKETPLACE_COPYWRITING = {
-  store_name: "CIRCLE Market",
+  store_name: "ASLI Market",
   store_tagline: "Jual beli aman, preloved terkurasi & titip beli sesama rekan kerja.",
   cart_btn_label: "Keranjang",
   sell_btn_label: "Jual Barang / Jasa",
@@ -448,15 +448,19 @@ export function getInitialMarketplaceState(uid, ws) {
       : resolvedEnabled
       ? getCachedMarketplaceListings()
       : [];
+    const rawConfig = {
+      ...DEFAULT_MARKETPLACE_COPYWRITING,
+      ...(candidate.config || {}),
+      ...(ws?.marketplace_config || {}),
+    };
+    if (/^circle\s+market$/i.test(String(rawConfig.store_name || "").trim())) {
+      rawConfig.store_name = "ASLI Market";
+    }
     const merged = {
       ...candidate,
       enabled: resolvedEnabled,
       listings: resolvedListings,
-      config: {
-        ...DEFAULT_MARKETPLACE_COPYWRITING,
-        ...(candidate.config || {}),
-        ...(ws?.marketplace_config || {}),
-      },
+      config: rawConfig,
     };
     MEMORY_STATE.set(k, merged);
     return merged;
@@ -520,9 +524,15 @@ export function setCachedMarketplaceState(uid, nextState) {
   const cleanListings = Array.isArray(nextState.listings)
     ? nextState.listings.filter((l) => l && !deletedSet.has(String(l.id)))
     : nextState.listings;
-  const sanitizedState = Array.isArray(cleanListings)
-    ? { ...nextState, listings: cleanListings }
-    : nextState;
+  const sanitizedConfig =
+    nextState.config && /^circle\s+market$/i.test(String(nextState.config.store_name || "").trim())
+      ? { ...nextState.config, store_name: "ASLI Market" }
+      : nextState.config;
+  const sanitizedState = {
+    ...nextState,
+    ...(sanitizedConfig ? { config: sanitizedConfig } : {}),
+    ...(Array.isArray(cleanListings) ? { listings: cleanListings } : {}),
+  };
 
   MEMORY_STATE.set(k, sanitizedState);
   try {

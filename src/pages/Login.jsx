@@ -89,10 +89,12 @@ function Floating({ image, t }) {
       <img
         src={src}
         alt="ASLIWORKSPACE Showcase"
+        decoding="async"
+        fetchPriority="high"
         onError={(e) => {
           e.currentTarget.src = DEFAULT_LOGIN_IMG;
         }}
-        className="absolute inset-0 h-full w-full object-cover"
+        className="absolute inset-0 h-full w-full object-cover object-center"
         data-testid="login-hero-image"
       />
       <div className="absolute inset-0 bg-gradient-to-t from-[#20283B]/90 via-[#20283B]/35 to-transparent" />

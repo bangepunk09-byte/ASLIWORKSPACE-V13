@@ -7,6 +7,7 @@ import { getTranslation, getEffectiveCopywriting } from "../lib/i18n";
 import { playSound, setWorkspaceSoundConfig } from "../lib/sound";
 import {
   hydrateConversationsCache,
+  getCachedConversationList,
   upsertConversationInCache,
   removeConversationFromCache,
   clearConversationMessagesCache,
@@ -1246,8 +1247,9 @@ export function AppProvider({ children }) {
             playSound("message_notif");
           }
         };
+        const myUid = meRef.current?.user_id || me?.user_id;
         if (evt.type === "notification") {
-          if (evt.data?.user_id && me?.user_id && evt.data.user_id !== me.user_id) return;
+          if (evt.data?.user_id && myUid && evt.data.user_id !== myUid) return;
           const isViewingThisChat = Boolean(
             evt.data?.conversation_id && window.location.pathname === `/messages/${evt.data.conversation_id}`
           );
@@ -1291,20 +1293,36 @@ export function AppProvider({ children }) {
           }
         }
         if (evt.type === "message:new" && evt.data) {
-          // Ignore private messages meant for conversations this user is not part of
-          if (Array.isArray(evt.data.member_ids) && me?.user_id && !evt.data.member_ids.includes(me.user_id)) {
+          // Ignore private/group messages meant for conversations this user is not part of
+          if (Array.isArray(evt.data.member_ids) && myUid && !evt.data.member_ids.includes(myUid)) {
             return;
           }
-          if (String(evt.data.conversation_id || "").startsWith("conv_circle_") && evt.data.conversation_id !== `conv_circle_${me?.user_id}`) {
+          if (String(evt.data.conversation_id || "").startsWith("conv_circle_") && myUid && evt.data.conversation_id !== `conv_circle_${myUid}`) {
             return;
+          }
+          if (!Array.isArray(evt.data.member_ids) && myUid && evt.data.conversation_id) {
+            const cachedConvs = getCachedConversationList(myUid);
+            if (Array.isArray(cachedConvs) && cachedConvs.length > 0) {
+              const knownConv = cachedConvs.find((c) => c && c.id === evt.data.conversation_id);
+              if (knownConv) {
+                const knownMems = Array.isArray(knownConv.member_ids)
+                  ? knownConv.member_ids
+                  : (Array.isArray(knownConv.members) ? knownConv.members : null);
+                if ((knownMems && !knownMems.includes(myUid)) || knownConv.is_member === false) {
+                  return;
+                }
+              } else if (evt.data.conversation_type === "group") {
+                return;
+              }
+            }
           }
           // Always cache incoming messages immediately in memory & localStorage so opening any chat has 0ms delay
           appendMessageToCache(evt.data);
           const alreadyNotifiedViaEvent =
             Array.isArray(evt.data.notified_user_ids) &&
-            Boolean(me?.user_id) &&
-            evt.data.notified_user_ids.includes(me.user_id);
-          if (evt.data.sender_id !== me?.user_id && !evt.data.silent_popup && !alreadyNotifiedViaEvent) {
+            Boolean(myUid) &&
+            evt.data.notified_user_ids.includes(myUid);
+          if (evt.data.sender_id !== myUid && !evt.data.silent_popup && !alreadyNotifiedViaEvent) {
             const isCurrentlyInThisChat = window.location.pathname === `/messages/${evt.data.conversation_id}`;
             if (!isCurrentlyInThisChat) {
               const curUsers = usersRef.current || users;
@@ -1353,13 +1371,34 @@ export function AppProvider({ children }) {
         }
         if (evt.type === "conversation:upsert" && evt.data) {
           invalidateApiGetCache("/conversations");
-          upsertConversationInCache(evt.data, me?.user_id);
+          const mems = Array.isArray(evt.data.member_ids)
+            ? evt.data.member_ids
+            : (Array.isArray(evt.data.members) ? evt.data.members : null);
+          const isNonMember =
+            Boolean(myUid) &&
+            evt.data.id !== `conv_circle_${myUid}` &&
+            ((mems && !mems.includes(myUid)) || evt.data.is_member === false);
+          if (isNonMember) {
+            removeConversationFromCache(evt.data.id, myUid);
+          } else {
+            upsertConversationInCache(evt.data, myUid);
+          }
         }
         if ((evt.type === "groups:changed" || evt.type === "group:updated") && evt.data) {
           invalidateApiGetCache("/groups/browse");
           invalidateApiGetCache("/conversations");
-          upsertGroupInCache(evt.data, me?.user_id);
-          upsertConversationInCache({ ...evt.data, type: "group" }, me?.user_id);
+          upsertGroupInCache(evt.data, myUid);
+          const mems = Array.isArray(evt.data.member_ids)
+            ? evt.data.member_ids
+            : (Array.isArray(evt.data.members) ? evt.data.members : null);
+          const isNonMember =
+            Boolean(myUid) &&
+            ((mems && !mems.includes(myUid)) || evt.data.is_member === false);
+          if (isNonMember) {
+            removeConversationFromCache(evt.data.id, myUid);
+          } else {
+            upsertConversationInCache({ ...evt.data, type: "group" }, myUid);
+          }
         } else if (evt.type === "groups:changed" || evt.type === "group:deleted") {
           invalidateApiGetCache("/groups/browse");
           invalidateApiGetCache("/conversations");
@@ -1367,7 +1406,7 @@ export function AppProvider({ children }) {
         if (evt.type === "conversations:changed") {
           invalidateApiGetCache("/conversations");
           api.get("/conversations", { noCache: true }).then((r) => {
-            if (Array.isArray(r.data)) hydrateConversationsCache(r.data, me?.user_id);
+            if (Array.isArray(r.data)) hydrateConversationsCache(r.data, myUid);
           }).catch(() => {});
         }
         if (

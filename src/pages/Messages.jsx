@@ -162,6 +162,8 @@ export default function Messages() {
   cidRef.current = cid;
   const loadRef = useRef(load);
   loadRef.current = load;
+  const convsRef = useRef(convs);
+  convsRef.current = convs;
 
   // Clear unread badge in 0ms when opening a conversation
   const handleRead = useCallback((readCid) => {
@@ -198,6 +200,15 @@ export default function Messages() {
       const d = e.data;
       if (Array.isArray(d?.member_ids) && me?.user_id && !d.member_ids.includes(me.user_id)) {
         return;
+      }
+      if (String(d?.conversation_id || "").startsWith("conv_circle_") && me?.user_id && d.conversation_id !== `conv_circle_${me.user_id}`) {
+        return;
+      }
+      if (!Array.isArray(d?.member_ids) && d?.conversation_type === "group" && me?.user_id) {
+        const knownConv = (convsRef.current || []).find((c) => c && c.id === d.conversation_id);
+        if (!knownConv || (Array.isArray(knownConv.member_ids) && !knownConv.member_ids.includes(me.user_id))) {
+          return;
+        }
       }
       appendMessageToCache(d);
       let foundInList = false;

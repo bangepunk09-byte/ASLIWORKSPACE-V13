@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from "react";
+import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const WD_FULL = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
@@ -75,10 +75,52 @@ function niceYAxis(maxVal) {
   return { max: top, ticks };
 }
 
+function buildTopRoundedBarPath(x, baselineY, width, height, radius = 6) {
+  const r = Math.max(0, Math.min(radius, width / 2, height));
+  const topY = baselineY - height;
+  if (r <= 0.5) {
+    return `M ${x} ${baselineY} L ${x} ${topY} L ${x + width} ${topY} L ${x + width} ${baselineY} Z`;
+  }
+  return [
+    `M ${x} ${baselineY}`,
+    `L ${x} ${topY + r}`,
+    `Q ${x} ${topY} ${x + r} ${topY}`,
+    `L ${x + width - r} ${topY}`,
+    `Q ${x + width} ${topY} ${x + width} ${topY + r}`,
+    `L ${x + width} ${baselineY}`,
+    "Z",
+  ].join(" ");
+}
+
 const TeamChart = memo(function TeamChart({ data, type }) {
   const safeData = data || { series: [], today: "", range: "7d" };
   const [hoverIdx, setHoverIdx] = useState(null);
   const containerRef = useRef(null);
+  const [size, setSize] = useState({ w: 880, h: 320 });
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+
+    measure();
+
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, []);
 
   const rows = useMemo(
     () =>
@@ -111,49 +153,67 @@ const TeamChart = memo(function TeamChart({ data, type }) {
     return { maxVal: axis.max, ticks: axis.ticks };
   }, [rows]);
 
-  const W = 680;
-  const H = 256;
-  const padL = 34;
+  const W = Math.max(320, Math.round(size.w));
+  const H = Math.max(260, Math.round(size.h));
+  const maxTickDigits = String(maxVal).length;
+  const padL = Math.max(36, 18 + maxTickDigits * 8);
   const padR = 16;
-  const padT = 14;
-  const padB = 30;
-  const plotW = W - padL - padR;
-  const plotH = H - padT - padB;
+  const padT = 16;
+  const padB = 34;
+  const plotW = Math.max(120, W - padL - padR);
+  const plotH = Math.max(120, H - padT - padB);
+  const baselineY = padT + plotH;
   const count = Math.max(1, rows.length);
   const slotW = plotW / count;
   const isDense = safeData.range === "4w" || count > 10;
+  const isCompact = W < 520;
 
-  const yPos = (val) => padT + plotH - (Math.max(0, val) / maxVal) * plotH;
+  const yPos = (val) => baselineY - (Math.max(0, val) / maxVal) * plotH;
   const xCenter = (i) => padL + slotW * i + slotW / 2;
 
   const donePoints = useMemo(
-    () => rows.map((r, i) => (r.Selesai == null ? null : { x: xCenter(i), y: yPos(r.Selesai) })),
-    [rows, maxVal, slotW]
+    () =>
+      rows.map((r, i) =>
+        r.Selesai == null
+          ? null
+          : { x: xCenter(i), y: baselineY - (Math.max(0, r.Selesai) / maxVal) * plotH }
+      ),
+    [rows, maxVal, slotW, padL, baselineY, plotH]
   );
   const overduePoints = useMemo(
-    () => rows.map((r, i) => (r.Overdue == null ? null : { x: xCenter(i), y: yPos(r.Overdue) })),
-    [rows, maxVal, slotW]
+    () =>
+      rows.map((r, i) =>
+        r.Overdue == null
+          ? null
+          : { x: xCenter(i), y: baselineY - (Math.max(0, r.Overdue) / maxVal) * plotH }
+      ),
+    [rows, maxVal, slotW, padL, baselineY, plotH]
   );
 
   const doneSegments = useMemo(() => splitContinuousSegments(donePoints), [donePoints]);
   const overdueSegments = useMemo(() => splitContinuousSegments(overduePoints), [overduePoints]);
 
-  const barW = Math.min(isDense ? 10 : 24, Math.max(4, slotW * 0.32));
-  const barGap = isDense ? 2 : 5;
+  const barW = isDense
+    ? Math.round(Math.min(12, Math.max(4, slotW * 0.34)))
+    : Math.round(Math.min(26, Math.max(10, slotW * 0.22)));
+  const barGap = isDense
+    ? Math.max(2, Math.round(barW * 0.25))
+    : Math.max(4, Math.round(barW * 0.25));
   const hoveredRow = hoverIdx !== null && rows[hoverIdx] ? rows[hoverIdx] : null;
-  const tooltipLeftPct = hoverIdx !== null ? ((xCenter(hoverIdx) / W) * 100) : 50;
+  const tooltipLeftPct = hoverIdx !== null ? (xCenter(hoverIdx) / W) * 100 : 50;
 
   return (
     <div
       ref={containerRef}
-      className="relative h-64 sm:h-72 min-h-[260px] w-full select-none"
+      className="relative h-72 sm:h-80 min-h-[280px] w-full select-none"
       data-testid="team-chart"
       onMouseLeave={() => setHoverIdx(null)}
     >
       <svg
         viewBox={`0 0 ${W} ${H}`}
-        preserveAspectRatio="none"
-        className="h-full w-full overflow-visible"
+        width="100%"
+        height="100%"
+        className="block h-full w-full overflow-visible"
         role="img"
         aria-label="Grafik Performa Tim"
       >
@@ -172,10 +232,10 @@ const TeamChart = memo(function TeamChart({ data, type }) {
                 strokeWidth="1"
               />
               <text
-                x={padL - 8}
+                x={padL - 10}
                 y={y + 4}
                 textAnchor="end"
-                fontSize="11"
+                fontSize="12"
                 fill="var(--c-sub, #7A8194)"
               >
                 {tv}
@@ -187,11 +247,11 @@ const TeamChart = memo(function TeamChart({ data, type }) {
         {/* Hover highlight column */}
         {hoverIdx !== null && rows[hoverIdx] && (
           <rect
-            x={padL + slotW * hoverIdx + 2}
+            x={padL + slotW * hoverIdx + Math.min(4, slotW * 0.06)}
             y={padT}
-            width={Math.max(4, slotW - 4)}
+            width={Math.max(4, slotW - Math.min(8, slotW * 0.12))}
             height={plotH}
-            rx={6}
+            rx={8}
             fill="currentColor"
             className="text-slate-900/[0.04] dark:text-white/[0.05]"
           />
@@ -229,10 +289,10 @@ const TeamChart = memo(function TeamChart({ data, type }) {
                     key={`done-pt-${idx}`}
                     cx={pt.x}
                     cy={pt.y}
-                    r={hoverIdx === idx ? 5 : isDense ? 2.5 : 3.5}
+                    r={hoverIdx === idx ? 5.5 : isDense ? 3 : 4}
                     fill={GREEN}
                     stroke="#fff"
-                    strokeWidth={hoverIdx === idx ? 2 : 1.2}
+                    strokeWidth={hoverIdx === idx ? 2 : 1.5}
                   />
                 )
             )}
@@ -243,10 +303,10 @@ const TeamChart = memo(function TeamChart({ data, type }) {
                     key={`overdue-pt-${idx}`}
                     cx={pt.x}
                     cy={pt.y}
-                    r={hoverIdx === idx ? 5 : isDense ? 2.5 : 3.5}
+                    r={hoverIdx === idx ? 5.5 : isDense ? 3 : 4}
                     fill={RED}
                     stroke="#fff"
-                    strokeWidth={hoverIdx === idx ? 2 : 1.2}
+                    strokeWidth={hoverIdx === idx ? 2 : 1.5}
                   />
                 )
             )}
@@ -254,8 +314,12 @@ const TeamChart = memo(function TeamChart({ data, type }) {
         ) : (
           rows.map((r, i) => {
             const cx = xCenter(i);
-            const doneH = r.Selesai == null ? 0 : Math.max(0, (r.Selesai / maxVal) * plotH);
-            const overH = r.Overdue == null ? 0 : Math.max(0, (r.Overdue / maxVal) * plotH);
+            const rawDoneH =
+              r.Selesai == null || r.Selesai <= 0 ? 0 : (r.Selesai / maxVal) * plotH;
+            const rawOverH =
+              r.Overdue == null || r.Overdue <= 0 ? 0 : (r.Overdue / maxVal) * plotH;
+            const doneH = rawDoneH > 0 ? Math.min(plotH, Math.max(4, rawDoneH)) : 0;
+            const overH = rawOverH > 0 ? Math.min(plotH, Math.max(4, rawOverH)) : 0;
             const doneX = cx - barW - barGap / 2;
             const overX = cx + barGap / 2;
             const rTop = Math.min(6, barW / 2);
@@ -263,14 +327,14 @@ const TeamChart = memo(function TeamChart({ data, type }) {
               <g key={`bar-${i}`}>
                 {doneH > 0 && (
                   <path
-                    d={`M ${doneX} ${padT + plotH} L ${doneX} ${padT + plotH - doneH + Math.min(rTop, doneH)} Q ${doneX} ${padT + plotH - doneH} ${doneX + Math.min(rTop, barW / 2)} ${padT + plotH - doneH} L ${doneX + barW - Math.min(rTop, barW / 2)} ${padT + plotH - doneH} Q ${doneX + barW} ${padT + plotH - doneH} ${doneX + barW} ${padT + plotH - doneH + Math.min(rTop, doneH)} L ${doneX + barW} ${padT + plotH} Z`}
+                    d={buildTopRoundedBarPath(doneX, baselineY, barW, doneH, rTop)}
                     fill={GREEN}
                     opacity={hoverIdx === null || hoverIdx === i ? 1 : 0.72}
                   />
                 )}
                 {overH > 0 && (
                   <path
-                    d={`M ${overX} ${padT + plotH} L ${overX} ${padT + plotH - overH + Math.min(rTop, overH)} Q ${overX} ${padT + plotH - overH} ${overX + Math.min(rTop, barW / 2)} ${padT + plotH - overH} L ${overX + barW - Math.min(rTop, barW / 2)} ${padT + plotH - overH} Q ${overX + barW} ${padT + plotH - overH} ${overX + barW} ${padT + plotH - overH + Math.min(rTop, overH)} L ${overX + barW} ${padT + plotH} Z`}
+                    d={buildTopRoundedBarPath(overX, baselineY, barW, overH, rTop)}
                     fill={RED}
                     opacity={hoverIdx === null || hoverIdx === i ? 1 : 0.72}
                   />
@@ -282,18 +346,20 @@ const TeamChart = memo(function TeamChart({ data, type }) {
 
         {/* X-Axis Labels */}
         {rows.map((r, i) => {
-          const skipLabel = isDense && count > 14 && i % Math.ceil(count / 7) !== 0 && i !== count - 1;
+          const maxLabels = isCompact ? 5 : 8;
+          const skipLabel =
+            isDense && count > maxLabels && i % Math.ceil(count / maxLabels) !== 0 && i !== count - 1;
           if (skipLabel) return null;
           return (
             <text
               key={`xl-${i}`}
               x={xCenter(i)}
-              y={H - 8}
+              y={H - 10}
               textAnchor="middle"
-              fontSize="11"
+              fontSize="12"
               fill="var(--c-sub, #7A8194)"
             >
-              {r.name}
+              {isCompact && !isDense ? r.shortName : r.name}
             </text>
           );
         })}

@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 import { Switch } from "./ui/switch";
 import { useApp } from "../context/AppContext";
-import { api, errMsg, fileUrl } from "../lib/api";
+import { api, errMsg, fileUrl, compressImageForUpload } from "../lib/api";
 import { slugifyWorkspaceName } from "../lib/roomContext";
 
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
@@ -64,8 +64,24 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
     }
     setUploadingSlot(slot);
     try {
+      const prepared =
+        slot === "login"
+          ? await compressImageForUpload(file, {
+              maxDim: 2880,
+              quality: 0.93,
+              minBytesToCompress: 600 * 1024,
+              preservePngThresholdBytes: 2 * 1024 * 1024,
+            })
+          : slot === "logo"
+          ? await compressImageForUpload(file, {
+              maxDim: 1024,
+              quality: 0.92,
+              minBytesToCompress: 200 * 1024,
+              preservePngThresholdBytes: 512 * 1024,
+            })
+          : file;
       const fd = new FormData();
-      fd.append("file", file);
+      fd.append("file", prepared);
       const { data } = await api.post("/saas/upload-branding", fd);
       if (data?.id) {
         if (slot === "logo") setLogoFileId(data.id);

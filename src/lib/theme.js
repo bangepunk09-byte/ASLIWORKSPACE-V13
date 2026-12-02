@@ -94,6 +94,31 @@ export function getReadableTextColor(bgHex, fallback = "#FFFFFF") {
   return lum(bgHex) > 0.42 ? "#20283B" : "#FFFFFF";
 }
 
+function parseHexRgb(hex) {
+  const h = (hex || "").replace("#", "");
+  const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6);
+  return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+}
+
+function mixHex(hexA, hexB, ratioB) {
+  const [r1, g1, b1] = parseHexRgb(hexA);
+  const [r2, g2, b2] = parseHexRgb(hexB);
+  const t = Math.max(0, Math.min(1, ratioB));
+  const toHex = (n) => Math.round(n).toString(16).padStart(2, "0");
+  return `#${toHex(r1 + (r2 - r1) * t)}${toHex(g1 + (g2 - g1) * t)}${toHex(b1 + (b2 - b1) * t)}`;
+}
+
+export function getReadableBubbleLinkColor(bubbleBg, sourceColor, fallbackText) {
+  if (!isHex(bubbleBg) || !isHex(sourceColor)) return fallbackText;
+  if (contrast(bubbleBg, sourceColor) >= 4.5) return sourceColor;
+  const target = lum(bubbleBg) > 0.42 ? "#0F172A" : "#FFFFFF";
+  for (let step = 1; step <= 10; step += 1) {
+    const candidate = mixHex(sourceColor, target, step / 10);
+    if (contrast(bubbleBg, candidate) >= 4.5) return candidate;
+  }
+  return fallbackText;
+}
+
 export function buildTheme(wsTheme, prefs, draft) {
   const personal = draft || prefs?.theme || {};
   const mode = resolveMode(prefs?.theme_mode || "light");
@@ -126,10 +151,15 @@ export function applyTheme(t) {
 
   const mineBg = t.tokens.chatBubbleMine || t.tokens.accent || "#FF5364";
   const otherBg = t.tokens.chatBubbleOther || t.tokens.surface || (t.mode === "dark" ? "#171E2E" : "#FFFFFF");
+  const mineText = getReadableTextColor(mineBg, "#FFFFFF");
+  const otherText = getReadableTextColor(otherBg, t.mode === "dark" ? "#F4F6FC" : "#20283B");
+  const otherLink = getReadableBubbleLinkColor(otherBg, mineBg, otherText);
   root.style.setProperty("--c-chat-mine", mineBg);
-  root.style.setProperty("--c-chat-mine-text", getReadableTextColor(mineBg, "#FFFFFF"));
+  root.style.setProperty("--c-chat-mine-text", mineText);
+  root.style.setProperty("--c-chat-mine-link", mineText);
   root.style.setProperty("--c-chat-other", otherBg);
-  root.style.setProperty("--c-chat-other-text", getReadableTextColor(otherBg, t.mode === "dark" ? "#F4F6FC" : "#20283B"));
+  root.style.setProperty("--c-chat-other-text", otherText);
+  root.style.setProperty("--c-chat-other-link", otherLink);
 
   if (shape === "pill") {
     root.style.setProperty("--radius", `${Math.max(14, baseRadius)}px`);

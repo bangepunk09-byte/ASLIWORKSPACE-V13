@@ -52,6 +52,8 @@ import { IdrCurrencyInput } from "../components/ui/idr-currency-input";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
 import { PasswordStrengthMeter } from "../components/PasswordStrengthMeter";
+import { ExpandWidthButton } from "../components/common";
+import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 
 const SIDEBAR_TABS = [
   { id: "rooms", label: "Overview & Rooms", icon: Layers },
@@ -369,6 +371,7 @@ export default function PlatformOwnerConsole() {
   const [newOwnerName, setNewOwnerName] = useState("");
 
   const mainScrollRef = useRef(null);
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_platform_owner_wide_layout");
 
   const sidebarTabOptions = useMemo(
     () => SIDEBAR_TABS.map((t) => ({ value: t.id, label: t.label })),
@@ -1017,7 +1020,11 @@ export default function PlatformOwnerConsole() {
           ref={mainScrollRef}
           className="relative z-10 min-h-0 flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain"
         >
-          <div className="mx-auto w-full max-w-6xl space-y-6 p-4 sm:p-8">
+          <div
+            ref={containerRef}
+            data-wide={wideLayout ? "true" : "false"}
+            className="expandable-page-container mx-auto w-full min-w-0 space-y-6 p-4 sm:p-8"
+          >
           {/* Dashboard-Style Hero Header */}
           <div className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between" data-testid="owner-hero-header">
             <div className="min-w-0">
@@ -1063,6 +1070,12 @@ export default function PlatformOwnerConsole() {
                 <RefreshCw size={14} className={`shrink-0 ${loading ? "animate-spin" : ""}`} />
                 <span className="truncate">Refresh Data</span>
               </button>
+
+              <ExpandWidthButton
+                wideLayout={wideLayout}
+                onToggle={toggleWideLayout}
+                testid="owner-expand-width-btn"
+              />
             </div>
           </div>
           {/* Top 4 KPI Cards (Matches Image 5) */}

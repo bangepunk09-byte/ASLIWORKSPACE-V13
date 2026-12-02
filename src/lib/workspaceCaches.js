@@ -167,6 +167,15 @@ export function hydrateConversationsCache(convs, userId) {
 
 export function upsertConversationInCache(conv, userId) {
   if (!conv || !conv.id) return;
+  if (userId && conv.id !== `conv_circle_${userId}`) {
+    const mems = Array.isArray(conv.member_ids)
+      ? conv.member_ids
+      : (Array.isArray(conv.members) ? conv.members : null);
+    if ((mems && !mems.includes(userId)) || conv.is_member === false) {
+      removeConversationFromCache(conv.id, userId);
+      return;
+    }
+  }
   const rid = getActiveRoomSlug();
   const slimConv = stripMessagesFromConv(conv);
   const merged = { ...(CHAT_CACHE[`conv_${rid}_${conv.id}`] || {}), ...slimConv };

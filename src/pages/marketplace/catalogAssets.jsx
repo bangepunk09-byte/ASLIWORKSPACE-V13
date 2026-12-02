@@ -112,10 +112,10 @@ export function formatIDR(n) {
   return `Rp ${Math.round(Number(n || 0)).toLocaleString("id-ID")}`;
 }
 
-export function QrisCodeSvg({ seed = "CIRCLE-QRIS", size = 180 }) {
+export function QrisCodeSvg({ seed = "ASLI-QRIS", size = 180 }) {
   const grid = 21;
   let h = 2166136261;
-  const s = String(seed || "CIRCLE");
+  const s = String(seed || "ASLIWORKSPACE");
   for (let i = 0; i < s.length; i += 1) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 16777619);

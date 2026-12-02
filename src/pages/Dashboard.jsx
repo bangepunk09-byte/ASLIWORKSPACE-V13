@@ -54,6 +54,7 @@ import { canAccessSalesPipeline } from "../lib/orgLevels";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { AvatarStack, AccentButton, GhostButton, ExpandWidthButton } from "../components/common";
 import { sanitizeMeetUrl } from "../lib/meetUrl";
+import { dedupeMeetingsList } from "../lib/meetingDedupe";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/sheet";
 import {
   DEFAULT_SALES_DASHBOARD_LAYOUT,
@@ -396,20 +397,21 @@ export default function Dashboard() {
         setTasks(tRes.data || []);
         scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), tRes.data || []);
       }
-      setMeetings(mRes.data || []);
+      const dedupedMeetings = dedupeMeetingsList(Array.isArray(mRes.data) ? mRes.data : [], { currentUid: me?.user_id });
+      setMeetings(dedupedMeetings);
       if (Array.isArray(dRes.data)) {
         setDriveShortcuts(dRes.data);
         setCachedDriveShortcuts(dRes.data);
       }
 
       // Update Cache per user
-      if ((Array.isArray(mRes.data) && mRes.data.length > 0) || hasCompletedInitialHydrate()) {
-        scheduleJsonStorageWrite(meetingsCacheKey, mRes.data || []);
+      if (dedupedMeetings.length > 0 || hasCompletedInitialHydrate()) {
+        scheduleJsonStorageWrite(meetingsCacheKey, dedupedMeetings);
       }
     } catch (e) {
       console.warn("Failed to load dashboard data:", e);
     }
-  }, [meetingsCacheKey]);
+  }, [meetingsCacheKey, me?.user_id]);
 
   const prevMeetingsUidRef = useRef(me?.user_id);
   useEffect(() => {
@@ -516,7 +518,7 @@ export default function Dashboard() {
           if (!isMine) return;
           setMeetings((prev) => {
             const list = Array.isArray(prev) ? prev : [];
-            const next = [...list.filter((item) => item.id !== evt.data.id), evt.data];
+            const next = dedupeMeetingsList([...list, evt.data], { currentUid: myUid });
             scheduleJsonStorageWrite(meetingsCacheKey, next);
             return next;
           });
@@ -524,7 +526,10 @@ export default function Dashboard() {
         if (evt.type === "meeting:update" && evt.data) {
           setMeetings((prev) => {
             const list = Array.isArray(prev) ? prev : [];
-            const next = list.map((m) => (m.id === evt.data.id ? evt.data : m));
+            const next = dedupeMeetingsList(
+              list.map((m) => (m.id === evt.data.id ? { ...m, ...evt.data } : m)),
+              { currentUid: me?.user_id }
+            );
             scheduleJsonStorageWrite(meetingsCacheKey, next);
             return next;
           });
@@ -532,15 +537,17 @@ export default function Dashboard() {
         if (evt.type === "meeting:delete" && evt.id) {
           setMeetings((prev) => {
             const list = Array.isArray(prev) ? prev : [];
-            const next = list.filter((m) => m.id !== evt.id);
+            const deletedSet = new Set([String(evt.id), ...(Array.isArray(evt.deleted_ids) ? evt.deleted_ids.map(String) : [])]);
+            const next = list.filter((m) => m && !deletedSet.has(String(m.id)));
             scheduleJsonStorageWrite(meetingsCacheKey, next);
             return next;
           });
         }
         if (evt.type === "meetings:synced" && Array.isArray(evt.data)) {
           if (evt.user_id && me?.user_id && evt.user_id !== me.user_id) return;
-          setMeetings(evt.data);
-          scheduleJsonStorageWrite(meetingsCacheKey, evt.data);
+          const next = dedupeMeetingsList(evt.data, { currentUid: me?.user_id });
+          setMeetings(next);
+          scheduleJsonStorageWrite(meetingsCacheKey, next);
         }
       }),
     [subscribe, me?.user_id, me?.email, meetingsCacheKey]
@@ -661,12 +668,12 @@ export default function Dashboard() {
     ? tr("dash_greeting_evening", "Selamat Sore")
     : tr("dash_greeting_night", "Selamat Malam");
 
-  // Data for Column 1: Meetings (strictly filter and sort the 3 nearest upcoming meetings)
+  // Data for Column 1: Meetings (strictly deduplicate, filter, and sort the 3 nearest upcoming meetings)
   const displayMeetings = useMemo(() => {
     const nowDate = new Date();
     const todayIsoStr = format(nowDate, "yyyy-MM-dd");
     const nowHhMmStr = format(nowDate, "HH:mm");
-    return [...(Array.isArray(meetings) ? meetings : [])]
+    return dedupeMeetingsList(Array.isArray(meetings) ? meetings : [], { currentUid: me?.user_id })
       .filter((m) => {
         if (!m || !m.date) return false;
         const mDate = String(m.date).slice(0, 10);
@@ -683,7 +690,7 @@ export default function Dashboard() {
         return da.localeCompare(db);
       })
       .slice(0, 3);
-  }, [meetings]);
+  }, [meetings, me?.user_id]);
 
   // Data for Column 2: Today's Priority Tasks (active non-archived tasks sorted by closest deadline)
   const todayTasks = useMemo(

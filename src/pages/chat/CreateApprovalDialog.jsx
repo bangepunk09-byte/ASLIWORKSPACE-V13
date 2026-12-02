@@ -481,6 +481,22 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                   </div>
                 </div>
 
+                {delegateId && (() => {
+                  const selDel = activeCandidates.find((u) => u.user_id === delegateId);
+                  return (
+                    <div
+                      className="flex items-start gap-2 rounded-xl border border-sky-200/80 dark:border-sky-800/70 bg-sky-50/75 dark:bg-sky-950/30 px-3 py-2 text-[11.5px] leading-snug text-sky-900 dark:text-sky-200"
+                      data-testid="leave-auto-delegation-hint"
+                    >
+                      <Users size={14} className="mt-0.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                      <span>
+                        Saat pengajuan ini disetujui, seluruh tugas aktif Anda yang belum selesai akan otomatis dialihkan ke{" "}
+                        <b className="font-bold">{selDel?.name || "delegasi terpilih"}</b> beserta notifikasinya, dan dapat dikembalikan kapan saja setelah masuk kembali.
+                      </span>
+                    </div>
+                  );
+                })()}
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-semibold text-sub mb-1">Tanggal Mulai</label>

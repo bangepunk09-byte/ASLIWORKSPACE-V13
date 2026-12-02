@@ -1898,7 +1898,12 @@ export function WorkspaceBranding() {
     const file = e.target.files[0];
     if (!file) return;
     try {
-      const up = await uploadFile(file);
+      const up = await uploadFile(file, {
+        maxDim: 1024,
+        quality: 0.92,
+        minBytesToCompress: 200 * 1024,
+        preservePngThresholdBytes: 512 * 1024,
+      });
       await api.patch("/workspace", { logo_file_id: up.id });
       toast.success("Foto profil workspace berhasil diperbarui!");
       reloadWs();
@@ -1910,7 +1915,11 @@ export function WorkspaceBranding() {
     const file = e.target.files[0];
     if (!file) return;
     try {
-      const up = await uploadFile(file);
+      const up = await uploadFile(file, {
+        skipCompress: /\.(ico|svg)$/i.test(file.name || "") || file.size < 300 * 1024,
+        maxDim: 512,
+        quality: 0.95,
+      });
       await api.patch("/workspace", { favicon_file_id: up.id });
       toast.success("Icon website berhasil diperbarui!");
       reloadWs();
@@ -1923,7 +1932,12 @@ export function WorkspaceBranding() {
     if (!fl) return;
     if (!fl.type.startsWith("image/")) return toast.error("Pilih file gambar");
     try {
-      const up = await uploadFile(fl);
+      const up = await uploadFile(fl, {
+        maxDim: 2880,
+        quality: 0.93,
+        minBytesToCompress: 600 * 1024,
+        preservePngThresholdBytes: 2 * 1024 * 1024,
+      });
       await api.patch("/workspace", { login_image_file_id: up.id });
       toast.success("Gambar halaman login berhasil diperbarui!");
       reloadWs();
@@ -2010,7 +2024,7 @@ export function WorkspaceBranding() {
         />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-bold">Gambar Halaman Login</p>
-          <p className="text-xs text-sub">Background ilustrasi di sisi kiri halaman masuk.</p>
+          <p className="text-xs text-sub">Background ilustrasi di sisi kiri halaman masuk (kompresi optimal hingga 2K/Retina agar detail tetap tajam).</p>
           <div className="mt-2 flex items-center gap-3">
             <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
               Ubah Gambar Login

@@ -219,7 +219,7 @@ export default function BoardMembersModal({ board, boards = [], onSwitchBoard, o
                     <p className="text-[11px] text-sub leading-snug mt-0.5">
                       {t(
                         "board_members_scope_board_only_desc",
-                        "Hanya akses melihat & kelola tugas di Board ini tanpa masuk ke Group Chat."
+                        "Hanya akses melihat & kelola tugas di Board ini tanpa masuk atau mendapat notifikasi pesan Group Chat."
                       )}
                     </p>
                   </div>

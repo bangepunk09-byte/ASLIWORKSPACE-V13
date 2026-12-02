@@ -9,6 +9,8 @@ import {
   Check,
   FileText,
   Paperclip,
+  ArrowRightLeft,
+  RotateCcw,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../../lib/api";
@@ -143,12 +145,44 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
   const isDesignatedApprover = approverIds.length === 0 || (myUid && approverIds.includes(myUid)) || isAdmin;
   const iAlreadyApproved = Boolean(myUid && approvedUserIds.includes(myUid));
   const iAlreadyRejected = Boolean(myUid && rejectedUserIds.includes(myUid));
+  const canRestoreDelegation = Boolean(
+    myUid &&
+      (isAdmin ||
+        appr.requester_id === myUid ||
+        m.sender_id === myUid ||
+        approverIds.includes(myUid))
+  );
+  const delegation = appr.delegation || null;
+  const [restoringDel, setRestoringDel] = useState(false);
 
   const requester = userMap[appr.requester_id] || {
     user_id: appr.requester_id,
     name: appr.requester_name || "Anggota Tim",
     department: appr.requester_department,
     job_title: appr.requester_job_title,
+  };
+
+  const handleRestoreDelegation = async () => {
+    if (restoringDel || !myUid) return;
+    setRestoringDel(true);
+    try {
+      const { data } = await api.post(`/messages/${m.id}/form-approval-restore-delegation`);
+      if (data?.message?.form_approval) {
+        setAppr(data.message.form_approval);
+        updateMessageInCache(data.message);
+      }
+      playSound("check");
+      const cnt = Number(data?.restored_count || 0);
+      toast.success(
+        cnt > 0
+          ? `${cnt} tugas delegasi berhasil dikembalikan ke ${requester?.name || "pengaju"}.`
+          : "Status delegasi telah ditutup."
+      );
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mengembalikan tugas delegasi"));
+    } finally {
+      setRestoringDel(false);
+    }
   };
 
   const handleDecision = async (decision, noteText = "") => {
@@ -223,8 +257,15 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
         updateMessageInCache(data.message);
       }
       if (decision === "approve") {
+        const delInfo = data?.delegation;
         if (nextApprovedCount >= totalNeeded) {
-          toast.success(`Approval selesai ${nextApprovedCount}/${totalNeeded} (100%)!`);
+          if (delInfo?.status === "active" && delInfo.task_count > 0) {
+            toast.success(
+              `Approval selesai (100%)! ${delInfo.task_count} tugas aktif otomatis dialihkan ke ${delInfo.delegate_name}.`
+            );
+          } else {
+            toast.success(`Approval selesai ${nextApprovedCount}/${totalNeeded} (100%)!`);
+          }
         } else {
           toast.success(`Approval ${nextApprovedCount}/${totalNeeded} (${nextProgress}%) tercatat.`);
         }
@@ -336,6 +377,59 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                     <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
                       <span className="block text-[9.5px] uppercase font-bold text-sub">Delegasi</span>
                       <span className="font-semibold text-ink truncate block">{fields.delegate_name}</span>
+                      {!delegation && !isRejected && (
+                        <span className="block text-[10px] text-sky-600 dark:text-sky-400 font-medium mt-0.5">
+                          Tugas aktif otomatis pindah saat disetujui
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {delegation && (
+                    <div
+                      className={`col-span-2 rounded-xl border px-2.5 py-2 text-[11px] ${
+                        delegation.status === "active"
+                          ? "border-sky-200 dark:border-sky-800/80 bg-sky-50/75 dark:bg-sky-950/30 text-sky-900 dark:text-sky-200"
+                          : "border-slate-200 dark:border-slate-700/80 bg-surface2/50 text-sub"
+                      }`}
+                      data-testid={`leave-delegation-status-${m.id}`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 font-bold">
+                            <ArrowRightLeft size={12} className="shrink-0 text-sky-600 dark:text-sky-400" />
+                            <span>
+                              {delegation.status === "active"
+                                ? `${delegation.task_count} tugas aktif otomatis dialihkan ke ${delegation.delegate_name}`
+                                : delegation.status === "no_active_tasks"
+                                ? `Delegasi ke ${delegation.delegate_name} aktif (belum ada tugas aktif)`
+                                : delegation.status === "restored"
+                                ? `Tugas delegasi sudah dikembalikan ke ${requester?.name || "pengaju"}`
+                                : `Delegasi dibatalkan & dikembalikan ke ${requester?.name || "pengaju"}`}
+                            </span>
+                          </div>
+                          {delegation.status === "active" &&
+                            Array.isArray(delegation.task_titles) &&
+                            delegation.task_titles.length > 0 && (
+                              <p className="mt-1 text-[10.5px] opacity-85 truncate">
+                                {delegation.task_titles.slice(0, 3).join(" · ")}
+                                {delegation.task_count > 3 ? ` (+${delegation.task_count - 3} lainnya)` : ""}
+                              </p>
+                            )}
+                        </div>
+                        {delegation.status === "active" && canRestoreDelegation && (
+                          <button
+                            type="button"
+                            disabled={restoringDel}
+                            onClick={handleRestoreDelegation}
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-300 dark:border-sky-700 bg-white/90 dark:bg-sky-950/70 px-2 py-1 text-[10.5px] font-bold text-sky-800 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition-colors cursor-pointer disabled:opacity-50"
+                            title="Kembalikan tugas yang belum selesai ke pengaju cuti"
+                            data-testid={`leave-restore-delegation-btn-${m.id}`}
+                          >
+                            <RotateCcw size={11} />
+                            <span>{restoringDel ? "Memproses…" : "Kembalikan Tugas"}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>

@@ -270,6 +270,15 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
             </span>
           );
         })()}
+        {t.delegation?.active && (
+          <span
+            className="inline-flex items-center gap-1 rounded-full bg-sky-100 text-sky-800 dark:bg-sky-950/50 dark:text-sky-300 px-2 py-0.5 text-[11px] font-bold"
+            title={`Didelegasikan dari ${t.delegation.from_user_name || "rekan tim"} (${t.delegation.leave_category || "Cuti"})`}
+            data-testid={`card-delegation-badge-${t.id}`}
+          >
+            Delegasi · {(t.delegation.from_user_name || "Tim").split(" ")[0]}
+          </span>
+        )}
       </div>
 
       {/* IP / Brand Labels */}

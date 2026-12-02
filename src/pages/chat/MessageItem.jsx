@@ -673,11 +673,7 @@ function renderInline(text, userMap, isMine = false, mentionIds = []) {
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className={
-              isMine
-                ? "inline rounded bg-white/95 px-1 py-0.5 font-medium text-[#E11D48] underline hover:bg-white break-all"
-                : "font-medium text-[#E11D48] dark:text-[#FF5364] underline hover:opacity-80 break-all"
-            }
+            className="chat-msg-link font-medium break-all"
           >
             {rawUrl}
           </a>
@@ -692,7 +688,7 @@ function renderInline(text, userMap, isMine = false, mentionIds = []) {
             key={i}
             className={
               isMine
-                ? "rounded bg-white/25 px-1 font-bold text-white"
+                ? "chat-mention-mine rounded px-1 font-bold"
                 : "rounded bg-soft-blue px-1 font-bold text-brand"
             }
             data-testid="mention-all"
@@ -710,7 +706,7 @@ function renderInline(text, userMap, isMine = false, mentionIds = []) {
             onClick={(e) => e.stopPropagation()}
             className={
               isMine
-                ? "rounded bg-white/20 px-1 font-semibold text-white hover:bg-white/30 hover:underline cursor-pointer"
+                ? "chat-mention-mine rounded px-1 font-semibold hover:underline cursor-pointer"
                 : "rounded bg-soft-blue px-1 font-semibold text-brand hover:underline cursor-pointer"
             }
             title={`Lihat profil ${mentionedUser.name}`}
@@ -918,9 +914,9 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
   const plain = m.type === "sticker" || isCardMessage;
   const renderedBody = useMemo(
     () => (m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && m.type !== "access_request_card"
-      ? renderText(m.text, userMap, isMine, m.mention_ids)
+      ? renderText(m.text, userMap, isMine && !plain, m.mention_ids)
       : null),
-    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAssistantReport, userMap, isMine, m.mention_ids]
+    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAssistantReport, userMap, isMine, plain, m.mention_ids]
   );
   const topSpacingClass = (isCardMessage || prevIsCard)
     ? "mt-4 sm:mt-5"

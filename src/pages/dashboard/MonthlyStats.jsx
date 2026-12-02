@@ -632,7 +632,7 @@ const StatCard = memo(function StatCard({ label, value, note, tone, icon: Icon, 
 });
 
 const ChartSkeleton = () => (
-  <div className="h-64 sm:h-72 min-h-[260px] w-full rounded-2xl bg-surface2/50 animate-pulse" aria-hidden="true" />
+  <div className="h-72 sm:h-80 min-h-[280px] w-full rounded-2xl bg-surface2/50 animate-pulse" aria-hidden="true" />
 );
 
 const Dot = ({ c, label }) => <span className="flex items-center gap-2 text-sm text-sub"><i className="h-3 w-3 rounded-full" style={{ background: c }} />{label}</span>;

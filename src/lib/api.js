@@ -509,13 +509,21 @@ export function errMsg(e, fallback = "Something went wrong") {
   return e?.message || fallback;
 }
 
-async function compressImageForUpload(file, { maxDim = 1600, quality = 0.82 } = {}) {
+export async function compressImageForUpload(
+  file,
+  {
+    maxDim = 2048,
+    quality = 0.88,
+    minBytesToCompress = 120 * 1024,
+    preservePngThresholdBytes = 750 * 1024,
+  } = {}
+) {
   try {
     if (typeof window === "undefined" || typeof document === "undefined") return file;
     if (!(file instanceof Blob)) return file;
     const type = String(file.type || "").toLowerCase();
-    // Skip non-raster images (SVG, GIF animations), tiny images (<60 KB), or non-images
-    if (!type.startsWith("image/") || type.includes("svg") || type.includes("gif") || file.size < 60 * 1024) {
+    // Skip non-raster images (SVG, GIF animations), small images, or non-images
+    if (!type.startsWith("image/") || type.includes("svg") || type.includes("gif") || file.size < minBytesToCompress) {
       return file;
     }
     const bitmap = typeof createImageBitmap === "function"
@@ -542,6 +550,12 @@ async function compressImageForUpload(file, { maxDim = 1600, quality = 0.82 } = 
     }
 
     const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+    // Preserve crisp lossless PNGs when dimensions are already within bounds and size is reasonable
+    if (type === "image/png" && scale === 1 && file.size <= preservePngThresholdBytes) {
+      if (typeof bitmap.close === "function") bitmap.close();
+      return file;
+    }
+
     const targetW = Math.max(1, Math.round(srcW * scale));
     const targetH = Math.max(1, Math.round(srcH * scale));
 
@@ -569,7 +583,7 @@ async function compressImageForUpload(file, { maxDim = 1600, quality = 0.82 } = 
             canvas.toBlob((b) => resolve(b), type === "image/png" ? "image/png" : "image/jpeg", quality)
           );
 
-    if (!finalBlob || finalBlob.size >= file.size * 0.95) {
+    if (!finalBlob || finalBlob.size >= file.size * 0.92) {
       return file;
     }
 

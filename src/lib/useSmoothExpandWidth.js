@@ -1,6 +1,6 @@
 import { startTransition, useCallback, useEffect, useRef, useState } from "react";
 
-const COLLAPSED_MAX_PX = 1152; // 72rem (max-w-6xl)
+const COLLAPSED_MAX_PX = 1344; // 84rem (+16.7% wider than previous 72rem)
 const EXPAND_DURATION_MS = 240;
 
 export function readStoredWideLayout(storageKey) {

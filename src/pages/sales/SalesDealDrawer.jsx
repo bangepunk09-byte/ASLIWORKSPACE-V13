@@ -19,11 +19,18 @@ import {
   Link2,
   Clock,
   Users,
+  Video,
+  MapPin,
+  Search,
+  CalendarPlus,
+  Check,
+  ExternalLink,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
+import { dedupeMeetingsList } from "../../lib/meetingDedupe";
 import {
   Sheet,
   SheetContent,
@@ -32,11 +39,14 @@ import {
   SheetDescription,
 } from "../../components/ui/sheet";
 import { AppSelect } from "../../components/ui/select";
-import { DatePicker } from "../../components/ui/date-picker";
-import { MentionText } from "../../components/common";
+import { DatePicker, TimePicker } from "../../components/ui/date-picker";
+import { Avatar, MentionText } from "../../components/common";
 import { SmartTextarea } from "../../components/SmartLinkPrompt";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { normalizeExplicitLinkInput, normalizeSafeHttpUrl } from "../../lib/smartLinks";
+import { playSound } from "../../lib/sound";
+import { getAccessToken } from "../../lib/auth";
+import { createEvent, extractMeetUrlFromEvent } from "../../lib/calendar";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import {
   SALES_STAGES,
@@ -611,6 +621,23 @@ export default function SalesDealDrawer({
   const [localFeedbackLogs, setLocalFeedbackLogs] = useState({ nda: null, pks: null, invoice: null });
   const [deleting, setDeleting] = useState(false);
 
+  // Quick Meeting Awal state (when stage === "initial_meeting")
+  const [quickMeeting, setQuickMeeting] = useState({
+    title: "",
+    date: addDaysIsoDate(1),
+    start_time: "10:00",
+    end_time: "11:00",
+    location_type: "online",
+    location: "Google Meet",
+    attendee_ids: [],
+    include_client_email: true,
+  });
+  const [quickMeetingSearch, setQuickMeetingSearch] = useState("");
+  const [creatingQuickMeeting, setCreatingQuickMeeting] = useState(false);
+  const [createdQuickMeeting, setCreatedQuickMeeting] = useState(null);
+  const [autoScheduleOnSave, setAutoScheduleOnSave] = useState(false);
+  const [quickMeetingTouchedTitle, setQuickMeetingTouchedTitle] = useState(false);
+
   const mergedBottleneckOptions = useMemo(() => {
     const combined = mergeBottleneckOptions([
       ...(Array.isArray(customBottlenecks) ? customBottlenecks : []),
@@ -648,6 +675,27 @@ export default function SalesDealDrawer({
     () => partitionSalesDirectory(directory),
     [directory]
   );
+
+  const meetingParticipantCandidates = useMemo(() => {
+    const seen = new Set();
+    const list = [];
+    for (const u of [...allHumans, ...(Array.isArray(ctxUsers) ? ctxUsers : [])]) {
+      if (
+        !u ||
+        !u.user_id ||
+        u.is_bot ||
+        u.role === "assistant" ||
+        u.status === "deleted" ||
+        u.user_id === "user_circle_assistant" ||
+        seen.has(u.user_id)
+      ) {
+        continue;
+      }
+      seen.add(u.user_id);
+      list.push(u);
+    }
+    return list;
+  }, [allHumans, ctxUsers]);
 
   const buildPrioritizedGroups = (primaryTeam, primaryLabel, allList, fallbackId, fallbackName) => {
     const formatOpt = (u) => ({
@@ -736,6 +784,43 @@ export default function SalesDealDrawer({
       setLocalApprovedTargets({});
       setLocalFeedbackLogs({ nda: null, pks: null, invoice: null });
       setForm(fresh);
+      setCreatedQuickMeeting(null);
+      setQuickMeetingSearch("");
+      setQuickMeetingTouchedTitle(false);
+      setQuickMeeting({
+        title: fresh.company_name ? `Meeting Awal — ${fresh.company_name}` : "Meeting Awal Klien",
+        date: fresh.next_action_date || addDaysIsoDate(1),
+        start_time: "10:00",
+        end_time: "11:00",
+        location_type: "online",
+        location: "Google Meet",
+        attendee_ids: Array.from(new Set([me?.user_id, fresh.sales_owner_id].filter(Boolean))),
+        include_client_email: Boolean(String(fresh.client_pic_email || "").trim()),
+      });
+      setAutoScheduleOnSave(Boolean(!deal?.id && fresh.stage === "initial_meeting"));
+
+      if (deal?.id && fresh.stage === "initial_meeting") {
+        api
+          .get("/meetings")
+          .then((res) => {
+            if (activeSessionRef.current !== sessionKey) return;
+            const arr = Array.isArray(res?.data) ? res.data : [];
+            const compLower = String(fresh.company_name || "").trim().toLowerCase();
+            const match = arr.find(
+              (m) =>
+                m &&
+                (m.sales_deal_id === deal.id ||
+                  (compLower &&
+                    String(m.title || "").toLowerCase().includes("meeting awal") &&
+                    String(m.title || "").toLowerCase().includes(compLower)))
+            );
+            if (match) {
+              setCreatedQuickMeeting(match);
+              setAutoScheduleOnSave(false);
+            }
+          })
+          .catch(() => {});
+      }
       return;
     }
 
@@ -774,7 +859,43 @@ export default function SalesDealDrawer({
     dirtyFieldsRef.current.add(key);
     setForm((prev) => {
       const next = { ...prev, [key]: val };
+      if (key === "company_name" && !quickMeetingTouchedTitle) {
+        setQuickMeeting((qm) => ({
+          ...qm,
+          title: val ? `Meeting Awal — ${val}` : "Meeting Awal Klien",
+        }));
+      }
+      if (key === "sales_owner_id" && val) {
+        setQuickMeeting((qm) => ({
+          ...qm,
+          attendee_ids: qm.attendee_ids.includes(val)
+            ? qm.attendee_ids
+            : [...qm.attendee_ids, val],
+        }));
+      }
+      if (key === "client_pic_email" && String(val || "").trim()) {
+        setQuickMeeting((qm) => ({ ...qm, include_client_email: true }));
+      }
       if (key === "stage") {
+        if (val === "initial_meeting") {
+          setQuickMeeting((qm) => ({
+            ...qm,
+            title:
+              quickMeetingTouchedTitle && qm.title.trim()
+                ? qm.title
+                : prev.company_name
+                  ? `Meeting Awal — ${prev.company_name}`
+                  : "Meeting Awal Klien",
+            date: qm.date || prev.next_action_date || addDaysIsoDate(1),
+            attendee_ids:
+              qm.attendee_ids.length > 0
+                ? qm.attendee_ids
+                : Array.from(new Set([me?.user_id, prev.sales_owner_id].filter(Boolean))),
+          }));
+          if (prev.stage !== "initial_meeting" && !createdQuickMeeting) {
+            setAutoScheduleOnSave(true);
+          }
+        }
         if (val === "closed_won") {
           if (!next.contract_start_date) {
             next.contract_start_date = addDaysIsoDate(0);
@@ -831,6 +952,148 @@ export default function SalesDealDrawer({
     }
   };
 
+  const runCreateQuickMeeting = async ({ targetDealId = deal?.id || null, silentToast = false } = {}) => {
+    const finalTitle =
+      String(quickMeeting.title || "").trim() ||
+      (form.company_name ? `Meeting Awal — ${form.company_name}` : "Meeting Awal Klien");
+    const finalDate = quickMeeting.date || addDaysIsoDate(1);
+    const finalStart = quickMeeting.start_time || "10:00";
+    const finalEnd = quickMeeting.end_time || "11:00";
+    const participantMap = new Map(meetingParticipantCandidates.map((u) => [u.user_id, u]));
+    const finalAttendeeIds = Array.from(
+      new Set(
+        (quickMeeting.attendee_ids.length > 0 ? quickMeeting.attendee_ids : [me?.user_id]).filter(Boolean)
+      )
+    );
+
+    const attendeeEmailsSet = new Set();
+    const attendeeObjs = [];
+    for (const uid of finalAttendeeIds) {
+      const u = participantMap.get(uid);
+      const em = String(u?.email || u?.google_email || "").trim().toLowerCase();
+      if (em) attendeeEmailsSet.add(em);
+      attendeeObjs.push({
+        user_id: uid,
+        name: u?.name || uid,
+        email: em || "",
+      });
+    }
+
+    const clientEmail = String(form.client_pic_email || "").trim().toLowerCase();
+    if (quickMeeting.include_client_email && clientEmail) {
+      attendeeEmailsSet.add(clientEmail);
+      attendeeObjs.push({
+        user_id: null,
+        name: form.client_pic_name || form.company_name || "PIC Klien",
+        email: clientEmail,
+      });
+    }
+    const attendeeEmails = Array.from(attendeeEmailsSet);
+    const desc = [
+      form.company_name ? `Klien: ${form.company_name}` : "",
+      form.client_pic_name ? `PIC Klien: ${form.client_pic_name}` : "",
+      form.product_interest ? `Solusi: ${form.product_interest}` : "",
+      form.client_message ? `Catatan Kebutuhan:\n${form.client_message}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    let gcalSynced = false;
+    let gcalEventId = null;
+    let gcalHtmlLink = "";
+    let finalMeetLink = "";
+
+    const uid = me?.user_id || "default";
+    try {
+      const gcalToken = await getAccessToken(uid);
+      if (gcalToken) {
+        const startIso = new Date(`${finalDate}T${finalStart}:00`).toISOString();
+        const endIso = new Date(`${finalDate}T${finalEnd}:00`).toISOString();
+        const gcalRes = await createEvent(
+          {
+            summary: finalTitle,
+            description: `${desc}\n\nASLI Workspace Scheduled Meeting`.trim(),
+            location:
+              quickMeeting.location_type === "online"
+                ? "Google Meet"
+                : quickMeeting.location || "Ruang Rapat Utama",
+            start: { dateTime: startIso, timeZone: "Asia/Jakarta" },
+            end: { dateTime: endIso, timeZone: "Asia/Jakarta" },
+            attendees: attendeeEmails.map((em) => ({ email: em })),
+          },
+          { uid, withMeet: quickMeeting.location_type === "online" }
+        );
+        if (gcalRes?.id) {
+          gcalSynced = true;
+          gcalEventId = gcalRes.id;
+          gcalHtmlLink = gcalRes.htmlLink || "";
+          finalMeetLink = extractMeetUrlFromEvent(gcalRes) || "";
+        }
+      }
+    } catch {
+      // Fall back silently to workspace schedule creation
+    }
+
+    const payload = {
+      title: finalTitle,
+      description: desc,
+      date: finalDate,
+      start_time: finalStart,
+      end_time: finalEnd,
+      location_type: quickMeeting.location_type,
+      location:
+        quickMeeting.location_type === "online"
+          ? "Google Meet"
+          : quickMeeting.location || "Ruang Rapat Utama",
+      meet_link: finalMeetLink,
+      html_link: gcalHtmlLink,
+      attendee_ids: finalAttendeeIds,
+      attendee_emails: attendeeEmails,
+      attendees: attendeeObjs,
+      gcal_synced: gcalSynced,
+      gcal_event_id: gcalEventId,
+      sales_deal_id: targetDealId || null,
+    };
+
+    const { data: created } = await api.post("/meetings", payload);
+    invalidateApiGetCache("/meetings");
+    const savedMeeting = created || payload;
+
+    try {
+      const cacheKey = `circle_meetings_cache_${me?.user_id || "default"}`;
+      const prevRaw = localStorage.getItem(cacheKey);
+      const prevArr = prevRaw ? JSON.parse(prevRaw) : [];
+      if (Array.isArray(prevArr)) {
+        const nextArr = dedupeMeetingsList([...prevArr, savedMeeting], { currentUid: me?.user_id });
+        localStorage.setItem(cacheKey, JSON.stringify(nextArr));
+      }
+    } catch {}
+
+    setCreatedQuickMeeting(savedMeeting);
+    setAutoScheduleOnSave(false);
+    playSound("meeting");
+    if (!silentToast) {
+      toast.success(`Jadwal "${savedMeeting.title}" otomatis ditambahkan ke Jadwal`);
+    }
+    return savedMeeting;
+  };
+
+  const handleQuickCreateInitialMeeting = async () => {
+    if (creatingQuickMeeting) return;
+    if (!String(quickMeeting.title || "").trim() && !String(form.company_name || "").trim()) {
+      toast.error("Judul meeting wajib diisi terlebih dahulu");
+      return;
+    }
+    setCreatingQuickMeeting(true);
+    try {
+      await runCreateQuickMeeting({ targetDealId: deal?.id || null, silentToast: false });
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal membuat jadwal meeting");
+    } finally {
+      setCreatingQuickMeeting(false);
+    }
+  };
+
   const handleSave = async (e) => {
     e?.preventDefault?.();
     if (!String(form.company_name || "").trim()) {
@@ -873,6 +1136,21 @@ export default function SalesDealDrawer({
       clearCachedSalesOverview(me?.user_id);
 
       const savedDeal = data?.deal || data || payload;
+      let autoMeetingSuffix = "";
+      if (form.stage === "initial_meeting" && autoScheduleOnSave && !createdQuickMeeting) {
+        try {
+          const mtg = await runCreateQuickMeeting({
+            targetDealId: savedDeal?.id || deal?.id || null,
+            silentToast: true,
+          });
+          if (mtg?.title) {
+            autoMeetingSuffix = ` + Jadwal "${mtg.title}" dibuat`;
+          }
+        } catch {
+          // Non-blocking if quick meeting creation failed; deal itself already saved
+        }
+      }
+
       const createdTask = data?.task || null;
       const deptTasks = Array.isArray(data?.department_tasks) ? data.department_tasks : [];
       const deptSummary =
@@ -895,11 +1173,11 @@ export default function SalesDealDrawer({
       toast.success(
         isCreate
           ? taskKey
-            ? `Deal ${form.company_name} ditambahkan & otomatis dibuat Card Tugas (${taskKey}) di Board Sales Pipeline${deptSummary}`
-            : `Deal ${form.company_name} berhasil ditambahkan ke pipeline${deptSummary}`
+            ? `Deal ${form.company_name} ditambahkan & otomatis dibuat Card Tugas (${taskKey}) di Board Sales Pipeline${deptSummary}${autoMeetingSuffix}`
+            : `Deal ${form.company_name} berhasil ditambahkan ke pipeline${deptSummary}${autoMeetingSuffix}`
           : taskKey
-            ? `Deal ${form.company_name} & Card Tugas (${taskKey}) berhasil diperbarui${deptSummary}`
-            : `Data deal ${form.company_name} berhasil diperbarui${deptSummary}`
+            ? `Deal ${form.company_name} & Card Tugas (${taskKey}) berhasil diperbarui${deptSummary}${autoMeetingSuffix}`
+            : `Data deal ${form.company_name} berhasil diperbarui${deptSummary}${autoMeetingSuffix}`
       );
       dirtyFieldsRef.current.clear();
       onSaved?.(savedDeal);
@@ -1931,6 +2209,303 @@ export default function SalesDealDrawer({
                     <span className="text-xs font-medium text-ink">{stageMeta.exitCriteria}</span>
                   </div>
                 </div>
+
+                {form.stage === "initial_meeting" && (
+                  <div className="rounded-xl border border-brand/25 bg-surface p-3.5 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand/10 text-brand">
+                          <CalendarPlus className="h-3.5 w-3.5" />
+                        </span>
+                        <div>
+                          <p className="text-xs font-extrabold text-ink">
+                            Quick Set Jadwal Meeting Awal
+                          </p>
+                          <p className="text-[11px] text-sub">
+                            Langsung tercatat otomatis ke halaman Jadwal tim
+                          </p>
+                        </div>
+                      </div>
+
+                      {createdQuickMeeting && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          Sudah Terjadwal
+                        </span>
+                      )}
+                    </div>
+
+                    {createdQuickMeeting ? (
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3 space-y-2">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-xs font-bold text-ink truncate">
+                              {createdQuickMeeting.title}
+                            </p>
+                            <p className="text-[11px] font-medium text-sub">
+                              {formatShortDateId(createdQuickMeeting.date)} ·{" "}
+                              {createdQuickMeeting.start_time}–{createdQuickMeeting.end_time} WIB ·{" "}
+                              {createdQuickMeeting.location || "Google Meet"} ·{" "}
+                              {Array.isArray(createdQuickMeeting.attendee_ids)
+                                ? createdQuickMeeting.attendee_ids.length
+                                : 1}{" "}
+                              peserta tim
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <Link
+                              to="/schedule"
+                              onClick={() => onClose?.()}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-50"
+                            >
+                              <span>Buka Jadwal</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </Link>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCreatedQuickMeeting(null);
+                                setAutoScheduleOnSave(false);
+                              }}
+                              className="inline-flex h-7 items-center rounded-lg border border-border bg-white px-2.5 text-[11px] font-bold text-sub transition hover:text-ink cursor-pointer"
+                            >
+                              + Buat Lagi
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-sub">
+                            Judul Meeting <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            value={quickMeeting.title}
+                            onChange={(e) => {
+                              setQuickMeetingTouchedTitle(true);
+                              setQuickMeeting((prev) => ({ ...prev, title: e.target.value }));
+                            }}
+                            placeholder={`Contoh: Meeting Awal — ${form.company_name || "Nama Klien"}`}
+                            className={inpCls}
+                          />
+                        </div>
+
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                          <div className="sm:col-span-4">
+                            <label className="mb-1 block text-[11px] font-semibold text-sub">
+                              Tanggal
+                            </label>
+                            <DatePicker
+                              clearable={false}
+                              value={quickMeeting.date}
+                              onChange={(v) => setQuickMeeting((prev) => ({ ...prev, date: v }))}
+                              className={dateCls}
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="mb-1 block text-[11px] font-semibold text-sub">
+                              Mulai
+                            </label>
+                            <TimePicker
+                              value={quickMeeting.start_time}
+                              onChange={(v) =>
+                                setQuickMeeting((prev) => ({ ...prev, start_time: v }))
+                              }
+                              className={dateCls}
+                            />
+                          </div>
+                          <div className="sm:col-span-2">
+                            <label className="mb-1 block text-[11px] font-semibold text-sub">
+                              Selesai
+                            </label>
+                            <TimePicker
+                              value={quickMeeting.end_time}
+                              onChange={(v) =>
+                                setQuickMeeting((prev) => ({ ...prev, end_time: v }))
+                              }
+                              className={dateCls}
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <label className="mb-1 block text-[11px] font-semibold text-sub">
+                              Platform
+                            </label>
+                            <div className="grid h-9 grid-cols-2 gap-1 rounded-xl border border-border bg-surface2/50 p-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuickMeeting((prev) => ({
+                                    ...prev,
+                                    location_type: "online",
+                                    location: "Google Meet",
+                                  }))
+                                }
+                                className={`inline-flex items-center justify-center gap-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                  quickMeeting.location_type === "online"
+                                    ? "bg-surface text-brand shadow-2xs"
+                                    : "text-sub hover:text-ink"
+                                }`}
+                              >
+                                <Video className="h-3 w-3 shrink-0" />
+                                Meet
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setQuickMeeting((prev) => ({
+                                    ...prev,
+                                    location_type: "offline",
+                                    location: "Ruang Rapat Utama",
+                                  }))
+                                }
+                                className={`inline-flex items-center justify-center gap-1 rounded-lg text-[11px] font-bold transition cursor-pointer ${
+                                  quickMeeting.location_type === "offline"
+                                    ? "bg-surface text-brand shadow-2xs"
+                                    : "text-sub hover:text-ink"
+                                }`}
+                              >
+                                <MapPin className="h-3 w-3 shrink-0" />
+                                Offline
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+
+                        {quickMeeting.location_type === "offline" && (
+                          <div>
+                            <label className="mb-1 block text-[11px] font-semibold text-sub">
+                              Lokasi Pertemuan
+                            </label>
+                            <input
+                              type="text"
+                              value={quickMeeting.location}
+                              onChange={(e) =>
+                                setQuickMeeting((prev) => ({ ...prev, location: e.target.value }))
+                              }
+                              placeholder="Contoh: Kantor Klien / Ruang Rapat Lt. 3"
+                              className={inpCls}
+                            />
+                          </div>
+                        )}
+
+                        <div className="space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <label className="text-[11px] font-semibold text-sub">
+                              Peserta Tim ({quickMeeting.attendee_ids.length} dipilih)
+                            </label>
+                            <div className="relative w-full sm:w-48">
+                              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-sub" />
+                              <input
+                                type="text"
+                                value={quickMeetingSearch}
+                                onChange={(e) => setQuickMeetingSearch(e.target.value)}
+                                placeholder="Cari peserta..."
+                                className="h-7 w-full rounded-lg border border-border bg-surface2/50 pl-7 pr-2.5 text-[11px] text-ink outline-none focus:border-brand"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="max-h-32 space-y-1 overflow-y-auto rounded-xl border border-border bg-surface2/35 p-1.5">
+                            {meetingParticipantCandidates
+                              .filter((u) => {
+                                const q = quickMeetingSearch.trim().toLowerCase();
+                                if (!q) return true;
+                                return (
+                                  String(u.name || "").toLowerCase().includes(q) ||
+                                  String(u.department || "").toLowerCase().includes(q) ||
+                                  String(u.job_title || "").toLowerCase().includes(q)
+                                );
+                              })
+                              .map((u) => {
+                                const selected = quickMeeting.attendee_ids.includes(u.user_id);
+                                return (
+                                  <button
+                                    key={u.user_id}
+                                    type="button"
+                                    onClick={() =>
+                                      setQuickMeeting((prev) => ({
+                                        ...prev,
+                                        attendee_ids: selected
+                                          ? prev.attendee_ids.filter((id) => id !== u.user_id)
+                                          : [...prev.attendee_ids, u.user_id],
+                                      }))
+                                    }
+                                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left text-xs transition cursor-pointer ${
+                                      selected
+                                        ? "bg-brand/10 text-ink font-semibold"
+                                        : "hover:bg-surface text-ink"
+                                    }`}
+                                  >
+                                    <span
+                                      className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                                        selected
+                                          ? "border-brand bg-brand text-white"
+                                          : "border-border bg-surface"
+                                      }`}
+                                    >
+                                      {selected && <Check className="h-2.5 w-2.5" />}
+                                    </span>
+                                    <Avatar user={u} size={20} showStatus={false} />
+                                    <span className="min-w-0 flex-1 truncate">{u.name}</span>
+                                    {(u.department || u.job_title) && (
+                                      <span className="max-w-[140px] shrink-0 truncate text-[10px] text-sub">
+                                        {u.department || u.job_title}
+                                      </span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                          </div>
+
+                          {String(form.client_pic_email || "").trim() && (
+                            <label className="flex items-center gap-2 pt-0.5 text-[11px] font-medium text-sub cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={quickMeeting.include_client_email}
+                                onChange={(e) =>
+                                  setQuickMeeting((prev) => ({
+                                    ...prev,
+                                    include_client_email: e.target.checked,
+                                  }))
+                                }
+                                className="h-3.5 w-3.5 rounded accent-brand"
+                              />
+                              <span>
+                                Sertakan PIC klien ({form.client_pic_email.trim()})
+                              </span>
+                            </label>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2.5">
+                          <label className="flex items-center gap-1.5 text-[11px] font-medium text-sub cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={autoScheduleOnSave}
+                              onChange={(e) => setAutoScheduleOnSave(e.target.checked)}
+                              className="h-3.5 w-3.5 rounded accent-brand"
+                            />
+                            <span>Otomatis buat jadwal saat simpan deal</span>
+                          </label>
+
+                          <button
+                            type="button"
+                            disabled={creatingQuickMeeting}
+                            onClick={handleQuickCreateInitialMeeting}
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-brand px-3.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                          >
+                            <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {creatingQuickMeeting ? "Menjadwalkan..." : "Buat Jadwal Meeting"}
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {stageChanged && (
                   <div>

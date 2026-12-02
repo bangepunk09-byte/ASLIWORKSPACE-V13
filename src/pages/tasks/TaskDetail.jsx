@@ -612,6 +612,29 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
               )}
 
 
+              {t.delegation?.active && (
+                <div
+                  className="rounded-2xl border border-sky-200 dark:border-sky-800/80 bg-sky-50/75 dark:bg-sky-950/30 px-3.5 py-2.5 text-xs text-sky-900 dark:text-sky-200"
+                  data-testid="task-detail-delegation-banner"
+                >
+                  <p className="font-bold">
+                    Tugas Delegasi Sementara ({t.delegation.leave_category || "Cuti / Izin"})
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] opacity-90">
+                    Dialihkan otomatis dari <b>{t.delegation.from_user_name || "Pemilik Awal"}</b> ke{" "}
+                    <b>{t.delegation.to_user_name || "Delegasi"}</b>
+                    {t.delegation.start_date
+                      ? ` (${t.delegation.start_date}${
+                          t.delegation.end_date && t.delegation.end_date !== t.delegation.start_date
+                            ? ` s/d ${t.delegation.end_date}`
+                            : ""
+                        })`
+                      : ""}
+                    .
+                  </p>
+                </div>
+              )}
+
               <div className="space-y-3">
                 <Row label={tr("task_field_status", "Status")}>
                   <div className="space-y-1.5 w-full">

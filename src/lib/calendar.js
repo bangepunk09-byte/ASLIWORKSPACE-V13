@@ -10,25 +10,47 @@ export const listEvents = async (options = {}) => {
   if (!token) throw new Error('No access token');
 
   const timeMin = options.timeMin || new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
-  const params = new URLSearchParams({
-    singleEvents: 'true',
-    orderBy: 'startTime',
-    maxResults: String(options.maxResults || 250),
-    timeMin,
-  });
+  const maxPages = Math.max(1, Math.min(5, Number(options.maxPages || 3)));
+  const allItems = [];
+  let pageToken = '';
+  let lastData = null;
 
-  const response = await fetch(`${CALENDAR_API_BASE}/calendars/primary/events?${params.toString()}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  for (let page = 0; page < maxPages; page += 1) {
+    const params = new URLSearchParams({
+      singleEvents: 'true',
+      orderBy: 'startTime',
+      maxResults: String(options.maxResults || 250),
+      timeMin,
+    });
+    if (pageToken) {
+      params.set('pageToken', pageToken);
+    }
 
-  if (response.status === 401 || response.status === 403) {
-    clearCalendarAuth(options.uid);
-    const errData = await response.json().catch(() => ({}));
-    throw new Error(errData?.error?.message || 'Sesi akses Google Calendar kedaluwarsa atau belum diizinkan.');
+    const response = await fetch(`${CALENDAR_API_BASE}/calendars/primary/events?${params.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+
+    if (response.status === 401 || response.status === 403) {
+      clearCalendarAuth(options.uid);
+      const errData = await response.json().catch(() => ({}));
+      throw new Error(errData?.error?.message || 'Sesi akses Google Calendar kedaluwarsa atau belum diizinkan.');
+    }
+
+    if (!response.ok) throw new Error('Gagal mengambil jadwal dari Google Calendar');
+    lastData = await response.json();
+    if (Array.isArray(lastData?.items)) {
+      allItems.push(...lastData.items);
+    }
+    pageToken = lastData?.nextPageToken || '';
+    if (!pageToken) break;
   }
 
-  if (!response.ok) throw new Error('Gagal mengambil jadwal dari Google Calendar');
-  return response.json();
+  return {
+    ...(lastData || {}),
+    items: allItems,
+    timeMin,
+    completeWindow: !pageToken,
+  };
 };
 
 export const createEvent = async (event, options = {}) => {

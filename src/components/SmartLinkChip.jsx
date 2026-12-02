@@ -134,7 +134,7 @@ export default function SmartLinkChip({
 
   const chipStyle =
     variant === "mine"
-      ? "border-white/80 bg-white/95 text-slate-900 hover:bg-white shadow-xs"
+      ? "chat-smart-link-mine shadow-2xs"
       : "border-slate-200/90 dark:border-slate-700 bg-slate-100/90 dark:bg-slate-800/90 text-ink hover:border-brand/50 hover:bg-brand/5 dark:hover:border-brand/50";
 
   return (
@@ -150,9 +150,9 @@ export default function SmartLinkChip({
         }}
         className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[12px] font-semibold leading-snug transition-colors no-underline max-w-[250px] sm:max-w-[300px] ${chipStyle}`}
       >
-        <Icon size={13} className={`shrink-0 ${iconCls}`} />
+        <Icon size={13} className={`shrink-0 ${variant === "mine" ? "text-current opacity-90" : iconCls}`} />
         <span className="truncate">{displayLabel}</span>
-        <ExternalLink size={10} className="shrink-0 opacity-50" />
+        <ExternalLink size={10} className="shrink-0 opacity-60" />
       </a>
       {editable && onRename && (
         <button
