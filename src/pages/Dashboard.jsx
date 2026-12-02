@@ -49,7 +49,6 @@ import { hasCompletedInitialHydrate } from "../lib/mirrorLite";
 import { getRecentBootstrapDashboard, isBootstrapInFlight } from "../lib/bootstrapCaches";
 import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
 import { roomStorageKey } from "../lib/roomContext";
-import { bgLayer } from "../lib/theme";
 import { canAccessSalesPipeline } from "../lib/orgLevels";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { AvatarStack, AccentButton, GhostButton, ExpandWidthButton } from "../components/common";
@@ -658,7 +657,6 @@ export default function Dashboard() {
     });
   };
 
-  const layer = bgLayer(prefs.background, prefs.background?.file_id ? fileUrl(prefs.background.file_id) : null);
   const hour = new Date().getHours();
   const greet = hour < 12
     ? tr("dash_greeting_morning", "Selamat Pagi")
@@ -990,12 +988,6 @@ export default function Dashboard() {
 
   return (
     <div className="relative min-h-full w-full max-w-full min-w-0 overflow-x-clip animate-crossfade" data-testid="dashboard-page">
-      {/* Background Layer */}
-      <div className="pointer-events-none absolute inset-0 overflow-hidden">
-        <div className="absolute inset-0" style={layer.base} />
-        <div className="absolute inset-0" style={layer.overlay} />
-      </div>
-
       <div
         ref={containerRef}
         data-wide={wideLayout ? "true" : "false"}

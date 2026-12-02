@@ -213,13 +213,15 @@ export const BG_PRESETS = {
 };
 export const DEFAULT_BG = { type: "gradient", value: "g1", position: "center", brightness: 100, blur: 0, overlay: 0, tint: "#FFFFFF" };
 
-export function bgLayer(bg, imgUrl) {
+export function bgLayer(bg, imgUrl, mode) {
   const b = { ...DEFAULT_BG, ...(bg || {}) };
   let background = "var(--c-bg)";
   if (b.type === "solid") background = b.value;
   else if (b.type === "image" && imgUrl) background = `url(${imgUrl}) ${b.position}/cover no-repeat`;
   else {
-    const p = (BG_PRESETS[b.type] || []).find((x) => x.id === b.value);
+    const resolvedVal =
+      mode === "dark" && b.type === "gradient" && b.value === DEFAULT_BG.value ? "g4" : b.value;
+    const p = (BG_PRESETS[b.type] || []).find((x) => x.id === resolvedVal);
     if (p) background = p.url ? `url(${p.url}) ${b.position}/cover no-repeat` : p.css;
   }
   return {

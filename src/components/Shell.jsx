@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Home,
@@ -35,6 +35,8 @@ import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
 import { DEFAULT_SIDEBAR_NAV, getOrderedSidebarNav } from "../lib/sidebarNav";
+import { bgLayer, resolveMode } from "../lib/theme";
+import { fileUrl } from "../lib/api";
 
 const SearchDialog = lazy(() => import("./SearchDialog"));
 const SidebarOrderDialog = lazy(() =>
@@ -804,6 +806,17 @@ export default function Shell() {
     return () => window.removeEventListener("resize", r);
   }, []);
   const setCompact = setCompactState;
+  const resolvedThemeMode = resolveMode(prefs?.theme_mode || "light");
+  const pageBgLayer = useMemo(
+    () =>
+      bgLayer(
+        prefs?.background,
+        prefs?.background?.file_id ? fileUrl(prefs.background.file_id) : null,
+        resolvedThemeMode
+      ),
+    [prefs?.background, resolvedThemeMode]
+  );
+
   return (
     <>
       <TopNotificationPopup notif={topNotif} onClose={closeTopNotif} />
@@ -815,14 +828,19 @@ export default function Shell() {
         className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] bg-surface md:bg-background overflow-hidden overscroll-none print:static print:h-auto print:max-h-none print:overflow-visible"
       >
         <Sidebar compact={compact} setCompact={setCompact} openSearch={() => setSearch(true)} />
-        <div className={`flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-200 ${compact ? "md:ml-[76px]" : "md:ml-[248px]"} md:mr-[60px] print:!ml-0 print:!mr-0 print:h-auto print:max-h-none print:overflow-visible`}>
+        <div className={`relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-200 ${compact ? "md:ml-[76px]" : "md:ml-[248px]"} md:mr-[60px] print:!ml-0 print:!mr-0 print:h-auto print:max-h-none print:overflow-visible`}>
+          {/* Unified Workspace Background Layer (consistent with Dashboard across all menus) */}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden">
+            <div className="absolute inset-0" style={pageBgLayer.base} />
+            <div className="absolute inset-0" style={pageBgLayer.overlay} />
+          </div>
           {!chatOpen && <MobileNav openSearch={() => setSearch(true)} />}
           <main
-            className={`min-w-0 min-h-0 flex-1 w-full max-w-full bg-background overflow-x-hidden overscroll-y-contain ${
+            className={`relative z-10 min-w-0 min-h-0 flex-1 w-full max-w-full bg-transparent overflow-x-hidden overscroll-y-contain ${
               chatOpen || isMessagesRoot
                 ? "overflow-hidden"
                 : "overflow-y-auto pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0"
-            } print:!pb-0 print:overflow-visible`}
+            } print:!pb-0 print:overflow-visible print:bg-white`}
           >
             <div className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} w-full max-w-full min-w-0 overflow-x-hidden`}>
               <Suspense fallback={<div className="min-h-[40vh]" />}>

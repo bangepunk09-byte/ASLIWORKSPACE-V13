@@ -2395,14 +2395,14 @@ export default function SalesDealDrawer({
                             <label className="text-[11px] font-semibold text-sub">
                               Peserta Tim ({quickMeeting.attendee_ids.length} dipilih)
                             </label>
-                            <div className="relative w-full sm:w-48">
-                              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3 w-3 -translate-y-1/2 text-sub" />
+                            <div className="relative w-full sm:w-56">
+                              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
                               <input
                                 type="text"
                                 value={quickMeetingSearch}
                                 onChange={(e) => setQuickMeetingSearch(e.target.value)}
                                 placeholder="Cari peserta..."
-                                className="h-7 w-full rounded-lg border border-border bg-surface2/50 pl-7 pr-2.5 text-[11px] text-ink outline-none focus:border-brand"
+                                className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3.5 text-xs font-medium text-ink placeholder:text-sub outline-none transition focus:border-brand"
                               />
                             </div>
                           </div>

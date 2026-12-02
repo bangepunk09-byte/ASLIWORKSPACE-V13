@@ -1395,7 +1395,7 @@ export default function EmployeeArchives() {
             <button
               type="button"
               onClick={handleExportCsv}
-              className="inline-flex h-10 w-full lg:w-auto items-center justify-center gap-2 rounded-xl border bg-surface hover:bg-surface2 px-3 sm:px-3.5 text-xs font-bold text-ink transition-colors cursor-pointer"
+              className="inline-flex h-10 w-full lg:w-auto items-center justify-center gap-2 rounded-full border border-border bg-surface hover:bg-surface2 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors cursor-pointer"
               data-testid="archive-export-btn"
             >
               <Download size={15} className="text-sub" />

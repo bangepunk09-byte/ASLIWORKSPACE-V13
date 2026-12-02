@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { BG_PRESETS, DEFAULT_BG, bgLayer } from "../../lib/theme";
+import { BG_PRESETS, DEFAULT_BG, bgLayer, resolveMode } from "../../lib/theme";
 import { errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { Slider } from "../../components/ui/slider";
 import { AppSelect } from "../../components/ui/select";
@@ -13,7 +13,7 @@ export default function BackgroundEditor() {
   const [saving, setSaving] = useState(false);
   const bg = { ...DEFAULT_BG, ...(prefs?.background || {}) };
   const set = (patch) => savePrefs({ background: { ...bg, ...patch } });
-  const layer = bgLayer(bg, bg.file_id ? fileUrl(bg.file_id) : null);
+  const layer = bgLayer(bg, bg.file_id ? fileUrl(bg.file_id) : null, resolveMode(prefs?.theme_mode || "light"));
   const upload = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;

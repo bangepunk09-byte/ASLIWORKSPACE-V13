@@ -23,13 +23,11 @@ import {
   Paperclip,
   Trash2,
   RefreshCw,
-  Maximize2,
-  Minimize2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, fileUrl, invalidateApiGetCache } from "../../lib/api";
-import { Avatar, PageHeader } from "../../components/common";
+import { Avatar, ExpandWidthButton, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
@@ -698,35 +696,25 @@ export default function HRHub() {
             <AppSelect
               value={String(activeYear)}
               onChange={(e) => setActiveYear(Number(e.target.value))}
-              className="h-10 w-20 sm:w-24 rounded-xl border border-border bg-surface px-2.5 sm:px-3 text-xs font-semibold text-ink tabular-nums"
+              className="h-10 w-24 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink tabular-nums"
               aria-label="Pilih Tahun"
             >
               {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1].map((y) => (
                 <option key={y} value={String(y)}>{y}</option>
               ))}
             </AppSelect>
-            <button
-              type="button"
-              onClick={toggleWideLayout}
-              title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
-              aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
-              aria-pressed={wideLayout}
-              className={`hidden lg:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
-                wideLayout
-                  ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
-                  : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
-              }`}
-              data-testid="hr-expand-width-btn"
-            >
-              {wideLayout ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
-            </button>
+            <ExpandWidthButton
+              wideLayout={wideLayout}
+              onToggle={toggleWideLayout}
+              testid="hr-expand-width-btn"
+            />
             <button
               type="button"
               onClick={() => loadOverview({ silent: true, forceFresh: true })}
               disabled={refreshing}
               title="Sinkronkan data HR"
               aria-label="Sinkronkan data HR"
-              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs hover:bg-surface2 hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
               data-testid="hr-sync-btn"
             >
               <RefreshCw size={15} className={refreshing ? "animate-spin text-brand" : ""} />
@@ -954,10 +942,10 @@ export default function HRHub() {
                 exportEmployeesToCsv(filteredEmployees, activeYear);
                 toast.success("Data karyawan diekspor ke CSV.");
               }}
-              className="inline-flex h-9 lg:h-8 items-center justify-center gap-1.5 rounded-xl lg:rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 cursor-pointer whitespace-nowrap"
               data-testid="hr-export-csv-btn"
             >
-              <Download size={13} />
+              <Download size={13} className="text-sub" />
               <span>Export CSV</span>
             </button>
             <button
@@ -970,7 +958,7 @@ export default function HRHub() {
                   toast.error("Gagal mengekspor data ke Excel.");
                 }
               }}
-              className="inline-flex h-9 lg:h-8 items-center justify-center gap-1.5 rounded-xl lg:rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 cursor-pointer whitespace-nowrap"
               data-testid="hr-export-xlsx-btn"
             >
               <FileSpreadsheet size={13} className="text-emerald-600" />

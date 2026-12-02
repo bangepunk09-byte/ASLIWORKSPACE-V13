@@ -20,15 +20,13 @@ import {
   ArrowUpRight,
   Send,
   FileText,
-  Maximize2,
-  Minimize2,
   Flame,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
-import { Avatar, MentionText, PageHeader } from "../../components/common";
+import { Avatar, ExpandWidthButton, MentionText, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { SmartTextarea } from "../../components/SmartLinkPrompt";
@@ -889,17 +887,17 @@ export default function SalesPipeline() {
             <button
               type="button"
               onClick={() => openSettingsModal("report")}
-              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-xl border border-brand/30 bg-brand/10 px-2.5 sm:px-3.5 text-xs font-bold text-brand transition hover:bg-brand/15 cursor-pointer"
+              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
               title="Kirim laporan Sales Pipeline ke Pimpinan atau atur jadwal laporan otomatis"
             >
-              <Send className="h-3.5 w-3.5 shrink-0" />
+              <Send className="h-3.5 w-3.5 text-brand shrink-0" />
               <span className="truncate">{t("sales_btn_report", "Kirim / Jadwal Report")}</span>
             </button>
 
             <button
               type="button"
               onClick={() => openSettingsModal("jadwal")}
-              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-2.5 sm:px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
               title="Atur jadwal follow-up & batas hari tiap proses"
             >
               <Settings2 className="h-3.5 w-3.5 text-brand shrink-0" />
@@ -911,7 +909,7 @@ export default function SalesPipeline() {
                 type="button"
                 onClick={handleRunRemindersNow}
                 disabled={runningReminders}
-                className="inline-flex h-10 flex-1 sm:flex-initial shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
+                className="inline-flex h-10 flex-1 sm:flex-initial shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
                 title="Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang"
               >
                 <Bell
@@ -920,26 +918,16 @@ export default function SalesPipeline() {
                 <span>{runningReminders ? "Mengirim..." : t("sales_btn_remind_now", "Ingatkan Sekarang")}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={toggleWideLayout}
-                title={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
-                aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
-                aria-pressed={wideLayout}
-                className={`hidden lg:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${
-                  wideLayout
-                    ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
-                    : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
-                }`}
-                data-testid="sales-expand-width-btn"
-              >
-                {wideLayout ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </button>
+              <ExpandWidthButton
+                wideLayout={wideLayout}
+                onToggle={toggleWideLayout}
+                testid="sales-expand-width-btn"
+              />
 
               <button
                 type="button"
                 onClick={() => loadOverview({ silent: true })}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs transition hover:bg-surface2 hover:text-ink cursor-pointer"
                 title="Sinkronisasi Data Pipeline"
                 aria-label="Sinkronisasi Data Pipeline"
               >
@@ -1271,12 +1259,12 @@ export default function SalesPipeline() {
 
         <div className="flex w-full lg:w-auto flex-wrap items-center justify-between lg:justify-end gap-2">
           {activeTab === "pipeline" && (
-            <div className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-xl border border-border bg-surface p-1">
+            <div className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-full border border-border bg-surface p-1 shadow-xs">
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
-                  viewMode === "table" ? "bg-brand text-white" : "text-sub hover:text-ink"
+                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  viewMode === "table" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
                 }`}
               >
                 <Table2 className="h-3.5 w-3.5 shrink-0" />
@@ -1285,8 +1273,8 @@ export default function SalesPipeline() {
               <button
                 type="button"
                 onClick={() => setViewMode("kanban")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-bold whitespace-nowrap transition ${
-                  viewMode === "kanban" ? "bg-brand text-white" : "text-sub hover:text-ink"
+                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                  viewMode === "kanban" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
@@ -1298,15 +1286,15 @@ export default function SalesPipeline() {
             <button
               type="button"
               onClick={() => exportSalesDealsToCsv(filteredDeals)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 sm:px-3 text-xs font-semibold text-ink transition hover:bg-surface2"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3.5 w-3.5 text-sub" />
               CSV
             </button>
             <button
               type="button"
               onClick={() => exportSalesDealsToExcel(filteredDeals)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 sm:px-3 text-xs font-semibold text-ink transition hover:bg-surface2"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
               Excel
@@ -1400,7 +1388,7 @@ export default function SalesPipeline() {
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Cari perusahaan, PIC klien, produk, nomor invoice, atau next action..."
-                  className="h-9 w-full rounded-xl border border-border bg-surface pr-3 pl-9 text-xs text-ink placeholder:text-sub outline-none transition focus:border-brand"
+                  className="h-9 w-full rounded-full border border-border bg-surface pr-3.5 pl-9 text-xs text-ink placeholder:text-sub shadow-xs outline-none transition focus:border-brand"
                 />
               </div>
 
@@ -1408,7 +1396,7 @@ export default function SalesPipeline() {
                 value={stageFilter}
                 onValueChange={setStageFilter}
                 placeholder="Semua Proses"
-                className="h-9 w-full lg:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="h-9 w-full lg:w-44 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua Proses" },
                   ...SALES_STAGES.map((s) => ({
@@ -1422,7 +1410,7 @@ export default function SalesPipeline() {
                 value={ownerFilter}
                 onValueChange={setOwnerFilter}
                 placeholder="Semua PIC Sales"
-                className="h-9 w-full lg:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="h-9 w-full lg:w-40 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua PIC Sales" },
                   ...salesOwnersList.map((o) => ({
@@ -1436,7 +1424,7 @@ export default function SalesPipeline() {
                 value={bottleneckFilter}
                 onValueChange={setBottleneckFilter}
                 placeholder="Semua Kondisi"
-                className="col-span-2 sm:col-span-1 h-9 w-full lg:w-44 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
+                className="col-span-2 sm:col-span-1 h-9 w-full lg:w-44 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink"
                 options={[
                   { value: "ALL", label: "Semua Kondisi / Hambatan" },
                   ...mergeBottleneckOptions(overview?.settings?.custom_bottlenecks).map((b) => ({
@@ -1450,7 +1438,7 @@ export default function SalesPipeline() {
                 <button
                   type="button"
                   onClick={resetColWidths}
-                  className="col-span-2 sm:col-span-3 lg:col-span-1 inline-flex h-9 items-center justify-center lg:justify-start gap-1 rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
+                  className="col-span-2 sm:col-span-3 lg:col-span-1 inline-flex h-9 items-center justify-center lg:justify-start gap-1 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub shadow-xs transition hover:bg-surface2 hover:text-ink cursor-pointer"
                   title="Kembalikan lebar kolom tabel ke ukuran standar"
                 >
                   Reset Kolom

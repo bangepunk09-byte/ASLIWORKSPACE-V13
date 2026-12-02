@@ -1,44 +1,95 @@
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 const WD_FULL = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const GREEN = "#4CB782";
 const RED = "#E5484D";
 
+/**
+ * Fritsch-Carlson monotone cubic Hermite spline.
+ * Guarantees smooth S-curves, flat plateaus, and zero overshoot below baseline.
+ */
 function buildMonotonePath(points) {
   if (!points || points.length === 0) return "";
   if (points.length === 1) return `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
   const n = points.length;
   const dxs = [];
-  const dys = [];
   const slopes = [];
   for (let i = 0; i < n - 1; i++) {
     const dx = points[i + 1].x - points[i].x;
     const dy = points[i + 1].y - points[i].y;
     dxs.push(dx);
-    dys.push(dy);
     slopes.push(dx !== 0 ? dy / dx : 0);
   }
+
   const tangents = new Array(n).fill(0);
   tangents[0] = slopes[0];
   tangents[n - 1] = slopes[n - 2];
+
   for (let i = 1; i < n - 1; i++) {
-    if (slopes[i - 1] * slopes[i] <= 0) {
+    const mPrev = slopes[i - 1];
+    const mNext = slopes[i];
+    if (mPrev === 0 || mNext === 0 || mPrev * mNext <= 0) {
       tangents[i] = 0;
     } else {
-      tangents[i] = (slopes[i - 1] + slopes[i]) / 2;
+      const w1 = 2 * dxs[i] + dxs[i - 1];
+      const w2 = dxs[i] + 2 * dxs[i - 1];
+      tangents[i] = (w1 + w2) / (w1 / mPrev + w2 / mNext);
     }
   }
+
+  // Clamp endpoint tangents so peaks/starts transition softly without overshoot
+  if (n >= 2) {
+    if (slopes[0] === 0) {
+      tangents[0] = 0;
+    } else if (n > 2 && Math.abs(tangents[0]) > 2 * Math.abs(slopes[0])) {
+      tangents[0] = 2 * slopes[0];
+    }
+    if (slopes[n - 2] === 0) {
+      tangents[n - 1] = 0;
+    } else if (n > 2 && Math.abs(tangents[n - 1]) > 2 * Math.abs(slopes[n - 2])) {
+      tangents[n - 1] = 2 * slopes[n - 2];
+    }
+  }
+
+  // Fritsch-Carlson monotonicity filter
+  for (let i = 0; i < n - 1; i++) {
+    const m = slopes[i];
+    if (m === 0) {
+      tangents[i] = 0;
+      tangents[i + 1] = 0;
+    } else {
+      const alpha = tangents[i] / m;
+      const beta = tangents[i + 1] / m;
+      const normSq = alpha * alpha + beta * beta;
+      if (normSq > 9) {
+        const tau = 3 / Math.sqrt(normSq);
+        tangents[i] = tau * alpha * m;
+        tangents[i + 1] = tau * beta * m;
+      }
+    }
+  }
+
   let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
   for (let i = 0; i < n - 1; i++) {
-    const dx = dxs[i] / 3;
-    const cp1x = points[i].x + dx;
-    const cp1y = points[i].y + tangents[i] * dx;
-    const cp2x = points[i + 1].x - dx;
-    const cp2y = points[i + 1].y - tangents[i + 1] * dx;
+    const h = dxs[i] / 3;
+    const cp1x = points[i].x + h;
+    const cp1y = points[i].y + tangents[i] * h;
+    const cp2x = points[i + 1].x - h;
+    const cp2y = points[i + 1].y - tangents[i + 1] * h;
     d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${points[i + 1].x.toFixed(1)} ${points[i + 1].y.toFixed(1)}`;
   }
   return d;
+}
+
+function buildMonotoneAreaPath(points, baselineY) {
+  if (!points || points.length < 2) return "";
+  const hasElevation = points.some((p) => baselineY - p.y > 0.5);
+  if (!hasElevation) return "";
+  const curve = buildMonotonePath(points);
+  const first = points[0];
+  const last = points[points.length - 1];
+  return `${curve} L ${last.x.toFixed(1)} ${baselineY.toFixed(1)} L ${first.x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
 }
 
 function splitContinuousSegments(pts) {
@@ -93,6 +144,9 @@ function buildTopRoundedBarPath(x, baselineY, width, height, radius = 6) {
 }
 
 const TeamChart = memo(function TeamChart({ data, type }) {
+  const uid = useId().replace(/:/g, "");
+  const doneGradId = `team-area-done-${uid}`;
+  const overdueGradId = `team-area-overdue-${uid}`;
   const safeData = data || { series: [], today: "", range: "7d" };
   const [hoverIdx, setHoverIdx] = useState(null);
   const containerRef = useRef(null);
@@ -167,9 +221,19 @@ const TeamChart = memo(function TeamChart({ data, type }) {
   const slotW = plotW / count;
   const isDense = safeData.range === "4w" || count > 10;
   const isCompact = W < 520;
+  const isLine = type === "line";
 
+  // Edge-to-edge wave alignment for line/area mode; centered slots for grouped bars
+  const lineEdgePad = isCompact ? 14 : isDense ? 18 : 26;
+  const lineSpanW = Math.max(40, plotW - lineEdgePad * 2);
   const yPos = (val) => baselineY - (Math.max(0, val) / maxVal) * plotH;
-  const xCenter = (i) => padL + slotW * i + slotW / 2;
+  const xCenter = (i) => {
+    if (isLine) {
+      if (count <= 1) return padL + plotW / 2;
+      return padL + lineEdgePad + (lineSpanW * i) / (count - 1);
+    }
+    return padL + slotW * i + slotW / 2;
+  };
 
   const donePoints = useMemo(
     () =>
@@ -178,7 +242,7 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           ? null
           : { x: xCenter(i), y: baselineY - (Math.max(0, r.Selesai) / maxVal) * plotH }
       ),
-    [rows, maxVal, slotW, padL, baselineY, plotH]
+    [rows, maxVal, slotW, padL, baselineY, plotH, isLine, lineEdgePad, lineSpanW, count]
   );
   const overduePoints = useMemo(
     () =>
@@ -187,7 +251,7 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           ? null
           : { x: xCenter(i), y: baselineY - (Math.max(0, r.Overdue) / maxVal) * plotH }
       ),
-    [rows, maxVal, slotW, padL, baselineY, plotH]
+    [rows, maxVal, slotW, padL, baselineY, plotH, isLine, lineEdgePad, lineSpanW, count]
   );
 
   const doneSegments = useMemo(() => splitContinuousSegments(donePoints), [donePoints]);
@@ -217,7 +281,20 @@ const TeamChart = memo(function TeamChart({ data, type }) {
         role="img"
         aria-label="Grafik Performa Tim"
       >
-        {/* Horizontal dashed gridlines & Y-axis labels */}
+        <defs>
+          <linearGradient id={doneGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={GREEN} stopOpacity="0.28" />
+            <stop offset="60%" stopColor={GREEN} stopOpacity="0.09" />
+            <stop offset="100%" stopColor={GREEN} stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id={overdueGradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor={RED} stopOpacity="0.28" />
+            <stop offset="60%" stopColor={RED} stopOpacity="0.09" />
+            <stop offset="100%" stopColor={RED} stopOpacity="0" />
+          </linearGradient>
+        </defs>
+
+        {/* Horizontal subtle dotted gridlines & Y-axis labels */}
         {ticks.map((tv) => {
           const y = yPos(tv);
           return (
@@ -228,7 +305,8 @@ const TeamChart = memo(function TeamChart({ data, type }) {
                 y1={y}
                 y2={y}
                 stroke="var(--c-border, #E5E7EB)"
-                strokeDasharray="3 6"
+                strokeOpacity="0.85"
+                strokeDasharray="2 4"
                 strokeWidth="1"
               />
               <text
@@ -244,71 +322,145 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           );
         })}
 
-        {/* Hover highlight column */}
+        {/* Hover indicator: crisp crosshair line in wave/area mode, soft column in bar mode */}
         {hoverIdx !== null && rows[hoverIdx] && (
-          <rect
-            x={padL + slotW * hoverIdx + Math.min(4, slotW * 0.06)}
-            y={padT}
-            width={Math.max(4, slotW - Math.min(8, slotW * 0.12))}
-            height={plotH}
-            rx={8}
-            fill="currentColor"
-            className="text-slate-900/[0.04] dark:text-white/[0.05]"
-          />
+          isLine ? (
+            <line
+              x1={xCenter(hoverIdx)}
+              x2={xCenter(hoverIdx)}
+              y1={padT}
+              y2={baselineY}
+              stroke="var(--c-sub, #94A3B8)"
+              strokeOpacity="0.38"
+              strokeDasharray="3 3"
+              strokeWidth="1"
+            />
+          ) : (
+            <rect
+              x={padL + slotW * hoverIdx + Math.min(4, slotW * 0.06)}
+              y={padT}
+              width={Math.max(4, slotW - Math.min(8, slotW * 0.12))}
+              height={plotH}
+              rx={8}
+              fill="currentColor"
+              className="text-slate-900/[0.04] dark:text-white/[0.05]"
+            />
+          )
         )}
 
         {/* Data Series */}
-        {type === "line" ? (
+        {isLine ? (
           <>
-            {doneSegments.map((seg, idx) => (
-              <path
-                key={`done-line-${idx}`}
-                d={buildMonotonePath(seg)}
-                fill="none"
-                stroke={GREEN}
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ))}
-            {overdueSegments.map((seg, idx) => (
-              <path
-                key={`overdue-line-${idx}`}
-                d={buildMonotonePath(seg)}
-                fill="none"
-                stroke={RED}
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            ))}
-            {donePoints.map(
-              (pt, idx) =>
-                pt && (
-                  <circle
-                    key={`done-pt-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={hoverIdx === idx ? 5.5 : isDense ? 3 : 4}
-                    fill={GREEN}
-                    stroke="#fff"
-                    strokeWidth={hoverIdx === idx ? 2 : 1.5}
-                  />
-                )
+            {/* Soft translucent area fills under curves */}
+            {doneSegments.map((seg, idx) => {
+              const areaD = buildMonotoneAreaPath(seg, baselineY);
+              return areaD ? (
+                <path
+                  key={`done-area-${idx}`}
+                  d={areaD}
+                  fill={`url(#${doneGradId})`}
+                  stroke="none"
+                />
+              ) : null;
+            })}
+            {overdueSegments.map((seg, idx) => {
+              const areaD = buildMonotoneAreaPath(seg, baselineY);
+              return areaD ? (
+                <path
+                  key={`overdue-area-${idx}`}
+                  d={areaD}
+                  fill={`url(#${overdueGradId})`}
+                  stroke="none"
+                />
+              ) : null;
+            })}
+
+            {/* Crisp smooth monotone strokes */}
+            {doneSegments.map((seg, idx) =>
+              seg.length === 1 ? (
+                <circle
+                  key={`done-solo-${idx}`}
+                  cx={seg[0].x}
+                  cy={seg[0].y}
+                  r={3.5}
+                  fill={GREEN}
+                  stroke="#fff"
+                  strokeWidth={1.5}
+                />
+              ) : (
+                <path
+                  key={`done-line-${idx}`}
+                  d={buildMonotonePath(seg)}
+                  fill="none"
+                  stroke={GREEN}
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )
             )}
-            {overduePoints.map(
-              (pt, idx) =>
-                pt && (
-                  <circle
-                    key={`overdue-pt-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={hoverIdx === idx ? 5.5 : isDense ? 3 : 4}
-                    fill={RED}
-                    stroke="#fff"
-                    strokeWidth={hoverIdx === idx ? 2 : 1.5}
-                  />
-                )
+            {overdueSegments.map((seg, idx) =>
+              seg.length === 1 ? (
+                <circle
+                  key={`overdue-solo-${idx}`}
+                  cx={seg[0].x}
+                  cy={seg[0].y}
+                  r={3.5}
+                  fill={RED}
+                  stroke="#fff"
+                  strokeWidth={1.5}
+                />
+              ) : (
+                <path
+                  key={`overdue-line-${idx}`}
+                  d={buildMonotonePath(seg)}
+                  fill="none"
+                  stroke={RED}
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              )
+            )}
+
+            {/* Hover-only focus markers (clean continuous waves when idle) */}
+            {hoverIdx !== null && donePoints[hoverIdx] && (
+              <g pointerEvents="none">
+                <circle
+                  cx={donePoints[hoverIdx].x}
+                  cy={donePoints[hoverIdx].y}
+                  r={8}
+                  fill={GREEN}
+                  fillOpacity="0.18"
+                />
+                <circle
+                  cx={donePoints[hoverIdx].x}
+                  cy={donePoints[hoverIdx].y}
+                  r={4.5}
+                  fill={GREEN}
+                  stroke="#fff"
+                  strokeWidth={2}
+                />
+              </g>
+            )}
+            {hoverIdx !== null && overduePoints[hoverIdx] && (
+              <g pointerEvents="none">
+                <circle
+                  cx={overduePoints[hoverIdx].x}
+                  cy={overduePoints[hoverIdx].y}
+                  r={8}
+                  fill={RED}
+                  fillOpacity="0.18"
+                />
+                <circle
+                  cx={overduePoints[hoverIdx].x}
+                  cy={overduePoints[hoverIdx].y}
+                  r={4.5}
+                  fill={RED}
+                  stroke="#fff"
+                  strokeWidth={2}
+                />
+              </g>
             )}
           </>
         ) : (
@@ -365,19 +517,31 @@ const TeamChart = memo(function TeamChart({ data, type }) {
         })}
 
         {/* Invisible interactive hit zones */}
-        {rows.map((r, i) => (
-          <rect
-            key={`hit-${i}`}
-            x={padL + slotW * i}
-            y={padT}
-            width={slotW}
-            height={plotH + padB}
-            fill="transparent"
-            onMouseEnter={() => setHoverIdx(i)}
-            onTouchStart={() => setHoverIdx(i)}
-            className="cursor-pointer"
-          />
-        ))}
+        {rows.map((r, i) => {
+          let hitX = padL + slotW * i;
+          let hitW = slotW;
+          if (isLine && count > 1) {
+            const cx = xCenter(i);
+            const prevX = i > 0 ? xCenter(i - 1) : padL;
+            const nextX = i < count - 1 ? xCenter(i + 1) : W - padR;
+            hitX = i === 0 ? padL : (prevX + cx) / 2;
+            const hitEnd = i === count - 1 ? W - padR : (cx + nextX) / 2;
+            hitW = Math.max(8, hitEnd - hitX);
+          }
+          return (
+            <rect
+              key={`hit-${i}`}
+              x={hitX}
+              y={padT}
+              width={hitW}
+              height={plotH + padB}
+              fill="transparent"
+              onMouseEnter={() => setHoverIdx(i)}
+              onTouchStart={() => setHoverIdx(i)}
+              className="cursor-pointer"
+            />
+          );
+        })}
       </svg>
 
       {/* Crisp floating tooltip matching previous Recharts tooltip */}

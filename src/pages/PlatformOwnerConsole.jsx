@@ -53,6 +53,7 @@ import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
 import { PasswordStrengthMeter } from "../components/PasswordStrengthMeter";
 import { ExpandWidthButton } from "../components/common";
+import { DEFAULT_BG, bgLayer } from "../lib/theme";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 
 const SIDEBAR_TABS = [
@@ -1008,14 +1009,22 @@ export default function PlatformOwnerConsole() {
         </div>
       </aside>
 
-      {/* Main Content with Dashboard-style dotted backdrop & independent vertical scroll */}
-      <div
-        className="relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden md:ml-[256px]"
-        style={{
-          backgroundImage: "radial-gradient(rgba(148,163,184,0.32) 1px, transparent 1px)",
-          backgroundSize: "18px 18px",
-        }}
-      >
+      {/* Main Content with Dashboard-consistent ambient gradient backdrop & independent vertical scroll */}
+      <div className="relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden md:ml-[256px]">
+        <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+          <div
+            className="absolute inset-0"
+            style={
+              bgLayer(
+                DEFAULT_BG,
+                null,
+                typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+                  ? "dark"
+                  : "light"
+              ).base
+            }
+          />
+        </div>
         <main
           ref={mainScrollRef}
           className="relative z-10 min-h-0 flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain"

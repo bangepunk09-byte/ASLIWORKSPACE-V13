@@ -963,7 +963,7 @@ export default function Org() {
                 disabled={syncing}
                 title={t("org_sync_btn", "Selaraskan Divisi")}
                 aria-label={t("org_sync_btn", "Selaraskan Divisi")}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink disabled:opacity-50 transition-colors cursor-pointer"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs hover:bg-surface2 hover:text-ink disabled:opacity-50 transition-colors cursor-pointer"
                 data-testid="org-sync-divisions-btn"
               >
                 <RefreshCw size={15} className={syncing ? "animate-spin" : ""} />
@@ -974,7 +974,7 @@ export default function Org() {
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
+                    className="group inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
                     data-testid="org-export-import-menu-btn"
                   >
                     <Download size={14} className="text-sub" />

@@ -1103,7 +1103,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-xl border border-border bg-surface2/75 px-3 sm:px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
+                        className="group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
                         data-testid="export-menu-btn"
                       >
                         <Download size={14} className="text-sub" />
@@ -1137,7 +1137,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
+                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
                   title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
                   aria-label={t("tasks_print", "Cetak / PDF")}
                   data-testid="print-tasks-btn"
@@ -1148,9 +1148,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 <button
                   type="button"
                   onClick={() => switchView("archive")}
-                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-120 cursor-pointer ${
+                  className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-xs transition-colors duration-120 cursor-pointer ${
                     view === "archive" || saved === "archived"
-                      ? "bg-brand text-white shadow-xs"
+                      ? "bg-brand text-white"
                       : "border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
                   }`}
                   title={t("tasks_archive", "Arsip")}
@@ -1189,7 +1189,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <button
             type="button"
             onClick={handlePrint}
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
             title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
             aria-label={t("tasks_print", "Cetak / PDF")}
             data-testid="print-tasks-btn"
@@ -1199,9 +1199,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <button
             type="button"
             onClick={() => switchView("archive")}
-            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors duration-120 cursor-pointer ${
+            className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-xs transition-colors duration-120 cursor-pointer ${
               view === "archive" || saved === "archived"
-                ? "bg-brand text-white shadow-xs"
+                ? "bg-brand text-white"
                 : "border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
             }`}
             title={t("tasks_archive", "Arsip")}
@@ -1317,7 +1317,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 flex-1 sm:flex-initial sm:w-44 xl:w-48 shrink-0 min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 cursor-pointer"
+                    className="group inline-flex h-10 flex-1 sm:flex-initial sm:w-44 xl:w-48 shrink-0 min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 cursor-pointer"
                     data-testid="board-dropdown-select"
                   >
                     <span className="truncate">{currentLabel}</span>
@@ -1525,7 +1525,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <AppSelect
             value={saved}
             onChange={(e) => { setSaved(e.target.value); setSelected([]); }}
-            className="h-9 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
+            className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
             data-testid="filter-saved-view"
           >
             <optgroup label={t("tasks_saved_primary_group", "Tampilan Utama")}>
@@ -1538,7 +1538,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <AppSelect
             value={f.label}
             onChange={(e) => setF({ ...f, label: e.target.value })}
-            className="h-9 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
+            className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
             data-testid="filter-label"
           >
             <option value="">{t("tasks_all_brands", "Semua Brand")}</option>
@@ -1547,7 +1547,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <AppSelect
             value={f.assignee_id}
             onChange={(e) => setAssigneeFilter(e.target.value)}
-            className="h-9 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
+            className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
             data-testid="filter-assignee"
           >
             <option value="">{t("tasks_all_assignees", "Semua Assignee")}</option>
@@ -1556,7 +1556,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <AppSelect
             value={f.priority}
             onChange={(e) => setF({ ...f, priority: e.target.value })}
-            className="h-9 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
+            className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
             data-testid="filter-priority"
           >
             <option value="">{t("tasks_all_priorities", "Semua Prioritas")}</option>
@@ -1565,7 +1565,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <AppSelect
             value={f.department}
             onChange={(e) => setF({ ...f, department: e.target.value })}
-            className="h-9 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
+            className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
             data-testid="filter-task-department"
           >
             <option value="">{t("tasks_all_divisions", "Semua Divisi")}</option>
@@ -1574,7 +1574,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <AppSelect
             value={f.item_type}
             onChange={(e) => setF({ ...f, item_type: e.target.value })}
-            className="h-9 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
+            className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
             data-testid="filter-task-item-type"
           >
             <option value="">{t("tasks_all_item_types", "Semua Jenis Item")}</option>
@@ -1586,7 +1586,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             <AppSelect
               value={groupBy}
               onChange={(e) => setGroupBy(e.target.value)}
-              className="h-9 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
+              className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2"
               data-testid="group-by-select"
             >
               <option value="status">{t("tasks_group_status", "Grup: Status")}</option>
@@ -1636,9 +1636,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       {selected.length > 0 && (
         <div className="sticky top-1 md:top-2 z-30 mb-4 flex flex-wrap items-center gap-2 rounded-2xl border bg-surface p-2.5 shadow-lg print:hidden" data-testid="bulk-actions-bar">
           <span className="px-2 text-sm font-semibold">{selected.length} {t("tasks_bulk_selected_suffix", "dipilih")}</span>
-          <AppSelect onChange={(e) => e.target.value && bulk({ status: e.target.value })} value="" className="h-10 rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-status"><option value="">{t("tasks_bulk_set_status", "Atur status…")}</option>{activeStatuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</AppSelect>
-          <AppSelect onChange={(e) => e.target.value && bulk({ priority: e.target.value })} value="" className="h-10 rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-priority"><option value="">{t("tasks_bulk_set_priority", "Atur prioritas…")}</option>{Object.entries(PRIORITY).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}</AppSelect>
-          <AppSelect onChange={(e) => e.target.value && bulk({ assignee_id: e.target.value, assignee_ids: [e.target.value] })} value="" className="h-10 rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold" data-testid={`bulk-assignee`}>
+          <AppSelect onChange={(e) => e.target.value && bulk({ status: e.target.value })} value="" className="h-10 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-status"><option value="">{t("tasks_bulk_set_status", "Atur status…")}</option>{activeStatuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</AppSelect>
+          <AppSelect onChange={(e) => e.target.value && bulk({ priority: e.target.value })} value="" className="h-10 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-priority"><option value="">{t("tasks_bulk_set_priority", "Atur prioritas…")}</option>{Object.entries(PRIORITY).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}</AppSelect>
+          <AppSelect onChange={(e) => e.target.value && bulk({ assignee_id: e.target.value, assignee_ids: [e.target.value] })} value="" className="h-10 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid={`bulk-assignee`}>
             <option value="">{t("tasks_bulk_assign_to", "Tugaskan ke…")}</option>
             {(() => {
               const scope = getBoardAssigneeScope({ boards, boardId, projectId, users });
@@ -1717,7 +1717,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
               <AppSelect
                 value={importTargetBoardId}
                 onChange={(e) => setImportTargetBoardId(e.target.value)}
-                className="h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-xs sm:text-sm font-semibold text-ink"
+                className="h-10 w-full rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink"
                 data-testid="import-target-board-select"
               >
                 <option value="">{t("tasks_import_auto_option", "Otomatis sesuai kolom di file")}</option>

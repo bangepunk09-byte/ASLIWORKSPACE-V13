@@ -455,7 +455,7 @@ export default function InstagramTrackerWidget() {
             type="button"
             onClick={() => setAddOpen(true)}
             data-testid="ig-open-add-btn"
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 cursor-pointer shrink-0"
+            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 cursor-pointer shrink-0"
           >
             <Plus size={14} />
             <span>Tambah Akun</span>
@@ -466,7 +466,7 @@ export default function InstagramTrackerWidget() {
               onClick={handleRefreshAll}
               disabled={refreshingAll}
               data-testid="ig-refresh-all-btn"
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface2/75 px-3 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 cursor-pointer disabled:opacity-50 shrink-0"
+              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 cursor-pointer disabled:opacity-50 shrink-0"
             >
               <RefreshCw size={14} className={refreshingAll ? "animate-spin" : ""} />
               <span>{refreshingAll ? "Menyegarkan..." : "Refresh Semua"}</span>

@@ -652,7 +652,7 @@ export function ExpandWidthButton({ wideLayout, onToggle, className = "", testid
       aria-label={wideLayout ? "Kembalikan lebar standar" : "Perlebar tampilan (Full Width)"}
       aria-pressed={wideLayout}
       data-testid={testid}
-      className={`expand-width-toggle-btn hidden lg:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+      className={`expand-width-toggle-btn hidden lg:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border shadow-xs transition-colors cursor-pointer ${
         wideLayout
           ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
           : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
