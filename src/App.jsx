@@ -46,10 +46,10 @@ function lazyWithRetry(loader, key = "route") {
 }
 
 import Dashboard from "./pages/Dashboard";
+import Beranda from "./pages/Beranda";
+import Messages from "./pages/Messages";
 const Login = lazyWithRetry(routeLoaders["/login"], "login");
-const Beranda = lazyWithRetry(routeLoaders["/beranda"], "beranda");
 const Employees = lazyWithRetry(routeLoaders["/employee"], "employee");
-const Messages = lazyWithRetry(routeLoaders["/messages"], "messages");
 const Tasks = lazyWithRetry(routeLoaders["/tasks"], "tasks");
 const Projects = lazyWithRetry(routeLoaders["/projects"], "projects");
 const EmployeeArchives = lazyWithRetry(routeLoaders["/archives"], "archives");
@@ -63,6 +63,7 @@ const Profile = lazyWithRetry(routeLoaders["/people"], "people");
 const Org = lazyWithRetry(routeLoaders["/org"], "org");
 const Settings = lazyWithRetry(routeLoaders["/settings"], "settings");
 const Onboarding = lazyWithRetry(routeLoaders["/onboarding"], "onboarding");
+const RoomSetupWizard = lazyWithRetry(routeLoaders["/setup"], "room_setup");
 const Schedule = lazyWithRetry(routeLoaders["/schedule"], "schedule");
 const Marketplace = lazyWithRetry(routeLoaders["/marketplace"], "marketplace");
 const PublicOfferingPage = lazyWithRetry(() => import("./pages/hr/PublicOfferingPage"), "public_offering");
@@ -74,13 +75,18 @@ const NotificationList = lazyWithRetry(
 function RouteFallback() {
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    const id = setTimeout(() => setVisible(true), 150);
+    const id = setTimeout(() => setVisible(true), 60);
     return () => clearTimeout(id);
   }, []);
-  if (!visible) return <div className="min-h-[50vh]" />;
+  if (!visible) return <div className="min-h-[40vh]" />;
   return (
-    <div className="flex min-h-[50vh] items-center justify-center">
-      <div className="h-7 w-7 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
+    <div className="relative min-h-[50vh] w-full">
+      <div className="h-0.5 w-full overflow-hidden bg-brand/15">
+        <div className="h-full w-1/3 animate-pulse bg-brand" />
+      </div>
+      <div className="flex min-h-[48vh] items-center justify-center">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
+      </div>
     </div>
   );
 }
@@ -150,7 +156,7 @@ function AuthCallback() {
 }
 
 function Protected({ children }) {
-  const { session, t } = useApp();
+  const { session, currentRoomSlug, t } = useApp();
   if (session === undefined) return <Spinner label={t("err_loading_circle", "Loading ASLIWORKSPACE")} />;
   if (!session?.user?.user_id) return <Navigate to="/login" replace />;
   if (session.user?.needs_onboarding) {
@@ -160,11 +166,21 @@ function Protected({ children }) {
       </Suspense>
     );
   }
+  const needsCreatorSetup =
+    session.user?.role === "super_admin" &&
+    session.workspace?.onboarding_setup_completed === false;
+  const needsMemberSetup =
+    session.user?.personal_setup_pending === true &&
+    session.prefs?.personal_setup_completed !== true;
+  if (needsCreatorSetup || needsMemberSetup) {
+    return <Navigate to={`/w/${currentRoomSlug || "asli-workspace"}/setup`} replace />;
+  }
   return children;
 }
 
-function RoomProtected({ children }) {
+function RoomProtected({ children, allowPendingSetup = false }) {
   const { slug } = useParams();
+  const location = useLocation();
   const { session, currentRoomSlug, enterRoomSession, t } = useApp();
   const cleanSlug = isValidRoomSlug(slug) ? slug : "asli-workspace";
   const [switching, setSwitching] = useState(() => cleanSlug !== currentRoomSlug);
@@ -204,6 +220,19 @@ function RoomProtected({ children }) {
       </Suspense>
     );
   }
+  const needsCreatorSetup =
+    session.user?.role === "super_admin" &&
+    session.workspace?.onboarding_setup_completed === false;
+  const needsMemberSetup =
+    session.user?.personal_setup_pending === true &&
+    session.prefs?.personal_setup_completed !== true;
+  if (
+    !allowPendingSetup &&
+    (needsCreatorSetup || needsMemberSetup) &&
+    !location.pathname.endsWith("/setup")
+  ) {
+    return <Navigate to={`/w/${cleanSlug}/setup`} replace />;
+  }
   return children;
 }
 
@@ -214,10 +243,10 @@ function LazyPage({ children }) {
 const workspaceChildRoutes = (
   <>
     <Route index element={<Dashboard />} />
-    <Route path="beranda" element={<LazyPage><Beranda /></LazyPage>} />
-    <Route path="beranda/:pid" element={<LazyPage><Beranda /></LazyPage>} />
-    <Route path="messages" element={<LazyPage><Messages /></LazyPage>} />
-    <Route path="messages/:cid" element={<LazyPage><Messages /></LazyPage>} />
+    <Route path="beranda" element={<Beranda />} />
+    <Route path="beranda/:pid" element={<Beranda />} />
+    <Route path="messages" element={<Messages />} />
+    <Route path="messages/:cid" element={<Messages />} />
     <Route path="groups" element={<LazyPage><Groups /></LazyPage>} />
     <Route path="directory" element={<LazyPage><Directory /></LazyPage>} />
     <Route path="employee" element={<LazyPage><Employees /></LazyPage>} />
@@ -269,6 +298,16 @@ function Router() {
           <Suspense fallback={<Spinner label={t("err_loading_page", "Memuat Offering")} />}>
             <PublicOfferingPage />
           </Suspense>
+        }
+      />
+      <Route
+        path="/w/:slug/setup"
+        element={
+          <RoomProtected allowPendingSetup>
+            <Suspense fallback={<Spinner label={t("err_loading_page", "Menyiapkan Workspace")} />}>
+              <RoomSetupWizard />
+            </Suspense>
+          </RoomProtected>
         }
       />
       <Route path="/w/:slug" element={<RoomProtected><Shell /></RoomProtected>}>

@@ -7,7 +7,7 @@ import { playSound } from "../lib/sound";
 import { useApp } from "../context/AppContext";
 import { hasCompletedInitialHydrate, recordDeletedTaskIds } from "../lib/persistentMirror";
 import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
-import { roomStorageKey } from "../lib/roomContext";
+import { roomStorageKey, getActiveRoomSlug, DEFAULT_ROOM_SLUG } from "../lib/roomContext";
 import { DEFAULT_BOARDS, TASKS_CACHE_BOX, hydrateTasksWorkspaceCache } from "../lib/bootstrapCaches";
 import { enforceTaskApprovalInvariant, mergeTasksArrayNonDestructive } from "../lib/snapshotMerge";
 import { PageHeader, AccentButton, GhostButton, ExpandWidthButton, PRIORITY, fmtDate } from "../components/common";
@@ -227,13 +227,28 @@ export function parseCSV(text) {
   return items;
 }
 
+let GLOBAL_TASKS_ROOM = getActiveRoomSlug();
 let GLOBAL_TASKS_CACHE = TASKS_CACHE_BOX.tasks;
 let GLOBAL_ARCHIVED_TASKS_CACHE = null;
 let GLOBAL_BOARDS_CACHE = TASKS_CACHE_BOX.boards;
 let GLOBAL_ALL_BOARDS_CACHE = TASKS_CACHE_BOX.allBoards;
 let GLOBAL_PROJECTS_CACHE = TASKS_CACHE_BOX.projects;
 
+function syncTasksCacheRoom() {
+  const rid = getActiveRoomSlug();
+  if (GLOBAL_TASKS_ROOM !== rid) {
+    GLOBAL_TASKS_ROOM = rid;
+    GLOBAL_TASKS_CACHE = TASKS_CACHE_BOX.tasks;
+    GLOBAL_ARCHIVED_TASKS_CACHE = null;
+    GLOBAL_BOARDS_CACHE = TASKS_CACHE_BOX.boards;
+    GLOBAL_ALL_BOARDS_CACHE = TASKS_CACHE_BOX.allBoards;
+    GLOBAL_PROJECTS_CACHE = TASKS_CACHE_BOX.projects;
+  }
+  return rid;
+}
+
 function readArchivedTasksCache() {
+  syncTasksCacheRoom();
   if (Array.isArray(GLOBAL_ARCHIVED_TASKS_CACHE)) return GLOBAL_ARCHIVED_TASKS_CACHE;
   try {
     if (typeof localStorage !== "undefined") {
@@ -252,22 +267,25 @@ function readArchivedTasksCache() {
 
 try {
   if (typeof localStorage !== "undefined") {
+    const rid = getActiveRoomSlug();
     if (!GLOBAL_TASKS_CACHE) {
-      const rawTasks = localStorage.getItem("circle_tasks_cache") || localStorage.getItem("circle_cache_tasks");
+      const rawTasks =
+        localStorage.getItem(roomStorageKey("circle_tasks_cache", rid)) ||
+        localStorage.getItem(roomStorageKey("circle_cache_tasks", rid));
       if (rawTasks) {
         const parsedTasks = JSON.parse(rawTasks);
-        if (Array.isArray(parsedTasks) && parsedTasks.length > 0) {
+        if (Array.isArray(parsedTasks)) {
           GLOBAL_TASKS_CACHE = parsedTasks.map((t) => enforceTaskApprovalInvariant(t));
         }
       }
     }
     if (!GLOBAL_BOARDS_CACHE) {
-      const rawBoards = localStorage.getItem("circle_boards_cache");
+      const rawBoards = localStorage.getItem(roomStorageKey("circle_boards_cache", rid));
       if (rawBoards) {
         const parsedBoards = JSON.parse(rawBoards);
-        if (Array.isArray(parsedBoards) && parsedBoards.length > 0) {
+        if (Array.isArray(parsedBoards)) {
           const clean = parsedBoards.filter((b) => b && b.id !== "brd_1").map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
-          if (clean.length > 0) GLOBAL_BOARDS_CACHE = clean;
+          GLOBAL_BOARDS_CACHE = clean;
         }
       }
     }
@@ -299,30 +317,33 @@ function IsolatedExpandWidthButton({ containerRef, storageKey }) {
 }
 
 export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, expandStorageKey }) {
-  const { me, isAdmin, isManager, users, userMap, labels, labelMap, statuses, getStatusesForDivision, subscribe, prefs, savePrefs, ws, t, tasks: ctxTasks, boards: ctxBoards } = useApp();
+  const { me, isAdmin, isManager, users, userMap, labels, labelMap, statuses, getStatusesForDivision, subscribe, prefs, savePrefs, ws, t, tasks: ctxTasks, boards: ctxBoards, currentRoomSlug } = useApp();
+  const activeRid = currentRoomSlug || syncTasksCacheRoom();
+  const isDefaultRoom = activeRid === DEFAULT_ROOM_SLUG;
   const [params, setParams] = useSearchParams();
   const [boards, setBoards] = useState(() => {
-    if (Array.isArray(ctxBoards) && ctxBoards.length > 0) {
+    syncTasksCacheRoom();
+    if (Array.isArray(ctxBoards) && (ctxBoards.length > 0 || !isDefaultRoom)) {
       GLOBAL_BOARDS_CACHE = ctxBoards;
       return ctxBoards;
     }
-    if (Array.isArray(GLOBAL_BOARDS_CACHE) && GLOBAL_BOARDS_CACHE.length > 0) {
+    if (Array.isArray(GLOBAL_BOARDS_CACHE) && (GLOBAL_BOARDS_CACHE.length > 0 || !isDefaultRoom)) {
       return GLOBAL_BOARDS_CACHE;
     }
     try {
-      const cached = localStorage.getItem("circle_boards_cache");
+      const cached = localStorage.getItem(roomStorageKey("circle_boards_cache", activeRid));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           const clean = parsed.filter((b) => b && b.id !== "brd_1").map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
-          if (clean.length > 0) {
+          if (clean.length > 0 || !isDefaultRoom) {
             GLOBAL_BOARDS_CACHE = clean;
             return clean;
           }
         }
       }
     } catch {}
-    return DEFAULT_BOARDS;
+    return isDefaultRoom ? DEFAULT_BOARDS : [];
   });
   const [boardId, setBoardId] = useState(() => {
     const fromUrl = params.get("board");
@@ -354,29 +375,32 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     return Boolean(isBoardCollaborative(b) || isAdmin || isManager || b.created_by === me?.user_id);
   }, [isAdmin, isManager, me?.org_level, me?.department, me?.user_id]);
   const [tasks, setTasks] = useState(() => {
-    if (Array.isArray(ctxTasks) && ctxTasks.length > 0) {
+    syncTasksCacheRoom();
+    if (Array.isArray(ctxTasks) && (ctxTasks.length > 0 || !isDefaultRoom)) {
       GLOBAL_TASKS_CACHE = ctxTasks;
       return ctxTasks;
     }
-    if (GLOBAL_TASKS_CACHE && Array.isArray(GLOBAL_TASKS_CACHE) && GLOBAL_TASKS_CACHE.length > 0) {
+    if (GLOBAL_TASKS_CACHE && Array.isArray(GLOBAL_TASKS_CACHE) && (GLOBAL_TASKS_CACHE.length > 0 || !isDefaultRoom)) {
       return GLOBAL_TASKS_CACHE;
     }
     try {
-      const cached = localStorage.getItem("circle_tasks_cache") || localStorage.getItem("circle_cache_tasks");
+      const cached =
+        localStorage.getItem(roomStorageKey("circle_tasks_cache", activeRid)) ||
+        localStorage.getItem(roomStorageKey("circle_cache_tasks", activeRid));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed) && (parsed.length > 0 || !isDefaultRoom)) {
           const normalized = parsed.map((item) => enforceTaskApprovalInvariant(item));
           GLOBAL_TASKS_CACHE = normalized;
           return normalized;
         }
       }
     } catch {}
-    return Array.isArray(ctxTasks) ? ctxTasks : INITIAL_TASKS;
+    return Array.isArray(ctxTasks) ? ctxTasks : (isDefaultRoom ? INITIAL_TASKS : []);
   });
   const [loading] = useState(false);
   const [importModal, setImportModal] = useState(null); // null | "csv" | "json"
-  const [allImportBoards, setAllImportBoards] = useState(() => GLOBAL_ALL_BOARDS_CACHE || GLOBAL_BOARDS_CACHE || DEFAULT_BOARDS);
+  const [allImportBoards, setAllImportBoards] = useState(() => GLOBAL_ALL_BOARDS_CACHE || GLOBAL_BOARDS_CACHE || (isDefaultRoom ? DEFAULT_BOARDS : []));
   const [importTargetBoardId, setImportTargetBoardId] = useState("");
   const [overrideImportBoard, setOverrideImportBoard] = useState(true);
   const jsonInputRef = useRef(null);
@@ -498,33 +522,33 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     ...(isListReportMode ? { include_archived: "true", report_year: reportYear, report_month: reportMonth } : {})
   }), [saved, f, projectId, boardId, isListReportMode, reportYear, reportMonth]);
   useEffect(() => {
-    if (Array.isArray(ctxBoards) && ctxBoards.length > 0) {
+    if (Array.isArray(ctxBoards) && (ctxBoards.length > 0 || !isDefaultRoom || hasCompletedInitialHydrate())) {
       GLOBAL_BOARDS_CACHE = ctxBoards;
       setBoards(ctxBoards);
     }
-  }, [ctxBoards]);
+  }, [ctxBoards, isDefaultRoom]);
   const loadBoards = useCallback(() => {
     if (isSuperAdmin) {
       api.get("/boards", { params: { all: "1" } }).then((r) => {
-        if (Array.isArray(r.data) && r.data.length > 0) {
+        if (Array.isArray(r.data)) {
           GLOBAL_ALL_BOARDS_CACHE = r.data;
           setAllImportBoards(r.data);
         }
       }).catch(() => {});
     }
     return api.get("/boards").then((r) => {
-      if (Array.isArray(r.data) && r.data.length > 0) {
+      if (Array.isArray(r.data)) {
         GLOBAL_BOARDS_CACHE = r.data;
         setBoards(r.data);
-        scheduleJsonStorageWrite("circle_boards_cache", r.data);
+        scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), r.data);
       }
     }).catch(() => {});
   }, [isSuperAdmin]);
   useEffect(() => {
-    if (!Array.isArray(ctxBoards) || ctxBoards.length === 0 || (isSuperAdmin && !GLOBAL_ALL_BOARDS_CACHE)) {
+    if (!Array.isArray(ctxBoards) || (ctxBoards.length === 0 && isDefaultRoom) || (isSuperAdmin && !GLOBAL_ALL_BOARDS_CACHE)) {
       loadBoards();
     }
-  }, [loadBoards, ctxBoards, isSuperAdmin]);
+  }, [loadBoards, ctxBoards, isSuperAdmin, isDefaultRoom]);
   useEffect(() => subscribe((e) => {
     if (e.type === "boards:changed" || e.type === "groups:changed" || e.type === "workspace:updated" || e.type === "org:changed") {
       loadBoards();
@@ -664,11 +688,11 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   useEffect(() => {
     if (isArchiveMode) return;
-    if (Array.isArray(ctxTasks) && ctxTasks.length > 0) {
+    if (Array.isArray(ctxTasks) && (ctxTasks.length > 0 || !isDefaultRoom || hasCompletedInitialHydrate())) {
       GLOBAL_TASKS_CACHE = ctxTasks;
       setTasks(ctxTasks);
     }
-  }, [ctxTasks, isArchiveMode]);
+  }, [ctxTasks, isArchiveMode, isDefaultRoom]);
 
   const loadArchived = useCallback((opts = {}) => {
     const seq = ++archivedLoadSeqRef.current;
@@ -702,18 +726,18 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     return api.get("/tasks", { params: reqParams }).then((r) => {
       if (seq !== loadSeqRef.current) return;
       if (Array.isArray(r.data)) {
-        if (r.data.length > 0 || hasCompletedInitialHydrate()) {
+        if (r.data.length > 0 || !isDefaultRoom || hasCompletedInitialHydrate()) {
           const normalized = r.data.map((t) => enforceTaskApprovalInvariant(t));
           setTasks(normalized);
           if (!opts.archiveOnly && !projectId) {
             GLOBAL_TASKS_CACHE = normalized;
-            scheduleJsonStorageWrite("circle_tasks_cache", normalized);
-            scheduleJsonStorageWrite("circle_cache_tasks", normalized);
+            scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), normalized);
+            scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), normalized);
           }
         }
       }
     }).catch(() => {});
-  }, [projectId, isListReportMode, loadArchived]);
+  }, [projectId, isListReportMode, loadArchived, isDefaultRoom]);
 
   const updateTaskLocally = useCallback((taskId, patch) => {
     setTasks((prev) => {
@@ -730,8 +754,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       }
       if (!isArchiveMode && !projectId) {
         GLOBAL_TASKS_CACHE = next;
-        scheduleJsonStorageWrite("circle_tasks_cache", next);
-        scheduleJsonStorageWrite("circle_cache_tasks", next);
+        scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), next);
+        scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
       }
       return next;
     });
@@ -754,8 +778,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
         const next = (Array.isArray(prev) ? prev : []).filter((x) => x.id !== taskObj.id);
         if (!projectId) {
           GLOBAL_TASKS_CACHE = next;
-          scheduleJsonStorageWrite("circle_tasks_cache", next);
-          scheduleJsonStorageWrite("circle_cache_tasks", next);
+          scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), next);
+          scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
         }
         return next;
       });
@@ -785,8 +809,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
         : [mergedTask, ...list];
       if (!isArchiveMode && !projectId) {
         GLOBAL_TASKS_CACHE = next;
-        scheduleJsonStorageWrite("circle_tasks_cache", next);
-        scheduleJsonStorageWrite("circle_cache_tasks", next);
+        scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), next);
+        scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
       }
       return next;
     });
@@ -1069,7 +1093,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       <div className="hidden print:block border-b-2 border-slate-800 pb-3 mb-4">
         <div className="flex items-end justify-between">
           <div>
-            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">{t("tasks_print_report_eyebrow", "ASLI WORKSPACE · LAPORAN TUGAS")}</p>
+            <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">
+              {ws?.name ? `${String(ws.name).toUpperCase()} · LAPORAN TUGAS` : t("tasks_print_report_eyebrow", "WORKSPACE · LAPORAN TUGAS")}
+            </p>
             <h1 className="text-2xl font-extrabold text-slate-900">
               {t("tasks_print_report_title", "Laporan Tugas")} — {activeBoardName}{listPeriodLabel ? ` (${listPeriodLabel})` : ""}
             </h1>

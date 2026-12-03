@@ -17,6 +17,7 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
+import { roomStorageKey } from "../lib/roomContext";
 import { playSound } from "../lib/sound";
 import {
   getLocalDeletedEntityIds,
@@ -78,7 +79,7 @@ const NOTE_THEMES = {
 };
 
 function notesCacheKey(uid) {
-  return `circle_notes_cache_${uid || "anon"}`;
+  return roomStorageKey(`circle_notes_cache_${uid || "anon"}`);
 }
 
 function readCachedNotes(uid) {

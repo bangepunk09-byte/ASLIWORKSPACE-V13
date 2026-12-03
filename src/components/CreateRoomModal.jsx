@@ -7,6 +7,7 @@ import { Switch } from "./ui/switch";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, compressImageForUpload } from "../lib/api";
 import { slugifyWorkspaceName } from "../lib/roomContext";
+import { preloadRoute } from "../lib/routePreload";
 
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
 const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
@@ -21,7 +22,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
   const [tagline, setTagline] = useState("Enterprise Collaboration & Management");
   const [description, setDescription] = useState("");
   const [orgLevels, setOrgLevels] = useState("Executive, Division, Department, Team");
-  const [divisions, setDivisions] = useState("Management, Marketing, Sales, IT, Finance, Legal, HRGA");
+  const [divisions, setDivisions] = useState("");
   const [customDomain, setCustomDomain] = useState("");
   const [allowedDomains, setAllowedDomains] = useState("");
   const [autoJoinDomain, setAutoJoinDomain] = useState(true);
@@ -37,6 +38,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
 
   useEffect(() => {
     if (!open) return;
+    preloadRoute("/setup");
     if (prefillGoogle) {
       if (prefillGoogle.name && (!superAdminName || lockGoogleEmail)) setSuperAdminName(prefillGoogle.name);
       if (prefillGoogle.email) setSuperAdminEmail(prefillGoogle.email);
@@ -99,11 +101,11 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
   const resetDefaults = () => {
     setTagline("Enterprise Collaboration & Management");
     setOrgLevels("Executive, Division, Department, Team");
-    setDivisions("Management, Marketing, Sales, IT, Finance, Legal, HRGA");
+    setDivisions("");
     setLogoFileId("");
     setFaviconFileId("");
     setLoginImageFileId("");
-    toast.info("Pengaturan branding diselaraskan dengan standar Identitas Workspace.");
+    toast.info("Pengaturan awal room dikembalikan ke kondisi kosong & bersih.");
   };
 
   const handleSubmit = async (e) => {
@@ -146,12 +148,12 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
       });
 
       enterRoomSession(data.slug, data);
-      toast.success(`Room "${workspaceName.trim()}" berhasil dibuat! Selamat datang, Super Admin.`);
+      toast.success(`Room "${workspaceName.trim()}" berhasil dibuat! Lanjutkan penyesuaian awal workspace.`);
       onOpenChange(false);
       if (onCreated) {
         onCreated(data);
       } else {
-        navigate(`/w/${data.slug}`, { replace: true });
+        navigate(`/w/${data.slug}/setup`, { replace: true });
       }
     } catch (err) {
       toast.error(errMsg(err, "Gagal membuat room workspace baru"));
@@ -326,11 +328,11 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Divisi Awal (pisahkan koma)</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">Divisi Awal (opsional, kosongkan untuk mulai kosong)</label>
                 <input
                   value={divisions}
                   onChange={(e) => setDivisions(e.target.value)}
-                  placeholder="Management, Marketing, Sales, IT, Finance, Legal, HRGA"
+                  placeholder="Kosongkan untuk bangun struktur organisasi dari awal"
                   className="h-11 w-full rounded-full border border-border bg-surface px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand"
                 />
               </div>
@@ -484,7 +486,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               className="btn-accent h-11 rounded-full px-6 text-xs sm:text-sm font-extrabold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
               data-testid="create-room-submit-btn"
             >
-              <span>{busy ? "Membuat Room..." : "Buat Room & Masuk sebagai Super Admin"}</span>
+              <span>{busy ? "Membuat Room..." : "Buat Room & Lanjut Setup"}</span>
               <ArrowRight size={15} />
             </button>
           </div>

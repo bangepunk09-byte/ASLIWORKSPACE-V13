@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Newspaper,
@@ -26,6 +26,7 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
+import { roomStorageKey } from "../lib/roomContext";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, PageHeader, ExpandWidthButton, rel, ImageLightbox, VerifiedBadge, buildMentionMatcher } from "../components/common";
 import { playSound } from "../lib/sound";
@@ -43,6 +44,7 @@ import {
   hydratePostsCache,
   seedPollCache,
 } from "../lib/workspaceCaches";
+import { isImageLoaded, markImageLoaded, prewarmImages } from "../lib/imagePreloader";
 
 export { hydratePostsCache };
 
@@ -54,7 +56,7 @@ const DEFAULT_PINNED_TOPICS = [];
 
 function loadPinnedTopics(uid) {
   try {
-    const key = `circle_user_pinned_topics_${uid || "default"}`;
+    const key = roomStorageKey(`circle_user_pinned_topics_${uid || "default"}`);
     const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
@@ -66,7 +68,7 @@ function loadPinnedTopics(uid) {
 
 function savePinnedTopics(uid, list) {
   try {
-    const key = `circle_user_pinned_topics_${uid || "default"}`;
+    const key = roomStorageKey(`circle_user_pinned_topics_${uid || "default"}`);
     localStorage.setItem(key, JSON.stringify(list));
     window.dispatchEvent(new CustomEvent("circle:pinned-topics-changed", { detail: list }));
   } catch {}
@@ -902,7 +904,70 @@ function ReactionBadges({ p, onChange }) {
   );
 }
 
-const PostCard = memo(function PostCard({ p, onChange, onDelete, reply }) {
+function PostAttachmentImage({ attachment, isMulti, priority = false, onOpen }) {
+  const src = fileUrl(attachment?.id);
+  const imgRef = useRef(null);
+  const [loaded, setLoaded] = useState(() => isImageLoaded(src));
+
+  useLayoutEffect(() => {
+    if (!src) return;
+    if (isImageLoaded(src)) {
+      setLoaded(true);
+      return;
+    }
+    const el = imgRef.current;
+    if (el && el.complete && el.naturalWidth > 0) {
+      markImageLoaded(src);
+      setLoaded(true);
+    } else {
+      setLoaded(false);
+    }
+  }, [src]);
+
+  const handleLoad = () => {
+    markImageLoaded(src);
+    setLoaded(true);
+  };
+
+  return (
+    <button
+      type="button"
+      onClick={() => onOpen?.(attachment)}
+      className={`group relative block overflow-hidden rounded-2xl border border-border/70 bg-surface2/60 text-left leading-none focus:outline-none cursor-zoom-in ${
+        isMulti
+          ? "aspect-square w-full min-w-0"
+          : loaded
+            ? "w-fit max-w-full"
+            : "w-fit max-w-full min-w-[260px] sm:min-w-[340px] min-h-[190px] sm:min-h-[220px]"
+      }`}
+      data-testid={`post-image-${attachment.id}`}
+    >
+      <div
+        aria-hidden="true"
+        className={`pointer-events-none absolute inset-0 bg-gradient-to-br from-surface2 via-surface2/70 to-surface2 transition-opacity duration-200 ease-out ${
+          loaded ? "opacity-0" : "opacity-100 animate-pulse"
+        }`}
+      />
+      <img
+        ref={imgRef}
+        src={src}
+        alt={attachment?.name || "Lampiran foto"}
+        loading={priority ? "eager" : "lazy"}
+        fetchPriority={priority ? "high" : "auto"}
+        decoding="async"
+        onLoad={handleLoad}
+        onError={() => setLoaded(true)}
+        className={`block transition-opacity duration-200 ease-out ${
+          isMulti
+            ? "h-full w-full object-cover group-hover:scale-[1.01] transition-[opacity,transform]"
+            : "h-auto max-h-[420px] w-auto max-w-full object-contain"
+        } ${loaded ? "opacity-100" : "opacity-0"}`}
+      />
+    </button>
+  );
+}
+
+const PostCard = memo(function PostCard({ p, onChange, onDelete, reply, priority = false }) {
   const { me, userMap, isAdmin, t } = useApp();
   const author = userMap[p.author_id];
   const [editing, setEditing] = useState(false);
@@ -1264,21 +1329,13 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply }) {
             {p.attachments?.length > 0 && (
               <div className={`mt-2.5 grid min-w-0 gap-1.5 ${p.attachments.length > 1 ? "w-full grid-cols-2" : "w-fit max-w-full grid-cols-1"}`}>
                 {p.attachments.map((a) => (
-                  <button
+                  <PostAttachmentImage
                     key={a.id}
-                    type="button"
-                    onClick={() => setLightboxImg(a)}
-                    className={`group relative block overflow-hidden rounded-2xl border text-left leading-none focus:outline-none cursor-zoom-in ${p.attachments.length > 1 ? "w-full min-w-0" : "w-fit max-w-full"}`}
-                    data-testid={`post-image-${a.id}`}
-                  >
-                    <img
-                      src={fileUrl(a.id)}
-                      alt={a.name}
-                      loading="lazy"
-                      decoding="async"
-                      className={`block transition-transform duration-200 group-hover:scale-[1.01] ${p.attachments.length > 1 ? "aspect-square w-full object-cover" : "h-auto max-h-[420px] w-auto max-w-full object-contain"}`}
-                    />
-                  </button>
+                    attachment={a}
+                    isMulti={p.attachments.length > 1}
+                    priority={priority}
+                    onOpen={setLightboxImg}
+                  />
                 ))}
               </div>
             )}
@@ -1412,7 +1469,6 @@ function Trending({ compact }) {
         if (Array.isArray(r.data)) {
           setItems(r.data);
           setTrendingCache(r.data);
-          try { localStorage.setItem("circle_cache_trending", JSON.stringify(r.data)); } catch {}
         }
       })
       .catch(() => {});
@@ -1420,10 +1476,11 @@ function Trending({ compact }) {
 
   useEffect(() => { load(); }, [load]);
   useEffect(() => subscribe((e) => {
-    if (Array.isArray(e.trending)) {
+    if (e.type === "bootstrap:beranda" && Array.isArray(e.trending)) {
+      setItems(e.trending);
+    } else if (Array.isArray(e.trending)) {
       setTrendingCache(e.trending);
       setItems(e.trending);
-      try { localStorage.setItem("circle_cache_trending", JSON.stringify(e.trending)); } catch {}
     } else if (e.type === "posts:changed") {
       load();
     }
@@ -1580,7 +1637,6 @@ function Feed({ wideLayout, toggleWideLayout }) {
           setMore(r.data.length === 30);
           if (!tag) {
             setPostsCache(r.data);
-            try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(r.data)); } catch {}
           }
         }
       })
@@ -1590,15 +1646,38 @@ function Feed({ wideLayout, toggleWideLayout }) {
       });
   }, [tag]);
 
+  const didMountTagRef = useRef(tag);
   useEffect(() => {
-    const cached = getPostsCache();
-    const nextCached = tag ? cached.filter((p) => postMatchesTopic(p, tag)) : cached;
-    setPosts(nextCached);
-    setLoadingPosts(nextCached.length === 0);
+    if (didMountTagRef.current !== tag) {
+      didMountTagRef.current = tag;
+      const cached = getPostsCache();
+      const nextCached = tag ? cached.filter((p) => postMatchesTopic(p, tag)) : cached;
+      setPosts(nextCached);
+      setLoadingPosts(nextCached.length === 0);
+    }
     load();
   }, [tag, load]);
 
+  useEffect(() => {
+    if (!Array.isArray(posts) || posts.length === 0) return;
+    const urls = [];
+    for (const p of posts.slice(0, 20)) {
+      for (const att of p?.attachments || []) {
+        if (att?.id) urls.push(fileUrl(att.id));
+      }
+    }
+    if (urls.length > 0) {
+      prewarmImages(urls, { concurrency: 8, maxCount: 36, optimizeAsAvatar: false });
+    }
+  }, [posts]);
+
   useEffect(() => subscribe((e) => {
+    if (e.type === "bootstrap:beranda" && Array.isArray(e.posts)) {
+      const nextList = tag ? e.posts.filter((p) => postMatchesTopic(p, tag)) : e.posts;
+      setPosts((prev) => (prev.length > 0 ? prev : nextList));
+      setLoadingPosts(false);
+      return;
+    }
     if (e.type === "post:new" && e.data) {
       const d = e.data;
       if (d.poll) seedPollCache(d.poll);
@@ -1614,7 +1693,6 @@ function Feed({ wideLayout, toggleWideLayout }) {
           if (!tag) {
             const cleanForCache = next.map(({ _clientKey, _justPosted, ...rest }) => rest);
             setPostsCache(cleanForCache);
-            try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(cleanForCache)); } catch {}
           }
           return next;
         });
@@ -1635,7 +1713,6 @@ function Feed({ wideLayout, toggleWideLayout }) {
           });
           if (!tag) {
             setPostsCache(next);
-            try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(next)); } catch {}
           }
           return next;
         });
@@ -1644,7 +1721,6 @@ function Feed({ wideLayout, toggleWideLayout }) {
           const next = (Array.isArray(ps) ? ps : []).map((x) => (x.id === e.parent.id ? { ...x, ...e.parent } : x));
           if (!tag) {
             setPostsCache(next);
-            try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(next)); } catch {}
           }
           return next;
         });
@@ -1668,7 +1744,6 @@ function Feed({ wideLayout, toggleWideLayout }) {
         });
         if (!tag) {
           setPostsCache(next);
-          try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(next)); } catch {}
         }
         return next;
       });
@@ -1680,7 +1755,6 @@ function Feed({ wideLayout, toggleWideLayout }) {
         }
         if (!tag) {
           setPostsCache(next);
-          try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(next)); } catch {}
         }
         return next;
       });
@@ -1700,7 +1774,6 @@ function Feed({ wideLayout, toggleWideLayout }) {
     if (tag) return;
     const clean = (next || []).map(({ _clientKey, _justPosted, ...rest }) => rest);
     setPostsCache(clean);
-    try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(clean)); } catch {}
   }, [tag]);
 
   const upd = useCallback((np) => {
@@ -1953,10 +2026,11 @@ function Feed({ wideLayout, toggleWideLayout }) {
             </div>
           )
         ) : (
-          posts.map((p) => (
+          posts.map((p, idx) => (
             <PostCard
               key={p._clientKey || p.id}
               p={p}
+              priority={idx < 10}
               onChange={upd}
               onDelete={handleDelete}
             />
@@ -2064,7 +2138,7 @@ function Thread({ pid, wideLayout, toggleWideLayout }) {
         <button onClick={() => navigate("/beranda")} className="flex items-center gap-1.5 text-sm font-semibold text-sub hover:text-ink" data-testid="thread-back-btn"><ArrowLeft size={16} />{tr("beranda_thread_back", "Beranda")}</button>
         <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />
       </div>
-      <PostCard p={t} onChange={(np) => setT((prev) => { const next = { ...prev, ...np }; THREAD_CACHE[pid] = next; return next; })} onDelete={() => navigate("/beranda")} />
+      <PostCard p={t} priority onChange={(np) => setT((prev) => { const next = { ...prev, ...np }; THREAD_CACHE[pid] = next; return next; })} onDelete={() => navigate("/beranda")} />
       <div className="card px-4" data-testid="thread-replies">
         <p className="border-b py-3 text-sm font-bold">{replies.length} {tr("beranda_replies_suffix", "balasan")}</p>
         <div className="divide-y">{replies.map((r) => <PostCard key={r.id} p={r} reply onChange={updReply} onDelete={(id) => setT((prev) => { const nextReplies = (prev.replies || []).filter((x) => x.id !== id); const next = { ...prev, reply_count: nextReplies.length, replies: nextReplies }; THREAD_CACHE[pid] = next; return next; })} />)}</div>
@@ -2083,7 +2157,6 @@ function Thread({ pid, wideLayout, toggleWideLayout }) {
             THREAD_CACHE[pid] = next;
             const updatedPosts = getPostsCache().map((p) => (p.id === pid ? { ...p, reply_count: nextReplies.length, replies_preview: nextReplies.slice(-3) } : p));
             setPostsCache(updatedPosts);
-            try { localStorage.setItem("circle_cache_posts_feed", JSON.stringify(updatedPosts)); } catch {}
             return next;
           });
         }}
@@ -2092,14 +2165,29 @@ function Thread({ pid, wideLayout, toggleWideLayout }) {
   );
 }
 
+let berandaInitialFadeConsumed = false;
+
 export default function Beranda() {
   const { pid } = useParams();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_beranda_wide_layout");
+  const [playInitialFade, setPlayInitialFade] = useState(() => !berandaInitialFadeConsumed);
+
+  useEffect(() => {
+    berandaInitialFadeConsumed = true;
+  }, []);
+
   return (
     <div
       ref={containerRef}
       data-wide={wideLayout ? "true" : "false"}
-      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      onAnimationEnd={(e) => {
+        if (e.target === e.currentTarget && e.animationName === "beranda-fade-in") {
+          setPlayInitialFade(false);
+        }
+      }}
+      className={`expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 ${
+        playInitialFade ? "animate-beranda-enter" : ""
+      }`}
       data-testid="beranda-page"
     >
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px] min-w-0">

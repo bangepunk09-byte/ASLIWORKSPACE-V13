@@ -69,11 +69,12 @@ const NavItem = memo(function NavItem({ item, toPath, compact, unread, onClick }
   }, []);
 
   const scheduleHoverWarm = () => {
+    preloadRoute(resolvedTo);
     if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
     hoverTimerRef.current = setTimeout(() => {
       hoverTimerRef.current = null;
-      warmNavTarget(resolvedTo);
-    }, 130);
+      prefetchRouteData(resolvedTo);
+    }, 40);
   };
   const cancelHoverWarm = () => {
     if (hoverTimerRef.current) {
@@ -92,6 +93,7 @@ const NavItem = memo(function NavItem({ item, toPath, compact, unread, onClick }
         onClick?.(e);
       }}
       onMouseEnter={scheduleHoverWarm}
+      onFocus={scheduleHoverWarm}
       onMouseLeave={cancelHoverWarm}
       onPointerDown={() => {
         cancelHoverWarm();
@@ -636,6 +638,7 @@ function MobileNav({ openSearch }) {
                     to={withRoom(n.to)}
                     onClick={() => setMore(false)}
                     onMouseEnter={() => warmNavTarget(withRoom(n.to))}
+                    onPointerDown={() => warmNavTarget(withRoom(n.to))}
                     onTouchStart={() => warmNavTarget(withRoom(n.to))}
                     data-testid={`more-nav-${n.id}`}
                     className={({ isActive }) =>
@@ -665,6 +668,7 @@ function MobileNav({ openSearch }) {
                     to={withRoom(n.to)}
                     onClick={() => setMore(false)}
                     onMouseEnter={() => warmNavTarget(withRoom(n.to))}
+                    onPointerDown={() => warmNavTarget(withRoom(n.to))}
                     onTouchStart={() => warmNavTarget(withRoom(n.to))}
                     data-testid={`more-nav-${n.id}`}
                     className={({ isActive }) =>
@@ -694,6 +698,7 @@ function MobileNav({ openSearch }) {
                     to={withRoom(n.to)}
                     onClick={() => setMore(false)}
                     onMouseEnter={() => warmNavTarget(withRoom(n.to))}
+                    onPointerDown={() => warmNavTarget(withRoom(n.to))}
                     onTouchStart={() => warmNavTarget(withRoom(n.to))}
                     data-testid={`more-nav-${n.id}`}
                     className="flex h-12 items-center gap-2.5 rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/60 px-3.5 text-xs font-semibold text-ink hover:bg-surface2"
@@ -751,7 +756,7 @@ function MobileNav({ openSearch }) {
 }
 
 export default function Shell() {
-  const { prefs, topNotif, closeTopNotif } = useApp();
+  const { prefs, ws, topNotif, closeTopNotif } = useApp();
   const [search, setSearch] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [compact, setCompactState] = useState(() => window.innerWidth < 1024 || !!prefs.sidebar_compact);
@@ -806,15 +811,16 @@ export default function Shell() {
     return () => window.removeEventListener("resize", r);
   }, []);
   const setCompact = setCompactState;
-  const resolvedThemeMode = resolveMode(prefs?.theme_mode || "light");
+  const resolvedThemeMode = resolveMode(prefs?.theme_mode || ws?.theme?.default_mode || "light");
+  const effectiveBackground = prefs?.background || ws?.theme?.default_background;
   const pageBgLayer = useMemo(
     () =>
       bgLayer(
-        prefs?.background,
-        prefs?.background?.file_id ? fileUrl(prefs.background.file_id) : null,
+        effectiveBackground,
+        effectiveBackground?.file_id ? fileUrl(effectiveBackground.file_id) : null,
         resolvedThemeMode
       ),
-    [prefs?.background, resolvedThemeMode]
+    [effectiveBackground, resolvedThemeMode]
   );
 
   return (

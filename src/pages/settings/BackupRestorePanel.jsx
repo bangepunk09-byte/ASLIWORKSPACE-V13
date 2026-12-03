@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
+import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../../lib/roomContext";
 import { useApp } from "../../context/AppContext";
 import {
   firebaseAuth,
@@ -52,28 +53,43 @@ import {
 } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 
+let BACKUP_CACHE_ROOM = null;
 let BACKUP_SUMMARY_CACHE = null;
 let AUTO_BACKUP_CACHE = null;
 let CLOUD_BACKUPS_CACHE = null;
 let DIAG_SOURCES_CACHE = null;
 let FB_USER_HINT_CACHE = null;
-
-try {
-  const s = localStorage.getItem("circle_admin_backup_summary");
-  if (s) BACKUP_SUMMARY_CACHE = JSON.parse(s);
-  const a = localStorage.getItem("circle_admin_auto_backup");
-  if (a) AUTO_BACKUP_CACHE = JSON.parse(a);
-  const c = localStorage.getItem("circle_admin_cloud_backups");
-  if (c) CLOUD_BACKUPS_CACHE = JSON.parse(c);
-  const d = localStorage.getItem("circle_admin_diag_sources");
-  if (d) DIAG_SOURCES_CACHE = JSON.parse(d);
-  const f = localStorage.getItem("circle_admin_fb_user_hint");
-  if (f) FB_USER_HINT_CACHE = JSON.parse(f);
-} catch {}
-
 let lastBackupPrefetchAt = 0;
 
+function ensureBackupCacheRoom() {
+  const rid = getActiveRoomSlug();
+  if (BACKUP_CACHE_ROOM === rid) return rid;
+  BACKUP_CACHE_ROOM = rid;
+  lastBackupPrefetchAt = 0;
+  BACKUP_SUMMARY_CACHE = null;
+  AUTO_BACKUP_CACHE = null;
+  CLOUD_BACKUPS_CACHE = null;
+  DIAG_SOURCES_CACHE = null;
+  FB_USER_HINT_CACHE = null;
+  try {
+    const s = localStorage.getItem(roomStorageKey("circle_admin_backup_summary", rid));
+    if (s) BACKUP_SUMMARY_CACHE = JSON.parse(s);
+    const a = localStorage.getItem(roomStorageKey("circle_admin_auto_backup", rid));
+    if (a) AUTO_BACKUP_CACHE = JSON.parse(a);
+    const c = localStorage.getItem(roomStorageKey("circle_admin_cloud_backups", rid));
+    if (c) CLOUD_BACKUPS_CACHE = JSON.parse(c);
+    const d = localStorage.getItem(roomStorageKey("circle_admin_diag_sources", rid));
+    if (d) DIAG_SOURCES_CACHE = JSON.parse(d);
+    const f = localStorage.getItem(roomStorageKey("circle_admin_fb_user_hint", rid));
+    if (f) FB_USER_HINT_CACHE = JSON.parse(f);
+  } catch {}
+  return rid;
+}
+
+ensureBackupCacheRoom();
+
 export async function prefetchBackupSummary() {
+  const rid = ensureBackupCacheRoom();
   const now = Date.now();
   if (now - lastBackupPrefetchAt < 8000 && BACKUP_SUMMARY_CACHE && DIAG_SOURCES_CACHE) {
     return BACKUP_SUMMARY_CACHE;
@@ -81,31 +97,34 @@ export async function prefetchBackupSummary() {
   lastBackupPrefetchAt = now;
   const tasks = [
     api.get("/admin/backup/summary").then(({ data }) => {
+      if (getActiveRoomSlug() !== rid) return;
       if (data?.summary) {
         BACKUP_SUMMARY_CACHE = data.summary;
-        try { localStorage.setItem("circle_admin_backup_summary", JSON.stringify(data.summary)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_backup_summary", rid), JSON.stringify(data.summary)); } catch {}
       }
       if (data?.auto_backup) {
         AUTO_BACKUP_CACHE = data.auto_backup;
-        try { localStorage.setItem("circle_admin_auto_backup", JSON.stringify(data.auto_backup)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_auto_backup", rid), JSON.stringify(data.auto_backup)); } catch {}
       }
     }),
     inspectLocalMirrorSources().then((localInfo) => {
+      if (getActiveRoomSlug() !== rid) return;
       if (localInfo) {
         DIAG_SOURCES_CACHE = localInfo;
-        try { localStorage.setItem("circle_admin_diag_sources", JSON.stringify(localInfo)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_diag_sources", rid), JSON.stringify(localInfo)); } catch {}
       }
     }),
   ];
   if (firebaseAuth.currentUser) {
     const u = { uid: firebaseAuth.currentUser.uid, email: firebaseAuth.currentUser.email || "" };
     FB_USER_HINT_CACHE = u;
-    try { localStorage.setItem("circle_admin_fb_user_hint", JSON.stringify(u)); } catch {}
+    try { localStorage.setItem(roomStorageKey("circle_admin_fb_user_hint", rid), JSON.stringify(u)); } catch {}
     tasks.push(
       listFirestoreBackups().then((rows) => {
+        if (getActiveRoomSlug() !== rid) return;
         if (Array.isArray(rows)) {
           CLOUD_BACKUPS_CACHE = rows;
-          try { localStorage.setItem("circle_admin_cloud_backups", JSON.stringify(rows)); } catch {}
+          try { localStorage.setItem(roomStorageKey("circle_admin_cloud_backups", rid), JSON.stringify(rows)); } catch {}
         }
       })
     );
@@ -116,6 +135,8 @@ export async function prefetchBackupSummary() {
 
 function clearWorkspaceCaches() {
   try {
+    const rid = getActiveRoomSlug();
+    const roomPrefix = `${rid}::`;
     const prefixes = [
       "circle_tasks_cache",
       "circle_cache_tasks",
@@ -125,19 +146,27 @@ function clearWorkspaceCaches() {
       "circle_cache_posts",
       "circle_posts_cache",
       "circle_cache_meetings",
+      "circle_meetings_cache",
       "circle_cache_conversations",
       "circle_convs_cache",
       "circle_drive_shortcuts_cache",
-      "circle_stats_team_cache",
+      "circle_stats_team",
       "circle_org_units_cache",
       "circle_admin_",
       "circle_boards_cache",
       "circle_notifications_cache",
       "circle_labels_cache",
+      "circle_marketplace_",
     ];
     for (let i = localStorage.length - 1; i >= 0; i -= 1) {
       const k = localStorage.key(i);
-      if (k && prefixes.some((p) => k.startsWith(p))) {
+      if (!k) continue;
+      if (k.startsWith(roomPrefix)) {
+        const unprefixed = k.slice(roomPrefix.length);
+        if (prefixes.some((p) => unprefixed.startsWith(p))) {
+          localStorage.removeItem(k);
+        }
+      } else if (rid === DEFAULT_ROOM_SLUG && prefixes.some((p) => k.startsWith(p))) {
         localStorage.removeItem(k);
       }
     }
@@ -453,11 +482,12 @@ export default function BackupRestorePanel() {
 
   const scanRecoverySources = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setScanningDiag(true);
+    const activeSlug = ensureBackupCacheRoom();
     try {
       const localInfo = await inspectLocalMirrorSources();
-      if (localInfo) {
+      if (localInfo && getActiveRoomSlug() === activeSlug) {
         DIAG_SOURCES_CACHE = localInfo;
-        try { localStorage.setItem("circle_admin_diag_sources", JSON.stringify(localInfo)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_diag_sources", activeSlug), JSON.stringify(localInfo)); } catch {}
         setDiagSources(localInfo);
       }
     } catch {
@@ -499,17 +529,19 @@ export default function BackupRestorePanel() {
 
   const fetchSummary = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoadingSummary(true);
+    const activeSlug = ensureBackupCacheRoom();
     try {
       const { data } = await api.get("/admin/backup/summary");
+      if (getActiveRoomSlug() !== activeSlug) return;
       const next = data?.summary || null;
       if (next) {
         BACKUP_SUMMARY_CACHE = next;
-        try { localStorage.setItem("circle_admin_backup_summary", JSON.stringify(next)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_backup_summary", activeSlug), JSON.stringify(next)); } catch {}
       }
       setSummary(next);
       if (data?.auto_backup) {
         AUTO_BACKUP_CACHE = data.auto_backup;
-        try { localStorage.setItem("circle_admin_auto_backup", JSON.stringify(data.auto_backup)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_auto_backup", activeSlug), JSON.stringify(data.auto_backup)); } catch {}
         if (data.auto_backup.config) setAutoConfig(data.auto_backup.config);
         if (Array.isArray(data.auto_backup.snapshots)) setAutoSnapshots(data.auto_backup.snapshots);
       }
@@ -527,12 +559,14 @@ export default function BackupRestorePanel() {
       setCloudBackups([]);
       return;
     }
+    const activeSlug = ensureBackupCacheRoom();
     setLoadingCloud(true);
     setCloudError("");
     try {
       const rows = await listFirestoreBackups();
+      if (getActiveRoomSlug() !== activeSlug) return;
       CLOUD_BACKUPS_CACHE = rows;
-      try { localStorage.setItem("circle_admin_cloud_backups", JSON.stringify(rows)); } catch {}
+      try { localStorage.setItem(roomStorageKey("circle_admin_cloud_backups", activeSlug), JSON.stringify(rows)); } catch {}
       setCloudBackups(rows);
     } catch (e) {
       const rawMsg = e?.message || "";
@@ -561,15 +595,16 @@ export default function BackupRestorePanel() {
 
   useEffect(() => {
     const unsub = subscribeFirebaseAuth((user) => {
+      const activeSlug = ensureBackupCacheRoom();
       setFbUser(user || null);
       if (user) {
         const hint = { uid: user.uid, email: user.email || "" };
         FB_USER_HINT_CACHE = hint;
-        try { localStorage.setItem("circle_admin_fb_user_hint", JSON.stringify(hint)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_fb_user_hint", activeSlug), JSON.stringify(hint)); } catch {}
         fetchCloudSnapshots(user);
       } else {
         FB_USER_HINT_CACHE = null;
-        try { localStorage.removeItem("circle_admin_fb_user_hint"); } catch {}
+        try { localStorage.removeItem(roomStorageKey("circle_admin_fb_user_hint", activeSlug)); } catch {}
         setCloudBackups([]);
       }
     });
@@ -578,6 +613,7 @@ export default function BackupRestorePanel() {
 
   const handleUpdateAutoConfig = async (patch) => {
     setSavingAutoCfg(true);
+    const activeSlug = ensureBackupCacheRoom();
     const prev = autoConfig;
     const optimistic = { ...autoConfig, ...patch };
     setAutoConfig(optimistic);
@@ -586,7 +622,7 @@ export default function BackupRestorePanel() {
       if (data?.config) {
         setAutoConfig(data.config);
         AUTO_BACKUP_CACHE = { ...(AUTO_BACKUP_CACHE || {}), config: data.config, snapshots: autoSnapshots };
-        try { localStorage.setItem("circle_admin_auto_backup", JSON.stringify(AUTO_BACKUP_CACHE)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_auto_backup", activeSlug), JSON.stringify(AUTO_BACKUP_CACHE)); } catch {}
       }
       toast.success("Pengaturan Auto Backup Harian diperbarui.");
     } catch (e) {
@@ -599,6 +635,7 @@ export default function BackupRestorePanel() {
 
   const handleRunAutoBackupNow = async () => {
     setRunningAutoNow(true);
+    const activeSlug = ensureBackupCacheRoom();
     try {
       const { data } = await api.post("/admin/backup/auto/run");
       if (data?.config) setAutoConfig(data.config);
@@ -607,7 +644,7 @@ export default function BackupRestorePanel() {
         config: data?.config || autoConfig,
         snapshots: data?.snapshots || autoSnapshots,
       };
-      try { localStorage.setItem("circle_admin_auto_backup", JSON.stringify(AUTO_BACKUP_CACHE)); } catch {}
+      try { localStorage.setItem(roomStorageKey("circle_admin_auto_backup", activeSlug), JSON.stringify(AUTO_BACKUP_CACHE)); } catch {}
       toast.success(`Backup harian tersimpan ke folder ${data?.snapshot?.folderPath || "hari ini"}!`);
     } catch (e) {
       toast.error(errMsg(e, "Gagal menjalankan backup ke folder hari ini"));
@@ -656,12 +693,13 @@ export default function BackupRestorePanel() {
   };
 
   const handleDeleteAutoSnapshot = async (snap) => {
+    const activeSlug = ensureBackupCacheRoom();
     try {
       const { data } = await api.delete(`/admin/backup/auto/snapshot/${encodeURIComponent(snap.id)}`);
       if (Array.isArray(data?.snapshots)) {
         setAutoSnapshots(data.snapshots);
         AUTO_BACKUP_CACHE = { config: autoConfig, snapshots: data.snapshots };
-        try { localStorage.setItem("circle_admin_auto_backup", JSON.stringify(AUTO_BACKUP_CACHE)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_auto_backup", activeSlug), JSON.stringify(AUTO_BACKUP_CACHE)); } catch {}
       }
       toast.success("Snapshot harian dihapus.");
     } catch (e) {

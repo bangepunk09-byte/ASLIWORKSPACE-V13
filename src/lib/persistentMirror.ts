@@ -39,6 +39,8 @@ export {
   removeAccountFromVault,
 };
 
+import { DEFAULT_ROOM_SLUG, getActiveRoomSlug, roomStorageKey } from './roomContext';
+
 const IDB_NAME = 'circle_persistent_mirror_v1';
 const IDB_STORE = 'snapshots';
 const MIRROR_KEY = 'latest_workspace_mirror';
@@ -47,7 +49,24 @@ const DELETED_TASK_IDS_KEY = 'circle_deleted_task_ids_v1';
 const DELETED_CP_TEMPLATE_IDS_KEY = 'circle_deleted_cp_template_ids_v1';
 const DELETED_ENTITY_IDS_KEY = 'circle_deleted_entity_ids_v1';
 
+function isDefaultActiveRoom(): boolean {
+  return getActiveRoomSlug() === DEFAULT_ROOM_SLUG;
+}
+
+function getActiveMirrorKeys(): { latestKey: string; richestKey: string; slug: string } {
+  const slug = getActiveRoomSlug();
+  if (slug === DEFAULT_ROOM_SLUG) {
+    return { latestKey: MIRROR_KEY, richestKey: RICHEST_MIRROR_KEY, slug };
+  }
+  return {
+    latestKey: `${MIRROR_KEY}::${slug}`,
+    richestKey: `${RICHEST_MIRROR_KEY}::${slug}`,
+    slug,
+  };
+}
+
 export interface PersistentMirrorEnvelope {
+  room_slug?: string;
   snapshot: any;
   snapshot_sig?: string;
   revision: number;
@@ -498,6 +517,12 @@ function harvestAllLocalStorageCaches(): LocalCacheHarvest {
     return harvest;
   }
 
+  // Strictly isolate localStorage cache harvesting per room:
+  // Non-default tenant rooms must NEVER harvest legacy unscoped (asli-workspace) caches or global vault accounts.
+  if (!isDefaultActiveRoom()) {
+    return harvest;
+  }
+
   const readJsonArray = (key: string): any[] => {
     try {
       const raw = localStorage.getItem(key);
@@ -639,25 +664,34 @@ function harvestAllLocalStorageCaches(): LocalCacheHarvest {
 }
 
 let cachedBootHarvest: LocalCacheHarvest | null = null;
+let cachedBootHarvestSlug: string | null = null;
 function getBootHarvest(): LocalCacheHarvest {
-  if (!cachedBootHarvest) {
+  const slug = getActiveRoomSlug();
+  if (!cachedBootHarvest || cachedBootHarvestSlug !== slug) {
+    cachedBootHarvestSlug = slug;
     cachedBootHarvest = harvestAllLocalStorageCaches();
   }
   return cachedBootHarvest;
 }
 
 let inFlightPersistenceStatus: Promise<any> | null = null;
-let cachedPersistenceStatus: { data: any; at: number } | null = null;
+let cachedPersistenceStatus: { data: any; at: number; slug: string } | null = null;
 async function fetchPersistenceStatus(api: any, forceRefresh = false): Promise<any> {
   const now = Date.now();
-  if (!forceRefresh && cachedPersistenceStatus && now - cachedPersistenceStatus.at < 4000) {
+  const slug = getActiveRoomSlug();
+  if (
+    !forceRefresh &&
+    cachedPersistenceStatus &&
+    cachedPersistenceStatus.slug === slug &&
+    now - cachedPersistenceStatus.at < 4000
+  ) {
     return cachedPersistenceStatus.data;
   }
   if (inFlightPersistenceStatus) return inFlightPersistenceStatus;
   inFlightPersistenceStatus = api
     .get('/workspace/persistence-status')
     .then((res: any) => {
-      cachedPersistenceStatus = { data: res?.data, at: Date.now() };
+      cachedPersistenceStatus = { data: res?.data, at: Date.now(), slug };
       const serverPausedUntil = Number(res?.data?.firestore_quota_paused_until || 0);
       if (serverPausedUntil > Date.now()) {
         loadFirestoreBackup()
@@ -817,58 +851,62 @@ function mergeHarvestIntoSnapshotPayload(basePayload: any, harvest: LocalCacheHa
 
 export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Promise<void> {
   if (!envelope?.snapshot) return;
+  const { latestKey, richestKey, slug: activeSlug } = getActiveMirrorKeys();
+  const isDefault = activeSlug === DEFAULT_ROOM_SLUG;
   try {
-    const snapUsers = envelope.snapshot?.data?.users || envelope.snapshot?.users;
-    const delIds = envelope.snapshot?.data?.deleted_user_ids || [];
-    const delEmails = envelope.snapshot?.data?.deleted_user_emails || [];
-    const delTaskIds =
-      envelope.snapshot?.data?.deleted_task_ids || envelope.snapshot?.deleted_task_ids || [];
-    const delTplIds = [
-      ...(Array.isArray(envelope.snapshot?.data?.deleted_checkpoint_template_ids)
-        ? envelope.snapshot.data.deleted_checkpoint_template_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.data?.workspace?.deleted_checkpoint_template_ids)
-        ? envelope.snapshot.data.workspace.deleted_checkpoint_template_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.deleted_checkpoint_template_ids)
-        ? envelope.snapshot.deleted_checkpoint_template_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.workspace?.deleted_checkpoint_template_ids)
-        ? envelope.snapshot.workspace.deleted_checkpoint_template_ids
-        : []),
-    ];
-    const delEntityIds = [
-      ...(Array.isArray(envelope.snapshot?.data?.deleted_entity_ids)
-        ? envelope.snapshot.data.deleted_entity_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.data?.deleted_note_ids)
-        ? envelope.snapshot.data.deleted_note_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.data?.deleted_meeting_ids)
-        ? envelope.snapshot.data.deleted_meeting_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.data?.deleted_gcal_ids)
-        ? envelope.snapshot.data.deleted_gcal_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.deleted_entity_ids)
-        ? envelope.snapshot.deleted_entity_ids
-        : []),
-      ...(Array.isArray(envelope.snapshot?.deleted_note_ids)
-        ? envelope.snapshot.deleted_note_ids
-        : []),
-    ];
-    pruneDeletedAccountsFromVault(delIds, delEmails);
-    if (Array.isArray(delTaskIds) && delTaskIds.length > 0) {
-      recordDeletedTaskIds(delTaskIds);
-    }
-    if (delTplIds.length > 0) {
-      recordDeletedCheckpointTemplateIds(delTplIds);
-    }
-    if (delEntityIds.length > 0) {
-      recordDeletedEntityIds(delEntityIds);
-    }
-    if (Array.isArray(snapUsers)) {
-      upsertAccountsListInVault(snapUsers);
+    if (isDefault) {
+      const snapUsers = envelope.snapshot?.data?.users || envelope.snapshot?.users;
+      const delIds = envelope.snapshot?.data?.deleted_user_ids || [];
+      const delEmails = envelope.snapshot?.data?.deleted_user_emails || [];
+      const delTaskIds =
+        envelope.snapshot?.data?.deleted_task_ids || envelope.snapshot?.deleted_task_ids || [];
+      const delTplIds = [
+        ...(Array.isArray(envelope.snapshot?.data?.deleted_checkpoint_template_ids)
+          ? envelope.snapshot.data.deleted_checkpoint_template_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.data?.workspace?.deleted_checkpoint_template_ids)
+          ? envelope.snapshot.data.workspace.deleted_checkpoint_template_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.deleted_checkpoint_template_ids)
+          ? envelope.snapshot.deleted_checkpoint_template_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.workspace?.deleted_checkpoint_template_ids)
+          ? envelope.snapshot.workspace.deleted_checkpoint_template_ids
+          : []),
+      ];
+      const delEntityIds = [
+        ...(Array.isArray(envelope.snapshot?.data?.deleted_entity_ids)
+          ? envelope.snapshot.data.deleted_entity_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.data?.deleted_note_ids)
+          ? envelope.snapshot.data.deleted_note_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.data?.deleted_meeting_ids)
+          ? envelope.snapshot.data.deleted_meeting_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.data?.deleted_gcal_ids)
+          ? envelope.snapshot.data.deleted_gcal_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.deleted_entity_ids)
+          ? envelope.snapshot.deleted_entity_ids
+          : []),
+        ...(Array.isArray(envelope.snapshot?.deleted_note_ids)
+          ? envelope.snapshot.deleted_note_ids
+          : []),
+      ];
+      pruneDeletedAccountsFromVault(delIds, delEmails);
+      if (Array.isArray(delTaskIds) && delTaskIds.length > 0) {
+        recordDeletedTaskIds(delTaskIds);
+      }
+      if (delTplIds.length > 0) {
+        recordDeletedCheckpointTemplateIds(delTplIds);
+      }
+      if (delEntityIds.length > 0) {
+        recordDeletedEntityIds(delEntityIds);
+      }
+      if (Array.isArray(snapUsers)) {
+        upsertAccountsListInVault(snapUsers);
+      }
     }
   } catch {}
   const db = await openMirrorDb();
@@ -881,8 +919,8 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
     try {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const store = tx.objectStore(IDB_STORE);
-      const reqLatest = store.get(MIRROR_KEY);
-      const reqRichest = store.get(RICHEST_MIRROR_KEY);
+      const reqLatest = store.get(latestKey);
+      const reqRichest = store.get(richestKey);
       let latest: PersistentMirrorEnvelope | null = null;
       let richest: PersistentMirrorEnvelope | null = null;
       reqLatest.onsuccess = () => {
@@ -1037,6 +1075,7 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
 
   const finalEnvelope: PersistentMirrorEnvelope = {
     ...envelope,
+    room_slug: activeSlug,
     snapshot: mergedSnapshot,
   };
 
@@ -1056,9 +1095,9 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
     try {
       const tx = db.transaction(IDB_STORE, 'readwrite');
       const store = tx.objectStore(IDB_STORE);
-      store.put(finalEnvelope, MIRROR_KEY);
+      store.put(finalEnvelope, latestKey);
       if (shouldUpdateRichest && hasMeaningfulWorkspaceData(mergedSnapshot)) {
-        store.put(finalEnvelope, RICHEST_MIRROR_KEY);
+        store.put(finalEnvelope, richestKey);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
@@ -1069,14 +1108,16 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
 }
 
 export async function loadMirrorSnapshot(): Promise<PersistentMirrorEnvelope | null> {
+  const { latestKey, richestKey, slug: activeSlug } = getActiveMirrorKeys();
+  const isDefault = activeSlug === DEFAULT_ROOM_SLUG;
   const db = await openMirrorDb();
   if (!db) return null;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(IDB_STORE, 'readonly');
       const store = tx.objectStore(IDB_STORE);
-      const reqLatest = store.get(MIRROR_KEY);
-      const reqRichest = store.get(RICHEST_MIRROR_KEY);
+      const reqLatest = store.get(latestKey);
+      const reqRichest = store.get(richestKey);
       let latest: PersistentMirrorEnvelope | null = null;
       let richest: PersistentMirrorEnvelope | null = null;
       reqLatest.onsuccess = () => {
@@ -1086,6 +1127,13 @@ export async function loadMirrorSnapshot(): Promise<PersistentMirrorEnvelope | n
         richest = (reqRichest.result as PersistentMirrorEnvelope) || null;
       };
       tx.oncomplete = () => {
+        // Strict tenant boundary: reject envelopes belonging to another room
+        if (latest && latest.room_slug && latest.room_slug !== activeSlug) latest = null;
+        if (richest && richest.room_slug && richest.room_slug !== activeSlug) richest = null;
+        if (!isDefault) {
+          if (latest && !latest.room_slug) latest = null;
+          if (richest && !richest.room_slug) richest = null;
+        }
         let env = latest || richest || null;
         if (latest?.snapshot && richest?.snapshot) {
           env = {
@@ -1131,9 +1179,11 @@ export async function loadMirrorSnapshot(): Promise<PersistentMirrorEnvelope | n
               );
             }
           }
-          pruneDeletedAccountsFromVault(delIds, delEmails);
-          if (Array.isArray(snapUsers)) {
-            upsertAccountsListInVault(snapUsers);
+          if (isDefault) {
+            pruneDeletedAccountsFromVault(delIds, delEmails);
+            if (Array.isArray(snapUsers)) {
+              upsertAccountsListInVault(snapUsers);
+            }
           }
         } catch {}
         resolve(env);
@@ -1149,7 +1199,7 @@ const LAST_UPLOADED_SIG_KEY = 'circle_firestore_last_uploaded_sig_v1';
 
 function readPersistedUploadedSig(): string {
   try {
-    return localStorage.getItem(LAST_UPLOADED_SIG_KEY) || '';
+    return localStorage.getItem(roomStorageKey(LAST_UPLOADED_SIG_KEY)) || '';
   } catch {
     return '';
   }
@@ -1157,12 +1207,13 @@ function readPersistedUploadedSig(): string {
 
 function writePersistedUploadedSig(sig: string): void {
   try {
-    localStorage.setItem(LAST_UPLOADED_SIG_KEY, sig);
+    localStorage.setItem(roomStorageKey(LAST_UPLOADED_SIG_KEY), sig);
   } catch {}
 }
 
 let inFlightHydrate: Promise<boolean> | null = null;
 let lastSyncedRevision = -1;
+let lastSyncedRoomSlug = '';
 let lastFirestoreUploadedSig = readPersistedUploadedSig();
 let lastFirestoreSyncAt = 0;
 
@@ -1171,7 +1222,29 @@ let pendingResyncAfterFlight = false;
 let pendingResyncForce = false;
 let realtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
+export function resetMirrorRuntimeState(): void {
+  if (realtimeSyncTimer) {
+    clearTimeout(realtimeSyncTimer);
+    realtimeSyncTimer = null;
+  }
+  cachedBootHarvest = null;
+  cachedBootHarvestSlug = null;
+  cachedPersistenceStatus = null;
+  inFlightPersistenceStatus = null;
+  inFlightHydrate = null;
+  inFlightMirrorSync = null;
+  pendingResyncAfterFlight = false;
+  pendingResyncForce = false;
+  lastSyncedRevision = -1;
+  lastSyncedRoomSlug = getActiveRoomSlug();
+  lastFirestoreUploadedSig = readPersistedUploadedSig();
+  setInitialHydrateCompleted(false);
+}
+
 export async function rehydrateIfServerRestarted(api: any): Promise<boolean> {
+  if (!isDefaultActiveRoom()) {
+    return false;
+  }
   try {
     const status = await fetchPersistenceStatus(api, true);
     const serverTasksCount = Number(status?.counts?.tasks || 0);
@@ -1268,11 +1341,22 @@ export async function forceHydrateFromLocalSources(
 }
 
 export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
+  // STRICT MULTI-TENANT ISOLATION:
+  // Non-default tenant rooms are independently persisted per-room on the server/database.
+  // Never auto-hydrate a non-default room from browser IndexedDB/localStorage/Firestore mirrors.
+  if (!isDefaultActiveRoom()) {
+    setInitialHydrateCompleted(true);
+    return false;
+  }
   if (inFlightHydrate) return inFlightHydrate;
 
   inFlightHydrate = (async () => {
     try {
       const status = await fetchPersistenceStatus(api, false);
+      if (status?.room_slug && status.room_slug !== DEFAULT_ROOM_SLUG) {
+        setInitialHydrateCompleted(true);
+        return false;
+      }
       const deletedIdsList = Array.isArray(status?.deleted_user_ids)
         ? status.deleted_user_ids
         : [];
@@ -1680,6 +1764,7 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
       }
 
       const { data: res } = await api.post('/workspace/auto-hydrate', {
+        room_slug: getActiveRoomSlug(),
         snapshot: enrichedPayload,
         snapshot_sig: chosenSig,
         revision: chosenRev,
@@ -1711,6 +1796,16 @@ export async function syncWorkspaceMirror(
   onPulledCloud?: () => void,
   manualForce = false
 ): Promise<{ pulledNewFromShared?: boolean } | null> {
+  const activeSlug = getActiveRoomSlug();
+  if (activeSlug !== DEFAULT_ROOM_SLUG) {
+    // Non-default tenant rooms are strictly isolated on the server & PostgreSQL per-room.
+    // Do not sync them to the legacy global IndexedDB/Firestore mirror.
+    return { pulledNewFromShared: false };
+  }
+  if (lastSyncedRoomSlug && lastSyncedRoomSlug !== activeSlug) {
+    lastSyncedRevision = -1;
+  }
+  lastSyncedRoomSlug = activeSlug;
   if (inFlightMirrorSync) {
     pendingResyncAfterFlight = true;
     if (force) pendingResyncForce = true;
@@ -1725,6 +1820,9 @@ export async function syncWorkspaceMirror(
       }
 
       const status = await fetchPersistenceStatus(api, Boolean(force || manualForce));
+      if (status?.room_slug && status.room_slug !== DEFAULT_ROOM_SLUG) {
+        return { pulledNewFromShared: false };
+      }
       const rev = Number(status?.revision || 0);
       const statusCounts = status?.counts || {};
       const currentUploadSig = `${rev}|${status?.last_mutated_at || ''}|${Number(statusCounts.tasks || 0)}|${Number(statusCounts.messages || 0)}|${Number(statusCounts.posts || 0)}|${Number(statusCounts.users || 0)}`;

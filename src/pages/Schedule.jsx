@@ -4,6 +4,7 @@ import { format, parseISO, addDays, startOfWeek } from "date-fns";
 import { id as localeId } from "date-fns/locale";
 import { toast } from "sonner";
 import { api, errMsg } from "../lib/api";
+import { getActiveRoomSlug, roomStorageKey } from "../lib/roomContext";
 import { useApp } from "../context/AppContext";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, AccentButton, GhostButton, ExpandWidthButton, PageHeader } from "../components/common";
@@ -21,28 +22,40 @@ import {
   dedupeMeetingsList,
 } from "../lib/meetingDedupe";
 
+let DELETED_MEETING_ROOM = null;
 const DELETED_MEETING_IDS = new Set();
 const DELETED_MEETING_KEYS = new Set();
 
-try {
-  const savedDelIds = localStorage.getItem("circle_deleted_meeting_ids");
-  if (savedDelIds) {
-    JSON.parse(savedDelIds).forEach((x) => x && DELETED_MEETING_IDS.add(String(x)));
-  }
-  const savedDelKeys = localStorage.getItem("circle_deleted_meeting_keys");
-  if (savedDelKeys) {
-    JSON.parse(savedDelKeys).forEach((x) => x && DELETED_MEETING_KEYS.add(String(x)));
-  }
-} catch {}
+function ensureDeletedMeetingsLoadedForRoom() {
+  const rid = getActiveRoomSlug();
+  if (DELETED_MEETING_ROOM === rid) return;
+  DELETED_MEETING_ROOM = rid;
+  DELETED_MEETING_IDS.clear();
+  DELETED_MEETING_KEYS.clear();
+  try {
+    const savedDelIds = localStorage.getItem(roomStorageKey("circle_deleted_meeting_ids", rid));
+    if (savedDelIds) {
+      JSON.parse(savedDelIds).forEach((x) => x && DELETED_MEETING_IDS.add(String(x)));
+    }
+    const savedDelKeys = localStorage.getItem(roomStorageKey("circle_deleted_meeting_keys", rid));
+    if (savedDelKeys) {
+      JSON.parse(savedDelKeys).forEach((x) => x && DELETED_MEETING_KEYS.add(String(x)));
+    }
+  } catch {}
+}
+
+ensureDeletedMeetingsLoadedForRoom();
 
 function persistDeletedMeetings() {
   try {
-    localStorage.setItem("circle_deleted_meeting_ids", JSON.stringify(Array.from(DELETED_MEETING_IDS)));
-    localStorage.setItem("circle_deleted_meeting_keys", JSON.stringify(Array.from(DELETED_MEETING_KEYS)));
+    const rid = getActiveRoomSlug();
+    localStorage.setItem(roomStorageKey("circle_deleted_meeting_ids", rid), JSON.stringify(Array.from(DELETED_MEETING_IDS)));
+    localStorage.setItem(roomStorageKey("circle_deleted_meeting_keys", rid), JSON.stringify(Array.from(DELETED_MEETING_KEYS)));
   } catch {}
 }
 
 function isMeetingDeleted(m) {
+  ensureDeletedMeetingsLoadedForRoom();
   if (!m) return true;
   const canonicalGcal = extractCanonicalGcalId(m);
   const rawGcal = String(m.gcal_event_id || (String(m.id || "").startsWith("gcal_") ? String(m.id).replace(/^gcal_/, "") : "")).trim();
@@ -64,7 +77,8 @@ function filterAndDedupeMeetings(list = [], currentUid = null) {
 
 const MEETINGS_CACHE_BY_UID = new Map();
 function getMeetingsCacheForUid(uid) {
-  const key = `circle_meetings_cache_${uid || "default"}`;
+  const rid = getActiveRoomSlug();
+  const key = roomStorageKey(`circle_meetings_cache_${uid || "default"}`, rid);
   if (MEETINGS_CACHE_BY_UID.has(key)) return MEETINGS_CACHE_BY_UID.get(key);
   try {
     const cached = localStorage.getItem(key);
@@ -81,11 +95,11 @@ function getMeetingsCacheForUid(uid) {
 }
 
 function setMeetingsCacheForUid(uid, list) {
-  const key = `circle_meetings_cache_${uid || "default"}`;
+  const rid = getActiveRoomSlug();
+  const key = roomStorageKey(`circle_meetings_cache_${uid || "default"}`, rid);
   MEETINGS_CACHE_BY_UID.set(key, list);
   try {
     localStorage.setItem(key, JSON.stringify(list));
-    localStorage.removeItem("circle_meetings_cache");
   } catch {}
 }
 

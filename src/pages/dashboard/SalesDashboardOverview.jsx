@@ -403,16 +403,23 @@ export default function SalesDashboardOverview({
 
   if (!overview || (loading && deals.length === 0)) {
     return (
-      <div className="space-y-5" data-testid="sales-dashboard-loading">
+      <div className="space-y-5 animate-skeleton-fade" data-testid="sales-dashboard-loading">
         <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-24 sm:h-28 animate-pulse rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5"
-            />
+              className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 p-3.5 sm:p-5 space-y-3"
+            >
+              <div className="h-3 w-24 rounded-full bg-surface2 animate-pulse" />
+              <div className="h-6 w-28 rounded-lg bg-surface2 animate-pulse" />
+              <div className="h-2.5 w-32 rounded-full bg-surface2/80 animate-pulse" />
+            </div>
           ))}
         </div>
-        <div className="h-72 animate-pulse rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900" />
+        <div className="h-72 rounded-2xl border border-border bg-surface/85 p-5 space-y-4">
+          <div className="h-4 w-48 rounded-full bg-surface2 animate-pulse" />
+          <div className="h-48 w-full rounded-xl bg-surface2/70 animate-pulse" />
+        </div>
       </div>
     );
   }
@@ -1143,7 +1150,7 @@ export default function SalesDashboardOverview({
   };
 
   return (
-    <div className={sectionGap} data-testid="sales-dashboard-overview">
+    <div className={`${sectionGap} animate-dashboard-section animate-dashboard-stagger`} data-testid="sales-dashboard-overview">
       {visibleOrder.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center bg-white/70 dark:bg-slate-900/60">
           <LayoutGrid size={28} className="mx-auto text-sub mb-2.5" />

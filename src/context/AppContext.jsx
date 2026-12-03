@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api, wsUrl, fileUrl, setAuthUserId, setAuthToken, getAuthToken, getAuthGeneration, invalidateApiGetCache, switchActiveRoom } from "../lib/api";
-import { getActiveRoomSlug, setActiveRoomSlug, extractRoomSlugFromPath, roomStorageKey, recordRecentGoogleAccount } from "../lib/roomContext";
+import { DEFAULT_ROOM_SLUG, getActiveRoomSlug, setActiveRoomSlug, extractRoomSlugFromPath, roomStorageKey, recordRecentGoogleAccount } from "../lib/roomContext";
 import { applyTheme, buildTheme } from "../lib/theme";
 import { getTranslation, getEffectiveCopywriting } from "../lib/i18n";
 import { playSound, setWorkspaceSoundConfig } from "../lib/sound";
@@ -22,10 +22,12 @@ import {
   cancelScheduledStorageWrite,
 } from "../lib/workspaceCaches";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
+import { preloadAllRoutes } from "../lib/routePreload";
 import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
 import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesCache";
+import { clearArchivesCache } from "../lib/archivesCache";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
-import { setCachedDriveShortcuts } from "../data/initialDriveShortcuts";
+import { setCachedDriveShortcuts, clearDriveShortcutsCache } from "../data/initialDriveShortcuts";
 import { showSystemNotification, syncPushSubscription, syncAppBadge } from "../lib/systemNotifications";
 import {
   upsertAccountInVault,
@@ -214,7 +216,8 @@ export function AppProvider({ children }) {
 
   const [users, setUsersState] = useState(() => {
     try {
-      const cached = localStorage.getItem(roomStorageKey("circle_users_cache"));
+      const rid = getActiveRoomSlug();
+      const cached = localStorage.getItem(roomStorageKey("circle_users_cache", rid));
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -223,6 +226,7 @@ export function AppProvider({ children }) {
           );
         }
       }
+      if (rid !== DEFAULT_ROOM_SLUG) return [];
     } catch {}
     return [...DEFAULT_USERS].sort((a, b) =>
       String(a?.name || a?.email || "").trim().localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
@@ -239,11 +243,13 @@ export function AppProvider({ children }) {
   );
   const [labels, setLabels] = useState(() => {
     try {
-      const cached = localStorage.getItem(roomStorageKey("circle_labels_cache"));
+      const rid = getActiveRoomSlug();
+      const cached = localStorage.getItem(roomStorageKey("circle_labels_cache", rid));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
+      if (rid !== DEFAULT_ROOM_SLUG) return [];
     } catch {}
     return [
       { id: "lbl_asliri", name: "ASLI RI", color: "#EF4444" },
@@ -251,7 +257,11 @@ export function AppProvider({ children }) {
       { id: "lbl_internal", name: "INTERNAL", color: "#1E293B" }
     ];
   });
-  const [online, setOnline] = useState(() => new Set(DEFAULT_USERS.map((u) => u.user_id)));
+  const [online, setOnline] = useState(() =>
+    getActiveRoomSlug() === DEFAULT_ROOM_SLUG
+      ? new Set(DEFAULT_USERS.map((u) => u.user_id))
+      : new Set()
+  );
   const [unread, setUnread] = useState(0);
   const [serverCanAccessArchives, setServerCanAccessArchives] = useState(false);
   const [themeDraft, setThemeDraft] = useState(null);
@@ -259,7 +269,8 @@ export function AppProvider({ children }) {
   const [cloudSyncStatus, setCloudSyncStatus] = useState(INITIAL_CLOUD_SYNC_STATUS);
   const [tasks, setTasks] = useState(() => {
     try {
-      const cached = localStorage.getItem(roomStorageKey("circle_tasks_cache")) || localStorage.getItem(roomStorageKey("circle_cache_tasks"));
+      const rid = getActiveRoomSlug();
+      const cached = localStorage.getItem(roomStorageKey("circle_tasks_cache", rid)) || localStorage.getItem(roomStorageKey("circle_cache_tasks", rid));
       const parsed = cached ? JSON.parse(cached) : [];
       return Array.isArray(parsed) ? parsed.map((t) => enforceTaskApprovalInvariant(t)) : [];
     } catch {
@@ -268,24 +279,27 @@ export function AppProvider({ children }) {
   });
   const [boards, setBoards] = useState(() => {
     try {
-      const cached = localStorage.getItem(roomStorageKey("circle_boards_cache"));
+      const rid = getActiveRoomSlug();
+      const cached = localStorage.getItem(roomStorageKey("circle_boards_cache", rid));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const clean = parsed.filter((b) => b && b.id !== "brd_1").map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
-          if (clean.length > 0) return clean;
+        if (Array.isArray(parsed)) {
+          return parsed.filter((b) => b && b.id !== "brd_1").map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
         }
       }
+      if (rid !== DEFAULT_ROOM_SLUG) return [];
     } catch {}
     return DEFAULT_BOARDS;
   });
   const [orgUnits, setOrgUnits] = useState(() => {
     try {
-      const cached = localStorage.getItem(roomStorageKey("circle_org_units_cache"));
+      const rid = getActiveRoomSlug();
+      const cached = localStorage.getItem(roomStorageKey("circle_org_units_cache", rid));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
+      if (rid !== DEFAULT_ROOM_SLUG) return [];
     } catch {}
     return INITIAL_UNITS;
   });
@@ -458,6 +472,7 @@ export function AppProvider({ children }) {
       }
       if (Array.isArray(secData.conversations)) {
         hydrateConversationsCache(secData.conversations, uid);
+        subs.current.forEach((fn) => fn({ type: "bootstrap:messages", conversations: secData.conversations }));
       }
       if (Array.isArray(secData.tasks)) {
         applyServerTasksSafely(secData.tasks);
@@ -479,6 +494,13 @@ export function AppProvider({ children }) {
         hydratePostsCache(
           Array.isArray(secData.posts) ? secData.posts : undefined,
           Array.isArray(secData.trending) ? secData.trending : undefined
+        );
+        subs.current.forEach((fn) =>
+          fn({
+            type: "bootstrap:beranda",
+            posts: Array.isArray(secData.posts) ? secData.posts : undefined,
+            trending: Array.isArray(secData.trending) ? secData.trending : undefined,
+          })
         );
       }
       if (Array.isArray(secData.groups)) {
@@ -521,11 +543,11 @@ export function AppProvider({ children }) {
       };
       secondaryBootTimerRef.current = setTimeout(() => {
         if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-          window.requestIdleCallback(runSecondary, { timeout: 1200 });
+          window.requestIdleCallback(runSecondary, { timeout: 350 });
         } else {
           runSecondary();
         }
-      }, 650);
+      }, 120);
     };
 
     const runPromise = (async () => {
@@ -615,16 +637,17 @@ export function AppProvider({ children }) {
         }
         if (Array.isArray(bootData.conversations)) {
           hydrateConversationsCache(bootData.conversations, currentUid);
+          subs.current.forEach((fn) => fn({ type: "bootstrap:messages", conversations: bootData.conversations }));
         }
         if (Array.isArray(bootData.tasks)) {
           applyServerTasksSafely(bootData.tasks);
         }
-        if (Array.isArray(bootData.boards) && bootData.boards.length > 0) {
-          const cleanBoards = bootData.boards.filter((b) => b && b.id !== "brd_1").map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
-          if (cleanBoards.length > 0) {
-            setBoards(cleanBoards);
-            scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache", rid), cleanBoards);
-          }
+        if (Array.isArray(bootData.boards)) {
+          const cleanBoards = bootData.boards
+            .filter((b) => b && b.id !== "brd_1")
+            .map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
+          setBoards(cleanBoards);
+          scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache", rid), cleanBoards);
         }
         hydrateTasksWorkspaceCache({
           tasks: Array.isArray(bootData.tasks) ? bootData.tasks : undefined,
@@ -632,7 +655,7 @@ export function AppProvider({ children }) {
           allBoards: Array.isArray(bootData.all_boards) ? bootData.all_boards : undefined,
           projects: Array.isArray(bootData.projects) ? bootData.projects : undefined,
         });
-        if (Array.isArray(bootData.org_units) && bootData.org_units.length > 0) {
+        if (Array.isArray(bootData.org_units)) {
           setOrgUnits(bootData.org_units);
           hydrateOrgUnitsCache(bootData.org_units);
           scheduleJsonStorageWrite(roomStorageKey("circle_org_units_cache", rid), bootData.org_units);
@@ -654,6 +677,26 @@ export function AppProvider({ children }) {
           hydratePostsCache(
             Array.isArray(bootData.posts) ? bootData.posts : undefined,
             Array.isArray(bootData.trending) ? bootData.trending : undefined
+          );
+          if (Array.isArray(bootData.posts) && bootData.posts.length > 0) {
+            const postImgUrls = [];
+            for (const p of bootData.posts.slice(0, 20)) {
+              for (const att of p?.attachments || []) {
+                if (att?.id) postImgUrls.push(fileUrl(att.id));
+              }
+            }
+            if (postImgUrls.length > 0) {
+              setTimeout(() => {
+                prewarmImages(postImgUrls, { concurrency: 8, maxCount: 36, optimizeAsAvatar: false });
+              }, 30);
+            }
+          }
+          subs.current.forEach((fn) =>
+            fn({
+              type: "bootstrap:beranda",
+              posts: Array.isArray(bootData.posts) ? bootData.posts : undefined,
+              trending: Array.isArray(bootData.trending) ? bootData.trending : undefined,
+            })
           );
         }
         if (Array.isArray(bootData.groups)) {
@@ -1134,7 +1177,8 @@ export function AppProvider({ children }) {
   }, [ws?.favicon_file_id, ws?.logo_file_id]);
 
   useEffect(() => {
-    if (prefs.theme_mode !== "system") return undefined;
+    const effectiveMode = prefs?.theme_mode || ws?.theme?.default_mode || "light";
+    if (effectiveMode !== "system") return undefined;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
     const fn = () => applyTheme(buildTheme(ws?.theme, prefs, themeDraft));
     mq.addEventListener("change", fn);
@@ -1885,7 +1929,15 @@ export function AppProvider({ children }) {
     const cleanSlug = switchActiveRoom(slug);
     clearChatCache();
     clearCachedSalesOverview();
+    clearDriveShortcutsCache();
+    clearArchivesCache();
     resetAllBootstrapCaches();
+    import("../pages/marketplace/marketplaceStore")
+      .then((m) => m.clearMarketplaceCache?.())
+      .catch(() => {});
+    loadPersistentMirror()
+      .then((m) => m.resetMirrorRuntimeState?.())
+      .catch(() => {});
     lastBootstrapEtagRef.current = null;
     lastSecondaryEtagRef.current = null;
     if (secondaryBootTimerRef.current) {
@@ -1894,10 +1946,14 @@ export function AppProvider({ children }) {
     }
     lastLoadAllAtRef.current = 0;
     setCurrentRoomSlug(cleanSlug);
-    setUsers(DEFAULT_USERS);
+    const initialUsers = sessionPayload?.user?.user_id ? [sessionPayload.user] : [];
+    setUsers(initialUsers);
+    setOnline(sessionPayload?.user?.user_id ? new Set([sessionPayload.user.user_id]) : new Set());
+    setLabels([]);
     setTasks([]);
-    setBoards(DEFAULT_BOARDS);
-    setOrgUnits(INITIAL_UNITS);
+    setBoards([]);
+    setOrgUnits([]);
+    setUnread(0);
     if (sessionPayload && sessionPayload.user?.user_id) {
       lastFreshLoginAtRef.current = Date.now();
       const nextSess = {
@@ -1910,7 +1966,7 @@ export function AppProvider({ children }) {
       setSession(nextSess);
       if (nextSess.user?.user_id) setAuthUserId(nextSess.user.user_id);
       if (nextSess.token) setAuthToken(nextSess.token);
-      if (nextSess.account_vault_entry || nextSess.user) {
+      if (cleanSlug === DEFAULT_ROOM_SLUG && (nextSess.account_vault_entry || nextSess.user)) {
         upsertAccountInVault(nextSess.account_vault_entry || nextSess.user);
       }
     } else {
@@ -1921,8 +1977,17 @@ export function AppProvider({ children }) {
 
   const logout = useCallback(async () => {
     await api.post("/auth/logout").catch(() => {});
+    clearChatCache();
     clearCachedSalesOverview();
+    clearDriveShortcutsCache();
+    clearArchivesCache();
     resetAllBootstrapCaches();
+    import("../pages/marketplace/marketplaceStore")
+      .then((m) => m.clearMarketplaceCache?.())
+      .catch(() => {});
+    loadPersistentMirror()
+      .then((m) => m.resetMirrorRuntimeState?.())
+      .catch(() => {});
     setSession(null);
   }, [setSession]);
 
@@ -1951,15 +2016,18 @@ export function AppProvider({ children }) {
     const shouldWarmLogo = Boolean(logoUrl && !seen.has(logoUrl));
     if (shouldWarmLogo) seen.add(logoUrl);
 
+    // Warm all sidebar/workspace route chunks immediately after authentication so every menu click renders in 0ms
+    preloadAllRoutes();
+
     if (newAvatars.length === 0 && !shouldWarmLogo) return;
     const timer = setTimeout(() => {
       if (newAvatars.length > 0) {
-        prewarmImages(newAvatars, { concurrency: 4, maxCount: 30, optimizeAsAvatar: true });
+        prewarmImages(newAvatars, { concurrency: 6, maxCount: 40, optimizeAsAvatar: true });
       }
       if (shouldWarmLogo) {
         prewarmImages([logoUrl], { concurrency: 2, maxCount: 2, optimizeAsAvatar: false });
       }
-    }, 1800);
+    }, 450);
     return () => clearTimeout(timer);
   }, [me?.user_id, me?.avatar, me?.picture, ws?.logo_file_id, ws?.assistant_avatar, users]);
 
@@ -1967,9 +2035,11 @@ export function AppProvider({ children }) {
     () => canAccessEmployeeArchives(me, { users, serverFlag: serverCanAccessArchives }),
     [me, users, serverCanAccessArchives]
   );
-  const canAccessHr = useMemo(() => canAccessHrHub(me), [me]);
+  const hrModuleEnabled = ws?.hr_enabled !== false;
+  const salesModuleEnabled = ws?.sales_enabled !== false;
+  const canAccessHr = useMemo(() => hrModuleEnabled && canAccessHrHub(me), [hrModuleEnabled, me]);
   const isHr = useMemo(() => isHrRole(me), [me]);
-  const canAccessSales = useMemo(() => canAccessSalesPipeline(me), [me]);
+  const canAccessSales = useMemo(() => salesModuleEnabled && canAccessSalesPipeline(me), [salesModuleEnabled, me]);
   const salesPersona = useMemo(() => getUserSalesPersona(me), [me]);
 
   const [gpsStatus, setGpsStatus] = useState("idle");

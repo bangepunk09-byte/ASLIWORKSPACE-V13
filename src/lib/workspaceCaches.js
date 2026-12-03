@@ -112,8 +112,8 @@ export function clearChatCache() {
   Object.keys(CHAT_CACHE).forEach((k) => delete CHAT_CACHE[k]);
   pendingStorageWrites.clear();
   lastWrittenStorageValues.clear();
-  postsCache = DEFAULT_POSTS;
-  trendingCache = [];
+  postsCacheByRoom.clear();
+  trendingCacheByRoom.clear();
   groupsCache = [];
 }
 
@@ -294,66 +294,96 @@ export function updateMessageInCache(msg) {
 }
 
 // ---- Posts / Beranda Feed Cache ----
-const DEFAULT_POSTS = [
-  {
-    id: "pst_init_1",
-    author_id: "user_admin1",
-    topic: null,
-    text: "Selamat datang di workspace internal ASLIWORKSPACE! 🎉 Silakan gunakan Beranda ini untuk update info, obrolan santai, atau diskusi lintas divisi.",
-    attachments: [],
-    likes: [],
-    like_count: 0,
-    liked: false,
-    reactions: { "👍": ["user_admin1"] },
-    reply_count: 0,
-    replies_preview: [],
-    created_at: new Date(Date.now() - 3600000 * 24).toISOString()
-  }
-];
+const postsCacheByRoom = new Map();
+const trendingCacheByRoom = new Map();
 
-let trendingCache = [];
-try {
-  localStorage.removeItem(roomStorageKey("circle_cache_trending"));
-} catch {}
+function readRoomPostsFromStorage(rid) {
+  try {
+    const scopedKey = roomStorageKey("circle_cache_posts_feed", rid);
+    const saved =
+      localStorage.getItem(scopedKey) ||
+      (rid === "asli-workspace" ? localStorage.getItem("circle_cache_posts_feed") : null);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return [];
+}
 
-let postsCache = DEFAULT_POSTS;
-try {
-  const saved = localStorage.getItem(roomStorageKey("circle_cache_posts_feed"));
-  if (saved) {
-    const parsed = JSON.parse(saved);
-    if (Array.isArray(parsed) && parsed.length > 0) postsCache = parsed;
-  }
-} catch {}
+function readRoomTrendingFromStorage(rid) {
+  try {
+    const scopedKey = roomStorageKey("circle_cache_trending", rid);
+    const saved =
+      localStorage.getItem(scopedKey) ||
+      (rid === "asli-workspace" ? localStorage.getItem("circle_cache_trending") : null);
+    if (saved) {
+      const parsed = JSON.parse(saved);
+      if (Array.isArray(parsed)) {
+        return parsed;
+      }
+    }
+  } catch {}
+  return [];
+}
 
 export function getPostsCache() {
-  return postsCache;
+  const rid = getActiveRoomSlug();
+  if (postsCacheByRoom.has(rid)) {
+    return postsCacheByRoom.get(rid);
+  }
+  const loaded = readRoomPostsFromStorage(rid);
+  if (loaded.length > 0) {
+    postsCacheByRoom.set(rid, loaded);
+  }
+  return loaded;
 }
 
 export function setPostsCache(next) {
-  if (Array.isArray(next)) postsCache = next;
-  return postsCache;
+  const rid = getActiveRoomSlug();
+  if (Array.isArray(next)) {
+    postsCacheByRoom.set(rid, next);
+    scheduleJsonStorageWrite(roomStorageKey("circle_cache_posts_feed", rid), next);
+    return next;
+  }
+  return getPostsCache();
 }
 
 export function getTrendingCache() {
-  return trendingCache;
+  const rid = getActiveRoomSlug();
+  if (trendingCacheByRoom.has(rid)) {
+    return trendingCacheByRoom.get(rid);
+  }
+  const loaded = readRoomTrendingFromStorage(rid);
+  if (loaded.length > 0) {
+    trendingCacheByRoom.set(rid, loaded);
+  }
+  return loaded;
 }
 
 export function setTrendingCache(next) {
-  if (Array.isArray(next)) trendingCache = next;
-  return trendingCache;
+  const rid = getActiveRoomSlug();
+  if (Array.isArray(next)) {
+    trendingCacheByRoom.set(rid, next);
+    scheduleJsonStorageWrite(roomStorageKey("circle_cache_trending", rid), next);
+    return next;
+  }
+  return getTrendingCache();
 }
 
 export function hydratePostsCache(posts, trending) {
   const rid = getActiveRoomSlug();
   if (Array.isArray(posts)) {
-    postsCache = posts;
+    postsCacheByRoom.set(rid, posts);
     posts.forEach((p) => {
       if (p?.poll) seedPollCache(p.poll);
     });
     scheduleJsonStorageWrite(roomStorageKey("circle_cache_posts_feed", rid), posts);
   }
   if (Array.isArray(trending)) {
-    trendingCache = trending;
+    trendingCacheByRoom.set(rid, trending);
     scheduleJsonStorageWrite(roomStorageKey("circle_cache_trending", rid), trending);
   }
 }

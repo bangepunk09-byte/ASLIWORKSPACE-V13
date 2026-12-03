@@ -7,8 +7,13 @@ import {
 } from "./assistantReports";
 import {
   resolveAssistantAccessScope,
+  isLeaveQuotaQueryText,
+  isGroupOrOtherLeaveScopeQuery,
+  findOtherUserMentionForLeave,
+  buildLeavePrivacyDeniedText,
   type AssistantAccessScope
 } from "./assistantAccess";
+import { computeEmployeeLeaveStats, canAccessHrHubServer } from "./hrHub";
 
 const WIB_OFFSET_MS = 7 * 3600000;
 
@@ -384,6 +389,132 @@ export async function tryExecuteCircleCommand(params: {
         ``,
         ...sections
       ].join("\n\n")
+    };
+  }
+
+  // =========================================================================
+  // 1b. /cuti & Natural Leave Quota Query — Strict Self-Only Privacy
+  // =========================================================================
+  if (isLeaveQuotaQueryText(trimmed)) {
+    const hasHrAccess = canAccessHrHubServer(senderUser);
+    const mentionedOther = findOtherUserMentionForLeave(trimmed, mutDb, actorId);
+    const asksGroupLeave = isGroupOrOtherLeaveScopeQuery(trimmed);
+
+    if (!hasHrAccess && (mentionedOther || asksGroupLeave)) {
+      return {
+        handled: true,
+        text: buildLeavePrivacyDeniedText(),
+        report: null
+      };
+    }
+
+    const wibNow = getWibParts(now);
+    const yearMatch = trimmed.match(/\b(20\d{2})\b/);
+    let targetYear = wibNow.year;
+    if (yearMatch) {
+      const parsedY = parseInt(yearMatch[1], 10);
+      if (parsedY >= 2020 && parsedY <= 2100) targetYear = parsedY;
+    } else if (/\btahun lalu\b/i.test(lower)) {
+      targetYear = wibNow.year - 1;
+    } else if (/\btahun depan\b/i.test(lower)) {
+      targetYear = wibNow.year + 1;
+    }
+
+    // Target is strictly self for non-HR; HR / Super Admin may query a specific colleague by name
+    const targetUser =
+      hasHrAccess && mentionedOther
+        ? mentionedOther
+        : (Array.isArray(mutDb.users) ? mutDb.users : []).find((u: any) => u && u.user_id === actorId) || senderUser;
+
+    const isSelf = !targetUser?.user_id || targetUser.user_id === actorId;
+    const stats = computeEmployeeLeaveStats(mutDb, targetUser, targetYear);
+    const remaining = stats.annual_leave_remaining;
+    const effQuota = stats.annual_leave_effective_quota;
+    const baseQuota = stats.annual_leave_quota;
+    const adj = stats.annual_leave_adjustment;
+    const used = stats.annual_leave_used;
+    const remainingPct = effQuota > 0 ? Math.min(100, Math.max(0, Math.round((remaining / effQuota) * 100))) : 0;
+    const progressTone: "good" | "warn" | "danger" =
+      remaining <= 0 ? "danger" : remaining <= 3 ? "warn" : "good";
+
+    const fmtDateShort = (iso?: string) => {
+      if (!iso) return "-";
+      const m = String(iso).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      if (!m) return String(iso).slice(0, 10);
+      const mons = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+      return `${parseInt(m[3], 10)} ${mons[Math.max(0, parseInt(m[2], 10) - 1)]} ${m[1]}`;
+    };
+
+    const records = Array.isArray(stats.records) ? stats.records : [];
+    const rows = records.slice(0, 12).map((rec: any, idx: number) => {
+      const rangeStr =
+        rec.start_date && rec.end_date && rec.end_date !== rec.start_date
+          ? `${fmtDateShort(rec.start_date)} – ${fmtDateShort(rec.end_date)}`
+          : fmtDateShort(rec.start_date);
+      return {
+        id: rec.id || `leave_${idx}`,
+        title: `${rec.leave_category || "Cuti"}${rec.reason ? ` — ${rec.reason}` : ""}`,
+        subtitle: rangeStr,
+        status_label: rec.deducts_annual_leave ? "Potong Cuti" : "Non-Cuti",
+        status_tone: (rec.deducts_annual_leave ? "warn" : "default") as "warn" | "default",
+        right_value: `${rec.days} hari`
+      };
+    });
+
+    const permissionBits: string[] = [];
+    if (stats.breakdown.sick_count > 0) permissionBits.push(`Sakit ${stats.breakdown.sick_count}x`);
+    if (stats.breakdown.urgent_count > 0) permissionBits.push(`Keperluan Mendesak ${stats.breakdown.urgent_count}x`);
+    if (stats.breakdown.special_leave_count > 0) permissionBits.push(`Izin Khusus ${stats.breakdown.special_leave_count}x`);
+    if (stats.breakdown.wfh_count > 0) permissionBits.push(`WFH/Dinas ${stats.breakdown.wfh_count}x`);
+    if (stats.breakdown.other_count > 0) permissionBits.push(`Lainnya ${stats.breakdown.other_count}x`);
+
+    const subjectName = targetUser?.name || actorName;
+    const adjNote = adj !== 0 ? ` (kuota dasar ${baseQuota} hr, penyesuaian HR ${adj > 0 ? `+${adj}` : adj} hr)` : "";
+    const textLines = [
+      `🌴 **Jatah Cuti Tahunan ${isSelf ? "Anda" : subjectName} (${targetYear})**`,
+      ``,
+      `• **Sisa Cuti Tahunan**: **${remaining} hari** dari **${effQuota} hari**${adjNote}`,
+      `• **Sudah Terpakai**: **${used} hari** (${stats.annual_leave_count} pengajuan disetujui)`,
+      stats.yearly_permission_count > 0
+        ? `• **Izin Non-Cuti (${targetYear})**: **${stats.yearly_permission_count}x** (${stats.yearly_permission_days} hari · ${permissionBits.join(", ")}) — *tidak memotong jatah cuti*`
+        : `• **Izin Non-Cuti (${targetYear})**: **0x** *(Sakit, WFH, dan izin non-cuti tidak memotong jatah cuti)*`,
+      `• **Kebijakan Reset**: Reset otomatis ke kuota awal setiap **1 Januari ${targetYear + 1}** (tanpa carry-over).`,
+      ``,
+      isSelf
+        ? `🔒 *Data ini bersifat pribadi dan hanya dapat dilihat oleh akun Anda sendiri (serta HR/Admin).*`
+        : `🛡️ *Ditampilkan khusus karena akun Anda memiliki akses HR / Super Admin.*`
+    ];
+
+    const report = buildSummaryReportPayload({
+      title: isSelf ? `Jatah Cuti Pribadi · ${targetYear}` : `Jatah Cuti ${subjectName} · ${targetYear}`,
+      subtitle: `${subjectName} · Reset otomatis 1 Jan ${targetYear + 1}`,
+      subjectUserId: targetUser?.user_id || actorId,
+      subjectUserName: subjectName,
+      progressPercent: remainingPct,
+      progressLabel: "Tersisa",
+      progressTone,
+      stats: [
+        { label: "Sisa Cuti", value: `${remaining} hr`, sublabel: `dari ${effQuota} hr`, tone: progressTone },
+        { label: "Terpakai", value: `${used} hr`, sublabel: `${stats.annual_leave_count} pengajuan`, tone: "strong" },
+        { label: "Kuota Tahunan", value: `${effQuota} hr`, sublabel: adj !== 0 ? `Adj ${adj > 0 ? `+${adj}` : adj}` : "Kuota awal", tone: "default" },
+        { label: "Izin Non-Cuti", value: `${stats.yearly_permission_days} hr`, sublabel: `${stats.yearly_permission_count}x (non-potong)`, tone: "default" }
+      ],
+      metrics: [],
+      rows,
+      executiveSummary:
+        remaining <= 0
+          ? `Jatah cuti tahunan ${targetYear} sudah habis terpakai (${used}/${effQuota} hari). Pengajuan izin sakit atau keperluan mendesak tetap dapat diajukan tanpa memotong cuti tahunan.`
+          : `Masih tersedia ${remaining} hari dari total kuota ${effQuota} hari untuk tahun ${targetYear}. Hanya kategori Cuti Tahunan yang disetujui yang mengurangi saldo ini.`,
+      emptyNote: `Belum ada riwayat cuti atau izin yang disetujui pada tahun ${targetYear}.`,
+      footerNote: isSelf
+        ? "Data cuti pribadi · Hanya terlihat oleh Anda & HR"
+        : "Data HR · Ditampilkan berdasarkan izin akses HR / Super Admin"
+    });
+
+    return {
+      handled: true,
+      text: textLines.join("\n"),
+      report
     };
   }
 

@@ -2057,7 +2057,14 @@ function ensureSalesCollections(db: Record<string, any>) {
   }
 
   // Upgrade seed to v2 with 8 diverse, realistic B2B client simulations across all stages & cases
+  // Only apply demo seed to the default legacy room (never to newly created tenant rooms)
   if (!db.workspace) db.workspace = {};
+  const isNonDefaultRoom = Boolean(db.workspace.slug && db.workspace.slug !== "asli-workspace");
+  if (isNonDefaultRoom) {
+    db.workspace.sales_pipeline_seeded = true;
+    db.workspace.sales_pipeline_seeded_v2 = true;
+    return;
+  }
   const onlyOldSeed =
     db.sales_deals.length <= 3 &&
     db.sales_deals.every((d: any) => String(d?.id || "").startsWith("sdeal_seed_"));
@@ -5093,6 +5100,12 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) {
       res.status(401).json({ detail: "Silakan login terlebih dahulu." });
+      return null;
+    }
+    if (db.workspace?.sales_enabled === false) {
+      res.status(403).json({
+        detail: "Modul Sales Pipeline sedang dinonaktifkan di workspace ini.",
+      });
       return null;
     }
     const roleInfo = classifyUserSalesRole(reqUser);

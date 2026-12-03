@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Hash, Lock, Plus, Users, Building2, FolderKanban, MapPin, ShieldCheck, MailPlus, Check, X } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../lib/api";
+import { roomStorageKey } from "../lib/roomContext";
 import { playSound } from "../lib/sound";
 import { useApp } from "../context/AppContext";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
@@ -25,7 +26,7 @@ const ICON = { public: Hash, private: Lock, department: Building2, project: Fold
 const TINT = { public: "bg-soft-blue", private: "bg-soft-purple", department: "bg-soft-green", project: "bg-soft-yellow" };
 
 function getCacheKey(userId) {
-  return userId ? `circle_groups_cache_${userId}` : "circle_groups_cache";
+  return roomStorageKey(userId ? `circle_groups_cache_${userId}` : "circle_groups_cache");
 }
 
 export default function Groups() {

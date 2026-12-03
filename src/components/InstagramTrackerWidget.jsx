@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
+import { roomStorageKey } from "../lib/roomContext";
 import { playSound } from "../lib/sound";
 import {
   getLocalDeletedEntityIds,
@@ -36,7 +37,7 @@ const IG_CACHE_KEY = "circle_instagram_tracker_cache_v3";
 function readCachedAccounts() {
   try {
     const delSet = new Set(getLocalDeletedEntityIds());
-    const raw = localStorage.getItem(IG_CACHE_KEY);
+    const raw = localStorage.getItem(roomStorageKey(IG_CACHE_KEY));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -53,7 +54,7 @@ function writeCachedAccounts(list) {
     const clean = (Array.isArray(list) ? list : []).filter(
       (a) => a && a.id && !delSet.has(String(a.id))
     );
-    localStorage.setItem(IG_CACHE_KEY, JSON.stringify(clean));
+    localStorage.setItem(roomStorageKey(IG_CACHE_KEY), JSON.stringify(clean));
   } catch {}
 }
 

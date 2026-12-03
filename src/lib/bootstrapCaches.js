@@ -26,16 +26,14 @@ export function hydrateTasksWorkspaceCache({ tasks, boards, allBoards, projects 
   if (Array.isArray(tasks)) {
     TASKS_CACHE_BOX.tasks = tasks.map((t) => enforceTaskApprovalInvariant(t));
   }
-  if (Array.isArray(boards) && boards.length > 0) {
+  if (Array.isArray(boards)) {
     const clean = boards
       .filter((b) => b && b.id !== "brd_1")
       .map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
-    if (clean.length > 0) {
-      TASKS_CACHE_BOX.boards = clean;
-      scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache", rid), clean);
-    }
+    TASKS_CACHE_BOX.boards = clean;
+    scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache", rid), clean);
   }
-  if (Array.isArray(allBoards) && allBoards.length > 0) {
+  if (Array.isArray(allBoards)) {
     TASKS_CACHE_BOX.allBoards = allBoards;
   }
   if (Array.isArray(projects)) {
@@ -69,23 +67,30 @@ const restoreCachedUnits = (arr) =>
   });
 
 export const ORG_UNITS_CACHE_BOX = {
-  units: INITIAL_UNITS,
+  units: [],
+  roomSlug: null,
 };
 
 try {
   if (typeof localStorage !== "undefined") {
-    const saved = localStorage.getItem(roomStorageKey("circle_org_units_cache"));
+    const rid = getActiveRoomSlug();
+    const saved = localStorage.getItem(roomStorageKey("circle_org_units_cache", rid));
     if (saved) {
       const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) ORG_UNITS_CACHE_BOX.units = restoreCachedUnits(parsed);
+      if (Array.isArray(parsed)) {
+        ORG_UNITS_CACHE_BOX.units = restoreCachedUnits(parsed);
+        ORG_UNITS_CACHE_BOX.roomSlug = rid;
+      }
     }
   }
 } catch {}
 
 export function hydrateOrgUnitsCache(units) {
-  if (Array.isArray(units) && units.length > 0) {
+  if (Array.isArray(units)) {
+    const rid = getActiveRoomSlug();
     ORG_UNITS_CACHE_BOX.units = units;
-    scheduleJsonStorageWrite(roomStorageKey("circle_org_units_cache"), units);
+    ORG_UNITS_CACHE_BOX.roomSlug = rid;
+    scheduleJsonStorageWrite(roomStorageKey("circle_org_units_cache", rid), units);
   }
 }
 
@@ -161,7 +166,8 @@ export function resetAllBootstrapCaches() {
   TASKS_CACHE_BOX.boards = null;
   TASKS_CACHE_BOX.allBoards = null;
   TASKS_CACHE_BOX.projects = null;
-  ORG_UNITS_CACHE_BOX.units = INITIAL_UNITS;
+  ORG_UNITS_CACHE_BOX.units = [];
+  ORG_UNITS_CACHE_BOX.roomSlug = getActiveRoomSlug();
   ADMIN_PANELS_CACHE_BOX.stats = null;
   ADMIN_PANELS_CACHE_BOX.auditLogs = null;
   ADMIN_PANELS_CACHE_BOX.users = null;
@@ -216,7 +222,7 @@ export function hydrateAdminPanelsCache({
       ADMIN_PANELS_CACHE_BOX.accessReqs = accessRequests;
       scheduleJsonStorageWrite(roomStorageKey("circle_admin_access_reqs", rid), accessRequests);
     }
-    if (Array.isArray(divisions) && divisions.length > 0) {
+    if (Array.isArray(divisions)) {
       ADMIN_PANELS_CACHE_BOX.divisions = divisions;
       scheduleJsonStorageWrite(roomStorageKey("circle_admin_divisions", rid), divisions);
     }
@@ -237,10 +243,12 @@ export function resolveActiveStatsUserId(userIdOrMe) {
   if (typeof userIdOrMe === "string" && userIdOrMe && userIdOrMe !== "anon") return userIdOrMe;
   if (userIdOrMe && typeof userIdOrMe === "object" && userIdOrMe.user_id) return userIdOrMe.user_id;
   try {
+    const rid = getActiveRoomSlug();
     const raw =
-      sessionStorage.getItem("circle_session_user") ||
-      localStorage.getItem("circle_me_cache") ||
-      localStorage.getItem("circle_user");
+      sessionStorage.getItem(roomStorageKey("circle_tab_session_cache", rid)) ||
+      localStorage.getItem(roomStorageKey("circle_session_cache", rid)) ||
+      localStorage.getItem(roomStorageKey("circle_me_cache", rid)) ||
+      localStorage.getItem(roomStorageKey("circle_user", rid));
     if (raw) {
       const parsed = JSON.parse(raw);
       const u = parsed?.user || parsed;
@@ -304,7 +312,8 @@ export function hydrateTeamStatsCache(userId, statsData, boardScopeKey = "defaul
 // ---- Lightweight Marketplace Flag Reconciliation (avoids importing heavy marketplace bundle into AppContext) ----
 export function reconcileMarketplaceEnabledCacheLite(uid, enabled, wsConfig) {
   if (typeof enabled !== "boolean") return;
-  const k = `circle_marketplace_state_${uid || "anon"}`;
+  const rid = getActiveRoomSlug();
+  const k = roomStorageKey(`circle_marketplace_state_${uid || "anon"}`, rid);
   try {
     const raw = localStorage.getItem(k);
     if (raw) {

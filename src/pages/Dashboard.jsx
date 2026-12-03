@@ -39,9 +39,10 @@ import {
 const loadStickyNotesWidget = () => import("../components/StickyNotesWidget");
 const loadMonthlyStats = () => import("./dashboard/MonthlyStats");
 const loadSalesDashboardOverview = () => import("./dashboard/SalesDashboardOverview");
+const loadInstagramTrackerWidget = () => import("../components/InstagramTrackerWidget");
 
 const StickyNotesWidget = lazy(loadStickyNotesWidget);
-const InstagramTrackerWidget = lazy(() => import("../components/InstagramTrackerWidget"));
+const InstagramTrackerWidget = lazy(loadInstagramTrackerWidget);
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, getCachedSessionUser } from "../lib/api";
@@ -73,9 +74,11 @@ if (typeof window !== "undefined") {
       void loadSalesDashboardOverview();
       void loadMonthlyStats();
       void loadStickyNotesWidget();
+      void loadInstagramTrackerWidget();
     } else if (bootUser) {
       void loadMonthlyStats();
       void loadStickyNotesWidget();
+      void loadInstagramTrackerWidget();
     }
   } catch {}
 }
@@ -133,9 +136,9 @@ import {
 import { DriveIcon } from "../components/DriveIcon";
 
 export default function Dashboard() {
-  const { me, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
+  const { me, ws, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_dashboard_wide_layout");
-  const hasSalesAccess = Boolean(canAccessSales || canAccessSalesPipeline(me));
+  const hasSalesAccess = Boolean(ws?.sales_enabled !== false && (canAccessSales || canAccessSalesPipeline(me)));
   // Dashboard Data Caching & Hydration
   const [tasks, setTasks] = useState(() => {
     if (Array.isArray(ctxTasks) && ctxTasks.length > 0) return ctxTasks;
@@ -151,7 +154,7 @@ export default function Dashboard() {
     return [];
   });
   useEffect(() => {
-    if (Array.isArray(ctxTasks) && ctxTasks.length > 0) {
+    if (Array.isArray(ctxTasks) && (ctxTasks.length > 0 || hasCompletedInitialHydrate())) {
       setTasks(ctxTasks);
     }
   }, [ctxTasks]);
@@ -210,22 +213,29 @@ export default function Dashboard() {
     });
   }, [isSalesMode]);
 
-  // Warm the alternate dashboard mode chunks in idle time so the very first switch is instant
+  // Warm the alternate dashboard mode chunks & mount Umum panel in background idle time so switching Sales Pipeline -> Umum is 0ms instant
   useEffect(() => {
     if (!hasSalesAccess) return;
-    const warm = () => {
+    const warmChunks = () => {
       void loadSalesDashboardOverview();
       void loadMonthlyStats();
       void loadStickyNotesWidget();
+      void loadInstagramTrackerWidget();
     };
-    const timer = setTimeout(warm, 250);
-    return () => clearTimeout(timer);
+    const chunkTimer = setTimeout(warmChunks, 80);
+    const mountTimer = setTimeout(() => {
+      setMountedModes((prev) => (prev.general && prev.sales ? prev : { sales: true, general: true }));
+    }, 320);
+    return () => {
+      clearTimeout(chunkTimer);
+      clearTimeout(mountTimer);
+    };
   }, [hasSalesAccess]);
-  const salesLayoutStorageKey = `circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`;
+  const salesLayoutStorageKey = roomStorageKey(`circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`);
 
   const [salesWidgetLayout, setSalesWidgetLayout] = useState(() => {
     try {
-      const saved = localStorage.getItem(`circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`);
+      const saved = localStorage.getItem(salesLayoutStorageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         return {
@@ -320,7 +330,7 @@ export default function Dashboard() {
   // Widget Layout Configuration
   const [widgetLayout, setWidgetLayout] = useState(() => {
     try {
-      const saved = localStorage.getItem("circle_dashboard_layout_v2");
+      const saved = localStorage.getItem(roomStorageKey("circle_dashboard_layout_v2"));
       if (saved) {
         const parsed = JSON.parse(saved);
         return {
@@ -338,7 +348,7 @@ export default function Dashboard() {
   const updateLayout = (updater) => {
     setWidgetLayout((prev) => {
       const next = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
-      scheduleJsonStorageWrite("circle_dashboard_layout_v2", next);
+      scheduleJsonStorageWrite(roomStorageKey("circle_dashboard_layout_v2"), next);
       return next;
     });
   };
@@ -981,13 +991,13 @@ export default function Dashboard() {
 
   // Column Renderer: Sticky Notes Checklist
   const renderMessagesColumn = () => (
-    <Suspense key="messages" fallback={<div className="h-[340px] rounded-2xl sm:rounded-[28px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />}>
+    <Suspense key="messages" fallback={<div className="h-[340px] rounded-2xl sm:rounded-[28px] border border-border bg-surface/90 animate-pulse animate-skeleton-fade" />}>
       <StickyNotesWidget densityStyles={densityStyles} />
     </Suspense>
   );
 
   return (
-    <div className="relative min-h-full w-full max-w-full min-w-0 overflow-x-clip animate-crossfade" data-testid="dashboard-page">
+    <div className="relative min-h-full w-full max-w-full min-w-0 overflow-x-clip animate-dashboard-enter" data-testid="dashboard-page">
       <div
         ref={containerRef}
         data-wide={wideLayout ? "true" : "false"}
@@ -1029,10 +1039,14 @@ export default function Dashboard() {
                   onMouseEnter={() => {
                     void loadMonthlyStats();
                     void loadStickyNotesWidget();
+                    void loadInstagramTrackerWidget();
+                    setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
                   }}
                   onPointerDown={() => {
                     void loadMonthlyStats();
                     void loadStickyNotesWidget();
+                    void loadInstagramTrackerWidget();
+                    setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
                   }}
                   onClick={() => {
                     playSound("click");
@@ -1126,14 +1140,14 @@ export default function Dashboard() {
           <div className={isSalesMode ? "block" : "hidden"} aria-hidden={!isSalesMode}>
             <Suspense
               fallback={
-                <div className="space-y-4">
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
-                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
-                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
-                    <div className="h-28 rounded-2xl border bg-surface2/50 animate-pulse" />
+                <div className="space-y-4 animate-skeleton-fade">
+                  <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
+                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
+                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
+                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
                   </div>
-                  <div className="h-64 rounded-3xl border bg-surface2/40 animate-pulse" />
+                  <div className="h-64 rounded-3xl border border-border bg-surface/80 animate-pulse" />
                 </div>
               }
             >
@@ -1156,8 +1170,8 @@ export default function Dashboard() {
           <div className="w-full min-w-0">
             <Suspense
               fallback={
-                <div className="space-y-4">
-                  <div className="h-72 rounded-2xl sm:rounded-[28px] border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 animate-pulse" />
+                <div className="space-y-4 animate-skeleton-fade">
+                  <div className="h-72 rounded-2xl sm:rounded-[28px] border border-border bg-surface/85 animate-pulse" />
                 </div>
               }
             >
@@ -1204,7 +1218,7 @@ export default function Dashboard() {
         {/* INSTAGRAM LATEST POST TRACKER (LIVE CONTENT MONITOR)         */}
         {/* ============================================================ */}
         {widgetLayout.visible.instagram_tracker !== false && (
-          <Suspense fallback={<div className="h-44 w-full rounded-3xl border bg-surface2/40 animate-pulse" />}>
+          <Suspense fallback={<div className="h-44 w-full rounded-3xl border border-border bg-surface/80 animate-pulse animate-skeleton-fade" />}>
             <InstagramTrackerWidget densityStyles={densityStyles} />
           </Suspense>
         )}

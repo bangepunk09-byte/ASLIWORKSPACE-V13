@@ -280,13 +280,12 @@ export function createFreshRoomDb(params: {
   superAdminEmail: string;
   superAdminPicture?: string;
 }): Record<string, any> {
-  const cleanDivisions =
-    Array.isArray(params.divisions) && params.divisions.length > 0
-      ? params.divisions
-      : ["Management", "Marketing", "Sales", "IT", "Finance", "Legal", "HRGA"];
+  const cleanDivisions = Array.isArray(params.divisions)
+    ? Array.from(new Set(params.divisions.map((d) => String(d || "").trim()).filter(Boolean)))
+    : [];
   const cleanLevels =
     Array.isArray(params.orgLevels) && params.orgLevels.length > 0
-      ? params.orgLevels
+      ? Array.from(new Set(params.orgLevels.map((l) => String(l || "").trim()).filter(Boolean)))
       : ["Executive", "Division", "Department", "Team"];
   const nowIso = new Date().toISOString();
   const cleanAdminEmail = params.superAdminEmail.toLowerCase().trim();
@@ -294,21 +293,35 @@ export function createFreshRoomDb(params: {
   const allowedDomains =
     Array.isArray(params.allowedDomains) && params.allowedDomains.length > 0
       ? params.allowedDomains
-      : adminDomain && adminDomain !== "gmail.com"
+      : adminDomain && !["gmail.com", "googlemail.com"].includes(adminDomain)
       ? [adminDomain]
       : [];
 
   const boardPalette = ["#10B981", "#F59E0B", "#06B6D4", "#14B8A6", "#6366F1", "#F97316", "#EC4899"];
-  const boards = cleanDivisions
-    .filter((d) => d.toLowerCase() !== "management")
-    .map((d, idx) => ({
-      id: `brd_div_${d.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
-      name: d,
-      department: d,
-      color: boardPalette[idx % boardPalette.length],
-    }));
+  const boards = cleanDivisions.map((d, idx) => ({
+    id: `brd_div_${d.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+    name: d,
+    department: d,
+    color: boardPalette[idx % boardPalette.length],
+    board_type: "department",
+    is_collaborative: false,
+    invited_member_ids: [],
+    member_ids: [],
+  }));
 
-  const adminUserId = `user_sa_${crypto.createHash("sha1").update(cleanAdminEmail).digest("hex").slice(0, 10)}`;
+  const orgUnits = cleanDivisions.map((d, idx) => ({
+    id: `unit_${d.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+    name: d,
+    division: d,
+    description: "",
+    level: idx === 0 ? (cleanLevels[0] || "Executive") : (cleanLevels[1] || "Division"),
+    parent_id: idx === 0 ? null : `unit_${cleanDivisions[0].toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
+    head_id: null,
+    color: boardPalette[idx % boardPalette.length],
+    order: idx,
+  }));
+
+  const adminUserId = `user_sa_${crypto.createHash("sha1").update(`${params.slug}:${cleanAdminEmail}`).digest("hex").slice(0, 10)}`;
   const botId = "user_circle_assistant";
   const avatarUrl =
     params.superAdminPicture ||
@@ -317,6 +330,8 @@ export function createFreshRoomDb(params: {
   return {
     files: {},
     meetings: [],
+    org_aligned_v2: true,
+    org_aligned_v3: true,
     workspace: {
       id: `ws_${params.slug}`,
       slug: params.slug,
@@ -325,20 +340,32 @@ export function createFreshRoomDb(params: {
       brand_name: params.workspaceName,
       assistant_name: "Asli",
       tagline: params.tagline || "Enterprise Collaboration & Management",
-      description: params.description || "Portal kolaborasi resmi perusahaan",
+      description: params.description || "",
       logo_file_id: params.logoFileId || "default_workspace_logo",
       favicon_file_id: params.faviconFileId || params.logoFileId || "default_workspace_logo",
       login_image_file_id: params.loginImageFileId || "default_login_bg",
-      theme: { primary: "#FF5364", mode: "light" },
+      theme: { button: "pill", radius: 14, light: {}, dark: {} },
       task_statuses: ["todo", "in_progress", "in_review", "done"],
       division_task_statuses: {},
       task_fields: [],
       org_levels: cleanLevels,
       divisions: cleanDivisions,
       item_types: [],
+      checkpoint_templates: [],
+      instagram_accounts: [],
       allowed_domains: allowedDomains,
       auto_join_domain: params.autoJoinDomain !== false,
       require_approval: params.requireApproval !== false,
+      hr_enabled: true,
+      sales_enabled: true,
+      marketplace_enabled: true,
+      onboarding_setup_completed: false,
+      marketplace_seeded: true,
+      marketplace_config: {
+        store_name: `${params.workspaceName} Market`,
+      },
+      sales_pipeline_seeded: true,
+      sales_pipeline_seeded_v2: true,
       subscription: {
         plan_id: "free_starter",
         plan: "free_starter",
@@ -352,8 +379,9 @@ export function createFreshRoomDb(params: {
         email: cleanAdminEmail,
         name: params.superAdminName,
         role: "super_admin",
-        job_title: "Super Admin Room",
-        department: cleanDivisions[0] || "Management",
+        job_title: "Super Admin",
+        department: cleanDivisions[0] || "",
+        org_unit_id: orgUnits[0]?.id || null,
         auth_provider: "google",
         onboarding_completed: true,
         join_date: nowIso.slice(0, 10),
@@ -379,10 +407,7 @@ export function createFreshRoomDb(params: {
         picture: "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364",
       },
     ],
-    labels: [
-      { id: "lbl_internal", name: "INTERNAL", color: "#1E293B", description: "Operasional Internal" },
-      { id: "lbl_priority", name: "PRIORITAS", color: "#EF4444", description: "Prioritas Tinggi" },
-    ],
+    labels: [],
     notifications: [],
     tasks: [],
     projects: [],
@@ -391,16 +416,7 @@ export function createFreshRoomDb(params: {
     groups: [],
     messages: [],
     posts: [],
-    org_units: [
-      {
-        id: "unit_mgmt",
-        name: "Management",
-        level: cleanLevels[0] || "Executive",
-        parent_id: null,
-        lead_user_id: adminUserId,
-        color: "#FF5364",
-      },
-    ],
+    org_units: orgUnits,
     activity: [],
     reminders: [],
     polls: [],
@@ -415,6 +431,13 @@ export function createFreshRoomDb(params: {
     marketplace_vouchers: [],
     marketplace_carts: {},
     marketplace_wishlists: {},
+    marketplace_webhook_logs: [],
+    sales_deals: [],
+    sales_reminder_logs: [],
+    hr_candidates: [],
+    hr_offerings: [],
+    hr_leave_records: [],
+    hr_contract_reminders: [],
     circle_notes: [],
     employee_archives: [],
     access_requests: [],
@@ -422,6 +445,7 @@ export function createFreshRoomDb(params: {
     deleted_user_ids: [],
     deleted_user_emails: [],
     deleted_task_ids: [],
+    deleted_entity_ids: [],
     deleted_marketplace_listing_ids: [],
     revision: 1,
     last_mutated_at: nowIso,
@@ -886,6 +910,13 @@ export class SaaSPlatformManager {
         void this.persistenceHandlers.onSaveRoomDb(clean, roomDb, immediate);
       } catch {}
     }
+  }
+
+  hasRoom(rawSlug?: string | null): boolean {
+    if (!rawSlug) return false;
+    const clean = slugifyRoom(rawSlug);
+    if (!clean) return false;
+    return this.roomDbs.has(clean) || Boolean(this.roomsMeta[clean]);
   }
 
   resolveRoomSlug(rawSlug?: string | null): string {

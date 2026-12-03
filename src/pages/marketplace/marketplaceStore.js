@@ -1,9 +1,12 @@
 import { api } from "../../lib/api";
+import { DEFAULT_ROOM_SLUG, getActiveRoomSlug, roomStorageKey } from "../../lib/roomContext";
 
-const STATS_KEY = "circle_marketplace_stats_cache";
-const LISTINGS_KEY = "circle_marketplace_listings_cache";
-const GW_STATUS_KEY = "circle_marketplace_gw_cache";
-const stateKey = (uid) => `circle_marketplace_state_${uid || "anon"}`;
+const statsKey = (rid = getActiveRoomSlug()) => roomStorageKey("circle_marketplace_stats_cache", rid);
+const listingsKey = (rid = getActiveRoomSlug()) => roomStorageKey("circle_marketplace_listings_cache", rid);
+const gwStatusKey = (rid = getActiveRoomSlug()) => roomStorageKey("circle_marketplace_gw_cache", rid);
+const deletedListingsKey = (rid = getActiveRoomSlug()) => roomStorageKey("circle_marketplace_deleted_ids", rid);
+const stateKey = (uid, rid = getActiveRoomSlug()) => roomStorageKey(`circle_marketplace_state_${uid || "anon"}`, rid);
+const isDefaultRoom = () => getActiveRoomSlug() === DEFAULT_ROOM_SLUG;
 
 export const INSTANT_SEED_VOUCHERS = [
   {
@@ -198,110 +201,130 @@ const DEFAULT_GW_INFO = {
   ],
 };
 
-let MEMORY_STATS = null;
-let MEMORY_GW = null;
-const MEMORY_STATE = new Map();
+const EMPTY_STATS = {
+  total_listings: 0,
+  active_listings: 0,
+  total_orders: 0,
+  completed_orders: 0,
+  pending_verification: 0,
+  gmv: 0,
+};
 
-try {
-  const s = localStorage.getItem(STATS_KEY);
-  if (s) MEMORY_STATS = JSON.parse(s);
-  const g = localStorage.getItem(GW_STATUS_KEY);
-  if (g) MEMORY_GW = JSON.parse(g);
-} catch {}
+const MEMORY_STATS_BY_ROOM = new Map();
+const MEMORY_GW_BY_ROOM = new Map();
+const MEMORY_STATE = new Map();
+const MEMORY_DELETED_BY_ROOM = new Map();
+
+export function clearMarketplaceCache() {
+  MEMORY_STATS_BY_ROOM.clear();
+  MEMORY_GW_BY_ROOM.clear();
+  MEMORY_STATE.clear();
+  MEMORY_DELETED_BY_ROOM.clear();
+  inFlightPrefetch = null;
+  inFlightPrefetchUid = null;
+  lastPrefetchAt = 0;
+}
 
 export function getCachedMarketplaceStats() {
-  if (MEMORY_STATS) return MEMORY_STATS;
+  const rid = getActiveRoomSlug();
+  if (MEMORY_STATS_BY_ROOM.has(rid)) return MEMORY_STATS_BY_ROOM.get(rid);
   try {
-    const raw = localStorage.getItem(STATS_KEY);
+    const raw = localStorage.getItem(statsKey(rid));
     if (raw) {
-      MEMORY_STATS = JSON.parse(raw);
-      return MEMORY_STATS;
+      const parsed = JSON.parse(raw);
+      MEMORY_STATS_BY_ROOM.set(rid, parsed);
+      return parsed;
     }
   } catch {}
-  return DEFAULT_STATS;
+  return rid === DEFAULT_ROOM_SLUG ? DEFAULT_STATS : EMPTY_STATS;
 }
 
 export function setCachedMarketplaceStats(stats) {
   if (!stats || typeof stats !== "object") return;
-  MEMORY_STATS = { ...DEFAULT_STATS, ...stats };
+  const rid = getActiveRoomSlug();
+  const base = rid === DEFAULT_ROOM_SLUG ? DEFAULT_STATS : EMPTY_STATS;
+  const next = { ...base, ...stats };
+  MEMORY_STATS_BY_ROOM.set(rid, next);
   try {
-    localStorage.setItem(STATS_KEY, JSON.stringify(MEMORY_STATS));
+    localStorage.setItem(statsKey(rid), JSON.stringify(next));
   } catch {}
 }
 
 export function getCachedGatewayInfo() {
-  if (MEMORY_GW) return MEMORY_GW;
+  const rid = getActiveRoomSlug();
+  if (MEMORY_GW_BY_ROOM.has(rid)) return MEMORY_GW_BY_ROOM.get(rid);
   try {
-    const raw = localStorage.getItem(GW_STATUS_KEY);
+    const raw = localStorage.getItem(gwStatusKey(rid));
     if (raw) {
-      MEMORY_GW = JSON.parse(raw);
-      return MEMORY_GW;
+      const parsed = JSON.parse(raw);
+      MEMORY_GW_BY_ROOM.set(rid, parsed);
+      return parsed;
     }
   } catch {}
-  return DEFAULT_GW_INFO;
+  return rid === DEFAULT_ROOM_SLUG
+    ? DEFAULT_GW_INFO
+    : { ...DEFAULT_GW_INFO, webhook_logs: [] };
 }
 
 export function setCachedGatewayInfo(info) {
   if (!info || typeof info !== "object") return;
-  MEMORY_GW = {
-    payment_gateway: info.payment_gateway || MEMORY_GW?.payment_gateway || DEFAULT_GW_INFO.payment_gateway,
+  const rid = getActiveRoomSlug();
+  const prev = MEMORY_GW_BY_ROOM.get(rid);
+  const next = {
+    payment_gateway: info.payment_gateway || prev?.payment_gateway || DEFAULT_GW_INFO.payment_gateway,
     webhook_logs: Array.isArray(info.webhook_logs)
       ? info.webhook_logs
-      : MEMORY_GW?.webhook_logs || DEFAULT_GW_INFO.webhook_logs,
+      : prev?.webhook_logs || (rid === DEFAULT_ROOM_SLUG ? DEFAULT_GW_INFO.webhook_logs : []),
   };
+  MEMORY_GW_BY_ROOM.set(rid, next);
   try {
-    localStorage.setItem(GW_STATUS_KEY, JSON.stringify(MEMORY_GW));
+    localStorage.setItem(gwStatusKey(rid), JSON.stringify(next));
   } catch {}
 }
 
-const DELETED_LISTINGS_KEY = "circle_marketplace_deleted_ids";
-const MEMORY_DELETED_IDS = new Set();
-
-try {
-  const rawDel = localStorage.getItem(DELETED_LISTINGS_KEY);
-  if (rawDel) {
-    const parsedDel = JSON.parse(rawDel);
-    if (Array.isArray(parsedDel)) {
-      parsedDel.forEach((id) => id && MEMORY_DELETED_IDS.add(String(id)));
-    }
-  }
-} catch {}
-
 export function getDeletedMarketplaceListingIds() {
+  const rid = getActiveRoomSlug();
+  let set = MEMORY_DELETED_BY_ROOM.get(rid);
+  if (!set) {
+    set = new Set();
+    MEMORY_DELETED_BY_ROOM.set(rid, set);
+  }
   try {
-    const rawDel = localStorage.getItem(DELETED_LISTINGS_KEY);
+    const rawDel = localStorage.getItem(deletedListingsKey(rid));
     if (rawDel) {
       const parsedDel = JSON.parse(rawDel);
       if (Array.isArray(parsedDel)) {
-        parsedDel.forEach((id) => id && MEMORY_DELETED_IDS.add(String(id)));
+        parsedDel.forEach((id) => id && set.add(String(id)));
       }
     }
   } catch {}
-  return MEMORY_DELETED_IDS;
+  return set;
 }
 
 export function markMarketplaceListingDeleted(id, uid) {
   const cleanId = String(id || "").trim();
   if (!cleanId) return;
-  MEMORY_DELETED_IDS.add(cleanId);
+  const rid = getActiveRoomSlug();
+  const deletedSet = getDeletedMarketplaceListingIds();
+  deletedSet.add(cleanId);
   try {
-    localStorage.setItem(DELETED_LISTINGS_KEY, JSON.stringify(Array.from(MEMORY_DELETED_IDS)));
+    localStorage.setItem(deletedListingsKey(rid), JSON.stringify(Array.from(deletedSet)));
   } catch {}
 
   try {
-    const rawListings = localStorage.getItem(LISTINGS_KEY);
+    const rawListings = localStorage.getItem(listingsKey(rid));
     if (rawListings) {
       const parsed = JSON.parse(rawListings);
       if (Array.isArray(parsed)) {
         localStorage.setItem(
-          LISTINGS_KEY,
+          listingsKey(rid),
           JSON.stringify(parsed.filter((l) => l && String(l.id) !== cleanId))
         );
       }
     }
   } catch {}
 
-  const keys = [stateKey(uid), stateKey("anon")];
+  const keys = [stateKey(uid, rid), stateKey("anon", rid)];
   keys.forEach((k) => {
     const mem = MEMORY_STATE.get(k);
     if (mem && typeof mem === "object" && Array.isArray(mem.listings)) {
@@ -329,9 +352,10 @@ export function markMarketplaceListingDeleted(id, uid) {
 }
 
 export function getCachedMarketplaceListings() {
+  const rid = getActiveRoomSlug();
   const deletedSet = getDeletedMarketplaceListingIds();
   try {
-    const raw = localStorage.getItem(LISTINGS_KEY);
+    const raw = localStorage.getItem(listingsKey(rid));
     if (raw !== null) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
@@ -339,6 +363,7 @@ export function getCachedMarketplaceListings() {
       }
     }
   } catch {}
+  if (rid !== DEFAULT_ROOM_SLUG) return [];
   return INSTANT_SEED_LISTINGS.filter((l) => l && !deletedSet.has(String(l.id)));
 }
 
@@ -482,6 +507,10 @@ export function getInitialMarketplaceState(uid, ws) {
     enabled: ws?.marketplace_enabled !== false,
     config: {
       ...DEFAULT_MARKETPLACE_COPYWRITING,
+      store_name:
+        !isDefaultRoom() && ws?.name
+          ? `${ws.name} Market`
+          : DEFAULT_MARKETPLACE_COPYWRITING.store_name,
       ...(ws?.marketplace_config || {}),
       banner_enabled: ws?.marketplace_config?.banner_enabled !== false,
       banner_image_url: ws?.marketplace_config?.banner_image_url || "",
@@ -506,19 +535,20 @@ export function getInitialMarketplaceState(uid, ws) {
     cart: [],
     wishlist: [],
     reviews: [],
-    vouchers: INSTANT_SEED_VOUCHERS,
+    vouchers: isDefaultRoom() ? INSTANT_SEED_VOUCHERS : [],
     stats: getCachedMarketplaceStats(),
   };
 }
 
 export function setCachedMarketplaceState(uid, nextState) {
   if (!nextState || typeof nextState !== "object") return;
-  const k = stateKey(uid);
+  const rid = getActiveRoomSlug();
+  const k = stateKey(uid, rid);
   const deletedSet = getDeletedMarketplaceListingIds();
   if (Array.isArray(nextState.deleted_listing_ids)) {
     nextState.deleted_listing_ids.forEach((id) => id && deletedSet.add(String(id)));
     try {
-      localStorage.setItem(DELETED_LISTINGS_KEY, JSON.stringify(Array.from(deletedSet)));
+      localStorage.setItem(deletedListingsKey(rid), JSON.stringify(Array.from(deletedSet)));
     } catch {}
   }
   const cleanListings = Array.isArray(nextState.listings)
@@ -538,7 +568,7 @@ export function setCachedMarketplaceState(uid, nextState) {
   try {
     localStorage.setItem(k, JSON.stringify(sanitizedState));
     if (Array.isArray(cleanListings)) {
-      localStorage.setItem(LISTINGS_KEY, JSON.stringify(cleanListings));
+      localStorage.setItem(listingsKey(rid), JSON.stringify(cleanListings));
     }
   } catch {}
   if (sanitizedState.stats && typeof sanitizedState.stats === "object") {
@@ -554,14 +584,16 @@ let inFlightPrefetchUid = null;
 let lastPrefetchAt = 0;
 
 export async function prefetchMarketplaceState(uid, force = false) {
+  const rid = getActiveRoomSlug();
+  const cacheIdentity = `${rid}::${uid || "anon"}`;
   const now = Date.now();
-  if (!force && inFlightPrefetch && inFlightPrefetchUid === (uid || "anon")) {
+  if (!force && inFlightPrefetch && inFlightPrefetchUid === cacheIdentity) {
     return inFlightPrefetch;
   }
-  if (!force && now - lastPrefetchAt < 1200 && MEMORY_STATE.has(stateKey(uid))) {
-    return MEMORY_STATE.get(stateKey(uid));
+  if (!force && now - lastPrefetchAt < 1200 && MEMORY_STATE.has(stateKey(uid, rid))) {
+    return MEMORY_STATE.get(stateKey(uid, rid));
   }
-  inFlightPrefetchUid = uid || "anon";
+  inFlightPrefetchUid = cacheIdentity;
   inFlightPrefetch = (async () => {
     try {
       const { data } = await api.get("/marketplace/state");
@@ -579,10 +611,12 @@ export async function prefetchMarketplaceState(uid, force = false) {
   return inFlightPrefetch;
 }
 
-export function evaluateVoucherInstant(code, subtotal, vouchers = INSTANT_SEED_VOUCHERS) {
+export function evaluateVoucherInstant(code, subtotal, vouchers = []) {
   const clean = String(code || "").trim().toUpperCase();
   if (!clean) return { error: "Masukkan kode voucher." };
-  const list = Array.isArray(vouchers) && vouchers.length > 0 ? vouchers : INSTANT_SEED_VOUCHERS;
+  const list = Array.isArray(vouchers) && vouchers.length > 0
+    ? vouchers
+    : (isDefaultRoom() ? INSTANT_SEED_VOUCHERS : []);
   const voucher = list.find(
     (v) => v.active !== false && String(v.code || "").toUpperCase() === clean
   );

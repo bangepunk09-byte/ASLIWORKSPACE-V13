@@ -3,7 +3,7 @@
 const ACTIVE_ROOM_STORAGE_KEY = "asli_active_room_slug";
 const PLATFORM_OWNER_TOKEN_KEY = "asli_platform_owner_token";
 const PLATFORM_OWNER_USER_KEY = "asli_platform_owner_user";
-const DEFAULT_ROOM_SLUG = "asli-workspace";
+export const DEFAULT_ROOM_SLUG = "asli-workspace";
 
 let inMemoryRoomSlug = null;
 let inMemoryOwnerToken = null;

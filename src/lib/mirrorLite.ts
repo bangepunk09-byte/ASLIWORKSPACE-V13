@@ -1,6 +1,11 @@
 import { deduplicateUsersList, isPurgedTesterUser } from './snapshotMerge';
+import { getActiveRoomSlug, roomStorageKey } from './roomContext';
 
 export const VAULT_STORAGE_KEY = 'circle_account_vault_v1';
+
+function getActiveVaultStorageKey(): string {
+  return roomStorageKey(VAULT_STORAGE_KEY);
+}
 
 export interface VaultAccountRecord {
   user_id: string;
@@ -94,7 +99,9 @@ export const VAULT_PROFILE_KEYS = [
 
 let initialHydrateCompleted = false;
 let vaultMemoryCache: VaultAccountRecord[] | null = null;
+let vaultMemoryRoom: string | null = null;
 let vaultWriteTimer: ReturnType<typeof setTimeout> | null = null;
+let vaultWriteRoomKey: string | null = null;
 
 export function hasCompletedInitialHydrate(): boolean {
   return initialHydrateCompleted;
@@ -104,10 +111,25 @@ export function setInitialHydrateCompleted(val: boolean): void {
   initialHydrateCompleted = Boolean(val);
 }
 
+function syncVaultRoom(): void {
+  const rid = getActiveRoomSlug();
+  if (vaultMemoryRoom !== rid) {
+    vaultMemoryRoom = rid;
+    vaultMemoryCache = null;
+    if (vaultWriteTimer) {
+      clearTimeout(vaultWriteTimer);
+      vaultWriteTimer = null;
+    }
+    vaultWriteRoomKey = null;
+  }
+}
+
 export function readVaultRaw(): VaultAccountRecord[] {
+  syncVaultRoom();
   if (vaultMemoryCache !== null) return vaultMemoryCache;
   try {
-    const raw = localStorage.getItem(VAULT_STORAGE_KEY);
+    const key = getActiveVaultStorageKey();
+    const raw = localStorage.getItem(key);
     if (!raw) {
       vaultMemoryCache = [];
       return vaultMemoryCache;
@@ -121,7 +143,7 @@ export function readVaultRaw(): VaultAccountRecord[] {
     vaultMemoryCache = cleaned;
     if (Array.isArray(parsed) && cleaned.length !== parsed.length) {
       try {
-        localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(cleaned));
+        localStorage.setItem(key, JSON.stringify(cleaned));
       } catch {}
     }
     return vaultMemoryCache;
@@ -132,20 +154,25 @@ export function readVaultRaw(): VaultAccountRecord[] {
 }
 
 export function setVaultMemoryCache(list: VaultAccountRecord[] | null): void {
+  vaultMemoryRoom = getActiveRoomSlug();
   vaultMemoryCache = list;
   if (vaultWriteTimer) {
     clearTimeout(vaultWriteTimer);
     vaultWriteTimer = null;
   }
+  vaultWriteRoomKey = null;
 }
 
 export function scheduleVaultFlush(): void {
   if (vaultWriteTimer) return;
+  const targetKey = getActiveVaultStorageKey();
+  const snapshotRoom = getActiveRoomSlug();
+  vaultWriteRoomKey = targetKey;
   vaultWriteTimer = setTimeout(() => {
     vaultWriteTimer = null;
     try {
-      if (vaultMemoryCache) {
-        localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(vaultMemoryCache));
+      if (vaultMemoryCache && vaultMemoryRoom === snapshotRoom && vaultWriteRoomKey) {
+        localStorage.setItem(vaultWriteRoomKey, JSON.stringify(vaultMemoryCache));
       }
     } catch {}
   }, 40);
@@ -185,7 +212,7 @@ export function mergeAccountIntoVaultList(list: VaultAccountRecord[], account: a
     department:
       account.department !== undefined
         ? account.department
-        : prev.department || 'Marketing',
+        : prev.department || '',
     org_unit_id:
       account.org_unit_id !== undefined ? account.org_unit_id : prev.org_unit_id ?? null,
     status:
@@ -258,11 +285,12 @@ export function removeAccountFromVault(
     if (filtered.length !== before) {
       setVaultMemoryCache(filtered);
       try {
-        localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(filtered));
+        localStorage.setItem(getActiveVaultStorageKey(), JSON.stringify(filtered));
       } catch {}
     }
     try {
-      const rawUsers = localStorage.getItem('circle_users_cache');
+      const usersCacheKey = roomStorageKey('circle_users_cache');
+      const rawUsers = localStorage.getItem(usersCacheKey);
       if (rawUsers) {
         const parsed = JSON.parse(rawUsers);
         if (Array.isArray(parsed)) {
@@ -274,7 +302,7 @@ export function removeAccountFromVault(
             return true;
           });
           if (nextUsers.length !== parsed.length) {
-            localStorage.setItem('circle_users_cache', JSON.stringify(nextUsers));
+            localStorage.setItem(usersCacheKey, JSON.stringify(nextUsers));
           }
         }
       }

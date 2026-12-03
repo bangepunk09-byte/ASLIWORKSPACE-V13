@@ -4,6 +4,7 @@ import { Plus, Search, MessageCircle, ShieldCheck, Trash2, LogOut, ExternalLink 
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
+import { getActiveRoomSlug } from "../lib/roomContext";
 import { playSound } from "../lib/sound";
 import { Avatar, Empty, fmtTime, GroupIcon } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
@@ -143,16 +144,20 @@ export default function Messages() {
   }, [me?.user_id]);
 
   // Load conversations once per logged-in user (NOT on every cid click, and skip duplicate fetch right after bootstrap)
+  const lastBootUidRef = useRef(me?.user_id || null);
   useEffect(() => {
     if (!me?.user_id) return;
     const cached = getCachedConversationList(me.user_id);
-    if (Array.isArray(cached) && cached.length > 0) {
-      setConvs(cached);
-    } else {
-      setConvs(getDefaultConvsForUser(me));
+    if (lastBootUidRef.current !== me.user_id) {
+      lastBootUidRef.current = me.user_id;
+      if (Array.isArray(cached) && cached.length > 0) {
+        setConvs(cached);
+      } else {
+        setConvs(getDefaultConvsForUser(me));
+      }
     }
     const hydratedAt = getLastConvsHydratedAt(me.user_id);
-    if (hydratedAt && Date.now() - hydratedAt < 4000 && Array.isArray(cached) && cached.length > 0) {
+    if (hydratedAt && Date.now() - hydratedAt < 5000 && Array.isArray(cached) && cached.length > 0) {
       return;
     }
     load();
@@ -297,7 +302,7 @@ export default function Messages() {
       }
     } else if (["conversation:new", "conversations:changed", "access_requests:changed"].includes(e.type)) {
       loadRef.current();
-    } else if (e.type === "bootstrap:dashboard") {
+    } else if (e.type === "bootstrap:dashboard" || e.type === "bootstrap:messages") {
       const cached = getCachedConversationList(me?.user_id);
       if (Array.isArray(cached) && cached.length > 0) setConvs(cached);
     }
@@ -378,12 +383,16 @@ export default function Messages() {
 
   const activeConvHint = useMemo(() => (cid ? named.find((c) => c.id === cid) || null : null), [cid, named]);
 
-  // Proactively warm top visible conversations so clicking any recent chat renders in 0ms
+  // Proactively warm top 3 active conversations with room-scoped cache key so clicking recent chats renders in 0ms without request storm
   useEffect(() => {
     if (!Array.isArray(list) || list.length === 0) return;
-    const topIds = list.slice(0, 6).map((c) => c?.id).filter(Boolean);
+    const rid = getActiveRoomSlug();
+    const topIds = list
+      .filter((c) => c?.id && (c._hasActivity || String(c.id).startsWith("conv_circle_")))
+      .slice(0, 3)
+      .map((c) => c.id);
     for (const id of topIds) {
-      if (!CHAT_CACHE[`msgs_${id}`]) {
+      if (!CHAT_CACHE[`msgs_${rid}_${id}`]) {
         prefetchConversation(id);
       }
     }
@@ -397,7 +406,9 @@ export default function Messages() {
     }
     playSound("click");
     // Fast RAM-only cache handoff (avoid sync localStorage JSON.parse/stringify on click critical path)
-    CHAT_CACHE[`conv_${c.id}`] = { ...(CHAT_CACHE[`conv_${c.id}`] || {}), ...c };
+    const rid = getActiveRoomSlug();
+    const convKey = `conv_${rid}_${c.id}`;
+    CHAT_CACHE[convKey] = { ...(CHAT_CACHE[convKey] || {}), ...c };
     prefetchConversation(c.id);
     navigate(`/messages/${c.id}`);
   }, [navigate]);

@@ -395,6 +395,17 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
     example: "/notes",
     instant: true
   },
+  {
+    id: "focus_my_leave_balance",
+    command: "/cuti",
+    aliases: ["/sisa-cuti", "/jatah-cuti", "sisa cuti saya", "jatah cuti saya"],
+    category: "Fokus & Catatan Kerja",
+    title: "Cek Sisa & Jatah Cuti Pribadi",
+    description: "Lihat kuota, terpakai, sisa cuti tahunan, dan riwayat izin milik akun Anda sendiri secara privat.",
+    template: "/cuti",
+    example: "/cuti",
+    instant: true
+  },
 
   // === 5. KOMUNIKASI & BERANDA (7 fitur) ===
   {

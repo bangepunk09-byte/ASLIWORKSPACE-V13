@@ -1,18 +1,32 @@
 import { api } from "./api";
+import { getActiveRoomSlug, roomStorageKey } from "./roomContext";
 
 const STORAGE_PREFIX = "circle_employee_archives_cache_v1_";
 const MEM_CACHE = new Map();
 const IN_FLIGHT = new Map();
 
-function normalizeKey(uid) {
+function normalizeUid(uid) {
   return String(uid || "anon").trim() || "anon";
 }
 
+function memKey(uid) {
+  return `${getActiveRoomSlug()}::${normalizeUid(uid)}`;
+}
+
+function storageKey(uid) {
+  return roomStorageKey(`${STORAGE_PREFIX}${normalizeUid(uid)}`, getActiveRoomSlug());
+}
+
+export function clearArchivesCache() {
+  MEM_CACHE.clear();
+  IN_FLIGHT.clear();
+}
+
 export function readArchivesCache(uid) {
-  const key = normalizeKey(uid);
+  const key = memKey(uid);
   if (MEM_CACHE.has(key)) return MEM_CACHE.get(key);
   try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${key}`);
+    const raw = localStorage.getItem(storageKey(uid));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && Array.isArray(parsed.items)) {
@@ -25,7 +39,7 @@ export function readArchivesCache(uid) {
 
 export function writeArchivesCache(uid, payload) {
   if (!payload || !Array.isArray(payload.items)) return;
-  const key = normalizeKey(uid);
+  const key = memKey(uid);
   const entry = {
     items: payload.items,
     divisions: Array.isArray(payload.divisions) ? payload.divisions : [],
@@ -34,13 +48,13 @@ export function writeArchivesCache(uid, payload) {
   };
   MEM_CACHE.set(key, entry);
   try {
-    localStorage.setItem(`${STORAGE_PREFIX}${key}`, JSON.stringify(entry));
+    localStorage.setItem(storageKey(uid), JSON.stringify(entry));
   } catch {}
 }
 
 export async function prefetchEmployeeArchives(uid, { force = false } = {}) {
   if (!uid) return null;
-  const key = normalizeKey(uid);
+  const key = memKey(uid);
   if (!force && IN_FLIGHT.has(key)) return IN_FLIGHT.get(key);
   const existing = MEM_CACHE.get(key);
   if (!force && existing && Date.now() - (existing.updatedAt || 0) < 12000) {

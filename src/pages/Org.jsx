@@ -32,6 +32,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { AppSelect } from "../components/ui/select";
 
 import { INITIAL_UNITS, ORG_UNITS_CACHE_BOX, hydrateOrgUnitsCache } from "../lib/bootstrapCaches";
+import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../lib/roomContext";
 export { INITIAL_UNITS, hydrateOrgUnitsCache };
 
 const UNIT_COLORS = [
@@ -48,7 +49,36 @@ const UNIT_COLORS = [
   "#64748B"
 ];
 
-let ORG_UNITS_CACHE = ORG_UNITS_CACHE_BOX.units || INITIAL_UNITS;
+let ORG_UNITS_CACHE_ROOM = getActiveRoomSlug();
+let ORG_UNITS_CACHE =
+  ORG_UNITS_CACHE_BOX.roomSlug === ORG_UNITS_CACHE_ROOM
+    ? ORG_UNITS_CACHE_BOX.units
+    : ORG_UNITS_CACHE_ROOM === DEFAULT_ROOM_SLUG
+      ? INITIAL_UNITS
+      : [];
+
+function getOrgCacheForActiveRoom() {
+  const rid = getActiveRoomSlug();
+  if (ORG_UNITS_CACHE_ROOM !== rid) {
+    ORG_UNITS_CACHE_ROOM = rid;
+    if (ORG_UNITS_CACHE_BOX.roomSlug === rid && Array.isArray(ORG_UNITS_CACHE_BOX.units)) {
+      ORG_UNITS_CACHE = ORG_UNITS_CACHE_BOX.units;
+    } else {
+      try {
+        const raw = localStorage.getItem(roomStorageKey("circle_org_units_cache", rid));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          ORG_UNITS_CACHE = Array.isArray(parsed) ? parsed : [];
+        } else {
+          ORG_UNITS_CACHE = rid === DEFAULT_ROOM_SLUG ? INITIAL_UNITS : [];
+        }
+      } catch {
+        ORG_UNITS_CACHE = rid === DEFAULT_ROOM_SLUG ? INITIAL_UNITS : [];
+      }
+    }
+  }
+  return ORG_UNITS_CACHE;
+}
 
 function UnitDialog({ state, setState, units, levels, humanUsers, divisions, onDone }) {
   const { t: tr } = useApp();
@@ -767,14 +797,16 @@ function Table({ units, humanUsers, divisions, reload, canMove }) {
 }
 
 export default function Org() {
-  const { users, ws, orgUnits: ctxOrgUnits, isAdmin, isManager, reloadUsers, reloadWs, subscribe, t } = useApp();
+  const { users, ws, orgUnits: ctxOrgUnits, isAdmin, isManager, reloadUsers, reloadWs, subscribe, t, currentRoomSlug } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_org_wide_layout");
+  const activeRid = currentRoomSlug || getActiveRoomSlug();
   const [units, setUnits] = useState(() => {
-    if (Array.isArray(ctxOrgUnits) && ctxOrgUnits.length > 0) {
+    if (Array.isArray(ctxOrgUnits) && (ctxOrgUnits.length > 0 || activeRid !== DEFAULT_ROOM_SLUG)) {
+      ORG_UNITS_CACHE_ROOM = activeRid;
       ORG_UNITS_CACHE = ctxOrgUnits;
       return ctxOrgUnits;
     }
-    return ORG_UNITS_CACHE;
+    return getOrgCacheForActiveRoom();
   });
   const [view, setView] = useState("chart");
   const [q, setQ] = useState("");
@@ -796,31 +828,33 @@ export default function Org() {
   );
 
   useEffect(() => {
-    if (Array.isArray(ctxOrgUnits) && ctxOrgUnits.length > 0) {
+    if (Array.isArray(ctxOrgUnits)) {
+      ORG_UNITS_CACHE_ROOM = activeRid;
       ORG_UNITS_CACHE = ctxOrgUnits;
       setUnits(ctxOrgUnits);
+    } else {
+      setUnits(getOrgCacheForActiveRoom());
     }
-  }, [ctxOrgUnits]);
+  }, [ctxOrgUnits, activeRid]);
 
   const load = () =>
     api
       .get("/org/units")
       .then((r) => {
         if (Array.isArray(r.data)) {
+          ORG_UNITS_CACHE_ROOM = getActiveRoomSlug();
           ORG_UNITS_CACHE = r.data;
           setUnits(r.data);
-          try {
-            localStorage.setItem("circle_org_units_cache", JSON.stringify(r.data));
-          } catch {}
+          hydrateOrgUnitsCache(r.data);
         }
       })
       .catch(() => {});
 
   useEffect(() => {
-    if (!Array.isArray(ctxOrgUnits) || ctxOrgUnits.length === 0) {
+    if (!Array.isArray(ctxOrgUnits) || (ctxOrgUnits.length === 0 && activeRid === DEFAULT_ROOM_SLUG)) {
       load();
     }
-  }, [ctxOrgUnits]);
+  }, [ctxOrgUnits, activeRid]);
 
   useEffect(() => {
     return subscribe((evt) => {
@@ -841,9 +875,10 @@ export default function Org() {
     try {
       const { data } = await api.post("/org/sync-divisions");
       if (Array.isArray(data?.units)) {
+        ORG_UNITS_CACHE_ROOM = getActiveRoomSlug();
         ORG_UNITS_CACHE = data.units;
         setUnits(data.units);
-        localStorage.setItem("circle_org_units_cache", JSON.stringify(data.units));
+        hydrateOrgUnitsCache(data.units);
       }
       reloadUsers();
       reloadWs();
@@ -859,9 +894,10 @@ export default function Org() {
     try {
       const { data } = await api.post("/org/units/reorder", { unit_id: unitId, direction });
       if (Array.isArray(data)) {
+        ORG_UNITS_CACHE_ROOM = getActiveRoomSlug();
         ORG_UNITS_CACHE = data;
         setUnits(data);
-        localStorage.setItem("circle_org_units_cache", JSON.stringify(data));
+        hydrateOrgUnitsCache(data);
       }
     } catch (e) {
       toast.error(errMsg(e));
@@ -1124,6 +1160,28 @@ export default function Org() {
 
       {view === "chart" && (
         <>
+          {roots.length === 0 && (
+            <div className="rounded-3xl border border-dashed border-border bg-surface/70 p-8 text-center" data-testid="org-empty-state">
+              <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-brand dark:bg-rose-950/40">
+                <Network size={22} />
+              </div>
+              <h3 className="text-base font-bold text-ink">Struktur Organisasi Masih Kosong</h3>
+              <p className="mx-auto mt-1 max-w-md text-xs text-sub leading-relaxed">
+                Room workspace ini dimulai dari nol. Buat unit induk, divisi, atau departemen sesuai struktur perusahaan Anda sendiri.
+              </p>
+              {isAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setDlg({ parent_id: "" })}
+                  className="btn-accent mt-4 inline-flex h-10 items-center gap-2 px-5 text-xs sm:text-sm font-semibold cursor-pointer"
+                  data-testid="org-empty-add-btn"
+                >
+                  <Plus size={15} />
+                  <span>Buat Unit / Divisi Pertama</span>
+                </button>
+              )}
+            </div>
+          )}
           {roots.map((r, idx) => (
             <Node
               key={r.id}
@@ -1157,7 +1215,7 @@ export default function Org() {
                       <span className="font-bold text-ink block truncate">{u.name}</span>
                       <span className="text-[10px] text-sub block truncate">{u.department || t("org_no_division", "Tanpa divisi")}</span>
                     </div>
-                    {isManager && (
+                    {isManager && units.length > 0 && (
                       <AppSelect
                         value=""
                         placeholder={t("org_pick_unit_ph", "Pilih Unit...")}
@@ -1178,6 +1236,27 @@ export default function Org() {
       )}
 
       {view === "grid" && (
+        units.length === 0 ? (
+          <div className="rounded-3xl border border-dashed border-border bg-surface/70 p-8 text-center">
+            <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+              <Building2 size={22} />
+            </div>
+            <h3 className="text-base font-bold text-ink">Belum Ada Divisi Terdaftar</h3>
+            <p className="mx-auto mt-1 max-w-md text-xs text-sub leading-relaxed">
+              Tambahkan unit atau divisi pertama untuk membangun struktur organisasi room Anda.
+            </p>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setDlg({ parent_id: "" })}
+                className="btn-accent mt-4 inline-flex h-10 items-center gap-2 px-5 text-xs sm:text-sm font-semibold cursor-pointer"
+              >
+                <Plus size={15} />
+                <span>Tambah Unit / Divisi</span>
+              </button>
+            )}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 gap-3.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
           {units
             .filter(
@@ -1270,6 +1349,7 @@ export default function Org() {
               );
             })}
         </div>
+        )
       )}
 
       {view === "table" && (

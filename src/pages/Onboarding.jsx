@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
+import { preloadRoute } from "../lib/routePreload";
 import { Logo } from "../components/common";
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
@@ -32,7 +33,10 @@ export default function Onboarding() {
   });
   const [divisions, setDivisions] = useState(ws?.divisions || []);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get("/workspace").then((r) => setDivisions(r.data.divisions || [])); }, []);
+  useEffect(() => {
+    preloadRoute("/setup");
+    api.get("/workspace").then((r) => setDivisions(r.data.divisions || []));
+  }, []);
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
   const needsContractPeriod = isContractOrProbation(f.employment_status);
   const contractErr = validateContractDatesClient(f.employment_status, f.contract_start, f.contract_end);

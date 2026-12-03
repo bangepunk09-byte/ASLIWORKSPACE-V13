@@ -121,7 +121,7 @@ export function getReadableBubbleLinkColor(bubbleBg, sourceColor, fallbackText) 
 
 export function buildTheme(wsTheme, prefs, draft) {
   const personal = draft || prefs?.theme || {};
-  const mode = resolveMode(prefs?.theme_mode || "light");
+  const mode = resolveMode(prefs?.theme_mode || wsTheme?.default_mode || "light");
   const wsMode = wsTheme?.[mode] || {};
   const pMode = personal?.[mode] || {};
   const merged = { ...DEFAULTS[mode], ...wsMode, ...pMode };

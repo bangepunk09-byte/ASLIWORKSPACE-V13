@@ -60,8 +60,8 @@ const CACHEABLE_GET_PREFIXES = [
   "/sales/reminder-settings",
   "/employee-archives",
 ];
-const GET_CACHE_TTL_MS = 15000;
-const GET_CACHE_MAX_ENTRIES = 120;
+const GET_CACHE_TTL_MS = 45000;
+const GET_CACHE_MAX_ENTRIES = 180;
 const apiGetCache = new Map();
 const apiInflightGets = new Map();
 
@@ -97,6 +97,100 @@ export function invalidateApiGetCache(prefix = "") {
       apiGetCache.delete(key);
     }
   }
+}
+
+function invalidateAffectedGetCache(reqUrl = "") {
+  const clean = String(reqUrl || "").split("?")[0];
+  if (!clean) {
+    apiGetCache.clear();
+    return;
+  }
+  // High-frequency background mutations (notifications, presence, status, GPS, prefs, uploads) should NOT wipe other menus' caches
+  if (
+    clean.startsWith("/notifications") ||
+    clean.startsWith("/presence") ||
+    clean.startsWith("/location") ||
+    clean.startsWith("/prefs") ||
+    clean.startsWith("/upload") ||
+    clean.startsWith("/notes") ||
+    clean.startsWith("/assistant")
+  ) {
+    return;
+  }
+  if (clean.startsWith("/posts") || clean.startsWith("/polls")) {
+    invalidateApiGetCache("/posts");
+    return;
+  }
+  if (clean.startsWith("/conversations") || clean.startsWith("/messages")) {
+    invalidateApiGetCache("/conversations");
+    return;
+  }
+  if (clean.startsWith("/tasks") || clean.startsWith("/boards")) {
+    invalidateApiGetCache("/tasks");
+    invalidateApiGetCache("/boards");
+    invalidateApiGetCache("/stats/team");
+    invalidateApiGetCache("/projects");
+    return;
+  }
+  if (clean.startsWith("/sales")) {
+    invalidateApiGetCache("/sales");
+    return;
+  }
+  if (clean.startsWith("/hr")) {
+    invalidateApiGetCache("/hr");
+    invalidateApiGetCache("/users");
+    return;
+  }
+  if (clean.startsWith("/meetings")) {
+    invalidateApiGetCache("/meetings");
+    return;
+  }
+  if (clean.startsWith("/projects")) {
+    invalidateApiGetCache("/projects");
+    return;
+  }
+  if (clean.startsWith("/groups")) {
+    invalidateApiGetCache("/groups");
+    invalidateApiGetCache("/conversations");
+    return;
+  }
+  if (clean.startsWith("/drive")) {
+    invalidateApiGetCache("/drive-shortcuts");
+    return;
+  }
+  if (clean.startsWith("/marketplace")) {
+    invalidateApiGetCache("/marketplace");
+    return;
+  }
+  if (clean.startsWith("/employee-archives")) {
+    invalidateApiGetCache("/employee-archives");
+    return;
+  }
+  if (clean.startsWith("/org")) {
+    invalidateApiGetCache("/org");
+    invalidateApiGetCache("/users");
+    return;
+  }
+  if (clean.startsWith("/stickers")) {
+    invalidateApiGetCache("/stickers");
+    return;
+  }
+  if (clean.startsWith("/labels")) {
+    invalidateApiGetCache("/labels");
+    return;
+  }
+  if (clean.startsWith("/users")) {
+    invalidateApiGetCache("/users");
+    invalidateApiGetCache("/admin/users");
+    return;
+  }
+  if (clean.startsWith("/admin/")) {
+    invalidateApiGetCache("/admin/");
+    invalidateApiGetCache("/users");
+    invalidateApiGetCache("/workspace");
+    return;
+  }
+  apiGetCache.clear();
 }
 
 export function setAuthToken(token) {
@@ -251,7 +345,10 @@ api.interceptors.request.use((config) => {
         email: sessUser.email,
         name: sessUser.name,
         role: sessUser.role || vaultMatch?.role || "employee",
-        department: sessUser.department || vaultMatch?.department || "Marketing",
+        department:
+          sessUser.department !== undefined
+            ? sessUser.department
+            : vaultMatch?.department || "",
         job_title: sessUser.job_title || vaultMatch?.job_title || "Staff Member",
         org_unit_id: sessUser.org_unit_id || vaultMatch?.org_unit_id || null,
         status: sessUser.status || "pending",
@@ -345,7 +442,7 @@ api.interceptors.response.use(
   (res) => {
     const method = String(res?.config?.method || "get").toLowerCase();
     if (method !== "get" && method !== "head" && method !== "options") {
-      apiGetCache.clear();
+      invalidateAffectedGetCache(res?.config?.url);
     }
     return res;
   },

@@ -115,31 +115,47 @@ export const INITIAL_DRIVE_SHORTCUTS = [
   }
 ];
 
-let MEMORY_DRIVE_SHORTCUTS = null;
+import { DEFAULT_ROOM_SLUG, getActiveRoomSlug, roomStorageKey } from "../lib/roomContext";
+
+const MEMORY_DRIVE_SHORTCUTS_BY_ROOM = new Map();
+
+export function clearDriveShortcutsCache(roomSlug = null) {
+  if (roomSlug) {
+    MEMORY_DRIVE_SHORTCUTS_BY_ROOM.delete(roomSlug);
+  } else {
+    MEMORY_DRIVE_SHORTCUTS_BY_ROOM.clear();
+  }
+}
 
 export function getCachedDriveShortcuts() {
-  if (Array.isArray(MEMORY_DRIVE_SHORTCUTS) && MEMORY_DRIVE_SHORTCUTS.length > 0) {
-    return MEMORY_DRIVE_SHORTCUTS;
+  const rid = getActiveRoomSlug();
+  if (MEMORY_DRIVE_SHORTCUTS_BY_ROOM.has(rid)) {
+    return MEMORY_DRIVE_SHORTCUTS_BY_ROOM.get(rid);
   }
   try {
-    const raw = localStorage.getItem("circle_drive_shortcuts_cache");
+    const raw = localStorage.getItem(roomStorageKey("circle_drive_shortcuts_cache", rid));
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        MEMORY_DRIVE_SHORTCUTS = parsed;
+      if (Array.isArray(parsed)) {
+        MEMORY_DRIVE_SHORTCUTS_BY_ROOM.set(rid, parsed);
         return parsed;
       }
     }
   } catch {}
-  MEMORY_DRIVE_SHORTCUTS = INITIAL_DRIVE_SHORTCUTS;
+  if (rid !== DEFAULT_ROOM_SLUG) {
+    MEMORY_DRIVE_SHORTCUTS_BY_ROOM.set(rid, []);
+    return [];
+  }
+  MEMORY_DRIVE_SHORTCUTS_BY_ROOM.set(rid, INITIAL_DRIVE_SHORTCUTS);
   return INITIAL_DRIVE_SHORTCUTS;
 }
 
 export function setCachedDriveShortcuts(list) {
   if (!Array.isArray(list)) return;
-  MEMORY_DRIVE_SHORTCUTS = list;
+  const rid = getActiveRoomSlug();
+  MEMORY_DRIVE_SHORTCUTS_BY_ROOM.set(rid, list);
   try {
-    localStorage.setItem("circle_drive_shortcuts_cache", JSON.stringify(list));
+    localStorage.setItem(roomStorageKey("circle_drive_shortcuts_cache", rid), JSON.stringify(list));
   } catch {}
 }
 

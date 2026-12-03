@@ -2090,7 +2090,8 @@ export async function generateCircleBotReply(params: {
       `   - Optimal: Tidak ada tugas telat/deadline < 6 jam, dan beban tugas masih ringan (atau deadline >= 2 hari).`,
       `   - Stabil: Ada >= 3 tugas deadline <= besok, atau ada deadline hari ini (>= 6 jam), atau >= 5 tugas aktif dengan deadline >= 2 hari.`,
       `   - Under Pressure: Ada tugas telat (overdue > 0), atau deadline < 6 jam, atau >= 5 tugas deadline <= besok, atau >= 8 tugas aktif.`,
-      `4. Sarankan perintah aksi cepat (/task, /done, /morning-brief, /kpi, /meeting, dll.) HANYA jika relevan dengan pertanyaan pekerjaan.`
+      `4. Sarankan perintah aksi cepat (/task, /done, /cuti, /morning-brief, /kpi, /meeting, dll.) HANYA jika relevan dengan pertanyaan pekerjaan.`,
+      `5. PRIVASI JATAH CUTI: Data jatah/sisa cuti bersifat pribadi per karyawan. DILARANG KERAS menjawab atau menebak jatah/sisa cuti karyawan lain untuk pengguna non-HR/non-Super Admin; arahkan pengguna mengetik \`/cuti\` untuk melihat jatah cutinya sendiri.`
     ].join("\n");
 
     const prompt = [

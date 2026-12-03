@@ -7,6 +7,7 @@ import { Avatar, StatusBadge } from "./common";
 import { getCachedDriveShortcuts } from "../data/initialDriveShortcuts";
 import { getCachedMarketplaceListings } from "../pages/marketplace/marketplaceStore";
 import { useApp } from "../context/AppContext";
+import { roomStorageKey } from "../lib/roomContext";
 
 function Section({ title, children }) {
   return <div className="mb-3"><p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-sub">{title}</p>{children}</div>;
@@ -26,10 +27,10 @@ export default function SearchDialog({ open, onOpenChange }) {
     const ql = qTrim.toLowerCase();
     // Instant 0ms local search from cached data
     try {
-      const users = JSON.parse(localStorage.getItem("circle_users_cache") || "[]");
-      const tasks = JSON.parse(localStorage.getItem("circle_tasks_cache") || "[]");
-      const groups = JSON.parse(localStorage.getItem("circle_groups_cache") || "[]");
-      const projects = JSON.parse(localStorage.getItem("circle_projects_cache") || "[]");
+      const users = JSON.parse(localStorage.getItem(roomStorageKey("circle_users_cache")) || "[]");
+      const tasks = JSON.parse(localStorage.getItem(roomStorageKey("circle_tasks_cache")) || "[]");
+      const groups = JSON.parse(localStorage.getItem(roomStorageKey("circle_groups_cache")) || "[]");
+      const projects = JSON.parse(localStorage.getItem(roomStorageKey("circle_projects_cache")) || "[]");
       const driveShortcuts = getCachedDriveShortcuts() || [];
       const mktListings = ws?.marketplace_enabled !== false ? (getCachedMarketplaceListings() || []) : [];
       setRes({

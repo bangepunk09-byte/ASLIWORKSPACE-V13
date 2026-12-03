@@ -4,12 +4,16 @@ import { Bell, CheckCheck, CheckSquare, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
+import { roomStorageKey } from "../lib/roomContext";
 import { Avatar, rel } from "./common";
 import { showSystemNotification } from "../lib/systemNotifications";
 
 export function NotificationList({ onNavigate }) {
   const { me, setUnread, userMap, subscribe, showTopNotif, t, currentRoomSlug } = useApp();
-  const cacheKey = me?.user_id ? `circle_notifications_cache_${me.user_id}` : "circle_notifications_cache";
+  const cacheKey = roomStorageKey(
+    me?.user_id ? `circle_notifications_cache_${me.user_id}` : "circle_notifications_cache",
+    currentRoomSlug
+  );
   const [data, setData] = useState(() => {
     try {
       const saved = localStorage.getItem(cacheKey);

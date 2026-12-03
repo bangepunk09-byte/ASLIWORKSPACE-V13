@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   TrendingUp,
   Search,
-  RefreshCw,
   Plus,
   Bell,
   Settings2,
@@ -119,14 +118,13 @@ const DEFAULT_PIPELINE_COL_WIDTHS = {
 };
 
 export default function SalesPipeline() {
-  const { me, users, tasks = [], canAccessSales, salesPersona, subscribe, reloadTasks, t } = useApp();
+  const { me, ws, users, tasks = [], canAccessSales, salesPersona, subscribe, reloadTasks, currentRoomSlug, t } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const currentUserId = me?.user_id || null;
   const [overview, setOverview] = useState(() => getInitialSalesOverview(currentUserId));
   const [loading, setLoading] = useState(() => !readCachedSalesOverview(currentUserId));
-  const [refreshing, setRefreshing] = useState(false);
   const [runningReminders, setRunningReminders] = useState(false);
   const [creatingTaskForDealId, setCreatingTaskForDealId] = useState(null);
   const [openingLegalDmDealId, setOpeningLegalDmDealId] = useState(null);
@@ -221,7 +219,6 @@ export default function SalesPipeline() {
     async ({ silent = false, bypassCache = true } = {}) => {
       const cached = readCachedSalesOverview(currentUserId);
       if (!silent && !cached) setLoading(true);
-      else setRefreshing(true);
 
       if (bypassCache) {
         invalidateApiGetCache("/sales");
@@ -242,7 +239,6 @@ export default function SalesPipeline() {
         }
       } finally {
         setLoading(false);
-        setRefreshing(false);
       }
     },
     [currentUserId]
@@ -334,7 +330,6 @@ export default function SalesPipeline() {
         writeCachedSalesOverview(msg.sales_overview, currentUserId);
         setOverview(msg.sales_overview);
         setLoading(false);
-        setRefreshing(false);
         return;
       }
       if (
@@ -850,16 +845,40 @@ export default function SalesPipeline() {
   };
 
   if (!canAccessSales) {
+    const moduleDisabled = ws?.sales_enabled === false;
+    const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
     return (
       <div className="mx-auto max-w-3xl p-8 text-center">
         <div className="rounded-3xl border border-border bg-surface p-8 shadow-xs">
           <TrendingUp className="mx-auto h-12 w-12 text-brand" />
           <h2 className="mt-3 text-xl font-bold text-ink">
-            Akses Khusus Tim Sales, Legal, Finance & Manajemen
+            {moduleDisabled
+              ? "Modul Sales Pipeline Sedang Dinonaktifkan"
+              : "Akses Khusus Tim Sales, Legal, Finance & Manajemen"}
           </h2>
           <p className="mt-1 text-sm text-sub">
-            Halaman Sales Pipeline Tracker ini hanya dapat diakses oleh anggota Divisi Sales, Legal, Finance, serta Pimpinan (Lead, Manager, Direktur, C-Level) dan Admin.
+            {moduleDisabled
+              ? "Modul Sales Pipeline belum diaktifkan di workspace ini. Super Admin dapat mengaktifkannya kapan saja melalui Pengaturan Workspace."
+              : "Halaman Sales Pipeline Tracker ini hanya dapat diakses oleh anggota Divisi Sales, Legal, Finance, serta Pimpinan (Lead, Manager, Direktur, C-Level) dan Admin."}
           </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => navigate(roomPrefix)}
+              className="btn-accent h-10 px-5 text-xs font-bold"
+            >
+              Kembali ke Dashboard
+            </button>
+            {moduleDisabled && me?.role === "super_admin" && (
+              <button
+                type="button"
+                onClick={() => navigate(`${roomPrefix}/settings?tab=access`)}
+                className="btn-ghost h-10 border px-5 text-xs font-bold"
+              >
+                Kelola Modul di Pengaturan
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -923,16 +942,6 @@ export default function SalesPipeline() {
                 onToggle={toggleWideLayout}
                 testid="sales-expand-width-btn"
               />
-
-              <button
-                type="button"
-                onClick={() => loadOverview({ silent: true })}
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs transition hover:bg-surface2 hover:text-ink cursor-pointer"
-                title="Sinkronisasi Data Pipeline"
-                aria-label="Sinkronisasi Data Pipeline"
-              >
-                <RefreshCw className={`h-4 w-4 ${refreshing ? "animate-spin text-brand" : ""}`} />
-              </button>
             </div>
 
             <button

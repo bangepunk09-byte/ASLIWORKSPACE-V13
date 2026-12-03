@@ -303,7 +303,10 @@ export default function Login({ roomSlugOverride = null }) {
       const entered = data.entered_session;
       enterRoomSession(entered.slug, entered);
       toast.success(`Selamat datang di ${entered.workspace?.name || entered.slug}!`);
-      navigate(`/w/${entered.slug}`, { replace: true });
+      const needsSetup =
+        (entered?.user?.role === "super_admin" && entered?.workspace?.onboarding_setup_completed === false) ||
+        (entered?.user?.personal_setup_pending === true && entered?.prefs?.personal_setup_completed !== true);
+      navigate(needsSetup ? `/w/${entered.slug}/setup` : `/w/${entered.slug}`, { replace: true });
       return;
     }
 
@@ -433,10 +436,9 @@ export default function Login({ roomSlugOverride = null }) {
   };
 
   const beginRoomOnboarding = (data, acc, flowFallback, codeFallback = "") => {
-    const divisions =
-      Array.isArray(data?.room?.divisions) && data.room.divisions.length > 0
-        ? data.room.divisions
-        : ["Executive / Management", "Product & Tech", "Marketing", "Design", "Finance", "Operations", "General"];
+    const divisions = Array.isArray(data?.room?.divisions)
+      ? data.room.divisions.filter(Boolean)
+      : [];
     const gp = data?.google_profile || {};
     setGoogleAccount(acc);
     setOnboardingCtx({
@@ -463,6 +465,7 @@ export default function Login({ roomSlugOverride = null }) {
           }
         : null
     );
+    preloadRoute("/setup");
     setStep("onboarding");
   };
 
@@ -493,7 +496,10 @@ export default function Login({ roomSlugOverride = null }) {
       }
       enterRoomSession(data.slug, data);
       toast.success(`Selamat datang di ${data.workspace?.name || roomSlug}!`);
-      navigate(`/w/${data.slug}`, { replace: true });
+      const needsSetup =
+        (data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false) ||
+        (data?.user?.personal_setup_pending === true && data?.prefs?.personal_setup_completed !== true);
+      navigate(needsSetup ? `/w/${data.slug}/setup` : `/w/${data.slug}`, { replace: true });
     } catch (err) {
       const status = err?.response?.status;
       const errStatus = err?.response?.data?.status;
@@ -539,7 +545,10 @@ export default function Login({ roomSlugOverride = null }) {
       }
       enterRoomSession(data.slug, data);
       toast.success(`Berhasil bergabung ke room ${data.workspace?.name || data.slug}!`);
-      navigate(`/w/${data.slug}`, { replace: true });
+      const needsSetup =
+        (data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false) ||
+        (data?.user?.personal_setup_pending === true && data?.prefs?.personal_setup_completed !== true);
+      navigate(needsSetup ? `/w/${data.slug}/setup` : `/w/${data.slug}`, { replace: true });
     } catch (err) {
       const errStatus = err?.response?.data?.status;
       const detail = errMsg(err, "Gagal bergabung dengan kode undangan.");
@@ -553,8 +562,11 @@ export default function Login({ roomSlugOverride = null }) {
   const handleOnboardingSubmit = async (e) => {
     e.preventDefault();
     if (!googleAccount?.email || !onboardingCtx) return;
-    if (!obName.trim() || !obDept.trim() || !obTitle.trim() || !obPhone.trim()) {
-      const msg = "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp wajib diisi.";
+    const requiresDivision = Array.isArray(onboardingCtx.divisions) && onboardingCtx.divisions.length > 0;
+    if (!obName.trim() || (requiresDivision && !obDept.trim()) || !obTitle.trim() || !obPhone.trim()) {
+      const msg = requiresDivision
+        ? "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp wajib diisi."
+        : "Nama lengkap, jabatan/posisi, dan nomor WhatsApp wajib diisi.";
       setLoginAlert({ type: "error", message: msg });
       toast.error(msg);
       return;
@@ -589,7 +601,10 @@ export default function Login({ roomSlugOverride = null }) {
       }
       enterRoomSession(data.slug, data);
       toast.success(`Selamat datang di ${data.workspace?.name || onboardingCtx.roomName}!`);
-      navigate(`/w/${data.slug}`, { replace: true });
+      navigate(
+        data?.user?.personal_setup_pending ? `/w/${data.slug}/setup` : `/w/${data.slug}`,
+        { replace: true }
+      );
     } catch (err) {
       const detail = errMsg(err, "Gagal menyimpan data profil anggota.");
       setLoginAlert({ type: err?.response?.status === 402 ? "quota" : "error", message: detail });
@@ -974,8 +989,10 @@ export default function Login({ roomSlugOverride = null }) {
                 <p className="mt-1 text-xs text-sub leading-relaxed">
                   {onboardingCtx.autoApproveEligible ? (
                     <>Isi data diri Anda untuk langsung masuk ke <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
-                  ) : (
+                  ) : onboardingCtx.slug === "asli-workspace" ? (
                     <>Akun di luar <span className="font-semibold text-ink">@asliri.id</span> wajib mengisi data diri dan menunggu approval Super Admin sebelum masuk ke <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
+                  ) : (
+                    <>Lengkapi data diri Anda dan tunggu approval Super Admin sebelum masuk ke <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
                   )}
                 </p>
               </div>
@@ -1009,15 +1026,26 @@ export default function Login({ roomSlugOverride = null }) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="text-xs font-semibold text-sub">
-                    <span>Divisi *</span>
+                    <span>{(onboardingCtx.divisions || []).length > 0 ? "Divisi *" : "Divisi / Tim (Opsional)"}</span>
                     <div className="mt-1.5">
-                      <AppSelect
-                        value={obDept}
-                        onValueChange={setObDept}
-                        options={(onboardingCtx.divisions || []).map((d) => ({ value: d, label: d }))}
-                        placeholder="Pilih divisi"
-                        data-testid="onboarding-dept-select"
-                      />
+                      {(onboardingCtx.divisions || []).length > 0 ? (
+                        <AppSelect
+                          value={obDept}
+                          onValueChange={setObDept}
+                          options={(onboardingCtx.divisions || []).map((d) => ({ value: d, label: d }))}
+                          placeholder="Pilih divisi"
+                          data-testid="onboarding-dept-select"
+                        />
+                      ) : (
+                        <input
+                          type="text"
+                          value={obDept}
+                          onChange={(e) => setObDept(e.target.value)}
+                          placeholder="Opsional (belum ada divisi)"
+                          className="h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
+                          data-testid="onboarding-dept-input"
+                        />
+                      )}
                     </div>
                   </div>
                   <div className="text-xs font-semibold text-sub">

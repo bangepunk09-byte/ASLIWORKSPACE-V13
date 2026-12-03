@@ -1,4 +1,6 @@
-import { api } from "./api";
+import { api, fileUrl } from "./api";
+import { hydratePostsCache } from "./workspaceCaches";
+import { prewarmImages } from "./imagePreloader";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
 export const routeLoaders = {
@@ -20,6 +22,7 @@ export const routeLoaders = {
   "/sales": () => import("../pages/sales/SalesPipeline"),
   "/settings": () => import("../pages/Settings"),
   "/onboarding": () => import("../pages/Onboarding"),
+  "/setup": () => import("../pages/RoomSetupWizard"),
   "/platform-owner": () => import("../pages/PlatformOwnerConsole"),
 };
 
@@ -54,7 +57,7 @@ export function prefetchRouteData(path) {
   if (!normalized) return;
   const now = Date.now();
   const lastAt = dataPrefetchTimestamps.get(normalized) || 0;
-  if (now - lastAt < 30000) return;
+  if (now - lastAt < 8000) return;
   dataPrefetchTimestamps.set(normalized, now);
 
   const warm = (url, params) => {
@@ -78,10 +81,31 @@ export function prefetchRouteData(path) {
       warm("/drive-shortcuts");
       break;
     case "/beranda":
-      warm("/posts");
+      api.get("/posts").then((r) => {
+        if (Array.isArray(r?.data)) {
+          hydratePostsCache(r.data, undefined);
+          const urls = [];
+          for (const p of r.data.slice(0, 10)) {
+            for (const att of p?.attachments || []) {
+              if (att?.id) urls.push(fileUrl(att.id));
+            }
+          }
+          if (urls.length > 0) {
+            prewarmImages(urls, { concurrency: 6, maxCount: 24, optimizeAsAvatar: false });
+          }
+        }
+      }).catch(() => {});
+      api.get("/posts/trending").then((r) => {
+        if (Array.isArray(r?.data)) hydratePostsCache(undefined, r.data);
+      }).catch(() => {});
       break;
     case "/tasks":
       warm("/boards");
+      warm("/tasks");
+      break;
+    case "/employee":
+    case "/people":
+      warm("/users");
       break;
     case "/marketplace":
       warm("/marketplace/state");
@@ -126,9 +150,7 @@ export function preloadAllRoutes() {
     "/",
     "/sales",
     "/settings",
-    "/messages",
     "/tasks",
-    "/beranda",
     "/hr",
     "/org",
     "/employee",
@@ -141,7 +163,7 @@ export function preloadAllRoutes() {
     "/people",
     "/platform-owner",
   ];
-  const BATCH_SIZE = 4;
+  const BATCH_SIZE = 6;
   const runBatch = (idx) => {
     if (idx >= allTargets.length) return;
     const end = Math.min(allTargets.length, idx + BATCH_SIZE);
@@ -149,18 +171,10 @@ export function preloadAllRoutes() {
       preloadRoute(allTargets[i]);
     }
     if (end < allTargets.length) {
-      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(() => runBatch(end), { timeout: 500 });
-      } else {
-        setTimeout(() => runBatch(end), 80);
-      }
+      setTimeout(() => runBatch(end), 45);
     }
   };
   setTimeout(() => {
-    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-      window.requestIdleCallback(() => runBatch(0), { timeout: 400 });
-    } else {
-      runBatch(0);
-    }
-  }, 120);
+    runBatch(0);
+  }, 80);
 }

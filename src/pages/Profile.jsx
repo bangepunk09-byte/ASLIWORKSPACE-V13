@@ -4,6 +4,7 @@ import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCar
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
+import { getActiveRoomSlug, roomStorageKey } from "../lib/roomContext";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, Spinner, rel, AccentButton, GhostButton, ExpandWidthButton, getAvailabilityStatusMeta, VerifiedBadge, MentionText } from "../components/common";
 import { getProfileCompletion } from "../lib/profileCompletion";
@@ -514,15 +515,17 @@ const USER_FEED_CACHE = new Map();
 
 function readCachedUserFeedHistory(uid, userMap) {
   if (!uid) return null;
-  if (USER_FEED_CACHE.has(uid)) {
-    return USER_FEED_CACHE.get(uid);
+  const rid = getActiveRoomSlug();
+  const memKey = `${rid}::${uid}`;
+  if (USER_FEED_CACHE.has(memKey)) {
+    return USER_FEED_CACHE.get(memKey);
   }
   try {
-    const raw = localStorage.getItem(`circle_user_feed_history_${uid}`);
+    const raw = localStorage.getItem(roomStorageKey(`circle_user_feed_history_${uid}`, rid));
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        USER_FEED_CACHE.set(uid, parsed);
+        USER_FEED_CACHE.set(memKey, parsed);
         return parsed;
       }
     }
@@ -530,8 +533,8 @@ function readCachedUserFeedHistory(uid, userMap) {
   // Fallback: extract posts/replies synchronously from Beranda/Dashboard feed cache so first visit is instant too
   try {
     const rawPosts =
-      localStorage.getItem("circle_cache_posts_feed") ||
-      localStorage.getItem("circle_cache_posts");
+      localStorage.getItem(roomStorageKey("circle_cache_posts_feed", rid)) ||
+      localStorage.getItem(roomStorageKey("circle_cache_posts", rid));
     if (rawPosts) {
       const posts = JSON.parse(rawPosts);
       if (Array.isArray(posts)) {
@@ -587,9 +590,10 @@ export default function Profile() {
     if (!uid) return;
     api.get(`/users/${uid}/posts`)
       .then((r) => {
+        const rid = getActiveRoomSlug();
         const list = Array.isArray(r.data) ? r.data : [];
-        USER_FEED_CACHE.set(uid, list);
-        try { localStorage.setItem(`circle_user_feed_history_${uid}`, JSON.stringify(list)); } catch {}
+        USER_FEED_CACHE.set(`${rid}::${uid}`, list);
+        try { localStorage.setItem(roomStorageKey(`circle_user_feed_history_${uid}`, rid), JSON.stringify(list)); } catch {}
         setFeedState({ uid, items: list, loading: false });
       })
       .catch(() => {
@@ -684,12 +688,13 @@ export default function Profile() {
     setP(d);
     upsertAccountInVault(d);
     try {
-      const cachedUsersRaw = localStorage.getItem("circle_users_cache");
+      const usersKey = roomStorageKey("circle_users_cache");
+      const cachedUsersRaw = localStorage.getItem(usersKey);
       if (cachedUsersRaw) {
         const list = JSON.parse(cachedUsersRaw);
         if (Array.isArray(list)) {
           const next = list.map((u) => (u?.user_id === d.user_id ? { ...u, ...d } : u));
-          localStorage.setItem("circle_users_cache", JSON.stringify(next));
+          localStorage.setItem(usersKey, JSON.stringify(next));
         }
       }
     } catch {}
@@ -697,7 +702,7 @@ export default function Profile() {
       setSession((s) => {
         if (!s) return s;
         const next = { ...s, user: { ...s.user, ...d } };
-        try { localStorage.setItem("circle_session_cache", JSON.stringify(next)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_session_cache"), JSON.stringify(next)); } catch {}
         return next;
       });
     }

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Search, PanelRight, BellOff, Bell, X, Pin, FileText, CheckSquare, UserPlus, MailPlus, Lock, LogOut, Archive, Trash2, Shield, MapPin, ShieldCheck, Sparkles, Check, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../../lib/api";
+import { getActiveRoomSlug, roomStorageKey } from "../../lib/roomContext";
 import { useApp } from "../../context/AppContext";
 import { hasCompletedInitialHydrate, rehydrateIfServerRestarted } from "../../lib/persistentMirror";
 import { Avatar, Spinner, fmtDate, GroupIcon, ImageLightbox } from "../../components/common";
@@ -10,8 +11,6 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/u
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
 import MessageItem from "./MessageItem";
 import Composer from "./Composer";
-import CreatePollDialog from "./CreatePollDialog";
-import CreateApprovalDialog from "./CreateApprovalDialog";
 import {
   CHAT_CACHE,
   clearChatCache,
@@ -26,10 +25,14 @@ import {
   seedPollCache,
   scheduleStorageWrite,
 } from "../../lib/workspaceCaches";
-import TaskCreate from "../tasks/TaskCreate";
-import { GroupDialog, MemberPicker } from "./GroupDialog";
 import { playSound } from "../../lib/sound";
-import CircleFeatureHub from "./CircleFeatureHub";
+
+const CreatePollDialog = lazy(() => import("./CreatePollDialog"));
+const CreateApprovalDialog = lazy(() => import("./CreateApprovalDialog"));
+const TaskCreate = lazy(() => import("../tasks/TaskCreate"));
+const GroupDialog = lazy(() => import("./GroupDialog").then((m) => ({ default: m.GroupDialog })));
+const MemberPicker = lazy(() => import("./GroupDialog").then((m) => ({ default: m.MemberPicker })));
+const CircleFeatureHub = lazy(() => import("./CircleFeatureHub"));
 
 export {
   CHAT_CACHE,
@@ -46,40 +49,45 @@ const PREFETCH_INFLIGHT = new Map();
 
 function fetchMessagesDeduped(cid) {
   if (!cid) return Promise.resolve([]);
-  const inflight = PREFETCH_INFLIGHT.get(cid);
+  const rid = getActiveRoomSlug();
+  const dedupKey = `${rid}:${cid}`;
+  const inflight = PREFETCH_INFLIGHT.get(dedupKey);
   if (inflight) return inflight;
   const p = api
     .get(`/conversations/${cid}/messages`, { params: { limit: 50 } })
     .then((r) => {
       const arr = Array.isArray(r.data) ? r.data : [];
       arr.forEach((m) => { if (m?.poll) seedPollCache(m.poll); });
-      CHAT_CACHE[`msgs_${cid}`] = arr;
-      try { scheduleStorageWrite(`circle_msgs_cache_${cid}`, JSON.stringify(arr)); } catch {}
+      CHAT_CACHE[`msgs_${rid}_${cid}`] = arr;
+      try { scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), JSON.stringify(arr)); } catch {}
       return arr;
     })
     .finally(() => {
-      PREFETCH_INFLIGHT.delete(cid);
+      PREFETCH_INFLIGHT.delete(dedupKey);
     });
-  PREFETCH_INFLIGHT.set(cid, p);
+  PREFETCH_INFLIGHT.set(dedupKey, p);
   return p;
 }
 
 export function prefetchConversation(cid) {
   if (!cid) return;
+  const rid = getActiveRoomSlug();
+  const stampKey = `${rid}:${cid}`;
   const now = Date.now();
-  const lastAt = PREFETCH_TIMESTAMPS.get(cid) || 0;
+  const lastAt = PREFETCH_TIMESTAMPS.get(stampKey) || 0;
   if (now - lastAt < 8000) return;
-  if (CHAT_CACHE[`msgs_${cid}`] && CHAT_CACHE[`conv_${cid}`] && now - lastAt < 25000) return;
-  PREFETCH_TIMESTAMPS.set(cid, now);
-  if (!CHAT_CACHE[`msgs_${cid}`]) {
+  if (CHAT_CACHE[`msgs_${rid}_${cid}`] && CHAT_CACHE[`conv_${rid}_${cid}`] && now - lastAt < 25000) return;
+  PREFETCH_TIMESTAMPS.set(stampKey, now);
+  if (!CHAT_CACHE[`msgs_${rid}_${cid}`]) {
     fetchMessagesDeduped(cid).catch(() => {});
   }
 }
 
 function writeMsgsCacheDeferred(cid, arr) {
   if (!cid || !Array.isArray(arr)) return;
-  CHAT_CACHE[`msgs_${cid}`] = arr;
-  try { scheduleStorageWrite(`circle_msgs_cache_${cid}`, JSON.stringify(arr)); } catch {}
+  const rid = getActiveRoomSlug();
+  CHAT_CACHE[`msgs_${rid}_${cid}`] = arr;
+  try { scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), JSON.stringify(arr)); } catch {}
 }
 
 function areMessagesEquivalent(a, b) {
@@ -125,6 +133,7 @@ function areMessagesEquivalent(a, b) {
 }
 
 const CIRCLE_QUICK_PROMPTS = [
+  { label: "Sisa Cuti Saya", prompt: "/cuti" },
   { label: "Morning Brief", prompt: "/morning-brief" },
   { label: "KPI & Scorecard", prompt: "/kpi" },
   { label: "Rebalance Beban", prompt: "/rebalance" },
@@ -441,19 +450,27 @@ function Panel({ conv, reload, onClose, onLeft }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <GroupDialog open={edit} onOpenChange={setEdit} group={conv} onSaved={reload} />
-      <MemberPicker
-        open={add}
-        onOpenChange={setAdd}
-        exclude={Array.from(new Set([...(conv.member_ids || []), ...(isOfficialOrDept ? (conv.invitations || []).map((i) => i.user_id) : [])]))}
-        title={isOfficialOrDept ? `${tr("groups_invite_modal_prefix", "Undang ke")} ${conv.name || tr("groups_filter_dept", "Grup Divisi")}` : tr("groups_member_picker_default_title", "Tambah Anggota")}
-        submitLabel={isOfficialOrDept ? tr("groups_invite_submit", "Kirim Undangan") : tr("groups_member_picker_default_submit", "Tambah")}
-        onPick={(ids) =>
-          isOfficialOrDept
-            ? run(() => api.post(`/groups/${conv.id}/invite`, { user_ids: ids }), "Undangan terkirim ke rekan tim")()
-            : run(() => api.post(`/groups/${conv.id}/members`, { add: ids }), "Anggota ditambahkan")()
-        }
-      />
+      {edit && (
+        <Suspense fallback={null}>
+          <GroupDialog open={edit} onOpenChange={setEdit} group={conv} onSaved={reload} />
+        </Suspense>
+      )}
+      {add && (
+        <Suspense fallback={null}>
+          <MemberPicker
+            open={add}
+            onOpenChange={setAdd}
+            exclude={Array.from(new Set([...(conv.member_ids || []), ...(isOfficialOrDept ? (conv.invitations || []).map((i) => i.user_id) : [])]))}
+            title={isOfficialOrDept ? `${tr("groups_invite_modal_prefix", "Undang ke")} ${conv.name || tr("groups_filter_dept", "Grup Divisi")}` : tr("groups_member_picker_default_title", "Tambah Anggota")}
+            submitLabel={isOfficialOrDept ? tr("groups_invite_submit", "Kirim Undangan") : tr("groups_member_picker_default_submit", "Tambah")}
+            onPick={(ids) =>
+              isOfficialOrDept
+                ? run(() => api.post(`/groups/${conv.id}/invite`, { user_ids: ids }), "Undangan terkirim ke rekan tim")()
+                : run(() => api.post(`/groups/${conv.id}/members`, { add: ids }), "Anggota ditambahkan")()
+            }
+          />
+        </Suspense>
+      )}
       <ImageLightbox image={lightboxImg} onClose={() => setLightboxImg(null)} />
     </div>
   );
@@ -462,23 +479,27 @@ function Panel({ conv, reload, onClose, onLeft }) {
 
 
 const getInitialConv = (cid, me, hint = null) => {
+  const rid = getActiveRoomSlug();
+  const convKey = `conv_${rid}_${cid}`;
   if (hint && hint.id === cid) {
-    const merged = { ...(CHAT_CACHE[`conv_${cid}`] || {}), ...hint };
-    CHAT_CACHE[`conv_${cid}`] = merged;
+    const merged = { ...(CHAT_CACHE[convKey] || {}), ...hint };
+    CHAT_CACHE[convKey] = merged;
     return merged;
   }
-  if (CHAT_CACHE[`conv_${cid}`]) return CHAT_CACHE[`conv_${cid}`];
+  if (CHAT_CACHE[convKey]) return CHAT_CACHE[convKey];
   try {
     const uid = me?.user_id;
-    const saved = (uid && localStorage.getItem(`circle_convs_cache_${uid}`)) || localStorage.getItem("circle_convs_cache");
+    const saved =
+      (uid && localStorage.getItem(roomStorageKey(`circle_convs_cache_${uid}`, rid))) ||
+      localStorage.getItem(roomStorageKey("circle_convs_cache", rid));
     if (saved) {
       const arr = JSON.parse(saved);
       if (Array.isArray(arr)) {
         const found = arr.find((x) => x && x.id === cid);
         if (found) {
-          CHAT_CACHE[`conv_${cid}`] = found;
-          if (Array.isArray(found.messages) && !CHAT_CACHE[`msgs_${cid}`]) {
-            CHAT_CACHE[`msgs_${cid}`] = found.messages;
+          CHAT_CACHE[convKey] = found;
+          if (Array.isArray(found.messages) && !CHAT_CACHE[`msgs_${rid}_${cid}`]) {
+            CHAT_CACHE[`msgs_${rid}_${cid}`] = found.messages;
           }
           return found;
         }
@@ -580,17 +601,18 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
 
   const loadConv = useCallback((signal) => {
     const targetCid = cid;
+    const rid = getActiveRoomSlug();
     return api.get(`/conversations/${targetCid}`, signal ? { signal } : undefined).then((r) => {
       if (activeCidRef.current !== targetCid) return;
       if (r.data) {
         setConv(r.data);
-        CHAT_CACHE[`conv_${targetCid}`] = r.data;
+        CHAT_CACHE[`conv_${rid}_${targetCid}`] = r.data;
       }
     }).catch((err) => {
       if (err?.code === "ERR_CANCELED" || err?.name === "CanceledError" || err?.name === "AbortError") return;
       if (activeCidRef.current !== targetCid) return;
       if (err?.response?.status === 404) {
-        delete CHAT_CACHE[`conv_${targetCid}`];
+        delete CHAT_CACHE[`conv_${rid}_${targetCid}`];
         navigate("/messages", { replace: true });
       }
     });
@@ -598,8 +620,9 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
 
   const markRead = useCallback(() => {
     const targetCid = cid;
-    if (CHAT_CACHE[`conv_${targetCid}`]) {
-      CHAT_CACHE[`conv_${targetCid}`].unread = 0;
+    const rid = getActiveRoomSlug();
+    if (CHAT_CACHE[`conv_${rid}_${targetCid}`]) {
+      CHAT_CACHE[`conv_${rid}_${targetCid}`].unread = 0;
     }
     onReadRef.current?.(targetCid);
     api.post(`/conversations/${targetCid}/read`).catch(() => {});
@@ -814,7 +837,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
             has_invitation: Boolean(me?.user_id && d.invitations.some((inv) => inv?.user_id === me.user_id && inv?.status === "pending")),
           } : {}),
         };
-        CHAT_CACHE[`conv_${cid}`] = next;
+        CHAT_CACHE[`conv_${getActiveRoomSlug()}_${cid}`] = next;
         return next;
       });
       if (wasRemoved) {
@@ -880,7 +903,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       setConv((c) => {
         if (!c) return c;
         const next = { ...c, reads: { ...(c.reads || {}), [d.user_id]: d.at } };
-        CHAT_CACHE[`conv_${cid}`] = next;
+        CHAT_CACHE[`conv_${getActiveRoomSlug()}_${cid}`] = next;
         return next;
       });
     }
@@ -1335,21 +1358,37 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       </div>
       {panel && <aside className="hidden w-[320px] shrink-0 border-l bg-surface xl:block"><Panel conv={activeConv} reload={() => { loadConv(); onChange(); }} onClose={() => setPanel(false)} onLeft={onLeft} /></aside>}
       <Sheet open={mobilePanel} onOpenChange={setMobilePanel}><SheetContent className="w-full bg-surface p-0 sm:max-w-sm"><SheetHeader className="sr-only"><SheetTitle>{tr("chat_detail_title", "Detail")}</SheetTitle></SheetHeader><Panel conv={activeConv} reload={() => { loadConv(); onChange(); }} onClose={() => setMobilePanel(false)} onLeft={onLeft} /></SheetContent></Sheet>
-      <CreatePollDialog open={poll} onOpenChange={setPoll} conversationId={cid} onCreated={handleSent} />
-      <CreateApprovalDialog open={approvalOpen} onOpenChange={setApprovalOpen} conv={activeConv} onCreated={handleSent} />
-      <TaskCreate open={!!taskFrom} onOpenChange={(v) => !v && setTaskFrom(null)} preset={taskFrom ? { title: (taskFrom.text || "Tugas dari pesan").slice(0, 120), description: `<p>${(taskFrom.text || "").replace(/</g, "&lt;")}</p><p><i>Dari obrolan: ${title}</i></p>`, conversation_id: cid, message_id: taskFrom.id } : null} onCreated={(t) => { setTaskFrom(null); api.post(`/tasks/${t.id}/share`, { conversation_id: cid }).catch(() => {}); loadConv(); }} />
-      <CircleFeatureHub
-        open={featureHubOpen}
-        onOpenChange={setFeatureHubOpen}
-        onRunCommand={(cmd) => {
-          setFeatureHubOpen(false);
-          askCircleQuick(cmd);
-        }}
-        onFillTemplate={(tpl) => {
-          setFeatureHubOpen(false);
-          window.dispatchEvent(new CustomEvent("circle:composer-prefill", { detail: { conversationId: cid, text: tpl } }));
-        }}
-      />
+      {poll && (
+        <Suspense fallback={null}>
+          <CreatePollDialog open={poll} onOpenChange={setPoll} conversationId={cid} onCreated={handleSent} />
+        </Suspense>
+      )}
+      {approvalOpen && (
+        <Suspense fallback={null}>
+          <CreateApprovalDialog open={approvalOpen} onOpenChange={setApprovalOpen} conv={activeConv} onCreated={handleSent} />
+        </Suspense>
+      )}
+      {Boolean(taskFrom) && (
+        <Suspense fallback={null}>
+          <TaskCreate open={!!taskFrom} onOpenChange={(v) => !v && setTaskFrom(null)} preset={taskFrom ? { title: (taskFrom.text || "Tugas dari pesan").slice(0, 120), description: `<p>${(taskFrom.text || "").replace(/</g, "&lt;")}</p><p><i>Dari obrolan: ${title}</i></p>`, conversation_id: cid, message_id: taskFrom.id } : null} onCreated={(t) => { setTaskFrom(null); api.post(`/tasks/${t.id}/share`, { conversation_id: cid }).catch(() => {}); loadConv(); }} />
+        </Suspense>
+      )}
+      {featureHubOpen && (
+        <Suspense fallback={null}>
+          <CircleFeatureHub
+            open={featureHubOpen}
+            onOpenChange={setFeatureHubOpen}
+            onRunCommand={(cmd) => {
+              setFeatureHubOpen(false);
+              askCircleQuick(cmd);
+            }}
+            onFillTemplate={(tpl) => {
+              setFeatureHubOpen(false);
+              window.dispatchEvent(new CustomEvent("circle:composer-prefill", { detail: { conversationId: cid, text: tpl } }));
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

@@ -850,6 +850,12 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       res.status(401).json({ detail: "Silakan login terlebih dahulu." });
       return null;
     }
+    if (db.workspace?.hr_enabled === false) {
+      res.status(403).json({
+        detail: "Modul HR Hub sedang dinonaktifkan di workspace ini.",
+      });
+      return null;
+    }
     if (!canAccessHrHubServer(reqUser)) {
       res.status(403).json({
         detail: "Fitur HR Hub khusus untuk pengguna dengan role Human Resource (HR) yang ditetapkan Admin.",

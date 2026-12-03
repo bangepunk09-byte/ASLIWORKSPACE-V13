@@ -659,23 +659,45 @@ export default function HRHub() {
   };
 
   if (!canAccessHr) {
+    const moduleDisabled = ws?.hr_enabled === false;
     return (
       <div className="mx-auto flex min-h-[70vh] max-w-lg flex-col items-center justify-center p-6 text-center">
         <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-500/10 text-brand">
           <Lock size={26} />
         </div>
-        <h1 className="text-xl font-extrabold text-ink">Akses HR & List Karyawan Terbatas</h1>
+        <h1 className="text-xl font-extrabold text-ink">
+          {moduleDisabled ? "Modul HR Hub Sedang Dinonaktifkan" : "Akses HR & List Karyawan Terbatas"}
+        </h1>
         <p className="mt-2 text-sm text-sub leading-relaxed">
-          Modul <strong>HR & Karyawan</strong> hanya tersedia untuk pengguna yang ditetapkan Admin dengan role khusus{" "}
-          <strong>Human Resource (HR)</strong>.
+          {moduleDisabled ? (
+            <>
+              Modul <strong>HR & Karyawan</strong> belum diaktifkan di workspace ini. Super Admin dapat mengaktifkannya kapan saja melalui Pengaturan Workspace.
+            </>
+          ) : (
+            <>
+              Modul <strong>HR & Karyawan</strong> hanya tersedia untuk pengguna yang ditetapkan Admin dengan role khusus{" "}
+              <strong>Human Resource (HR)</strong>.
+            </>
+          )}
         </p>
-        <button
-          type="button"
-          onClick={() => navigate(withRoom("/"))}
-          className="btn-accent mt-5 h-10 px-5 text-xs font-bold"
-        >
-          Kembali ke Dashboard
-        </button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => navigate(withRoom("/"))}
+            className="btn-accent h-10 px-5 text-xs font-bold"
+          >
+            Kembali ke Dashboard
+          </button>
+          {moduleDisabled && me?.role === "super_admin" && (
+            <button
+              type="button"
+              onClick={() => navigate(withRoom("/settings?tab=access"))}
+              className="btn-ghost h-10 border px-5 text-xs font-bold"
+            >
+              Kelola Modul di Pengaturan
+            </button>
+          )}
+        </div>
       </div>
     );
   }

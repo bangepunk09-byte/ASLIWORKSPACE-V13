@@ -1502,7 +1502,7 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
   const canSwitchBoards = isSuperAdmin && availableScopes.length > 0;
 
   return (
-    <div className="space-y-4 sm:space-y-8">
+    <div className="space-y-4 sm:space-y-8 animate-dashboard-section animate-dashboard-stagger">
       {showPerformance && (
         <TeamPerformance
           data={data || INITIAL_DATA}

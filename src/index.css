@@ -248,6 +248,132 @@ html[data-shape="sharp"] .rounded-md {
   animation: none !important;
 }
 
+/* 1b. DASHBOARD FIRST-OPEN & DATA-READY SMOOTH FADE-IN (Umum & Sales Pipeline) */
+@keyframes dashboard-fade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes dashboard-section-in {
+  0% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes skeleton-soft-in {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+.animate-dashboard-enter {
+  animation: dashboard-fade-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.animate-dashboard-section {
+  animation: dashboard-section-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.animate-dashboard-stagger > * {
+  animation: dashboard-section-in 400ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.animate-dashboard-stagger > *:nth-child(1) { animation-delay: 0ms; }
+.animate-dashboard-stagger > *:nth-child(2) { animation-delay: 55ms; }
+.animate-dashboard-stagger > *:nth-child(3) { animation-delay: 110ms; }
+.animate-dashboard-stagger > *:nth-child(4) { animation-delay: 165ms; }
+.animate-dashboard-stagger > *:nth-child(5) { animation-delay: 220ms; }
+.animate-dashboard-stagger > *:nth-child(n+6) { animation-delay: 260ms; }
+
+.animate-skeleton-fade {
+  animation: skeleton-soft-in 220ms ease-out both;
+}
+
+/* 1c. BERANDA FIRST-OPEN SMOOTH FADE-IN (once per page load / refresh) */
+@keyframes beranda-fade-in {
+  0% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-beranda-enter {
+  animation: beranda-fade-in 360ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+/* 1d. WINDOWS-OOBE SETUP WIZARD & WELCOME GREETING MOTION */
+@keyframes oobe-step-in {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes oobe-welcome-in {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes oobe-bar-progress {
+  0% {
+    transform: scaleX(0.06);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
+.animate-oobe-step {
+  animation: oobe-step-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: opacity, transform;
+}
+
+.animate-oobe-welcome {
+  animation: oobe-welcome-in 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: opacity, transform;
+}
+
+.animate-oobe-sub {
+  animation: oobe-step-in 560ms cubic-bezier(0.22, 1, 0.36, 1) 180ms both;
+  will-change: opacity, transform;
+}
+
+.animate-oobe-bar {
+  transform-origin: left center;
+  animation: oobe-bar-progress 2200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
 /* 2. SUBPAGE NAVIGATION — INSTANT (0ms DELAY) */
 .animate-subpage-enter {
   animation: none !important;

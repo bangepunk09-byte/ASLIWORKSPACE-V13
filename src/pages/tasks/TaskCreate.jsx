@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Paperclip, Link2, X, Plus, Layers } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
+import { roomStorageKey } from "../../lib/roomContext";
 import { useApp } from "../../context/AppContext";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { AppSelect } from "../../components/ui/select";
@@ -266,10 +267,10 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
   const [f, setF] = useState(() => blank(me, defaults));
   const [boards, setBoards] = useState(() => {
     try {
-      const cached = localStorage.getItem("circle_boards_cache");
+      const cached = localStorage.getItem(roomStorageKey("circle_boards_cache"));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed)) return parsed;
       }
     } catch {}
     return [];
@@ -356,7 +357,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
       api.get("/boards").then((r) => {
         const list = Array.isArray(r.data) ? r.data : [];
         setBoards(list);
-        try { if (list.length > 0) localStorage.setItem("circle_boards_cache", JSON.stringify(list)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_boards_cache"), JSON.stringify(list)); } catch {}
         setF((prev) => applyBoardDefaults(prev, list));
       }).catch(() => {});
     }

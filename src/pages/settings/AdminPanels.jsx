@@ -22,6 +22,7 @@ import {
 } from "../marketplace/marketplaceStore";
 import { syncWorkspaceMirror } from "../../lib/persistentMirror";
 import { ADMIN_PANELS_CACHE_BOX, hydrateAdminPanelsCache } from "../../lib/bootstrapCaches";
+import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../../lib/roomContext";
 import {
   DEFAULT_ORG_LEVELS,
   SALES_TEAM_ROLE_OPTIONS,
@@ -48,6 +49,17 @@ import {
 const inp = "h-10 rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
 const run = async (fn, msg) => { try { await fn(); if (msg) toast.success(msg); return true; } catch (e) { toast.error(errMsg(e)); return false; } };
 export const Card = ({ title, children, testid }) => <section className="card p-4 sm:p-5" data-testid={testid}><h3 className="mb-3.5 sm:mb-4 font-bold">{title}</h3>{children}</section>;
+
+const EMPTY_ADMIN_STATS = {
+  total_employees: 0,
+  active_employees: 0,
+  pending_employees: 0,
+  departments: 0,
+  groups: 0,
+  active_projects: 0,
+  open_tasks: 0,
+  overdue_tasks: 0
+};
 
 const INITIAL_ADMIN_STATS = {
   total_employees: 5,
@@ -118,117 +130,139 @@ const DEFAULT_STICKERS_DATA = {
 
 export { hydrateAdminPanelsCache };
 
-let ADMIN_STATS_CACHE = ADMIN_PANELS_CACHE_BOX.stats;
-let AUDIT_LOGS_CACHE = ADMIN_PANELS_CACHE_BOX.auditLogs;
-let USERS_CACHE = ADMIN_PANELS_CACHE_BOX.users;
-let INVITES_CACHE = ADMIN_PANELS_CACHE_BOX.invites;
-let ACCESS_REQ_CACHE = ADMIN_PANELS_CACHE_BOX.accessReqs;
-let DIVISIONS_CACHE = ADMIN_PANELS_CACHE_BOX.divisions;
-let STICKERS_CACHE = ADMIN_PANELS_CACHE_BOX.stickers || DEFAULT_STICKERS_DATA;
-let RECOVERY_KEY_CACHE = ADMIN_PANELS_CACHE_BOX.recoveryKey || "";
+let ADMIN_CACHE_ROOM = null;
+let ADMIN_STATS_CACHE = null;
+let AUDIT_LOGS_CACHE = null;
+let USERS_CACHE = null;
+let INVITES_CACHE = null;
+let ACCESS_REQ_CACHE = null;
+let DIVISIONS_CACHE = null;
+let STICKERS_CACHE = DEFAULT_STICKERS_DATA;
+let RECOVERY_KEY_CACHE = "";
 let ROOM_INVITE_CODE_CACHE = "";
-
-try {
-  if (!ADMIN_STATS_CACHE) {
-    const sStats = localStorage.getItem("circle_admin_stats");
-    if (sStats) ADMIN_STATS_CACHE = JSON.parse(sStats);
-  }
-  if (!AUDIT_LOGS_CACHE) {
-    const sAudit = localStorage.getItem("circle_admin_audit");
-    if (sAudit) AUDIT_LOGS_CACHE = JSON.parse(sAudit);
-  }
-  if (!USERS_CACHE) {
-    const sUsers = localStorage.getItem("circle_admin_users");
-    if (sUsers) USERS_CACHE = JSON.parse(sUsers);
-  }
-  if (!INVITES_CACHE) {
-    const sInvites = localStorage.getItem("circle_admin_invites");
-    if (sInvites) INVITES_CACHE = JSON.parse(sInvites);
-  }
-  if (!ACCESS_REQ_CACHE) {
-    const sAccess = localStorage.getItem("circle_admin_access_reqs");
-    if (sAccess) ACCESS_REQ_CACHE = JSON.parse(sAccess);
-  }
-  if (!DIVISIONS_CACHE) {
-    const sDivs = localStorage.getItem("circle_admin_divisions");
-    if (sDivs) DIVISIONS_CACHE = JSON.parse(sDivs);
-  }
-  if (!RECOVERY_KEY_CACHE) {
-    const sRec = localStorage.getItem("circle_admin_recovery_key");
-    if (sRec) RECOVERY_KEY_CACHE = sRec;
-  }
-  const sRoomInvite = localStorage.getItem("circle_admin_room_invite_code");
-  if (sRoomInvite) ROOM_INVITE_CODE_CACHE = sRoomInvite;
-  if (STICKERS_CACHE === DEFAULT_STICKERS_DATA) {
-    const sStickers = localStorage.getItem("circle_admin_stickers_data");
-    if (sStickers) {
-      const parsedStickers = JSON.parse(sStickers);
-      if (parsedStickers && Array.isArray(parsedStickers.packs)) STICKERS_CACHE = parsedStickers;
-    }
-  }
-} catch (e) {
-  console.warn("Failed to load admin cache", e);
-}
 
 let adminAccessPrefetchAt = 0;
 let adminOverviewPrefetchAt = 0;
 
+function ensureAdminCacheRoom() {
+  const rid = getActiveRoomSlug();
+  if (ADMIN_CACHE_ROOM === rid) return rid;
+  ADMIN_CACHE_ROOM = rid;
+  adminAccessPrefetchAt = 0;
+  adminOverviewPrefetchAt = 0;
+  ADMIN_STATS_CACHE = ADMIN_PANELS_CACHE_BOX.stats;
+  AUDIT_LOGS_CACHE = ADMIN_PANELS_CACHE_BOX.auditLogs;
+  USERS_CACHE = ADMIN_PANELS_CACHE_BOX.users;
+  INVITES_CACHE = ADMIN_PANELS_CACHE_BOX.invites;
+  ACCESS_REQ_CACHE = ADMIN_PANELS_CACHE_BOX.accessReqs;
+  DIVISIONS_CACHE = ADMIN_PANELS_CACHE_BOX.divisions;
+  STICKERS_CACHE = ADMIN_PANELS_CACHE_BOX.stickers || DEFAULT_STICKERS_DATA;
+  RECOVERY_KEY_CACHE = ADMIN_PANELS_CACHE_BOX.recoveryKey || "";
+  ROOM_INVITE_CODE_CACHE = "";
+  try {
+    if (!ADMIN_STATS_CACHE) {
+      const sStats = localStorage.getItem(roomStorageKey("circle_admin_stats", rid));
+      if (sStats) ADMIN_STATS_CACHE = JSON.parse(sStats);
+    }
+    if (!AUDIT_LOGS_CACHE) {
+      const sAudit = localStorage.getItem(roomStorageKey("circle_admin_audit", rid));
+      if (sAudit) AUDIT_LOGS_CACHE = JSON.parse(sAudit);
+    }
+    if (!USERS_CACHE) {
+      const sUsers = localStorage.getItem(roomStorageKey("circle_admin_users", rid));
+      if (sUsers) USERS_CACHE = JSON.parse(sUsers);
+    }
+    if (!INVITES_CACHE) {
+      const sInvites = localStorage.getItem(roomStorageKey("circle_admin_invites", rid));
+      if (sInvites) INVITES_CACHE = JSON.parse(sInvites);
+    }
+    if (!ACCESS_REQ_CACHE) {
+      const sAccess = localStorage.getItem(roomStorageKey("circle_admin_access_reqs", rid));
+      if (sAccess) ACCESS_REQ_CACHE = JSON.parse(sAccess);
+    }
+    if (!DIVISIONS_CACHE) {
+      const sDivs = localStorage.getItem(roomStorageKey("circle_admin_divisions", rid));
+      if (sDivs) DIVISIONS_CACHE = JSON.parse(sDivs);
+    }
+    if (!RECOVERY_KEY_CACHE) {
+      const sRec = localStorage.getItem(roomStorageKey("circle_admin_recovery_key", rid));
+      if (sRec) RECOVERY_KEY_CACHE = sRec;
+    }
+    const sRoomInvite = localStorage.getItem(roomStorageKey("circle_admin_room_invite_code", rid));
+    if (sRoomInvite) ROOM_INVITE_CODE_CACHE = sRoomInvite;
+    if (STICKERS_CACHE === DEFAULT_STICKERS_DATA) {
+      const sStickers = localStorage.getItem(roomStorageKey("circle_admin_stickers_data", rid));
+      if (sStickers) {
+        const parsedStickers = JSON.parse(sStickers);
+        if (parsedStickers && Array.isArray(parsedStickers.packs)) STICKERS_CACHE = parsedStickers;
+      }
+    }
+  } catch (e) {
+    console.warn("Failed to load admin cache", e);
+  }
+  return rid;
+}
+
+ensureAdminCacheRoom();
+
 export function prefetchAdminOverviewData() {
+  const rid = ensureAdminCacheRoom();
   const now = Date.now();
   if (now - adminOverviewPrefetchAt < 8000) return;
   adminOverviewPrefetchAt = now;
   Promise.allSettled([
     api.get("/admin/stats").then((r) => {
-      if (r.data) {
+      if (r.data && getActiveRoomSlug() === rid) {
         ADMIN_STATS_CACHE = r.data;
-        try { localStorage.setItem("circle_admin_stats", JSON.stringify(r.data)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_stats", rid), JSON.stringify(r.data)); } catch {}
       }
     }),
     api.get("/admin/audit").then((r) => {
-      if (Array.isArray(r.data) && r.data.length > 0) {
+      if (Array.isArray(r.data) && getActiveRoomSlug() === rid) {
         AUDIT_LOGS_CACHE = r.data;
-        try { localStorage.setItem("circle_admin_audit", JSON.stringify(r.data)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_audit", rid), JSON.stringify(r.data)); } catch {}
       }
     }),
   ]);
 }
 
 export function prefetchAdminAccessData(isTopAdmin = false) {
+  const rid = ensureAdminCacheRoom();
   const now = Date.now();
   if (now - adminAccessPrefetchAt < 8000) return;
   adminAccessPrefetchAt = now;
   const tasks = [
     api.get("/admin/users").then((r) => {
-      if (Array.isArray(r.data)) {
+      if (Array.isArray(r.data) && getActiveRoomSlug() === rid) {
         USERS_CACHE = r.data;
-        try { localStorage.setItem("circle_admin_users", JSON.stringify(r.data)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_users", rid), JSON.stringify(r.data)); } catch {}
       }
     }),
     api.get("/admin/invitations").then((r) => {
-      if (Array.isArray(r.data)) {
+      if (Array.isArray(r.data) && getActiveRoomSlug() === rid) {
         INVITES_CACHE = r.data;
-        try { localStorage.setItem("circle_admin_invites", JSON.stringify(r.data)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_invites", rid), JSON.stringify(r.data)); } catch {}
       }
     }),
     api.get("/admin/access-requests").then((r) => {
-      if (Array.isArray(r.data)) {
+      if (Array.isArray(r.data) && getActiveRoomSlug() === rid) {
         ACCESS_REQ_CACHE = r.data;
-        try { localStorage.setItem("circle_admin_access_reqs", JSON.stringify(r.data)); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_access_reqs", rid), JSON.stringify(r.data)); } catch {}
       }
     }),
     api.get("/admin/room-invite-code").then((r) => {
-      if (r.data?.invite_code) {
+      if (r.data?.invite_code && getActiveRoomSlug() === rid) {
         ROOM_INVITE_CODE_CACHE = r.data.invite_code;
-        try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", rid), r.data.invite_code); } catch {}
       }
     }),
   ];
   if (isTopAdmin) {
     tasks.push(
       api.get("/admin/recovery-key").then((r) => {
-        if (r.data?.recovery_key) {
+        if (r.data?.recovery_key && getActiveRoomSlug() === rid) {
           RECOVERY_KEY_CACHE = r.data.recovery_key;
-          try { localStorage.setItem("circle_admin_recovery_key", r.data.recovery_key); } catch {}
+          try { localStorage.setItem(roomStorageKey("circle_admin_recovery_key", rid), r.data.recovery_key); } catch {}
         }
       })
     );
@@ -237,44 +271,53 @@ export function prefetchAdminAccessData(isTopAdmin = false) {
 }
 
 export function AdminOverview() {
-  const { userMap, users: appUsers, tasks: appTasks, ws } = useApp();
+  const { userMap, users: appUsers, tasks: appTasks, ws, currentRoomSlug } = useApp();
+  const rid = currentRoomSlug || ensureAdminCacheRoom();
+  const isDefaultRoom = rid === DEFAULT_ROOM_SLUG;
   const [s, setS] = useState(() => {
+    ensureAdminCacheRoom();
     if (ADMIN_STATS_CACHE) return ADMIN_STATS_CACHE;
     if (Array.isArray(appUsers) && appUsers.length > 0) {
       const nowMs = Date.now();
       const activeTasks = Array.isArray(appTasks) ? appTasks.filter((t) => !t?.archived && t?.status !== "done") : [];
+      const divCount = Array.isArray(ws?.divisions) ? ws.divisions.length : 0;
       return {
         total_employees: appUsers.length,
         active_employees: appUsers.filter((u) => u?.status === "active").length,
         pending_employees: appUsers.filter((u) => u?.status === "pending").length,
-        departments: ws?.divisions?.length || 4,
-        groups: ws?.divisions?.length || 4,
-        active_projects: 1,
+        departments: divCount,
+        groups: divCount,
+        active_projects: 0,
         open_tasks: activeTasks.length,
         overdue_tasks: activeTasks.filter((t) => t?.deadline && new Date(t.deadline).getTime() < nowMs).length,
       };
     }
-    return INITIAL_ADMIN_STATS;
+    return isDefaultRoom ? INITIAL_ADMIN_STATS : EMPTY_ADMIN_STATS;
   });
-  const [logs, setLogs] = useState(() => AUDIT_LOGS_CACHE || INITIAL_AUDIT_LOGS);
+  const [logs, setLogs] = useState(() => {
+    ensureAdminCacheRoom();
+    if (Array.isArray(AUDIT_LOGS_CACHE)) return AUDIT_LOGS_CACHE;
+    return isDefaultRoom ? INITIAL_AUDIT_LOGS : [];
+  });
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    const activeSlug = ensureAdminCacheRoom();
     api.get("/admin/stats").then((r) => { 
-      if (r.data) { 
+      if (r.data && getActiveRoomSlug() === activeSlug) { 
         ADMIN_STATS_CACHE = r.data; 
         setS(r.data); 
-        localStorage.setItem("circle_admin_stats", JSON.stringify(r.data));
+        try { localStorage.setItem(roomStorageKey("circle_admin_stats", activeSlug), JSON.stringify(r.data)); } catch {}
       } 
     }).catch(() => {});
     api.get("/admin/audit").then((r) => { 
-      if (Array.isArray(r.data) && r.data.length > 0) { 
+      if (Array.isArray(r.data) && getActiveRoomSlug() === activeSlug) { 
         AUDIT_LOGS_CACHE = r.data; 
         setLogs(r.data); 
-        localStorage.setItem("circle_admin_audit", JSON.stringify(r.data));
+        try { localStorage.setItem(roomStorageKey("circle_admin_audit", activeSlug), JSON.stringify(r.data)); } catch {}
       } 
     }).catch(() => {}).finally(() => setLoading(false));
-  }, []);
+  }, [rid]);
 
   const stats = s ? [
     ["Total Employee", s.total_employees],
@@ -329,7 +372,8 @@ export function AdminOverview() {
 }
 
 export function PeopleAccess() {
-  const { me, ws, users: appUsers, setSession, reloadWs, reloadUsers, subscribe } = useApp();
+  const { me, ws, users: appUsers, setSession, reloadWs, reloadUsers, subscribe, currentRoomSlug } = useApp();
+  const rid = currentRoomSlug || ensureAdminCacheRoom();
   const [users, setUsers] = useState(() => (Array.isArray(appUsers) && appUsers.length > 0 ? appUsers : USERS_CACHE || []));
   const [invites, setInvites] = useState(() => INVITES_CACHE || []);
   const [accessRequests, setAccessRequests] = useState(() => ACCESS_REQ_CACHE || []);
@@ -341,12 +385,12 @@ export function PeopleAccess() {
   const formatDomains = (raw) => {
     if (Array.isArray(raw) && raw.length > 0) return raw.join(", ");
     if (typeof raw === "string" && raw.trim()) return raw;
-    return "asliri.id";
+    return rid === DEFAULT_ROOM_SLUG ? "asliri.id" : "";
   };
   const [domains, setDomains] = useState(formatDomains(ws?.allowed_domains));
   useEffect(() => {
     setDomains(formatDomains(ws?.allowed_domains));
-  }, [ws?.allowed_domains]);
+  }, [ws?.allowed_domains, rid]);
   const [busyAction, setBusyAction] = useState(null);
   const [deleteTargetUser, setDeleteTargetUser] = useState(null);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -422,34 +466,38 @@ export function PeopleAccess() {
   }, [appUsers]);
 
   const load = () => {
+    const activeSlug = ensureAdminCacheRoom();
     api.get("/admin/users").then((r) => { 
+      if (getActiveRoomSlug() !== activeSlug) return;
       const sorted = sortUsersAlpha(r.data);
       USERS_CACHE = sorted; 
       setUsers(sorted); 
-      localStorage.setItem("circle_admin_users", JSON.stringify(sorted));
+      try { localStorage.setItem(roomStorageKey("circle_admin_users", activeSlug), JSON.stringify(sorted)); } catch {}
     }).catch(() => {});
     api.get("/admin/invitations").then((r) => { 
+      if (getActiveRoomSlug() !== activeSlug) return;
       INVITES_CACHE = r.data; 
       setInvites(r.data); 
-      localStorage.setItem("circle_admin_invites", JSON.stringify(r.data));
+      try { localStorage.setItem(roomStorageKey("circle_admin_invites", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {});
     api.get("/admin/access-requests").then((r) => { 
+      if (getActiveRoomSlug() !== activeSlug) return;
       ACCESS_REQ_CACHE = r.data; 
       setAccessRequests(r.data); 
-      localStorage.setItem("circle_admin_access_reqs", JSON.stringify(r.data));
+      try { localStorage.setItem(roomStorageKey("circle_admin_access_reqs", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {}).finally(() => setLoading(false));
     api.get("/admin/room-invite-code").then((r) => {
-      if (r.data?.invite_code) {
+      if (r.data?.invite_code && getActiveRoomSlug() === activeSlug) {
         ROOM_INVITE_CODE_CACHE = r.data.invite_code;
-        try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
+        try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", activeSlug), r.data.invite_code); } catch {}
         setRoomInviteCode(r.data.invite_code);
       }
     }).catch(() => {});
     if (isTopAdmin) {
       api.get("/admin/recovery-key").then((r) => {
-        if (r.data?.recovery_key) {
+        if (r.data?.recovery_key && getActiveRoomSlug() === activeSlug) {
           RECOVERY_KEY_CACHE = r.data.recovery_key;
-          try { localStorage.setItem("circle_admin_recovery_key", r.data.recovery_key); } catch {}
+          try { localStorage.setItem(roomStorageKey("circle_admin_recovery_key", activeSlug), r.data.recovery_key); } catch {}
           setRecoveryKey(r.data.recovery_key);
         }
       }).catch(() => {});
@@ -458,7 +506,7 @@ export function PeopleAccess() {
 
   useEffect(() => {
     load();
-  }, []);
+  }, [rid]);
 
   useEffect(() => {
     return subscribe((e) => {
@@ -730,7 +778,7 @@ export function PeopleAccess() {
           <input
             value={domains}
             onChange={(e) => setDomains(e.target.value)}
-            placeholder="Contoh: asliri.id, company.co.id"
+            placeholder={rid === DEFAULT_ROOM_SLUG ? "Contoh: asliri.id, company.co.id" : "Contoh: perusahaananda.com"}
             className={`${inp} mt-1 w-full`}
             data-testid="allowed-domains-input"
           />
@@ -796,7 +844,7 @@ export function PeopleAccess() {
                         const r = await api.post("/admin/room-invite-code/regenerate");
                         if (r.data?.invite_code) {
                           ROOM_INVITE_CODE_CACHE = r.data.invite_code;
-                          try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
+                          try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code"), r.data.invite_code); } catch {}
                           setRoomInviteCode(r.data.invite_code);
                           setEditingInviteCode(false);
                           toast.success(`Kode undangan unik diperbarui: ${r.data.invite_code}`);
@@ -832,7 +880,7 @@ export function PeopleAccess() {
                         const r = await api.put("/admin/room-invite-code", { invite_code: trimmed });
                         if (r.data?.invite_code) {
                           ROOM_INVITE_CODE_CACHE = r.data.invite_code;
-                          try { localStorage.setItem("circle_admin_room_invite_code", r.data.invite_code); } catch {}
+                          try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code"), r.data.invite_code); } catch {}
                           setRoomInviteCode(r.data.invite_code);
                           setEditingInviteCode(false);
                           toast.success(`Kode undangan custom disimpan: ${r.data.invite_code}`);
@@ -926,9 +974,56 @@ export function PeopleAccess() {
           none: "Nonaktif",
         };
 
+        const hrModuleOn = ws?.hr_enabled !== false;
+        const salesModuleOn = ws?.sales_enabled !== false;
+        const toggleWorkspaceModule = async (field, nextVal, label) => {
+          if (me?.role !== "super_admin") {
+            toast.error("Hanya Super Admin yang dapat mengubah status modul workspace.");
+            return;
+          }
+          setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: Boolean(nextVal) } } : s));
+          toast.success(nextVal ? `Modul ${label} diaktifkan.` : `Modul ${label} dinonaktifkan.`);
+          try {
+            const { data } = await api.patch("/workspace", { [field]: Boolean(nextVal) });
+            if (data && typeof data === "object") {
+              setSession((s) => (s ? { ...s, workspace: data } : s));
+            }
+            syncWorkspaceMirror(api, true).catch(() => {});
+          } catch (err) {
+            setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: !nextVal } } : s));
+            toast.error(errMsg(err, `Gagal mengubah status modul ${label}`));
+          }
+        };
+
         return (
           <Card title="Hak Akses Fitur HR & Sales Pipeline" testid="feature-access-admin">
             <div className="space-y-4">
+              {me?.role === "super_admin" && (
+                <div className="grid gap-3 sm:grid-cols-2 rounded-2xl border border-border bg-surface2/50 p-3.5" data-testid="workspace-hr-sales-module-toggles">
+                  <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 cursor-pointer">
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-ink">Modul HR &amp; Karyawan</p>
+                      <p className="text-[11px] text-sub mt-0.5">Tampilkan menu HR Hub di workspace ini</p>
+                    </div>
+                    <Switch
+                      checked={hrModuleOn}
+                      onCheckedChange={(v) => toggleWorkspaceModule("hr_enabled", v, "HR & Karyawan")}
+                      data-testid="toggle-workspace-hr-enabled"
+                    />
+                  </label>
+                  <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 cursor-pointer">
+                    <div className="min-w-0">
+                      <p className="text-xs font-extrabold text-ink">Modul Sales Pipeline</p>
+                      <p className="text-[11px] text-sub mt-0.5">Tampilkan tracker Sales Pipeline &amp; tab Dashboard</p>
+                    </div>
+                    <Switch
+                      checked={salesModuleOn}
+                      onCheckedChange={(v) => toggleWorkspaceModule("sales_enabled", v, "Sales Pipeline")}
+                      data-testid="toggle-workspace-sales-enabled"
+                    />
+                  </label>
+                </div>
+              )}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
                 <p className="text-xs text-sub leading-relaxed max-w-xl">
                   Atur siapa saja yang di-assign untuk mengakses fitur khusus <b className="text-ink">HR & Karyawan</b> dan <b className="text-ink">Sales Pipeline</b>. Anggota baru (termasuk saat onboarding) tidak memiliki akses ke kedua fitur ini sebelum diaktifkan di sini.
@@ -1765,7 +1860,7 @@ export function WeeklyReportCard() {
               ))
             ) : (
               <p className="text-sub">
-                Belum ada email eksternal/anggota yang dipilih (Catatan: akun <code>admin@asliri.local</code> adalah akun lokal, tambahkan email aktif seperti <code>@asliri.id</code> atau <code>@gmail.com</code> di daftar penerima).
+                Belum ada email eksternal/anggota yang dipilih (tambahkan email anggota atau alamat tujuan di daftar penerima).
               </p>
             )}
           </div>
@@ -2178,25 +2273,32 @@ export function WorkspaceBranding() {
 }
 
 export function DivisionsAdmin() {
-  const { ws, reloadWs } = useApp();
-  const [list, setList] = useState(() => DIVISIONS_CACHE || ws?.divisions || []);
+  const { ws, reloadWs, currentRoomSlug } = useApp();
+  const rid = currentRoomSlug || ensureAdminCacheRoom();
+  const [list, setList] = useState(() => {
+    ensureAdminCacheRoom();
+    return Array.isArray(ws?.divisions) ? ws.divisions : (DIVISIONS_CACHE || []);
+  });
   const [n, setN] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    const activeSlug = ensureAdminCacheRoom();
     api.get("/workspace").then((r) => {
+      if (getActiveRoomSlug() !== activeSlug) return;
       const divs = Array.isArray(r.data?.divisions) ? r.data.divisions : [];
       DIVISIONS_CACHE = divs;
       setList(divs);
-      try { localStorage.setItem("circle_admin_divisions", JSON.stringify(divs)); } catch {}
+      try { localStorage.setItem(roomStorageKey("circle_admin_divisions", activeSlug), JSON.stringify(divs)); } catch {}
     }).catch(() => {});
-  }, []);
+  }, [rid]);
 
   useEffect(() => {
     if (Array.isArray(ws?.divisions)) {
+      const activeSlug = ensureAdminCacheRoom();
       DIVISIONS_CACHE = ws.divisions;
       setList(ws.divisions);
-      try { localStorage.setItem("circle_admin_divisions", JSON.stringify(ws.divisions)); } catch {}
+      try { localStorage.setItem(roomStorageKey("circle_admin_divisions", activeSlug), JSON.stringify(ws.divisions)); } catch {}
     }
   }, [ws?.divisions]);
 
@@ -2204,20 +2306,21 @@ export function DivisionsAdmin() {
     const cleaned = Array.from(
       new Set(nextList.map((d) => String(d || "").trim()).filter(Boolean))
     );
+    const activeSlug = ensureAdminCacheRoom();
     // 0ms optimistic update
     DIVISIONS_CACHE = cleaned;
     setList(cleaned);
-    try { localStorage.setItem("circle_admin_divisions", JSON.stringify(cleaned)); } catch {}
+    try { localStorage.setItem(roomStorageKey("circle_admin_divisions", activeSlug), JSON.stringify(cleaned)); } catch {}
     setSaving(true);
     try {
       await api.patch("/workspace", { divisions: cleaned });
       const syncRes = await api.post("/org/sync-divisions", { divisions: cleaned }).catch(() => null);
       if (syncRes?.data) {
         if (Array.isArray(syncRes.data.units)) {
-          try { localStorage.setItem("circle_org_units_cache", JSON.stringify(syncRes.data.units)); } catch {}
+          try { localStorage.setItem(roomStorageKey("circle_org_units_cache", activeSlug), JSON.stringify(syncRes.data.units)); } catch {}
         }
         if (Array.isArray(syncRes.data.groups)) {
-          try { localStorage.setItem("circle_groups_cache", JSON.stringify(syncRes.data.groups)); } catch {}
+          try { localStorage.setItem(roomStorageKey("circle_groups_cache", activeSlug), JSON.stringify(syncRes.data.groups)); } catch {}
         }
       }
       await reloadWs();
@@ -2964,20 +3067,27 @@ export function ProfileFieldsAdmin() {
 }
 
 export function StickersAdmin() {
-  const { subscribe } = useApp();
+  const { subscribe, currentRoomSlug } = useApp();
   const [name, setName] = useState("");
-  const [data, setData] = useState(STICKERS_CACHE);
-  const load = () => api.get("/stickers").then((r) => { 
-    setData(r.data); 
-    STICKERS_CACHE = r.data;
-    try { localStorage.setItem("circle_admin_stickers_data", JSON.stringify(r.data)); } catch {}
-  }).catch(() => {});
+  const [data, setData] = useState(() => {
+    ensureAdminCacheRoom();
+    return STICKERS_CACHE;
+  });
+  const load = () => {
+    const activeSlug = ensureAdminCacheRoom();
+    api.get("/stickers").then((r) => { 
+      if (getActiveRoomSlug() !== activeSlug) return;
+      setData(r.data); 
+      STICKERS_CACHE = r.data;
+      try { localStorage.setItem(roomStorageKey("circle_admin_stickers_data", activeSlug), JSON.stringify(r.data)); } catch {}
+    }).catch(() => {});
+  };
   useEffect(() => {
     load();
     return subscribe?.((e) => {
       if (e?.type === "stickers:changed") load();
     });
-  }, [subscribe]);
+  }, [subscribe, currentRoomSlug]);
 
   const handleCreatePack = async () => {
     if (!name.trim()) return toast.error("Ketik nama paket stiker");

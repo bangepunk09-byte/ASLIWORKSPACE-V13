@@ -118,10 +118,9 @@ export function prewarmImage(rawUrl, { highPriority = false } = {}) {
     };
     img.onload = () => {
       if (typeof img.decode === "function") {
-        img.decode().catch(() => {}).finally(() => done(true));
-      } else {
-        done(true);
+        void img.decode().catch(() => {});
       }
+      done(true);
     };
     img.onerror = () => done(false);
     img.src = url;

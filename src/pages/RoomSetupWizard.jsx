@@ -1,0 +1,885 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Navigate, useNavigate, useParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Bot,
+  Check,
+  Monitor,
+  Moon,
+  Palette,
+  ShoppingBag,
+  Sparkles,
+  Sun,
+  TrendingUp,
+  Users,
+} from "lucide-react";
+import { toast } from "sonner";
+import { useApp } from "../context/AppContext";
+import { api, errMsg, fileUrl } from "../lib/api";
+import {
+  BG_PRESETS,
+  DEFAULT_BG,
+  bgLayer,
+  getReadableTextColor,
+  isHex,
+  resolveMode,
+} from "../lib/theme";
+import { Logo } from "../components/common";
+import { Switch } from "../components/ui/switch";
+import { syncWorkspaceMirror } from "../lib/persistentMirror";
+
+const ACCENT_PRESETS = [
+  { id: "coral", name: "Coral Brand", accent: "#FF5364", hover: "#F04456", secondary: "#6C8CFF" },
+  { id: "ocean", name: "Ocean Blue", accent: "#2563EB", hover: "#1D4ED8", secondary: "#0EA5E9" },
+  { id: "emerald", name: "Emerald Mint", accent: "#10B981", hover: "#059669", secondary: "#14B8A6" },
+  { id: "violet", name: "Royal Violet", accent: "#7C3AED", hover: "#6D28D9", secondary: "#A855F7" },
+  { id: "indigo", name: "Deep Indigo", accent: "#4F46E5", hover: "#4338CA", secondary: "#6366F1" },
+  { id: "amber", name: "Warm Amber", accent: "#D97706", hover: "#B45309", secondary: "#F59E0B" },
+  { id: "slate", name: "Minimal Slate", accent: "#334155", hover: "#1E293B", secondary: "#64748B" },
+];
+
+const MODE_OPTIONS = [
+  { id: "light", label: "Terang", desc: "Latar terang bersih", icon: Sun },
+  { id: "dark", label: "Gelap", desc: "Nyaman di cahaya rendah", icon: Moon },
+  { id: "system", label: "Sistem", desc: "Ikuti tema perangkat", icon: Monitor },
+];
+
+const SHAPE_OPTIONS = [
+  { id: "pill", label: "Default (Kapsul)", radiusPx: 14, previewRadius: "9999px", desc: "Sudut kapsul lembut" },
+  { id: "rounded", label: "Membulat", radiusPx: 12, previewRadius: "12px", desc: "Sudut membulat modern" },
+  { id: "sharp", label: "Tegas (Sharp)", radiusPx: 6, previewRadius: "4px", desc: "Sudut tegas & presisi" },
+];
+
+const BG_OPTIONS = [
+  { key: "plain", label: "Polos", type: "solid", value: null, previewCss: "var(--c-bg)" },
+  { key: "g1", label: "Blush", type: "gradient", value: "g1", previewCss: BG_PRESETS.gradient[0].css },
+  { key: "g2", label: "Mint", type: "gradient", value: "g2", previewCss: BG_PRESETS.gradient[1].css },
+  { key: "g3", label: "Sunrise", type: "gradient", value: "g3", previewCss: BG_PRESETS.gradient[2].css },
+  { key: "g4", label: "Night", type: "gradient", value: "g4", previewCss: BG_PRESETS.gradient[3].css },
+  { key: "a1", label: "Bubbles", type: "abstract", value: "a1", previewCss: BG_PRESETS.abstract[0].css },
+  { key: "p1", label: "Dots", type: "pattern", value: "p1", previewCss: BG_PRESETS.pattern[0].css },
+  { key: "p2", label: "Grid", type: "pattern", value: "p2", previewCss: BG_PRESETS.pattern[1].css },
+];
+
+function darkenHex(hex, ratio = 0.14) {
+  if (!isHex(hex)) return "#F04456";
+  const clean = hex.replace("#", "");
+  const full = clean.length === 3 ? clean.split("").map((c) => c + c).join("") : clean.slice(0, 6);
+  const channels = [0, 2, 4].map((i) => Math.max(0, Math.round(parseInt(full.slice(i, i + 2), 16) * (1 - ratio))));
+  return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+}
+
+export default function RoomSetupWizard() {
+  const { slug } = useParams();
+  const navigate = useNavigate();
+  const { me, ws, prefs, setSession, setThemeDraft, savePrefs, currentRoomSlug } = useApp();
+  const cleanSlug = slug || currentRoomSlug || "asli-workspace";
+  const dashboardUrl = `/w/${cleanSlug}`;
+
+  const isCreatorSetup = me?.role === "super_admin" && ws?.onboarding_setup_completed === false;
+  const isMemberOnboardingSetup = !isCreatorSetup && Boolean(me?.personal_setup_pending);
+  const canConfigureWorkspaceModules = isCreatorSetup;
+
+  const [step, setStep] = useState(1); // 1 | 2 | "greeting"
+  const [saving, setSaving] = useState(false);
+  const [showGreetingQuickLink, setShowGreetingQuickLink] = useState(false);
+
+  // Step 1: Theme & Appearance state
+  const [themeMode, setThemeMode] = useState(
+    () => prefs?.theme_mode || ws?.theme?.default_mode || "light"
+  );
+  const initialAccent =
+    prefs?.theme?.light?.accent ||
+    ws?.theme?.light?.accent ||
+    ws?.theme?.dark?.accent ||
+    "#FF5364";
+  const [accentHex, setAccentHex] = useState(() => (isHex(initialAccent) ? initialAccent : "#FF5364"));
+  const [accentHoverHex, setAccentHoverHex] = useState(() => darkenHex(initialAccent));
+  const [shapeMode, setShapeMode] = useState(() => prefs?.theme?.button || ws?.theme?.button || "pill");
+  const [selectedBgKey, setSelectedBgKey] = useState(() => {
+    const activeBg = prefs?.background || ws?.theme?.default_background;
+    const bgType = activeBg?.type;
+    const bgVal = activeBg?.value;
+    if (bgType === "solid") return "plain";
+    const found = BG_OPTIONS.find((opt) => opt.type === bgType && opt.value === bgVal);
+    return found ? found.key : "g1";
+  });
+
+  // Step 2 (Creator only): Modules & Assistant state
+  const [hrEnabled, setHrEnabled] = useState(() => ws?.hr_enabled !== false);
+  const [salesEnabled, setSalesEnabled] = useState(() => ws?.sales_enabled !== false);
+  const [marketplaceEnabled, setMarketplaceEnabled] = useState(() => ws?.marketplace_enabled !== false);
+  const [assistantName, setAssistantName] = useState(() => String(ws?.assistant_name || "Asli"));
+
+  const resolvedMode = resolveMode(themeMode);
+
+  const selectedBgObject = useMemo(() => {
+    const opt = BG_OPTIONS.find((o) => o.key === selectedBgKey) || BG_OPTIONS[1];
+    if (opt.key === "plain") {
+      return {
+        ...DEFAULT_BG,
+        type: "solid",
+        value: resolvedMode === "dark" ? "#101522" : "#F5F7FB",
+      };
+    }
+    return {
+      ...DEFAULT_BG,
+      type: opt.type,
+      value: opt.value,
+    };
+  }, [selectedBgKey, resolvedMode]);
+
+  const shapeRadius = useMemo(() => {
+    const found = SHAPE_OPTIONS.find((s) => s.id === shapeMode);
+    return found ? found.radiusPx : 14;
+  }, [shapeMode]);
+
+  const buildThemePayload = useMemo(() => {
+    const cleanAccent = isHex(accentHex) ? accentHex : "#FF5364";
+    const cleanHover = isHex(accentHoverHex) ? accentHoverHex : darkenHex(cleanAccent);
+    const modeTokens = {
+      accent: cleanAccent,
+      accentHover: cleanHover,
+      chatBubbleMine: cleanAccent,
+    };
+    return {
+      button: shapeMode,
+      radius: shapeRadius,
+      light: modeTokens,
+      dark: modeTokens,
+    };
+  }, [accentHex, accentHoverHex, shapeMode, shapeRadius]);
+
+  // Live preview: update active CSS variables & dark/light class instantly during setup
+  useEffect(() => {
+    setThemeDraft(buildThemePayload);
+    setSession((s) => {
+      if (!s) return s;
+      const prevPrefs = s.prefs || {};
+      if (prevPrefs.theme_mode === themeMode) return s;
+      return {
+        ...s,
+        prefs: {
+          ...prevPrefs,
+          theme_mode: themeMode,
+        },
+      };
+    });
+  }, [buildThemePayload, themeMode, setThemeDraft, setSession]);
+
+  // Clean up preview draft if component unmounts prematurely
+  useEffect(() => () => setThemeDraft(null), [setThemeDraft]);
+
+  // Greeting screen redirect timer
+  const redirectTimerRef = useRef(null);
+  const quickLinkTimerRef = useRef(null);
+  useEffect(() => {
+    if (step !== "greeting") return undefined;
+    quickLinkTimerRef.current = setTimeout(() => {
+      setShowGreetingQuickLink(true);
+    }, 850);
+    redirectTimerRef.current = setTimeout(() => {
+      navigate(dashboardUrl, { replace: true });
+    }, 2400);
+    return () => {
+      if (quickLinkTimerRef.current) clearTimeout(quickLinkTimerRef.current);
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, [step, dashboardUrl, navigate]);
+
+  // Guard: allow room creator (super_admin) OR newly onboarded member; keep greeting visible once triggered
+  if (step !== "greeting" && me && !isCreatorSetup && !isMemberOnboardingSetup && me.role !== "super_admin") {
+    return <Navigate to={dashboardUrl} replace />;
+  }
+
+  const handleSelectAccentPreset = (preset) => {
+    setAccentHex(preset.accent);
+    setAccentHoverHex(preset.hover);
+  };
+
+  const handleCustomAccentChange = (val) => {
+    setAccentHex(val);
+    if (isHex(val)) {
+      setAccentHoverHex(darkenHex(val));
+    }
+  };
+
+  const bgPreviewLayer = bgLayer(
+    selectedBgObject,
+    selectedBgObject?.file_id ? fileUrl(selectedBgObject.file_id) : null,
+    resolvedMode
+  );
+
+  const accentTextContrast = getReadableTextColor(isHex(accentHex) ? accentHex : "#FF5364", "#FFFFFF");
+
+  const persistAndEnterGreeting = async ({ skipToDefaults = false } = {}) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      if (canConfigureWorkspaceModules) {
+        const cleanAssistantName = skipToDefaults
+          ? "Asli"
+          : String(assistantName || "").trim().slice(0, 60) || "Asli";
+
+        const workspacePayload = skipToDefaults
+          ? { onboarding_setup_completed: true }
+          : {
+              theme: {
+                ...buildThemePayload,
+                default_mode: themeMode,
+                default_background: selectedBgObject,
+              },
+              hr_enabled: hrEnabled,
+              sales_enabled: salesEnabled,
+              marketplace_enabled: marketplaceEnabled,
+              assistant_name: cleanAssistantName,
+              onboarding_setup_completed: true,
+            };
+
+        const { data: updatedWs } = await api.patch("/workspace", workspacePayload);
+        if (updatedWs && typeof updatedWs === "object") {
+          setSession((s) => (s ? { ...s, workspace: updatedWs } : s));
+        }
+
+        if (!skipToDefaults) {
+          await savePrefs({
+            theme_mode: themeMode,
+            background: selectedBgObject,
+            theme: buildThemePayload,
+            personal_setup_completed: true,
+          });
+        } else {
+          await savePrefs({
+            theme_mode: "light",
+            background: DEFAULT_BG,
+            theme: {},
+            personal_setup_completed: true,
+          });
+        }
+        syncWorkspaceMirror(api, true).catch(() => {});
+      } else {
+        // Newly onboarded member: only save personal account appearance preferences
+        if (!skipToDefaults) {
+          await savePrefs({
+            theme_mode: themeMode,
+            background: selectedBgObject,
+            theme: buildThemePayload,
+            personal_setup_completed: true,
+          });
+        } else {
+          await savePrefs({
+            personal_setup_completed: true,
+          });
+        }
+      }
+
+      // Mark personal setup completed in current client session so Route guard never loops back to /setup
+      setSession((s) =>
+        s?.user
+          ? {
+              ...s,
+              user: { ...s.user, personal_setup_pending: false },
+              prefs: { ...(s.prefs || {}), personal_setup_completed: true },
+            }
+          : s
+      );
+
+      setThemeDraft(null);
+      setStep("greeting");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menyimpan pengaturan tampilan awal"));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Full-screen Windows-OOBE Welcome Screen before entering Dashboard
+  if (step === "greeting") {
+    return (
+      <div
+        className="relative flex min-h-[100dvh] w-full flex-col items-center justify-center overflow-hidden px-6 text-center select-none"
+        data-testid="room-setup-greeting-screen"
+      >
+        <div aria-hidden className="pointer-events-none fixed inset-0 z-0" style={bgPreviewLayer.base} />
+        <div aria-hidden className="pointer-events-none fixed inset-0 z-0" style={bgPreviewLayer.overlay} />
+        <div
+          aria-hidden
+          className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-surface/55 via-surface/70 to-surface/85 dark:from-background/60 dark:via-background/75 dark:to-background/90"
+        />
+
+        <div className="relative z-10 flex max-w-xl flex-col items-center">
+          <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-surface/90 shadow-lg animate-oobe-welcome">
+            <Logo size={42} ws={ws} />
+          </div>
+
+          <h1
+            className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-ink leading-tight animate-oobe-welcome"
+            data-testid="room-welcome-heading"
+          >
+            Welcome to ASLIWORKSPACE{" "}
+            <span className="inline-block" aria-hidden="true">
+              👋
+            </span>
+          </h1>
+
+          <p className="mt-3 text-sm sm:text-base font-medium text-sub animate-oobe-sub">
+            Menyiapkan ruang kerja{" "}
+            <span className="font-bold text-ink">{ws?.name || "Workspace Baru"}</span>{" "}
+            sesuai tampilan pilihan Anda...
+          </p>
+
+          <div className="mt-8 w-56 sm:w-64 overflow-hidden rounded-full bg-surface2/90 border border-border/70 h-1.5 animate-oobe-sub">
+            <div
+              className="h-full w-full rounded-full animate-oobe-bar"
+              style={{ backgroundColor: "var(--c-accent)" }}
+            />
+          </div>
+
+          <div
+            className={`mt-6 transition-opacity duration-300 ${
+              showGreetingQuickLink ? "opacity-100" : "opacity-0 pointer-events-none"
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => navigate(dashboardUrl, { replace: true })}
+              className="btn-ghost h-9 px-4 text-xs font-semibold text-sub hover:text-ink inline-flex items-center gap-1.5 cursor-pointer"
+              data-testid="greeting-enter-dashboard-btn"
+            >
+              <span>Langsung ke Dashboard</span>
+              <ArrowRight size={13} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="relative flex min-h-[100dvh] w-full flex-col justify-between overflow-x-hidden overflow-y-auto"
+      data-testid="room-setup-wizard"
+    >
+      {/* Live background preview */}
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 transition-all duration-300" style={bgPreviewLayer.base} />
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0" style={bgPreviewLayer.overlay} />
+      <div
+        aria-hidden
+        className="pointer-events-none fixed inset-0 z-0 bg-background/45 dark:bg-background/60 backdrop-blur-[2px]"
+      />
+
+      {/* Compact Top Navigation Bar */}
+      <header className="relative z-10 mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-4 pt-5 pb-2 sm:px-8 sm:pt-7">
+        <div className="flex items-center gap-3 min-w-0">
+          <Logo size={36} ws={ws} />
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
+              ASLIWORKSPACE · {canConfigureWorkspaceModules ? "Setup Room Baru" : "Personalisasi Akun"}
+            </p>
+            <p className="truncate text-sm font-extrabold text-ink">
+              {ws?.name || "Workspace Baru"}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 shrink-0">
+          {canConfigureWorkspaceModules && (
+            <div className="hidden sm:flex items-center gap-2 text-xs font-bold text-sub">
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                  step === 1 ? "text-ink bg-surface/90 border border-border" : "text-sub hover:text-ink"
+                }`}
+              >
+                <span
+                  className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-extrabold text-white"
+                  style={{ backgroundColor: step >= 1 ? "var(--c-accent)" : "var(--c-muted)" }}
+                >
+                  {step > 1 ? <Check size={10} strokeWidth={3} /> : "1"}
+                </span>
+                <span>Tema &amp; Tampilan</span>
+              </button>
+              <span className="text-border">/</span>
+              <button
+                type="button"
+                onClick={() => setStep(2)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                  step === 2 ? "text-ink bg-surface/90 border border-border" : "text-sub hover:text-ink"
+                }`}
+              >
+                <span
+                  className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-extrabold text-white"
+                  style={{ backgroundColor: step === 2 ? "var(--c-accent)" : "var(--c-muted)" }}
+                >
+                  2
+                </span>
+                <span>Modul &amp; Asisten</span>
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => persistAndEnterGreeting({ skipToDefaults: true })}
+            className="btn-ghost h-9 px-3.5 text-xs font-semibold text-sub hover:text-ink border border-border bg-surface/80 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
+            data-testid="setup-skip-btn"
+          >
+            Lewati
+          </button>
+        </div>
+      </header>
+
+      {/* Center OOBE Setup Card */}
+      <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 items-center px-4 py-4 sm:px-8 sm:py-6">
+        <div className="w-full rounded-3xl border border-border bg-surface/95 shadow-2xl p-5 sm:p-8 lg:p-9 backdrop-blur-md">
+          {step === 1 && (
+            <div key="step-1" className="animate-oobe-step space-y-6" data-testid="setup-step-theme">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-border pb-4">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand">
+                    <Palette size={14} />
+                    <span>
+                      {canConfigureWorkspaceModules
+                        ? "Langkah 1 dari 2"
+                        : "Penyesuaian Tampilan Pribadi"}
+                    </span>
+                  </div>
+                  <h1 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
+                    {canConfigureWorkspaceModules
+                      ? "Sesuaikan Tampilan Workspace Anda"
+                      : "Sesuaikan Tampilan Akun Anda"}
+                  </h1>
+                  <p className="mt-1 text-xs sm:text-sm text-sub">
+                    {canConfigureWorkspaceModules
+                      ? "Pilih mode warna, warna aksen brand, gaya sudut komponen, dan latar belakang workspace."
+                      : "Atur mode warna, warna aksen, gaya sudut komponen, dan latar belakang khusus untuk tampilan akun Anda sendiri."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Left Controls */}
+                <div className="lg:col-span-7 space-y-5">
+                  {/* 1. Mode Tampilan */}
+                  <div>
+                    <label className="mb-2 block text-xs font-bold text-ink">Mode Tampilan</label>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {MODE_OPTIONS.map((m) => {
+                        const Icon = m.icon;
+                        const active = themeMode === m.id;
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setThemeMode(m.id)}
+                            className={`flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition-colors cursor-pointer ${
+                              active
+                                ? "border-[var(--c-accent)] bg-surface2 text-ink shadow-xs"
+                                : "border-border bg-surface text-sub hover:bg-surface2/60 hover:text-ink"
+                            }`}
+                            data-testid={`setup-mode-${m.id}`}
+                          >
+                            <div className="flex w-full items-center justify-between">
+                              <Icon size={16} className={active ? "text-brand" : ""} />
+                              {active && <Check size={14} className="text-brand" />}
+                            </div>
+                            <span className="text-xs sm:text-sm font-extrabold text-ink mt-1">{m.label}</span>
+                            <span className="text-[11px] text-sub leading-tight">{m.desc}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Warna Aksen Brand */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <label className="text-xs font-bold text-ink">
+                        {canConfigureWorkspaceModules ? "Warna Aksen Brand" : "Warna Aksen Pilihan"}
+                      </label>
+                      <span className="font-mono text-[11px] font-semibold text-sub uppercase">
+                        {accentHex}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {ACCENT_PRESETS.map((preset) => {
+                        const active = accentHex.toLowerCase() === preset.accent.toLowerCase();
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleSelectAccentPreset(preset)}
+                            title={preset.name}
+                            className={`group inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
+                              active
+                                ? "border-[var(--c-accent)] bg-surface2 text-ink shadow-xs"
+                                : "border-border bg-surface text-sub hover:bg-surface2/60 hover:text-ink"
+                            }`}
+                            data-testid={`setup-accent-${preset.id}`}
+                          >
+                            <span
+                              className="h-4 w-4 rounded-full border border-black/10 shrink-0 flex items-center justify-center"
+                              style={{ backgroundColor: preset.accent }}
+                            >
+                              {active && <Check size={10} strokeWidth={3} color={getReadableTextColor(preset.accent)} />}
+                            </span>
+                            <span>{preset.name}</span>
+                          </button>
+                        );
+                      })}
+
+                      <label
+                        className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+                        title="Pilih warna kustom"
+                      >
+                        <input
+                          type="color"
+                          value={isHex(accentHex) ? accentHex : "#FF5364"}
+                          onChange={(e) => handleCustomAccentChange(e.target.value)}
+                          className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
+                          aria-label="Warna aksen kustom"
+                          data-testid="setup-accent-custom"
+                        />
+                        <span>Kustom</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  {/* 3. Bentuk Sudut UI */}
+                  <div>
+                    <label className="mb-2 block text-xs font-bold text-ink">Bentuk Sudut Komponen UI</label>
+                    <div className="grid grid-cols-3 gap-2.5">
+                      {SHAPE_OPTIONS.map((s) => {
+                        const active = shapeMode === s.id;
+                        return (
+                          <button
+                            key={s.id}
+                            type="button"
+                            data-shape-preview={s.id}
+                            onClick={() => setShapeMode(s.id)}
+                            style={{ borderRadius: s.previewRadius }}
+                            className={`flex flex-col items-start gap-0.5 border px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                              active
+                                ? "border-[var(--c-accent)] bg-surface2 text-ink shadow-xs"
+                                : "border-border bg-surface text-sub hover:bg-surface2/60 hover:text-ink"
+                            }`}
+                            data-testid={`setup-shape-${s.id}`}
+                          >
+                            <div className="flex w-full items-center justify-between gap-1">
+                              <span className="text-xs font-extrabold text-ink">{s.label}</span>
+                              {active && <Check size={13} className="text-brand shrink-0" />}
+                            </div>
+                            <span className="text-[11px] text-sub leading-tight">{s.desc}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 4. Latar Belakang Workspace */}
+                  <div>
+                    <label className="mb-2 block text-xs font-bold text-ink">Latar Belakang Workspace</label>
+                    <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
+                      {BG_OPTIONS.map((opt) => {
+                        const active = selectedBgKey === opt.key;
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            onClick={() => setSelectedBgKey(opt.key)}
+                            className={`group flex flex-col items-center gap-1 rounded-xl border p-1.5 transition-all cursor-pointer ${
+                              active
+                                ? "border-[var(--c-accent)] bg-surface2 shadow-xs"
+                                : "border-border bg-surface hover:bg-surface2/50"
+                            }`}
+                            data-testid={`setup-bg-${opt.key}`}
+                          >
+                            <div
+                              className="relative h-9 w-full rounded-lg border border-border/80 overflow-hidden flex items-center justify-center"
+                              style={{ background: opt.previewCss }}
+                            >
+                              {active && (
+                                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-surface/90 text-brand shadow-xs">
+                                  <Check size={11} strokeWidth={3} />
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[10px] font-semibold text-ink truncate w-full text-center">
+                              {opt.label}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Right Live Mini-Workspace Preview */}
+                <div className="lg:col-span-5">
+                  <div className="rounded-2xl border border-border bg-surface2/55 p-4 space-y-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-sub">
+                        Pratinjau Langsung
+                      </span>
+                      <span className="text-[11px] font-semibold text-sub">
+                        {resolvedMode === "dark" ? "Mode Gelap" : "Mode Terang"}
+                      </span>
+                    </div>
+
+                    {/* Preview Window Shell */}
+                    <div className="relative overflow-hidden rounded-2xl border border-border p-4 space-y-3 min-h-[240px]">
+                      <div aria-hidden className="pointer-events-none absolute inset-0" style={bgPreviewLayer.base} />
+                      <div aria-hidden className="pointer-events-none absolute inset-0" style={bgPreviewLayer.overlay} />
+
+                      <div className="relative z-10 rounded-xl border border-border bg-surface/95 p-3.5 shadow-sm space-y-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Logo size={28} ws={ws} />
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-extrabold text-ink">
+                                {ws?.name || "Workspace Baru"}
+                              </p>
+                              <p className="text-[10px] text-sub">Dashboard Utama</p>
+                            </div>
+                          </div>
+                          <span
+                            className="px-2.5 py-1 text-[10px] font-bold shrink-0"
+                            style={{
+                              backgroundColor: isHex(accentHex) ? accentHex : "#FF5364",
+                              color: accentTextContrast,
+                              borderRadius: "var(--btn-radius)",
+                            }}
+                          >
+                            + Tugas Baru
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <div className="rounded-lg border border-border bg-surface2/70 p-2.5">
+                            <p className="text-[10px] font-semibold text-sub">Tugas Aktif</p>
+                            <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">0</p>
+                          </div>
+                          <div className="rounded-lg border border-border bg-surface2/70 p-2.5">
+                            <p className="text-[10px] font-semibold text-sub">Rapat Hari Ini</p>
+                            <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">0</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-1 border-t border-border">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div
+                              className="h-6 w-6 rounded-full flex items-center justify-center text-[10px] font-bold shrink-0"
+                              style={{
+                                backgroundColor: isHex(accentHex) ? accentHex : "#FF5364",
+                                color: accentTextContrast,
+                              }}
+                            >
+                              {(me?.name || "A").slice(0, 1).toUpperCase()}
+                            </div>
+                            <span className="truncate text-[11px] font-medium text-sub">
+                              {me?.name || "Akun Anda"} · Siap bekerja
+                            </span>
+                          </div>
+                          <span
+                            className="h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: isHex(accentHex) ? accentHex : "#FF5364" }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="text-[11px] text-sub leading-relaxed">
+                      {canConfigureWorkspaceModules ? (
+                        <>Anda maupun tim tetap dapat mengubah tampilan kapan saja di menu <b className="text-ink">Pengaturan</b>.</>
+                      ) : (
+                        <>Pengaturan ini hanya berlaku untuk akun Anda pribadi dan bisa diubah kapan saja di <b className="text-ink">Pengaturan</b>.</>
+                      )}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {canConfigureWorkspaceModules && step === 2 && (
+            <div key="step-2" className="animate-oobe-step space-y-6" data-testid="setup-step-modules">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-border pb-4">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand">
+                    <Sparkles size={14} />
+                    <span>Langkah 2 dari 2</span>
+                  </div>
+                  <h1 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
+                    Aktifkan Modul &amp; Asisten AI
+                  </h1>
+                  <p className="mt-1 text-xs sm:text-sm text-sub">
+                    Tentukan modul fitur yang ingin langsung tersedia dan sesuaikan nama Asisten AI untuk tim Anda.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                {/* Module Toggles */}
+                <div className="lg:col-span-7 space-y-3">
+                  <label className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface p-4 hover:bg-surface2/40 transition-colors cursor-pointer">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                        <Users size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-ink">Modul HR Hub</p>
+                        <p className="text-xs text-sub mt-0.5 leading-relaxed">
+                          Kelola data karyawan, rekrutmen kandidat, offering letter, cuti tahunan &amp; pengingat kontrak.
+                        </p>
+                      </div>
+                    </div>
+                    <Switch
+                      checked={hrEnabled}
+                      onCheckedChange={setHrEnabled}
+                      data-testid="setup-toggle-hr"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface p-4 hover:bg-surface2/40 transition-colors cursor-pointer">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                        <TrendingUp size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-ink">Modul Sales Pipeline</p>
+                        <p className="text-xs text-sub mt-0.5 leading-relaxed">
+                          Tracker deal B2B, review NDA/PKS Legal &amp; Finance, follow-up penjualan, serta tab Sales di Dashboard.
+                        </p>
+                      </div>
+                    </div>
+                    <Switch
+                      checked={salesEnabled}
+                      onCheckedChange={setSalesEnabled}
+                      data-testid="setup-toggle-sales"
+                    />
+                  </label>
+
+                  <label className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface p-4 hover:bg-surface2/40 transition-colors cursor-pointer">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                        <ShoppingBag size={18} />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-extrabold text-ink">Modul Marketplace Internal</p>
+                        <p className="text-xs text-sub mt-0.5 leading-relaxed">
+                          Katalog produk &amp; transaksi internal khusus antar anggota di dalam workspace perusahaan.
+                        </p>
+                      </div>
+                    </div>
+                    <Switch
+                      checked={marketplaceEnabled}
+                      onCheckedChange={setMarketplaceEnabled}
+                      data-testid="setup-toggle-marketplace"
+                    />
+                  </label>
+                </div>
+
+                {/* Assistant Naming + Summary */}
+                <div className="lg:col-span-5 space-y-4">
+                  <div className="rounded-2xl border border-border bg-surface2/55 p-4 space-y-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                        <Bot size={18} />
+                      </div>
+                      <div>
+                        <p className="text-sm font-extrabold text-ink">Nama Asisten AI Workspace</p>
+                        <p className="text-[11px] text-sub">Muncul di obrolan, @mention &amp; pengingat otomatis</p>
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      value={assistantName}
+                      onChange={(e) => setAssistantName(e.target.value)}
+                      placeholder="Contoh: Asli, Nova, Aura"
+                      maxLength={60}
+                      className="h-11 w-full rounded-full border border-border bg-surface px-4 text-sm font-semibold text-ink outline-none focus:border-[var(--c-accent)]"
+                      data-testid="setup-assistant-name-input"
+                    />
+
+                    <div className="rounded-xl border border-border bg-surface p-3 text-xs text-sub leading-relaxed">
+                      <span className="font-bold text-ink">{assistantName.trim() || "Asli"}:</span>{" "}
+                      &ldquo;Halo {me?.name?.split(" ")[0] || "Admin"}! Workspace{" "}
+                      <span className="font-semibold text-ink">{ws?.name}</span> siap digunakan dalam kondisi bersih.&rdquo;
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-border bg-surface p-4 text-xs text-sub space-y-1.5">
+                    <p className="font-extrabold text-ink">Ringkasan Konfigurasi Room</p>
+                    <p>
+                      Mode: <span className="font-semibold text-ink">{MODE_OPTIONS.find((m) => m.id === themeMode)?.label}</span> ·
+                      Sudut UI: <span className="font-semibold text-ink">{SHAPE_OPTIONS.find((s) => s.id === shapeMode)?.label}</span>
+                    </p>
+                    <p>
+                      Modul aktif:{" "}
+                      <span className="font-semibold text-ink">
+                        {[hrEnabled && "HR Hub", salesEnabled && "Sales Pipeline", marketplaceEnabled && "Marketplace"]
+                          .filter(Boolean)
+                          .join(", ") || "Kolaborasi Dasar"}
+                      </span>
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Footer Navigation Controls */}
+          <div className="mt-7 flex items-center justify-between gap-3 border-t border-border pt-5">
+            {canConfigureWorkspaceModules && step === 2 ? (
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => setStep(1)}
+                className="btn-ghost h-11 border border-border px-5 text-xs sm:text-sm font-bold text-ink inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                data-testid="setup-back-btn"
+              >
+                <ArrowLeft size={15} />
+                <span>Kembali</span>
+              </button>
+            ) : (
+              <p className="text-xs text-sub hidden sm:block">
+                {canConfigureWorkspaceModules
+                  ? "Room baru dimulai dalam kondisi kosong tanpa data room lain."
+                  : "Pengaturan tampilan ini berlaku pribadi hanya untuk akun Anda."}
+              </p>
+            )}
+
+            <div className="flex items-center gap-2.5 ml-auto">
+              {canConfigureWorkspaceModules && step === 1 ? (
+                <button
+                  type="button"
+                  onClick={() => setStep(2)}
+                  className="btn-accent h-11 px-6 text-xs sm:text-sm font-extrabold shadow-sm inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+                  data-testid="setup-next-btn"
+                >
+                  <span>Lanjutkan</span>
+                  <ArrowRight size={15} />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => persistAndEnterGreeting({ skipToDefaults: false })}
+                  className="btn-accent h-11 px-6 text-xs sm:text-sm font-extrabold shadow-md inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
+                  data-testid="setup-finish-btn"
+                >
+                  <span>{saving ? "Menyimpan Pengaturan..." : "Selesaikan & Masuk Dashboard"}</span>
+                  <ArrowRight size={15} />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}

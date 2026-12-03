@@ -1,3 +1,5 @@
+import { canAccessHrHubServer } from "./hrHub";
+
 const CIRCLE_BOT_ID = "user_circle_assistant";
 
 export interface AssistantAccessScope {
@@ -119,6 +121,10 @@ const PERSON_TOKEN_STOPWORDS = new Set([
   "sama", "satu", "dua", "tiga", "empat", "lima", "enam", "tujuh", "delapan",
   "putra", "putri", "jaya", "utama", "karya", "sentosa", "mandiri", "abadi",
   "nusantara", "indonesia", "global", "digital", "solusi", "teknologi",
+  "cuti", "jatah", "sisa", "kuota", "saldo", "tahunan", "izin", "sakit",
+  "libur", "off", "wfh", "leave", "annual", "balance", "remaining", "quota",
+  "terpakai", "dipakai", "kepake", "pakai", "riwayat", "history", "histori",
+  "tinggal", "punya", "ku", "gue", "gw", "aku", "saya",
 ]);
 
 function normalizeText(s: string): string {
@@ -131,6 +137,84 @@ function normalizeText(s: string): string {
 
 function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const LEAVE_SLASH_COMMANDS = new Set(["/cuti", "/sisa-cuti", "/jatah-cuti", "/leave", "/my-leave"]);
+
+export function isLeaveQuotaQueryText(rawQuestion: string): boolean {
+  const trimmed = String(rawQuestion || "").trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("/")) {
+    const firstSpace = trimmed.search(/\s/);
+    const cmd = (firstSpace === -1 ? trimmed : trimmed.slice(0, firstSpace)).toLowerCase();
+    return LEAVE_SLASH_COMMANDS.has(cmd);
+  }
+  const norm = normalizeText(trimmed);
+  if (!norm) return false;
+  // Avoid hijacking drafting / writing / general how-to requests
+  if (/\b(buatkan|bikin|tulis|susun|draf|draft|email|pesan|surat|caption|translate|terjemahkan|polish)\b/i.test(norm) && !/\b(sisa|jatah|kuota|saldo|berapa|terpakai|kepake)\b/i.test(norm)) {
+    return false;
+  }
+  const hasLeaveWord = /\b(cuti|annual leave|leave balance|leave quota)\b/i.test(norm);
+  if (!hasLeaveWord) return false;
+  if (/\b(annual leave|leave balance|leave quota)\b/i.test(norm)) return true;
+  if (/^(cuti|sisa cuti|jatah cuti|kuota cuti|saldo cuti|cek cuti|riwayat cuti)(\s+\d{4})?$/i.test(norm)) {
+    return true;
+  }
+  return /\b(jatah|sisa|kuota|saldo|berapa|brp|brapa|cek|lihat|liat|info|informasi|terpakai|dipakai|kepake|pakai|tinggal|riwayat|histori|history|rekap|statistik|tahunan|tahun ini|tahun lalu|20\d{2})\b/i.test(norm);
+}
+
+export function isGroupOrOtherLeaveScopeQuery(rawQuestion: string): boolean {
+  const norm = normalizeText(rawQuestion);
+  return /\b(semua orang|semua karyawan|seluruh karyawan|semua anggota|seluruh anggota|semua pegawai|seluruh pegawai|semua tim|seluruh tim|semua divisi|seluruh divisi|orang lain|karyawan lain|anggota lain|rekan lain|teman lain|rekap cuti|daftar cuti|list cuti|cuti tim|cuti divisi|cuti departemen|cuti karyawan|cuti semua|siapa saja yang cuti|siapa aja yang cuti)\b/i.test(
+    norm
+  );
+}
+
+export function findOtherUserMentionForLeave(
+  rawQuestion: string,
+  rawDb: Record<string, any>,
+  senderUserId: string
+): any | null {
+  const norm = normalizeText(rawQuestion);
+  if (!norm) return null;
+  const humans = (Array.isArray(rawDb.users) ? rawDb.users : []).filter(isHuman);
+  const selfUser = humans.find((u: any) => u.user_id === senderUserId);
+  const selfTokens = new Set<string>();
+  if (selfUser) {
+    const selfFull = normalizeText(selfUser.name || "");
+    if (selfFull) selfTokens.add(selfFull);
+    selfFull.split(" ").filter((t) => t.length >= 3).forEach((t) => selfTokens.add(t));
+  }
+
+  for (const u of humans) {
+    if (!u || u.user_id === senderUserId) continue;
+    const email = String(u.email || "").trim().toLowerCase();
+    if (email && email.length >= 5 && norm.includes(normalizeText(email))) {
+      return u;
+    }
+    const full = normalizeText(u.name || "");
+    if (full && full.length >= 3 && !selfTokens.has(full) && new RegExp(`\\b${escapeRegExp(full)}\\b`, "i").test(norm)) {
+      return u;
+    }
+    const tokens = full.split(" ").filter((t) => t.length >= 3 && !PERSON_TOKEN_STOPWORDS.has(t) && !selfTokens.has(t));
+    for (const tok of tokens) {
+      if (new RegExp(`\\b${escapeRegExp(tok)}\\b`, "i").test(norm)) {
+        return u;
+      }
+    }
+  }
+  return null;
+}
+
+export function buildLeavePrivacyDeniedText(): string {
+  return [
+    `🔒 **Privasi Jatah Cuti Pribadi**`,
+    ``,
+    `Informasi jatah, sisa, dan riwayat cuti bersifat pribadi untuk masing-masing karyawan.`,
+    `Anda hanya dapat menanyakan jatah cuti milik **Anda sendiri** — cukup ketik \`/cuti\` atau tanya *"sisa cuti saya berapa?"*.`,
+    `Data cuti karyawan lain hanya dapat diakses oleh **HR** atau **Super Admin** melalui menu **HR & List Karyawan**.`,
+  ].join("\n");
 }
 
 function isHuman(u: any): boolean {
@@ -668,6 +752,22 @@ export function detectAssistantScopeViolation(
   }
 
   const norm = normalizeText(trimmed);
+
+  // 1b. Strict self-only privacy for leave quota queries (even against same-division colleagues!)
+  if (isLeaveQuotaQueryText(trimmed)) {
+    const hasHrAccess = canAccessHrHubServer(senderUser);
+    if (!hasHrAccess) {
+      const mentionedOther = findOtherUserMentionForLeave(trimmed, rawDb, scope.userId);
+      if (mentionedOther || isGroupOrOtherLeaveScopeQuery(trimmed)) {
+        return {
+          allowed: false,
+          reason: "private_leave_balance",
+          replyText: buildLeavePrivacyDeniedText(),
+        };
+      }
+    }
+    return { allowed: true };
+  }
 
   // 2. Natural-language audit / access request queries
   if (

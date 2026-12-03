@@ -296,19 +296,32 @@ export function isMarketplaceEnabled(db: Record<string, any>): boolean {
 
 export function ensureMarketplaceData(db: Record<string, any>) {
   if (!db.workspace || typeof db.workspace !== "object") db.workspace = {};
+  const isNonDefaultRoom = Boolean(db.workspace.slug && db.workspace.slug !== "asli-workspace");
   if (typeof db.workspace.marketplace_enabled !== "boolean") {
     db.workspace.marketplace_enabled = true;
   }
+  const roomDefaultStoreName =
+    isNonDefaultRoom && db.workspace.name
+      ? `${db.workspace.name} Market`
+      : DEFAULT_MARKETPLACE_CONFIG.store_name;
   if (!db.workspace.marketplace_config || typeof db.workspace.marketplace_config !== "object") {
-    db.workspace.marketplace_config = { ...DEFAULT_MARKETPLACE_CONFIG };
+    db.workspace.marketplace_config = {
+      ...DEFAULT_MARKETPLACE_CONFIG,
+      store_name: roomDefaultStoreName,
+    };
   } else {
     db.workspace.marketplace_config = {
       ...DEFAULT_MARKETPLACE_CONFIG,
+      store_name: roomDefaultStoreName,
       ...db.workspace.marketplace_config,
     };
   }
 
-  if (!Array.isArray(db.marketplace_vouchers) || db.marketplace_vouchers.length === 0) {
+  if (!Array.isArray(db.marketplace_vouchers)) {
+    db.marketplace_vouchers = isNonDefaultRoom
+      ? []
+      : SEED_MARKETPLACE_VOUCHERS.map((v) => ({ ...v }));
+  } else if (!isNonDefaultRoom && db.marketplace_vouchers.length === 0 && !db.workspace.marketplace_seeded) {
     db.marketplace_vouchers = SEED_MARKETPLACE_VOUCHERS.map((v) => ({ ...v }));
   }
   if (!Array.isArray(db.marketplace_orders)) {
@@ -318,21 +331,23 @@ export function ensureMarketplaceData(db: Record<string, any>) {
     db.marketplace_reviews = [];
   }
   if (!Array.isArray(db.marketplace_webhook_logs)) {
-    db.marketplace_webhook_logs = [
-      {
-        id: "wh_seed_init",
-        provider: "midtrans",
-        event_type: "gateway.ready",
-        order_number: "SYSTEM-CHECK",
-        transaction_status: "ready",
-        payment_type: "snap_qris_va",
-        gross_amount: 0,
-        status_code: "200",
-        verified_signature: true,
-        message: "Endpoint Webhook Payment Gateway (/api/marketplace/webhooks/midtrans) siap menerima HTTP Notification.",
-        created_at: new Date().toISOString(),
-      },
-    ];
+    db.marketplace_webhook_logs = isNonDefaultRoom
+      ? []
+      : [
+          {
+            id: "wh_seed_init",
+            provider: "midtrans",
+            event_type: "gateway.ready",
+            order_number: "SYSTEM-CHECK",
+            transaction_status: "ready",
+            payment_type: "snap_qris_va",
+            gross_amount: 0,
+            status_code: "200",
+            verified_signature: true,
+            message: "Endpoint Webhook Payment Gateway (/api/marketplace/webhooks/midtrans) siap menerima HTTP Notification.",
+            created_at: new Date().toISOString(),
+          },
+        ];
   }
   if (!db.marketplace_carts || typeof db.marketplace_carts !== "object") {
     db.marketplace_carts = {};
@@ -354,7 +369,8 @@ export function ensureMarketplaceData(db: Record<string, any>) {
     return;
   }
 
-  if (db.workspace.marketplace_seeded || deletedSet.size > 0) {
+  if (isNonDefaultRoom || db.workspace.marketplace_seeded || deletedSet.size > 0) {
+    db.workspace.marketplace_seeded = true;
     if (!Array.isArray(db.marketplace_listings)) {
       db.marketplace_listings = [];
     }

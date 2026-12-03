@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Archive, Share2, Paperclip, CheckCircle2, RotateCcw, Send, MessageSquare, History, Link2, X, Printer } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, uploadFile } from "../../lib/api";
+import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../../lib/roomContext";
 import { useApp } from "../../context/AppContext";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { DatePicker, DateTimePicker } from "../../components/ui/date-picker";
@@ -137,16 +138,28 @@ function Comments({ t, reload }) {
 }
 
 const TASK_DETAIL_MEM_CACHE = new Map();
+let BOARDS_MEM_ROOM = getActiveRoomSlug();
 let BOARDS_MEM_CACHE = null;
 
+function syncTaskDetailRoom() {
+  const rid = getActiveRoomSlug();
+  if (BOARDS_MEM_ROOM !== rid) {
+    BOARDS_MEM_ROOM = rid;
+    BOARDS_MEM_CACHE = null;
+    TASK_DETAIL_MEM_CACHE.clear();
+  }
+  return rid;
+}
+
 const getInitialBoards = (propBoards) => {
-  if (Array.isArray(propBoards) && propBoards.length > 0) {
+  const rid = syncTaskDetailRoom();
+  if (Array.isArray(propBoards) && (propBoards.length > 0 || rid !== DEFAULT_ROOM_SLUG)) {
     BOARDS_MEM_CACHE = propBoards;
     return propBoards;
   }
   if (Array.isArray(BOARDS_MEM_CACHE) && BOARDS_MEM_CACHE.length > 0) return BOARDS_MEM_CACHE;
   try {
-    const saved = localStorage.getItem("circle_boards_cache");
+    const saved = localStorage.getItem(roomStorageKey("circle_boards_cache", rid));
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) {
@@ -160,6 +173,7 @@ const getInitialBoards = (propBoards) => {
 
 const resolveTaskSync = (id, initialTask, ctxTasks) => {
   if (!id) return null;
+  const rid = syncTaskDetailRoom();
   const cachedDetail = TASK_DETAIL_MEM_CACHE.get(id);
   const fromCtx = Array.isArray(ctxTasks) ? ctxTasks.find((x) => x && x.id === id) : null;
   if (initialTask && initialTask.id === id) {
@@ -176,14 +190,16 @@ const resolveTaskSync = (id, initialTask, ctxTasks) => {
   }
   if (cachedDetail) return cachedDetail;
   try {
-    const c1 = localStorage.getItem("circle_tasks_cache") || localStorage.getItem("circle_cache_tasks");
+    const c1 =
+      localStorage.getItem(roomStorageKey("circle_tasks_cache", rid)) ||
+      localStorage.getItem(roomStorageKey("circle_cache_tasks", rid));
     if (c1) {
       const arr = JSON.parse(c1);
       const found = Array.isArray(arr) && arr.find((x) => x && x.id === id);
       if (found) return found;
     }
   } catch {}
-  return INITIAL_TASKS.find((x) => x.id === id) || null;
+  return rid === DEFAULT_ROOM_SLUG ? (INITIAL_TASKS.find((x) => x.id === id) || null) : null;
 };
 
 const isSameTaskDetail = (a, b) => {
@@ -279,9 +295,10 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
       if ((!propBoards || propBoards.length === 0) && (!BOARDS_MEM_CACHE || BOARDS_MEM_CACHE.length === 0)) {
         api.get("/boards").then((r) => {
           if (Array.isArray(r.data)) {
+            BOARDS_MEM_ROOM = getActiveRoomSlug();
             BOARDS_MEM_CACHE = r.data;
             setBoards(r.data);
-            try { localStorage.setItem("circle_boards_cache", JSON.stringify(r.data)); } catch {}
+            try { localStorage.setItem(roomStorageKey("circle_boards_cache", BOARDS_MEM_ROOM), JSON.stringify(r.data)); } catch {}
           }
         }).catch(() => {});
       }
