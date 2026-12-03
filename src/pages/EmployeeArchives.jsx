@@ -34,9 +34,15 @@ import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, Empty, ExpandWidthButton, ImageLightbox, PageHeader } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
-import { DatePicker } from "../components/ui/date-picker";
+import { DatePicker, MultiDatePicker } from "../components/ui/date-picker";
 import { RupiahReceiptIcon } from "./marketplace/catalogAssets";
 import { IdrCurrencyInput, formatIdrDigits } from "../components/ui/idr-currency-input";
+import {
+  formatLeaveDatesSummary,
+  formatWeekdayShortChip,
+  getNearestWeekdayIso,
+  normalizeWeekdayLeaveDates,
+} from "../lib/leaveDates";
 import {
   canAccessEmployeeArchives,
   canViewAllArchiveDivisions,
@@ -201,6 +207,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
   const [title, setTitle] = useState("");
   const [dateStart, setDateStart] = useState(todayIso);
   const [dateEnd, setDateEnd] = useState(todayIso);
+  const [leaveDates, setLeaveDates] = useState(() => [getNearestWeekdayIso()]);
   const [amount, setAmount] = useState("");
   const [itemQty, setItemQty] = useState("1");
   const [itemUnit, setItemUnit] = useState("Unit");
@@ -294,12 +301,20 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
     }
   };
 
-  const durationDays = useMemo(() => computeDays(dateStart, dateEnd), [dateStart, dateEnd]);
+  const normalizedLeaveDates = useMemo(() => normalizeWeekdayLeaveDates(leaveDates), [leaveDates]);
+  const durationDays = useMemo(
+    () => (category === "leave" ? normalizedLeaveDates.length : computeDays(dateStart, dateEnd)),
+    [category, normalizedLeaveDates, dateStart, dateEnd]
+  );
 
   const handleSubmit = async (e) => {
     e?.preventDefault?.();
     if (!title.trim()) {
       toast.error("Judul / perihal dokumen wajib diisi.");
+      return;
+    }
+    if (category === "leave" && normalizedLeaveDates.length === 0) {
+      toast.error("Pilih minimal 1 tanggal hari kerja (Senin–Jumat) untuk izin/cuti.");
       return;
     }
     if (uploading) {
@@ -310,9 +325,19 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
     try {
       const emp = humanUsers.find((u) => u.user_id === employeeId);
       const formattedAmount = amount ? `Rp ${formatIdrDigits(amount)}` : "";
+      const leaveStart = normalizedLeaveDates[0] || dateStart;
+      const leaveEnd = normalizedLeaveDates[normalizedLeaveDates.length - 1] || leaveStart;
       const fields =
         category === "leave"
-          ? { category: subCategory, start_date: dateStart, end_date: dateEnd, duration_days: durationDays, reason: reason.trim() }
+          ? {
+              category: subCategory,
+              start_date: leaveStart,
+              end_date: leaveEnd,
+              selected_dates: normalizedLeaveDates,
+              duration_days: normalizedLeaveDates.length,
+              days: normalizedLeaveDates.length,
+              reason: reason.trim(),
+            }
           : category === "item_request"
           ? { category: subCategory, item_name: title.trim(), qty: Number(itemQty) || 1, unit: itemUnit, estimated_price: formattedAmount || null, reason: reason.trim() }
           : category === "reimbursement"
@@ -328,8 +353,8 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
         division: canViewAll ? (division || emp?.department || "Umum") : (me?.department || division || "Umum"),
         status,
         approver_ids: approverIds.length > 0 ? approverIds : [me?.user_id].filter(Boolean),
-        date_start: dateStart,
-        date_end: category === "leave" ? dateEnd : dateStart,
+        date_start: category === "leave" ? leaveStart : dateStart,
+        date_end: category === "leave" ? leaveEnd : dateStart,
         amount_label: formattedAmount,
         reason: reason.trim(),
         archive_note: archiveNote.trim(),
@@ -490,28 +515,37 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
               </div>
 
               {category === "leave" ? (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Tanggal Mulai</label>
-                    <DatePicker
-                      value={dateStart}
-                      onChange={(v) => {
-                        setDateStart(v);
-                        if (dateEnd && v > dateEnd) setDateEnd(v);
-                      }}
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">
-                      Tanggal Selesai <span className="text-brand font-bold">· {durationDays} Hari</span>
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label className="text-xs font-semibold text-sub">
+                      Tanggal Izin / Cuti <span className="font-normal">(Senin–Jumat)</span>
                     </label>
-                    <DatePicker
-                      value={dateEnd}
-                      onChange={setDateEnd}
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
-                    />
+                    <span className="text-xs font-bold text-brand tabular-nums">
+                      {durationDays} Hari Kerja
+                    </span>
                   </div>
+                  <MultiDatePicker
+                    values={normalizedLeaveDates}
+                    onChange={setLeaveDates}
+                    disableWeekends
+                    placeholder="Pilih satu atau beberapa hari kerja"
+                    className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
+                  />
+                  {normalizedLeaveDates.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {normalizedLeaveDates.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setLeaveDates((prev) => prev.filter((x) => x !== d))}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-0.5 text-[11px] font-semibold text-ink hover:text-rose-600 cursor-pointer tabular-nums whitespace-nowrap shrink-0"
+                        >
+                          <span>{formatWeekdayShortChip(d)}</span>
+                          <X size={10} className="opacity-70" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ) : category === "item_request" ? (
                 <div className="grid grid-cols-3 gap-2.5">
@@ -853,15 +887,18 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             {item.category === "leave" && (
               <>
                 <div className="rounded-xl border bg-surface p-2.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Periode</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">
+                    {Array.isArray(item.fields?.selected_dates) && item.fields.selected_dates.length > 1
+                      ? "Tanggal Dipilih"
+                      : "Periode"}
+                  </p>
                   <p className="mt-0.5 text-xs font-bold text-ink">
-                    {fmtShortDate(item.date_start)}
-                    {item.date_end && item.date_end !== item.date_start ? ` – ${fmtShortDate(item.date_end)}` : ""}
+                    {formatLeaveDatesSummary(item.fields?.selected_dates, item.date_start, item.date_end)}
                   </p>
                 </div>
                 <div className="rounded-xl border bg-surface p-2.5">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Durasi</p>
-                  <p className="mt-0.5 text-xs font-extrabold text-brand">{item.duration_days || 1} Hari</p>
+                  <p className="mt-0.5 text-xs font-extrabold text-brand">{item.duration_days || 1} Hari Kerja</p>
                 </div>
               </>
             )}
@@ -1738,8 +1775,15 @@ export default function EmployeeArchives() {
                         <td className="py-3.5 px-3 whitespace-nowrap">
                           {it.category === "leave" ? (
                             <div>
-                              <p className="text-xs font-bold text-ink">{it.duration_days || 1} Hari</p>
-                              <p className="text-[11px] text-sub">{fmtShortDate(it.date_start)}</p>
+                              <p className="text-xs font-bold text-ink tabular-nums">
+                                {(Array.isArray(it.fields?.selected_dates) && it.fields.selected_dates.length > 0
+                                  ? it.fields.selected_dates.length
+                                  : it.duration_days || 1)}{" "}
+                                Hari Kerja
+                              </p>
+                              <p className="text-[11px] text-sub truncate max-w-[200px]">
+                                {formatLeaveDatesSummary(it.fields?.selected_dates, it.date_start, it.date_end) || fmtShortDate(it.date_start)}
+                              </p>
                             </div>
                           ) : it.category === "reimbursement" ? (
                             <div>

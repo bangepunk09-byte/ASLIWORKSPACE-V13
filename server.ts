@@ -46,6 +46,7 @@ import {
   executeLeaveTaskDelegation,
   restoreLeaveTaskDelegation,
 } from './src/server/leaveDelegation.js';
+import { resolveLeaveDatesSubmissionServer } from './src/server/leaveDateUtils.js';
 import {
   getMasterKey,
   hashPassword,
@@ -19217,22 +19218,28 @@ async function startServer() {
     const cleanFields = fields && typeof fields === "object" ? { ...fields } : {};
     if (cleanFormType === "leave") {
       const resolvedLeaveCat = String(cleanFields.leave_category || cleanFields.category || "Cuti Tahunan").trim();
-      const sStr = String(cleanFields.start_date || cleanFields.date_start || nowIso.slice(0, 10)).slice(0, 10);
-      const eStr = String(cleanFields.end_date || cleanFields.date_end || sStr).slice(0, 10);
-      let resolvedDays = Number(cleanFields.duration_days ?? cleanFields.days);
-      if (!Number.isFinite(resolvedDays) || resolvedDays <= 0) {
-        const sMs = new Date(`${sStr}T00:00:00`).getTime();
-        const eMs = new Date(`${eStr}T00:00:00`).getTime();
-        resolvedDays = !Number.isNaN(sMs) && !Number.isNaN(eMs) ? Math.max(1, Math.round((eMs - sMs) / 86400000) + 1) : 1;
-      } else {
-        resolvedDays = Math.max(1, Math.min(365, Math.round(resolvedDays)));
+      const rawSelected = Array.isArray(cleanFields.selected_dates)
+        ? cleanFields.selected_dates
+        : Array.isArray(cleanFields.leave_dates)
+        ? cleanFields.leave_dates
+        : undefined;
+      const fallbackStart = String(cleanFields.start_date || cleanFields.date_start || nowIso.slice(0, 10)).slice(0, 10);
+      const fallbackEnd = String(cleanFields.end_date || cleanFields.date_end || fallbackStart).slice(0, 10);
+      const resolvedDates = resolveLeaveDatesSubmissionServer({
+        rawSelectedDates: rawSelected,
+        startDate: fallbackStart,
+        endDate: fallbackEnd,
+      });
+      if (!resolvedDates.ok) {
+        return res.status(400).json({ detail: resolvedDates.error });
       }
       cleanFields.category = resolvedLeaveCat;
       cleanFields.leave_category = resolvedLeaveCat;
-      cleanFields.start_date = sStr;
-      cleanFields.end_date = eStr;
-      cleanFields.duration_days = resolvedDays;
-      cleanFields.days = resolvedDays;
+      cleanFields.selected_dates = resolvedDates.dates;
+      cleanFields.start_date = resolvedDates.startDate;
+      cleanFields.end_date = resolvedDates.endDate;
+      cleanFields.duration_days = resolvedDates.durationDays;
+      cleanFields.days = resolvedDates.durationDays;
 
       const rawDelegateId = String(cleanFields.delegate_id || "").trim();
       if (rawDelegateId) {
@@ -20001,24 +20008,37 @@ async function startServer() {
 
     const amountLabel = String(body.amount_label || body.amount || "").trim();
     const amountNumeric = parseRupiahNumeric(amountLabel);
-    const dateStart = String(body.date_start || nowIso.slice(0, 10)).slice(0, 10);
-    const dateEnd = String(body.date_end || dateStart).slice(0, 10);
+    let dateStart = String(body.date_start || nowIso.slice(0, 10)).slice(0, 10);
+    let dateEnd = String(body.date_end || dateStart).slice(0, 10);
     let durationDays: number | null = null;
-    if (category === "leave") {
-      const sMs = new Date(dateStart).getTime();
-      const eMs = new Date(dateEnd).getTime();
-      durationDays = !Number.isNaN(sMs) && !Number.isNaN(eMs) ? Math.max(1, Math.round((eMs - sMs) / 86400000) + 1) : 1;
-    }
 
     const baseFields = body.fields && typeof body.fields === "object" ? { ...body.fields } : {};
     if (category === "leave") {
+      const rawSelected = Array.isArray(baseFields.selected_dates)
+        ? baseFields.selected_dates
+        : Array.isArray(body.selected_dates)
+        ? body.selected_dates
+        : undefined;
+      const resolvedDates = resolveLeaveDatesSubmissionServer({
+        rawSelectedDates: rawSelected,
+        startDate: baseFields.start_date || dateStart,
+        endDate: baseFields.end_date || dateEnd,
+      });
+      if (!resolvedDates.ok) {
+        return res.status(400).json({ detail: resolvedDates.error });
+      }
+      dateStart = resolvedDates.startDate;
+      dateEnd = resolvedDates.endDate;
+      durationDays = resolvedDates.durationDays;
+
       const leaveCat = String(body.sub_category || baseFields.leave_category || baseFields.category || title || "Cuti Tahunan").trim();
       baseFields.leave_category = leaveCat;
       baseFields.category = leaveCat;
+      baseFields.selected_dates = resolvedDates.dates;
       baseFields.start_date = dateStart;
       baseFields.end_date = dateEnd;
-      baseFields.duration_days = durationDays || 1;
-      baseFields.days = durationDays || 1;
+      baseFields.duration_days = durationDays;
+      baseFields.days = durationDays;
     }
 
     const record = {

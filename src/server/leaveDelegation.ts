@@ -11,6 +11,11 @@
  *    when today (Asia/Jakarta) falls inside the approved leave date range (excluding WFH).
  */
 
+import {
+  formatLeavePeriodLabelServer,
+  normalizeWeekdayDatesServer,
+} from "./leaveDateUtils.js";
+
 export interface LeaveDelegationTaskSummary {
   status: "active" | "no_active_tasks" | "reverted" | "restored";
   delegate_id: string;
@@ -241,12 +246,16 @@ export function executeLeaveTaskDelegation(params: {
   const leaveCategory = String(
     appr.fields?.leave_category || appr.fields?.category || "Cuti"
   ).trim();
-  const startDate = String(appr.fields?.start_date || "").slice(0, 10);
-  const endDate = String(appr.fields?.end_date || startDate).slice(0, 10);
-  const periodLabel =
-    startDate && endDate && startDate !== endDate
-      ? `${startDate} s/d ${endDate}`
-      : startDate || "-";
+  const selectedDates = normalizeWeekdayDatesServer(
+    appr.fields?.selected_dates || appr.fields?.leave_dates
+  );
+  const startDate = String(
+    appr.fields?.start_date || selectedDates[0] || ""
+  ).slice(0, 10);
+  const endDate = String(
+    appr.fields?.end_date || selectedDates[selectedDates.length - 1] || startDate
+  ).slice(0, 10);
+  const periodLabel = formatLeavePeriodLabelServer(selectedDates, startDate, endDate);
 
   const tasks = Array.isArray(db.tasks) ? db.tasks : [];
   const boards = Array.isArray(db.boards) ? db.boards : [];
@@ -338,9 +347,13 @@ export function executeLeaveTaskDelegation(params: {
 
   // Sync requester presence status if today (WIB) is within approved off-duty period
   let statusChangedUser: any = null;
-  if (requesterUser && startDate && !isWfhOrBusinessTrip(leaveCategory)) {
+  if (requesterUser && (selectedDates.length > 0 || startDate) && !isWfhOrBusinessTrip(leaveCategory)) {
     const todayWib = getTodayWibDateStr(nowIso);
-    if (todayWib >= startDate && todayWib <= (endDate || startDate)) {
+    const isOffToday =
+      selectedDates.length > 0
+        ? selectedDates.includes(todayWib)
+        : Boolean(startDate && todayWib >= startDate && todayWib <= (endDate || startDate));
+    if (isOffToday) {
       const targetStatus = /sakit/i.test(leaveCategory) ? "sick_leave" : "cuti";
       if (requesterUser.availability_status !== targetStatus) {
         requesterUser.availability_status = targetStatus;

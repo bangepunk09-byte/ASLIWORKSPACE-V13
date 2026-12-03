@@ -1,5 +1,9 @@
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
+import {
+  normalizeWeekdayDatesServer,
+  resolveLeaveDatesSubmissionServer,
+} from "./leaveDateUtils.js";
 
 export interface HrHubDeps {
   db: Record<string, any>;
@@ -130,8 +134,13 @@ function countDaysInCalendarYear(
   endStr?: string,
   explicitDays?: any,
   createdAt?: string,
-  targetYear = new Date().getFullYear()
+  targetYear = new Date().getFullYear(),
+  selectedDates?: any
 ): number {
+  const normalizedSelected = normalizeWeekdayDatesServer(selectedDates);
+  if (normalizedSelected.length > 0) {
+    return normalizedSelected.filter((d) => Number(d.slice(0, 4)) === targetYear).length;
+  }
   const sClean = String(startStr || "").slice(0, 10);
   const eClean = String(endStr || startStr || "").slice(0, 10);
   if (/^\d{4}-\d{2}-\d{2}$/.test(sClean) && /^\d{4}-\d{2}-\d{2}$/.test(eClean)) {
@@ -209,9 +218,10 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
     const empId = appr.requester_id || m.sender_id || m.user_id;
     if (empId !== uid) continue;
     const fields = appr.fields || {};
-    const startDate = String(fields.start_date || fields.date_start || "").slice(0, 10);
-    const endDate = String(fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    const days = countDaysInCalendarYear(startDate, endDate, fields.duration_days ?? fields.days, m.created_at, year);
+    const selectedDates = normalizeWeekdayDatesServer(fields.selected_dates || fields.leave_dates);
+    const startDate = String(fields.start_date || fields.date_start || selectedDates[0] || "").slice(0, 10);
+    const endDate = String(fields.end_date || fields.date_end || selectedDates[selectedDates.length - 1] || startDate || "").slice(0, 10);
+    const days = countDaysInCalendarYear(startDate, endDate, fields.duration_days ?? fields.days, m.created_at, year, selectedDates);
     if (days <= 0) continue;
     const dedupKey = `msg:${m.id}`;
     if (seenKeys.has(dedupKey)) continue;
@@ -223,6 +233,7 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
       leave_category: leaveCategory,
       start_date: startDate || String(m.created_at || "").slice(0, 10),
       end_date: endDate || startDate || String(m.created_at || "").slice(0, 10),
+      ...(selectedDates.length > 0 ? { selected_dates: selectedDates } : {}),
       days,
       reason: String(fields.reason || appr.title || "").trim(),
       created_at: m.created_at || new Date().toISOString(),
@@ -237,9 +248,10 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
     if (rec.employee_id !== uid) continue;
     if (rec.message_id && seenKeys.has(`msg:${rec.message_id}`)) continue;
     const fields = rec.fields || {};
-    const startDate = String(rec.date_start || fields.start_date || fields.date_start || "").slice(0, 10);
-    const endDate = String(rec.date_end || fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    const days = countDaysInCalendarYear(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days, rec.created_at, year);
+    const selectedDates = normalizeWeekdayDatesServer(fields.selected_dates || fields.leave_dates || rec.selected_dates);
+    const startDate = String(rec.date_start || fields.start_date || fields.date_start || selectedDates[0] || "").slice(0, 10);
+    const endDate = String(rec.date_end || fields.end_date || fields.date_end || selectedDates[selectedDates.length - 1] || startDate || "").slice(0, 10);
+    const days = countDaysInCalendarYear(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days, rec.created_at, year, selectedDates);
     if (days <= 0) continue;
     const dedupKey = `arch:${rec.id}`;
     if (seenKeys.has(dedupKey)) continue;
@@ -253,6 +265,7 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
       leave_category: leaveCategory,
       start_date: startDate || String(rec.created_at || "").slice(0, 10),
       end_date: endDate || startDate || String(rec.created_at || "").slice(0, 10),
+      ...(selectedDates.length > 0 ? { selected_dates: selectedDates } : {}),
       days,
       reason: String(rec.reason || fields.reason || rec.title || "").trim(),
       created_at: rec.created_at || new Date().toISOString(),
@@ -263,9 +276,10 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
   // 3. Direct HR-logged leave/permission entries
   for (const hrRec of db.hr_leave_records || []) {
     if (!hrRec || hrRec.user_id !== uid) continue;
-    const startDate = String(hrRec.start_date || "").slice(0, 10);
-    const endDate = String(hrRec.end_date || startDate || "").slice(0, 10);
-    const days = countDaysInCalendarYear(startDate, endDate, hrRec.days, hrRec.created_at, year);
+    const selectedDates = normalizeWeekdayDatesServer(hrRec.selected_dates);
+    const startDate = String(hrRec.start_date || selectedDates[0] || "").slice(0, 10);
+    const endDate = String(hrRec.end_date || selectedDates[selectedDates.length - 1] || startDate || "").slice(0, 10);
+    const days = countDaysInCalendarYear(startDate, endDate, hrRec.days, hrRec.created_at, year, selectedDates);
     if (days <= 0) continue;
     const dedupKey = `hr:${hrRec.id}`;
     if (seenKeys.has(dedupKey)) continue;
@@ -277,6 +291,7 @@ export function computeEmployeeLeaveStats(db: Record<string, any>, user: any, ye
       leave_category: leaveCategory,
       start_date: startDate,
       end_date: endDate,
+      ...(selectedDates.length > 0 ? { selected_dates: selectedDates } : {}),
       days,
       reason: String(hrRec.reason || "").trim(),
       created_at: hrRec.created_at || new Date().toISOString(),
@@ -359,9 +374,10 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const uid = String(appr.requester_id || m.sender_id || m.user_id || "");
     if (!uid) continue;
     const fields = appr.fields || {};
-    const startDate = String(fields.start_date || fields.date_start || "").slice(0, 10);
-    const endDate = String(fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    const days = countDaysInCalendarYear(startDate, endDate, fields.duration_days ?? fields.days, m.created_at, year);
+    const selectedDates = normalizeWeekdayDatesServer(fields.selected_dates || fields.leave_dates);
+    const startDate = String(fields.start_date || fields.date_start || selectedDates[0] || "").slice(0, 10);
+    const endDate = String(fields.end_date || fields.date_end || selectedDates[selectedDates.length - 1] || startDate || "").slice(0, 10);
+    const days = countDaysInCalendarYear(startDate, endDate, fields.duration_days ?? fields.days, m.created_at, year, selectedDates);
     if (days <= 0) continue;
     const bucket = ensureBucket(uid);
     const dedupKey = `msg:${m.id}`;
@@ -374,6 +390,7 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
       leave_category: leaveCategory,
       start_date: startDate || String(m.created_at || "").slice(0, 10),
       end_date: endDate || startDate || String(m.created_at || "").slice(0, 10),
+      ...(selectedDates.length > 0 ? { selected_dates: selectedDates } : {}),
       days,
       reason: String(fields.reason || appr.title || "").trim(),
       created_at: m.created_at || new Date().toISOString(),
@@ -387,9 +404,10 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
     const uid = String(rec.employee_id || "");
     if (!uid) continue;
     const fields = rec.fields || {};
-    const startDate = String(rec.date_start || fields.start_date || fields.date_start || "").slice(0, 10);
-    const endDate = String(rec.date_end || fields.end_date || fields.date_end || startDate || "").slice(0, 10);
-    const days = countDaysInCalendarYear(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days, rec.created_at, year);
+    const selectedDates = normalizeWeekdayDatesServer(fields.selected_dates || fields.leave_dates || rec.selected_dates);
+    const startDate = String(rec.date_start || fields.start_date || fields.date_start || selectedDates[0] || "").slice(0, 10);
+    const endDate = String(rec.date_end || fields.end_date || fields.date_end || selectedDates[selectedDates.length - 1] || startDate || "").slice(0, 10);
+    const days = countDaysInCalendarYear(startDate, endDate, rec.duration_days ?? fields.duration_days ?? fields.days, rec.created_at, year, selectedDates);
     if (days <= 0) continue;
     const bucket = ensureBucket(uid);
     if (rec.message_id && bucket.seenKeys.has(`msg:${rec.message_id}`)) continue;
@@ -405,6 +423,7 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
       leave_category: leaveCategory,
       start_date: startDate || String(rec.created_at || "").slice(0, 10),
       end_date: endDate || startDate || String(rec.created_at || "").slice(0, 10),
+      ...(selectedDates.length > 0 ? { selected_dates: selectedDates } : {}),
       days,
       reason: String(rec.reason || fields.reason || rec.title || "").trim(),
       created_at: rec.created_at || new Date().toISOString(),
@@ -415,9 +434,10 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
   for (const hrRec of db.hr_leave_records || []) {
     if (!hrRec || !hrRec.user_id) continue;
     const uid = String(hrRec.user_id);
-    const startDate = String(hrRec.start_date || "").slice(0, 10);
-    const endDate = String(hrRec.end_date || startDate || "").slice(0, 10);
-    const days = countDaysInCalendarYear(startDate, endDate, hrRec.days, hrRec.created_at, year);
+    const selectedDates = normalizeWeekdayDatesServer(hrRec.selected_dates);
+    const startDate = String(hrRec.start_date || selectedDates[0] || "").slice(0, 10);
+    const endDate = String(hrRec.end_date || selectedDates[selectedDates.length - 1] || startDate || "").slice(0, 10);
+    const days = countDaysInCalendarYear(startDate, endDate, hrRec.days, hrRec.created_at, year, selectedDates);
     if (days <= 0) continue;
     const bucket = ensureBucket(uid);
     const dedupKey = `hr:${hrRec.id}`;
@@ -430,6 +450,7 @@ function computeAllEmployeeLeaveStatsMap(db: Record<string, any>, users: any[], 
       leave_category: leaveCategory,
       start_date: startDate,
       end_date: endDate,
+      ...(selectedDates.length > 0 ? { selected_dates: selectedDates } : {}),
       days,
       reason: String(hrRec.reason || "").trim(),
       created_at: hrRec.created_at || new Date().toISOString(),
@@ -1286,19 +1307,22 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const leaveCategory = String(body.leave_category || "Cuti Tahunan").trim();
-    const startDate = String(body.start_date || "").slice(0, 10);
-    const endDate = String(body.end_date || startDate || "").slice(0, 10);
-    if (!ISO_DATE_RE.test(startDate) || !ISO_DATE_RE.test(endDate) || endDate < startDate) {
-      return res.status(400).json({ detail: "Tanggal mulai dan selesai izin/cuti harus valid." });
+    const resolved = resolveLeaveDatesSubmissionServer({
+      rawSelectedDates: Array.isArray(body.selected_dates) ? body.selected_dates : undefined,
+      startDate: body.start_date,
+      endDate: body.end_date,
+    });
+    if (!resolved.ok) {
+      return res.status(400).json({ detail: resolved.error });
     }
-    const days = computeDaysInclusive(startDate, endDate, body.days);
     const record = {
       id: `hrl_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
       user_id: target.user_id,
       leave_category: leaveCategory,
-      start_date: startDate,
-      end_date: endDate,
-      days,
+      start_date: resolved.startDate,
+      end_date: resolved.endDate,
+      selected_dates: resolved.dates,
+      days: resolved.durationDays,
       reason: String(body.reason || "").trim(),
       created_by: reqUser.user_id,
       created_at: new Date().toISOString(),
@@ -1406,7 +1430,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       created_by: reqUser.user_id,
       creator_id: reqUser.user_id,
       checkpoints: [
-        { id: `cp_${Date.now()}_1`, title: `Review performa ${target.name} bersama pimpinan langsung`, done: false },
+        { id: `cp_${Date.now()}_1`, title: `Review performa ${target.name} bersama Reporting Line`, done: false },
         { id: `cp_${Date.now()}_2`, title: `Konfirmasi keputusan perpanjangan / pengangkatan ${statusLabel}`, done: false },
         { id: `cp_${Date.now()}_3`, title: "Siapkan dokumen kontrak / surat keputusan HR", done: false },
         { id: `cp_${Date.now()}_4`, title: "Komunikasikan keputusan akhir & update data HR Sheet", done: false },

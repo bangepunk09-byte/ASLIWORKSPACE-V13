@@ -56,11 +56,13 @@ function formatTriggerDate(date, compact = false) {
 
 export function KVCalendarGrid({
   selectedDate,
+  selectedDates = null,
   onSelectDate,
   viewMonth,
   onViewMonthChange,
   onClear,
   showQuickPresets = true,
+  disableWeekends = false,
   footerSlot = null,
 }) {
   const [pickerMode, setPickerMode] = React.useState("days"); // "days" | "months"
@@ -81,6 +83,11 @@ export function KVCalendarGrid({
     }
     return days;
   }, [viewMonth]);
+
+  const selectedDatesSet = React.useMemo(
+    () => (Array.isArray(selectedDates) ? new Set(selectedDates.map((d) => String(d).slice(0, 10))) : null),
+    [selectedDates]
+  );
 
   const today = new Date();
   const tomorrow = addDays(today, 1);
@@ -201,33 +208,46 @@ export function KVCalendarGrid({
           {/* Day Cells */}
           <div className="grid grid-cols-7 gap-1">
             {calendarDays.map((day) => {
+              const ymd = format(day, "yyyy-MM-dd");
               const inMonth = isSameMonth(day, viewMonth);
-              const selected = selectedDate ? isSameDay(day, selectedDate) : false;
+              const selected = selectedDatesSet
+                ? selectedDatesSet.has(ymd)
+                : selectedDate
+                ? isSameDay(day, selectedDate)
+                : false;
               const todayCell = isToday(day);
               const dayOfWeek = day.getDay();
               const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+              const cellDisabled = Boolean(disableWeekends && isWeekend);
 
               return (
                 <button
-                  key={format(day, "yyyy-MM-dd")}
+                  key={ymd}
                   type="button"
-                  onClick={() => onSelectDate(day)}
+                  disabled={cellDisabled}
+                  onClick={() => !cellDisabled && onSelectDate(day)}
+                  title={cellDisabled ? "Libur akhir pekan (hanya hari kerja Sen–Jum)" : undefined}
                   className={cn(
-                    "relative flex h-9 w-full items-center justify-center rounded-xl text-xs tabular-nums transition-all cursor-pointer active:scale-95",
-                    selected
+                    "relative flex h-9 w-full items-center justify-center rounded-xl text-xs tabular-nums transition-all",
+                    cellDisabled
+                      ? "cursor-not-allowed opacity-35 text-[var(--c-muted)]/60 line-through"
+                      : "cursor-pointer active:scale-95",
+                    !cellDisabled && selected
                       ? "bg-[var(--c-accent)] font-extrabold text-white shadow-md shadow-[#FF5364]/25"
-                      : todayCell
+                      : !cellDisabled && todayCell
                       ? "bg-[var(--s-red)] font-extrabold text-[var(--c-accent)] border border-[var(--c-accent)]/35 hover:bg-[var(--c-accent)] hover:text-white"
-                      : inMonth
+                      : !cellDisabled && inMonth
                       ? cn(
                           "font-semibold hover:bg-[var(--c-surface2)]",
                           isWeekend ? "text-[var(--c-muted)]" : "text-[var(--c-text)]"
                         )
-                      : "font-medium text-[var(--c-muted)]/40 hover:bg-[var(--c-surface2)]/60 hover:text-[var(--c-muted)]"
+                      : !cellDisabled
+                      ? "font-medium text-[var(--c-muted)]/40 hover:bg-[var(--c-surface2)]/60 hover:text-[var(--c-muted)]"
+                      : ""
                   )}
                 >
                   <span>{format(day, "d")}</span>
-                  {todayCell && !selected && (
+                  {todayCell && !selected && !cellDisabled && (
                     <span className="absolute bottom-1 h-1 w-1 rounded-full bg-[var(--c-accent)]" />
                   )}
                 </button>
@@ -248,29 +268,31 @@ export function KVCalendarGrid({
                 { label: "Hari Ini", date: today },
                 { label: "Besok", date: tomorrow },
                 { label: "+7 Hari", date: nextWeek },
-              ].map((preset) => {
-                const active = selectedDate && isSameDay(selectedDate, preset.date);
-                return (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      onViewMonthChange(startOfMonth(preset.date));
-                      onSelectDate(preset.date);
-                    }}
-                    className={cn(
-                      "rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer",
-                      active
-                        ? "bg-[var(--c-accent)] text-white"
-                        : "bg-[var(--c-surface2)] text-[var(--c-text)] hover:bg-[var(--s-red)] hover:text-[var(--c-accent)]"
-                    )}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
+              ]
+                .filter((p) => !disableWeekends || (p.date.getDay() !== 0 && p.date.getDay() !== 6))
+                .map((preset) => {
+                  const active = selectedDate && isSameDay(selectedDate, preset.date);
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        onViewMonthChange(startOfMonth(preset.date));
+                        onSelectDate(preset.date);
+                      }}
+                      className={cn(
+                        "rounded-full px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer",
+                        active
+                          ? "bg-[var(--c-accent)] text-white"
+                          : "bg-[var(--c-surface2)] text-[var(--c-text)] hover:bg-[var(--s-red)] hover:text-[var(--c-accent)]"
+                      )}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
             </div>
-          ) : (
+          ) : !disableWeekends ? (
             <button
               type="button"
               onClick={() => {
@@ -281,9 +303,11 @@ export function KVCalendarGrid({
             >
               Hari Ini
             </button>
+          ) : (
+            <span className="text-[11px] font-medium text-[var(--c-muted)]">Senin–Jumat saja</span>
           )}
 
-          {onClear && selectedDate && (
+          {onClear && (selectedDate || (selectedDatesSet && selectedDatesSet.size > 0)) && (
             <button
               type="button"
               onClick={onClear}
@@ -306,6 +330,7 @@ export function DatePicker({
   clearable = true,
   compact = false,
   showQuickPresets = true,
+  disableWeekends = false,
   align = "start",
   className,
   title,
@@ -389,6 +414,166 @@ export function DatePicker({
           onViewMonthChange={setViewMonth}
           onClear={clearable ? handleClear : null}
           showQuickPresets={showQuickPresets}
+          disableWeekends={disableWeekends}
+        />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+export function MultiDatePicker({
+  values = [],
+  onChange,
+  placeholder = "Pilih tanggal cuti (bisa beberapa hari)",
+  disabled = false,
+  clearable = true,
+  disableWeekends = true,
+  maxDates = 60,
+  align = "start",
+  className,
+  "data-testid": testId,
+}) {
+  const [open, setOpen] = React.useState(false);
+
+  const normalized = React.useMemo(() => {
+    const set = new Set();
+    for (const raw of Array.isArray(values) ? values : []) {
+      const clean = String(raw || "").slice(0, 10);
+      const dt = safeParseDate(clean);
+      if (!dt) continue;
+      if (disableWeekends && (dt.getDay() === 0 || dt.getDay() === 6)) continue;
+      set.add(format(dt, "yyyy-MM-dd"));
+    }
+    return Array.from(set).sort();
+  }, [values, disableWeekends]);
+
+  const firstParsed = React.useMemo(
+    () => (normalized.length > 0 ? safeParseDate(normalized[0]) : null),
+    [normalized]
+  );
+  const [viewMonth, setViewMonth] = React.useState(() => startOfMonth(firstParsed || new Date()));
+
+  React.useEffect(() => {
+    if (open) {
+      setViewMonth(startOfMonth(firstParsed || new Date()));
+    }
+  }, [open]); // eslint-disable-line
+
+  const handleToggleDate = (day) => {
+    const dow = day.getDay();
+    if (disableWeekends && (dow === 0 || dow === 6)) return;
+    const ymd = format(day, "yyyy-MM-dd");
+    const exists = normalized.includes(ymd);
+    let next;
+    if (exists) {
+      next = normalized.filter((d) => d !== ymd);
+    } else {
+      if (normalized.length >= maxDates) return;
+      next = [...normalized, ymd].sort();
+    }
+    onChange?.(next);
+  };
+
+  const handleClear = (e) => {
+    e?.stopPropagation?.();
+    onChange?.([]);
+  };
+
+  const displayLabel = React.useMemo(() => {
+    if (normalized.length === 0) return placeholder;
+    if (normalized.length === 1) {
+      const dt = safeParseDate(normalized[0]);
+      return dt ? format(dt, "EEEE, d MMM yyyy", { locale: localeId }) : normalized[0];
+    }
+    const preview = normalized.slice(0, 2).map((d) => {
+      const dt = safeParseDate(d);
+      return dt ? format(dt, "d MMM", { locale: localeId }) : d;
+    });
+    const extra = normalized.length > 2 ? ` +${normalized.length - 2}` : "";
+    return `${normalized.length} hari (${preview.join(", ")}${extra})`;
+  }, [normalized, placeholder]);
+
+  return (
+    <Popover open={open} onOpenChange={(next) => !disabled && setOpen(next)}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          disabled={disabled}
+          data-testid={testId}
+          className={cn(
+            "group inline-flex h-10 w-full items-center justify-between gap-1.5 rounded-xl border bg-surface2 px-3 text-left text-sm font-medium transition-all outline-none cursor-pointer disabled:cursor-not-allowed disabled:opacity-60",
+            open && "border-[var(--c-accent)] bg-[var(--c-surface)]",
+            normalized.length === 0 ? "text-[var(--c-muted)]" : "text-[var(--c-text)]",
+            className
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-1.5 truncate">
+            <CalendarIcon
+              size={14}
+              className={cn(
+                "shrink-0 transition-colors",
+                normalized.length > 0
+                  ? "text-[var(--c-accent)]"
+                  : "text-[var(--c-muted)] group-hover:text-[var(--c-accent)]"
+              )}
+            />
+            <span className="truncate tabular-nums">{displayLabel}</span>
+          </span>
+          {clearable && normalized.length > 0 && !disabled && (
+            <span
+              role="button"
+              tabIndex={-1}
+              onClick={handleClear}
+              className="shrink-0 rounded-full p-0.5 text-[var(--c-muted)] opacity-70 hover:bg-rose-100 hover:text-rose-600 hover:opacity-100 dark:hover:bg-rose-950/40"
+              title="Kosongkan tanggal"
+              aria-label="Kosongkan tanggal"
+            >
+              <X size={13} />
+            </span>
+          )}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align={align}
+        className="w-[312px] rounded-3xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 shadow-2xl"
+      >
+        <KVCalendarGrid
+          selectedDates={normalized}
+          onSelectDate={handleToggleDate}
+          viewMonth={viewMonth}
+          onViewMonthChange={setViewMonth}
+          showQuickPresets={false}
+          disableWeekends={disableWeekends}
+          footerSlot={
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--c-border)] pt-2.5">
+              <span className="text-[11px] font-semibold text-[var(--c-muted)] tabular-nums">
+                {normalized.length > 0
+                  ? `${normalized.length} hari kerja dipilih`
+                  : disableWeekends
+                  ? "Hanya hari kerja (Sen–Jum)"
+                  : "Klik tanggal untuk memilih"}
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {clearable && normalized.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className="rounded-lg px-2 py-1 text-[11px] font-semibold text-[var(--c-muted)] hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30 transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-[var(--c-accent)] px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:opacity-95 transition-opacity cursor-pointer whitespace-nowrap"
+                >
+                  <Check size={11} />
+                  Selesai
+                </button>
+              </div>
+            </div>
+          }
         />
       </PopoverContent>
     </Popover>

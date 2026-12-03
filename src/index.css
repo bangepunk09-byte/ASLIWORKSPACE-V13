@@ -374,6 +374,64 @@ html[data-shape="sharp"] .rounded-md {
   will-change: transform;
 }
 
+/* 1e. SEASONAL HOLIDAY AMBIENT PARTICLES (GPU COMPOSITOR-ONLY, TINY & SUBTLE) */
+@keyframes seasonal-fall-a {
+  0% {
+    transform: translate3d(0, -24px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(var(--drift-x, 16px), 52vh, 0) rotate(140deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--drift-x, 16px) * -0.4), calc(100vh + 36px), 0) rotate(280deg);
+  }
+}
+
+@keyframes seasonal-fall-b {
+  0% {
+    transform: translate3d(0, -24px, 0) rotate(0deg);
+  }
+  50% {
+    transform: translate3d(calc(var(--drift-x, 16px) * -1), 50vh, 0) rotate(-130deg);
+  }
+  100% {
+    transform: translate3d(calc(var(--drift-x, 16px) * 0.5), calc(100vh + 36px), 0) rotate(-260deg);
+  }
+}
+
+@keyframes seasonal-float-up {
+  0% {
+    transform: translate3d(0, 24px, 0) scale(0.85);
+    opacity: 0;
+  }
+  15% {
+    opacity: var(--p-opacity, 0.45);
+  }
+  85% {
+    opacity: var(--p-opacity, 0.45);
+  }
+  100% {
+    transform: translate3d(var(--drift-x, 14px), calc(-100vh - 36px), 0) scale(1.05);
+    opacity: 0;
+  }
+}
+
+.seasonal-particle-fall-a {
+  animation: seasonal-fall-a var(--fall-dur, 14s) linear var(--fall-delay, 0s) infinite;
+  will-change: transform;
+}
+
+.seasonal-particle-fall-b {
+  animation: seasonal-fall-b var(--fall-dur, 16s) linear var(--fall-delay, 0s) infinite;
+  will-change: transform;
+}
+
+.seasonal-particle-rise {
+  animation: seasonal-float-up var(--fall-dur, 16s) ease-in-out var(--fall-delay, 0s) infinite;
+  will-change: transform, opacity;
+}
+
+
 /* 2. SUBPAGE NAVIGATION — INSTANT (0ms DELAY) */
 .animate-subpage-enter {
   animation: none !important;

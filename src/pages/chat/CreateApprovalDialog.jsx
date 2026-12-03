@@ -16,11 +16,16 @@ import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
-import { DatePicker } from "../../components/ui/date-picker";
+import { DatePicker, MultiDatePicker } from "../../components/ui/date-picker";
 import { Avatar } from "../../components/common";
 import { playSound } from "../../lib/sound";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import { IdrCurrencyInput, formatIdrDigits } from "../../components/ui/idr-currency-input";
+import {
+  formatWeekdayShortChip,
+  getNearestWeekdayIso,
+  normalizeWeekdayLeaveDates,
+} from "../../lib/leaveDates";
 
 export const APPROVAL_FORM_TYPES = [
   {
@@ -76,19 +81,6 @@ const REIMBURSE_CATEGORIES = [
   "Lainnya",
 ];
 
-function computeLeaveDays(startStr, endStr) {
-  if (!startStr || !endStr) return 1;
-  try {
-    const s = new Date(startStr);
-    const e = new Date(endStr);
-    if (isNaN(s.getTime()) || isNaN(e.getTime())) return 1;
-    const diff = Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
-    return Math.max(1, diff);
-  } catch {
-    return 1;
-  }
-}
-
 function isImageAttachment(a) {
   if (!a) return false;
   if (a.content_type && a.content_type.startsWith("image/")) return true;
@@ -113,10 +105,9 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
   const [pickerValue, setPickerValue] = useState("");
   const [busy, setBusy] = useState(false);
 
-  // Leave form state
+  // Leave form state (weekday-only multi-date)
   const [leaveCategory, setLeaveCategory] = useState(LEAVE_CATEGORIES[0]);
-  const [startDate, setStartDate] = useState(todayIso);
-  const [endDate, setEndDate] = useState(todayIso);
+  const [leaveDates, setLeaveDates] = useState(() => [getNearestWeekdayIso()]);
   const [delegateId, setDelegateId] = useState("");
   const [leaveReason, setLeaveReason] = useState("");
   const [leaveBalance, setLeaveBalance] = useState(null);
@@ -185,6 +176,10 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       }
     }
   }, [open]); // eslint-disable-line
+
+  const normalizedLeaveDates = useMemo(() => normalizeWeekdayLeaveDates(leaveDates), [leaveDates]);
+  const startDate = normalizedLeaveDates[0] || todayIso;
+  const endDate = normalizedLeaveDates[normalizedLeaveDates.length - 1] || startDate;
 
   // Load requester's live HR annual leave balance when Leave form is open
   const leaveYear = useMemo(() => {
@@ -255,7 +250,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
     setReimbFiles((prev) => prev.filter((f) => f.id !== fileId));
   };
 
-  const leaveDurationDays = useMemo(() => computeLeaveDays(startDate, endDate), [startDate, endDate]);
+  const leaveDurationDays = normalizedLeaveDates.length;
   const stepPct = approverIds.length > 0 ? Math.round(100 / approverIds.length) : 100;
 
   const handleSubmit = async () => {
@@ -273,17 +268,22 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
     let attachments = [];
 
     if (formType === "leave") {
+      if (normalizedLeaveDates.length === 0) {
+        toast.error("Pilih minimal 1 tanggal hari kerja (Senin–Jumat) untuk izin/cuti.");
+        return;
+      }
       if (!leaveReason.trim()) {
         toast.error("Mohon isi alasan atau keterangan izin cuti");
         return;
       }
       const delegateUser = activeCandidates.find((u) => u.user_id === delegateId);
-      title = `${leaveCategory} (${leaveDurationDays} Hari)`;
+      title = `${leaveCategory} (${leaveDurationDays} Hari Kerja)`;
       fields = {
         category: leaveCategory,
         leave_category: leaveCategory,
         start_date: startDate,
         end_date: endDate,
+        selected_dates: normalizedLeaveDates,
         duration_days: leaveDurationDays,
         days: leaveDurationDays,
         delegate_id: delegateId || null,
@@ -497,33 +497,39 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                   );
                 })()}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Tanggal Mulai</label>
-                    <DatePicker
-                      value={startDate}
-                      onChange={(v) => {
-                        setStartDate(v);
-                        if (endDate && v > endDate) setEndDate(v);
-                      }}
-                      placeholder="Pilih tanggal mulai"
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
-                      data-testid="leave-start-date"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">
-                      Tanggal Selesai{" "}
-                      <span className="text-brand font-bold">· {leaveDurationDays} Hari</span>
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
+                    <label className="text-xs font-semibold text-sub">
+                      Tanggal Izin / Cuti <span className="font-normal">(Senin–Jumat)</span>
                     </label>
-                    <DatePicker
-                      value={endDate}
-                      onChange={setEndDate}
-                      placeholder="Pilih tanggal selesai"
-                      className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
-                      data-testid="leave-end-date"
-                    />
+                    <span className="text-xs font-bold text-brand tabular-nums">
+                      {leaveDurationDays} Hari Kerja
+                    </span>
                   </div>
+                  <MultiDatePicker
+                    values={normalizedLeaveDates}
+                    onChange={setLeaveDates}
+                    disableWeekends
+                    placeholder="Pilih satu atau beberapa hari kerja"
+                    className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
+                    data-testid="leave-multi-date"
+                  />
+                  {normalizedLeaveDates.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5" data-testid="leave-selected-chips">
+                      {normalizedLeaveDates.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setLeaveDates((prev) => prev.filter((x) => x !== d))}
+                          title="Klik untuk hapus tanggal ini"
+                          className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-ink hover:border-rose-300 hover:bg-rose-50/70 hover:text-rose-600 dark:hover:bg-rose-950/30 transition-colors cursor-pointer tabular-nums whitespace-nowrap shrink-0"
+                        >
+                          <span>{formatWeekdayShortChip(d)}</span>
+                          <X size={11} className="opacity-70" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {leaveCategory === "Cuti Tahunan" && leaveBalance && (

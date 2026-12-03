@@ -28,6 +28,8 @@ import {
 import { Logo } from "../components/common";
 import { Switch } from "../components/ui/switch";
 import { syncWorkspaceMirror } from "../lib/persistentMirror";
+import SeasonalAmbientOverlay from "../components/SeasonalAmbientOverlay";
+import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 
 const ACCENT_PRESETS = [
   { id: "coral", name: "Coral Brand", accent: "#FF5364", hover: "#F04456", secondary: "#6C8CFF" },
@@ -74,6 +76,7 @@ export default function RoomSetupWizard() {
   const { slug } = useParams();
   const navigate = useNavigate();
   const { me, ws, prefs, setSession, setThemeDraft, savePrefs, currentRoomSlug } = useApp();
+  const seasonalTheme = useSeasonalTheme(me?.join_date);
   const cleanSlug = slug || currentRoomSlug || "asli-workspace";
   const dashboardUrl = `/w/${cleanSlug}`;
 
@@ -307,6 +310,7 @@ export default function RoomSetupWizard() {
           aria-hidden
           className="pointer-events-none fixed inset-0 z-0 bg-gradient-to-b from-surface/55 via-surface/70 to-surface/85 dark:from-background/60 dark:via-background/75 dark:to-background/90"
         />
+        <SeasonalAmbientOverlay theme={seasonalTheme} mode={resolvedMode} />
 
         <div className="relative z-10 flex max-w-xl flex-col items-center">
           <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-surface/90 shadow-lg animate-oobe-welcome">
@@ -318,8 +322,8 @@ export default function RoomSetupWizard() {
             data-testid="room-welcome-heading"
           >
             Welcome to ASLIWORKSPACE{" "}
-            <span className="inline-block" aria-hidden="true">
-              👋
+            <span className="inline-block" aria-hidden="true" title={seasonalTheme?.name || undefined}>
+              {seasonalTheme?.emoji || "👋"}
             </span>
           </h1>
 

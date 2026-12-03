@@ -248,7 +248,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
               )}
             </Field>
             <Field label={tr("profile_field_team", "Tim")}><input value={f.team || ""} onChange={set("team")} className={inp} /></Field>
-            <Field label={tr("profile_field_manager", "Pimpinan Langsung")}><AppSelect value={f.manager_id || ""} onChange={set("manager_id")} placeholder={tr("profile_field_no_manager", "Tidak ada")} className={inp}><option value="">{tr("profile_field_no_manager", "Tidak ada")}</option>{users.filter((u) => u.user_id !== p.user_id).map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>)}</AppSelect></Field>
+            <Field label={tr("profile_field_manager", "Reporting Line")}><AppSelect value={f.manager_id || ""} onChange={set("manager_id")} placeholder={tr("profile_field_no_manager", "Tidak ada")} className={inp}><option value="">{tr("profile_field_no_manager", "Tidak ada")}</option>{users.filter((u) => u.user_id !== p.user_id).map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>)}</AppSelect></Field>
           </>}
           <Field label={tr("profile_field_workmode", "Mode Kerja")}><AppSelect value={f.work_mode || ""} onChange={set("work_mode")} placeholder={tr("profile_field_workmode_ph", "Pilih mode kerja")} className={inp} data-testid="profile-workmode-select">{MODES.map((m) => <option key={m}>{m}</option>)}</AppSelect></Field>
           <Field label={tr("profile_field_city", "Kota")}><input value={f.city || ""} onChange={set("city")} className={inp} data-testid="profile-city-input" /></Field>

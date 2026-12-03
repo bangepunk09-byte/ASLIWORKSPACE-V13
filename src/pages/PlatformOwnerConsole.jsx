@@ -48,6 +48,7 @@ import { toast } from "sonner";
 import { api, errMsg } from "../lib/api";
 import { googleBasicSignIn } from "../lib/auth";
 import { getPlatformOwnerCachedUser, getPlatformOwnerToken, setPlatformOwnerSession } from "../lib/roomContext";
+import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 import { IdrCurrencyInput } from "../components/ui/idr-currency-input";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
@@ -333,6 +334,7 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
 
 export default function PlatformOwnerConsole() {
   const navigate = useNavigate();
+  const seasonalTheme = useSeasonalTheme();
   const [ownerToken, setOwnerToken] = useState(() => getPlatformOwnerToken());
   const [ownerUser, setOwnerUser] = useState(() => getPlatformOwnerCachedUser());
 
@@ -1041,7 +1043,10 @@ export default function PlatformOwnerConsole() {
                 {indoDate}
               </p>
               <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words">
-                {getIndoGreeting()}, {ownerDisplayName} 👋
+                {getIndoGreeting()}, {ownerDisplayName}{" "}
+                <span aria-hidden="true" title={seasonalTheme?.name || undefined}>
+                  {seasonalTheme?.emoji || "👋"}
+                </span>
               </h1>
             </div>
 

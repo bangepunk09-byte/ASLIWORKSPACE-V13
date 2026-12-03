@@ -15,8 +15,14 @@ import { useApp } from "../../context/AppContext";
 import { ROLE_OPTIONS } from "../../components/common";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
 import { AppSelect } from "../../components/ui/select";
-import { DatePicker } from "../../components/ui/date-picker";
+import { DatePicker, MultiDatePicker } from "../../components/ui/date-picker";
 import { DEFAULT_ORG_LEVELS, inferUserOrgLevel } from "../../lib/orgLevels";
+import {
+  formatLeaveDatesSummary,
+  formatWeekdayShortChip,
+  getNearestWeekdayIso,
+  normalizeWeekdayLeaveDates,
+} from "../../lib/leaveDates";
 import {
   EMPLOYMENT_OPTIONS,
   WORK_MODE_OPTIONS,
@@ -71,14 +77,12 @@ export default function EmployeeHrDrawer({
     hr_notes: "",
   });
 
-  // Manual leave/izin record form
-  const [leaveForm, setLeaveForm] = useState({
+  // Manual leave/izin record form (weekday multi-date)
+  const [leaveForm, setLeaveForm] = useState(() => ({
     leave_category: "Cuti Tahunan",
-    start_date: new Date().toISOString().slice(0, 10),
-    end_date: new Date().toISOString().slice(0, 10),
-    days: "",
+    selected_dates: [getNearestWeekdayIso()],
     reason: "",
-  });
+  }));
   const [addingLeave, setAddingLeave] = useState(false);
   const [deletingLeaveId, setDeletingLeaveId] = useState(null);
 
@@ -190,18 +194,20 @@ export default function EmployeeHrDrawer({
   const handleAddLeaveRecord = async (e) => {
     e.preventDefault();
     if (!employee?.user_id) return;
-    if (!leaveForm.start_date) return toast.error("Pilih tanggal mulai izin/cuti.");
+    const picked = normalizeWeekdayLeaveDates(leaveForm.selected_dates);
+    if (picked.length === 0) return toast.error("Pilih minimal 1 tanggal hari kerja (Senin–Jumat).");
     setAddingLeave(true);
     try {
       await api.post(`/hr/employees/${employee.user_id}/leave-records`, {
         leave_category: leaveForm.leave_category,
-        start_date: leaveForm.start_date,
-        end_date: leaveForm.end_date || leaveForm.start_date,
-        days: leaveForm.days ? Number(leaveForm.days) : undefined,
+        start_date: picked[0],
+        end_date: picked[picked.length - 1],
+        selected_dates: picked,
+        days: picked.length,
         reason: leaveForm.reason.trim(),
       });
       toast.success("Catatan cuti/izin berhasil ditambahkan.");
-      setLeaveForm((prev) => ({ ...prev, days: "", reason: "" }));
+      setLeaveForm((prev) => ({ ...prev, reason: "" }));
       onSaved?.();
     } catch (err) {
       toast.error(errMsg(err, "Gagal menambahkan catatan cuti/izin."));
@@ -420,7 +426,7 @@ export default function EmployeeHrDrawer({
                   </AppSelect>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Pimpinan Langsung</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">Reporting Line</label>
                   <AppSelect
                     value={form.manager_id || ""}
                     onChange={(e) => setForm((p) => ({ ...p, manager_id: e.target.value }))}
@@ -675,29 +681,42 @@ export default function EmployeeHrDrawer({
                     })}
                   </AppSelect>
                 </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-sub">Tanggal Mulai</label>
-                  <DatePicker
-                    showQuickPresets={false}
-                    value={leaveForm.start_date}
-                    onChange={(val) =>
-                      setLeaveForm((p) => ({
-                        ...p,
-                        start_date: val,
-                        end_date: !p.end_date || p.end_date < val ? val : p.end_date,
-                      }))
-                    }
+                <div className="sm:col-span-2">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-semibold text-sub">
+                      Tanggal Izin / Cuti (Hari Kerja Sen–Jum)
+                    </label>
+                    <span className="text-[11px] font-bold text-brand tabular-nums">
+                      {normalizeWeekdayLeaveDates(leaveForm.selected_dates).length} Hari
+                    </span>
+                  </div>
+                  <MultiDatePicker
+                    values={leaveForm.selected_dates}
+                    onChange={(next) => setLeaveForm((p) => ({ ...p, selected_dates: next }))}
+                    disableWeekends
+                    placeholder="Pilih tanggal hari kerja"
                     className="h-9 w-full rounded-lg border border-border bg-surface px-2.5 text-xs"
                   />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-sub">Tanggal Selesai</label>
-                  <DatePicker
-                    showQuickPresets={false}
-                    value={leaveForm.end_date}
-                    onChange={(val) => setLeaveForm((p) => ({ ...p, end_date: val }))}
-                    className="h-9 w-full rounded-lg border border-border bg-surface px-2.5 text-xs"
-                  />
+                  {normalizeWeekdayLeaveDates(leaveForm.selected_dates).length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {normalizeWeekdayLeaveDates(leaveForm.selected_dates).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() =>
+                            setLeaveForm((p) => ({
+                              ...p,
+                              selected_dates: p.selected_dates.filter((x) => x !== d),
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-1.5 py-0.5 text-[10.5px] font-semibold text-ink hover:text-rose-600 cursor-pointer tabular-nums whitespace-nowrap shrink-0"
+                        >
+                          <span>{formatWeekdayShortChip(d)}</span>
+                          <span>×</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
                 <div className="sm:col-span-2">
                   <input
@@ -753,10 +772,7 @@ export default function EmployeeHrDrawer({
                           </span>
                         </div>
                         <p className="mt-0.5 text-[11px] text-sub tabular-nums">
-                          {formatShortDateId(rec.start_date)}
-                          {rec.end_date && rec.end_date !== rec.start_date
-                            ? ` – ${formatShortDateId(rec.end_date)}`
-                            : ""}
+                          {formatLeaveDatesSummary(rec.selected_dates, rec.start_date, rec.end_date)}
                           {rec.reason ? ` · ${rec.reason}` : ""}
                         </p>
                       </div>

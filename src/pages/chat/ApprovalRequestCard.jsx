@@ -19,6 +19,7 @@ import { Avatar, fmtDate, ImageLightbox } from "../../components/common";
 import { playSound } from "../../lib/sound";
 import { updateMessageInCache } from "../../lib/workspaceCaches";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
+import { formatLeaveDatesSummary, formatWeekdayShortChip, normalizeWeekdayLeaveDates } from "../../lib/leaveDates";
 
 const FORM_THEMES = {
   leave: {
@@ -366,12 +367,21 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                     <span className="font-bold text-brand">{fields.duration_days || 1} Hari Kerja</span>
                   </div>
                   <div className={`rounded-xl border bg-surface2/40 px-2.5 py-1.5 ${fields.delegate_name ? "" : "col-span-2"}`}>
-                    <span className="block text-[9.5px] uppercase font-bold text-sub">Periode</span>
-                    <span className="font-semibold text-ink">
-                      {fields.start_date && fields.end_date && fields.start_date === fields.end_date
-                        ? formatShortDate(fields.start_date)
-                        : `${formatShortDate(fields.start_date)} — ${formatShortDate(fields.end_date)}`}
+                    <span className="block text-[9.5px] uppercase font-bold text-sub">
+                      {Array.isArray(fields.selected_dates) && fields.selected_dates.length > 1 ? "Tanggal Cuti Dipilih" : "Periode"}
                     </span>
+                    <span className="font-semibold text-ink block">
+                      {formatLeaveDatesSummary(fields.selected_dates, fields.start_date, fields.end_date)}
+                    </span>
+                    {(() => {
+                      const picked = normalizeWeekdayLeaveDates(fields.selected_dates);
+                      if (picked.length <= 1) return null;
+                      return (
+                        <span className="mt-0.5 block text-[10.5px] text-sub leading-snug tabular-nums">
+                          {picked.map((d) => formatWeekdayShortChip(d)).join(" · ")}
+                        </span>
+                      );
+                    })()}
                   </div>
                   {fields.delegate_name && (
                     <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">

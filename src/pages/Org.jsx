@@ -692,7 +692,7 @@ function Table({ units, humanUsers, divisions, reload, canMove }) {
             <th className="p-3.5">{tr("org_table_col_job", "Jabatan")}</th>
             <th className="p-3.5">{tr("org_table_col_division", "Divisi")}</th>
             <th className="p-3.5">{tr("org_table_col_unit", "Unit Organisasi")}</th>
-            <th className="p-3.5">{tr("org_table_col_manager", "Pimpinan Langsung")}</th>
+            <th className="p-3.5">{tr("org_table_col_manager", "Reporting Line")}</th>
             {canMove && <th className="p-3.5 text-right">{tr("org_table_col_action", "Aksi")}</th>}
           </tr>
         </thead>

@@ -62,6 +62,7 @@ import {
   SALES_WIDGET_KEYS,
 } from "./dashboard/salesDashboardConfig";
 import { playSound } from "../lib/sound";
+import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 
 const MonthlyStats = lazy(loadMonthlyStats);
 const SalesDashboardOverview = lazy(loadSalesDashboardOverview);
@@ -137,6 +138,7 @@ import { DriveIcon } from "../components/DriveIcon";
 
 export default function Dashboard() {
   const { me, ws, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
+  const seasonalTheme = useSeasonalTheme(me?.join_date);
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_dashboard_wide_layout");
   const hasSalesAccess = Boolean(ws?.sales_enabled !== false && (canAccessSales || canAccessSalesPipeline(me)));
   // Dashboard Data Caching & Hydration
@@ -1010,7 +1012,12 @@ export default function Dashboard() {
               {format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId })}
             </p>
             <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words" data-testid="dashboard-greeting">
-              {greet}, {me?.name?.split(" ")[0]} 👋
+              {seasonalTheme?.id === "work_anniversary"
+                ? `Happy Work Anniversary${me?.name?.split(" ")[0] ? `, ${me.name.split(" ")[0]}` : ""}`
+                : `${greet}${me?.name?.split(" ")[0] ? `, ${me.name.split(" ")[0]}` : ""}`}{" "}
+              <span aria-hidden="true" title={seasonalTheme?.name || undefined}>
+                {seasonalTheme?.emoji || "👋"}
+              </span>
             </h1>
             {hasSalesAccess && (
               <div className="mt-2.5 flex w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-surface p-1 shadow-2xs" data-testid="dashboard-mode-switcher">

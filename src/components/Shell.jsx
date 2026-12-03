@@ -37,6 +37,8 @@ import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
 import { DEFAULT_SIDEBAR_NAV, getOrderedSidebarNav } from "../lib/sidebarNav";
 import { bgLayer, resolveMode } from "../lib/theme";
 import { fileUrl } from "../lib/api";
+import SeasonalAmbientOverlay from "./SeasonalAmbientOverlay";
+import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 
 const SearchDialog = lazy(() => import("./SearchDialog"));
 const SidebarOrderDialog = lazy(() =>
@@ -756,7 +758,7 @@ function MobileNav({ openSearch }) {
 }
 
 export default function Shell() {
-  const { prefs, ws, topNotif, closeTopNotif } = useApp();
+  const { me, prefs, ws, topNotif, closeTopNotif } = useApp();
   const [search, setSearch] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [compact, setCompactState] = useState(() => window.innerWidth < 1024 || !!prefs.sidebar_compact);
@@ -813,6 +815,7 @@ export default function Shell() {
   const setCompact = setCompactState;
   const resolvedThemeMode = resolveMode(prefs?.theme_mode || ws?.theme?.default_mode || "light");
   const effectiveBackground = prefs?.background || ws?.theme?.default_background;
+  const seasonalTheme = useSeasonalTheme(me?.join_date);
   const pageBgLayer = useMemo(
     () =>
       bgLayer(
@@ -839,6 +842,11 @@ export default function Shell() {
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden">
             <div className="absolute inset-0" style={pageBgLayer.base} />
             <div className="absolute inset-0" style={pageBgLayer.overlay} />
+            <SeasonalAmbientOverlay
+              theme={seasonalTheme}
+              mode={resolvedThemeMode}
+              subdued={chatOpen || isMessagesRoot}
+            />
           </div>
           {!chatOpen && <MobileNav openSearch={() => setSearch(true)} />}
           <main
