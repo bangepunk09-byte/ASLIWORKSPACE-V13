@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Trash2,
   RotateCcw,
@@ -58,32 +58,44 @@ export default function SalesTrashModal({
   const [busyActionKey, setBusyActionKey] = useState(null);
   const [confirmState, setConfirmState] = useState(null); // { mode: "single", item } | { mode: "empty", items }
 
-  const loadTrash = useCallback(
-    async ({ silent = false } = {}) => {
-      if (!silent) setLoading(true);
-      try {
-        invalidateApiGetCache("/sales/trash");
-        const { data } = await api.get("/sales/trash");
-        const nextItems = Array.isArray(data?.items) ? data.items : [];
-        setItems(nextItems);
-        onTrashCountChange?.(nextItems.length);
-      } catch (err) {
-        if (!silent) {
-          toast.error(err?.response?.data?.detail || err?.message || "Gagal memuat data Trash");
-        }
-      } finally {
+  const onTrashCountChangeRef = useRef(onTrashCountChange);
+  onTrashCountChangeRef.current = onTrashCountChange;
+  const requestSeqRef = useRef(0);
+  const wasOpenRef = useRef(false);
+
+  const loadTrash = useCallback(async ({ silent = false } = {}) => {
+    const seq = ++requestSeqRef.current;
+    if (!silent) setLoading(true);
+    try {
+      invalidateApiGetCache("/sales/trash");
+      const { data } = await api.get("/sales/trash");
+      if (seq !== requestSeqRef.current) return;
+      const nextItems = Array.isArray(data?.items) ? data.items : [];
+      setItems(nextItems);
+      onTrashCountChangeRef.current?.(nextItems.length);
+    } catch (err) {
+      if (seq !== requestSeqRef.current) return;
+      if (!silent) {
+        toast.error(err?.response?.data?.detail || err?.message || "Gagal memuat data Trash");
+      }
+    } finally {
+      if (seq === requestSeqRef.current) {
         setLoading(false);
       }
-    },
-    [onTrashCountChange]
-  );
+    }
+  }, []);
 
   useEffect(() => {
     if (!open) {
+      wasOpenRef.current = false;
+      requestSeqRef.current += 1;
+      setLoading(false);
       setConfirmState(null);
       return;
     }
-    loadTrash({ silent: false });
+    const isInitialOpen = !wasOpenRef.current;
+    wasOpenRef.current = true;
+    loadTrash({ silent: !isInitialOpen });
   }, [open, refreshNonce, loadTrash]);
 
   const deletableItems = useMemo(
@@ -102,7 +114,7 @@ export default function SalesTrashModal({
 
       const nextItems = items.filter((x) => x.id !== item.id);
       setItems(nextItems);
-      onTrashCountChange?.(nextItems.length);
+      onTrashCountChangeRef.current?.(nextItems.length);
 
       const restoredTasksCount = Number(
         data?.restored_tasks_count ?? item?.packaged_tasks_count ?? 0
@@ -133,7 +145,7 @@ export default function SalesTrashModal({
 
         const nextItems = items.filter((x) => x.id !== target.id);
         setItems(nextItems);
-        onTrashCountChange?.(nextItems.length);
+        onTrashCountChangeRef.current?.(nextItems.length);
 
         const deletedTasksCount = Number(
           data?.deleted_tasks_count ?? target?.packaged_tasks_count ?? 0
@@ -185,8 +197,8 @@ export default function SalesTrashModal({
   return (
     <>
       <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
-        <DialogContent className="max-w-3xl rounded-2xl border border-border bg-surface p-0 overflow-hidden">
-          <DialogHeader className="border-b border-border bg-surface2/40 px-5 py-4 text-left">
+        <DialogContent className="flex max-h-[88dvh] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
+          <DialogHeader className="shrink-0 border-b border-border bg-[var(--c-surface2)] px-5 py-4 text-left">
             <div className="flex flex-wrap items-start justify-between gap-3 pr-8">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
@@ -196,7 +208,7 @@ export default function SalesTrashModal({
                   <DialogTitle className="text-base font-extrabold text-ink">
                     Trash Sales Pipeline
                   </DialogTitle>
-                  <span className="inline-flex h-5 items-center rounded-md border border-border bg-surface px-2 text-[11px] font-bold text-sub tabular-nums">
+                  <span className="inline-flex h-5 items-center rounded-md border border-border bg-[var(--c-surface)] px-2 text-[11px] font-bold text-sub tabular-nums">
                     {items.length} Paket Deal
                   </span>
                 </div>
@@ -219,15 +231,15 @@ export default function SalesTrashModal({
             </div>
           </DialogHeader>
 
-          <div className="max-h-[65vh] overflow-y-auto px-5 py-4 space-y-3">
+          <div className="min-h-0 flex-1 overflow-y-auto bg-[var(--c-surface)] px-5 py-4 space-y-3">
             {loading ? (
               <div className="flex flex-col items-center justify-center gap-2 py-12 text-sub">
                 <Loader2 className="h-6 w-6 animate-spin text-brand" />
                 <span className="text-xs font-medium">Memuat paket deal di Trash...</span>
               </div>
             ) : items.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border bg-surface2/25 px-6 py-12 text-center">
-                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-surface text-sub">
+              <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-dashed border-border bg-[var(--c-surface2)] px-6 py-12 text-center">
+                <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-border bg-[var(--c-surface)] text-sub">
                   <Trash2 className="h-5 w-5" />
                 </div>
                 <p className="text-sm font-bold text-ink">Trash masih kosong</p>
@@ -244,7 +256,7 @@ export default function SalesTrashModal({
                 return (
                   <div
                     key={item.id}
-                    className="rounded-xl border border-border bg-surface2/20 p-4 space-y-3"
+                    className="rounded-xl border border-border bg-[var(--c-surface2)] p-4 space-y-3"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0 flex-1 space-y-1">
@@ -253,11 +265,11 @@ export default function SalesTrashModal({
                             {item.company_name || "Deal Tanpa Nama"}
                           </span>
                           {item.stage_label && (
-                            <span className="inline-flex h-5 items-center rounded-md border border-border bg-surface px-2 text-[11px] font-semibold text-sub">
+                            <span className="inline-flex h-5 items-center rounded-md border border-border bg-[var(--c-surface)] px-2 text-[11px] font-semibold text-sub">
                               {item.stage_label}
                             </span>
                           )}
-                          <span className="inline-flex h-5 items-center rounded-md border border-brand/20 bg-brand/8 px-2 text-[11px] font-bold text-brand tabular-nums">
+                          <span className="inline-flex h-5 items-center rounded-md border border-brand/20 bg-brand/10 px-2 text-[11px] font-bold text-brand tabular-nums">
                             {formatIdrCurrency(item.deal_value || 0)}
                           </span>
                         </div>
@@ -305,7 +317,7 @@ export default function SalesTrashModal({
                       </div>
                     </div>
 
-                    <div className="rounded-lg border border-border/80 bg-surface p-2.5 space-y-2">
+                    <div className="rounded-lg border border-border bg-[var(--c-surface)] p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-sub">
                           <ListTodo className="h-3.5 w-3.5 text-brand shrink-0" />
@@ -325,19 +337,19 @@ export default function SalesTrashModal({
                           {packagedTasks.map((pt) => {
                             const statusMeta = TASK_STATUS_BADGE[pt.status] || {
                               label: pt.status || "Aktif",
-                              cls: "border-border bg-surface2 text-sub",
+                              cls: "border-border bg-[var(--c-surface2)] text-sub",
                             };
                             return (
                               <div
                                 key={pt.id || pt.key}
-                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface2/35 px-2.5 py-1.5"
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-[var(--c-surface2)] px-2.5 py-1.5"
                               >
                                 <div className="min-w-0 flex-1 flex flex-wrap items-center gap-1.5">
                                   <span className="inline-flex h-5 shrink-0 items-center rounded border border-brand/25 bg-brand/10 px-1.5 text-[10px] font-bold text-brand tabular-nums">
                                     {pt.key || "Task"}
                                   </span>
                                   {pt.kind_label && (
-                                    <span className="inline-flex h-5 shrink-0 items-center rounded border border-border bg-surface px-1.5 text-[10px] font-semibold text-sub">
+                                    <span className="inline-flex h-5 shrink-0 items-center rounded border border-border bg-[var(--c-surface)] px-1.5 text-[10px] font-semibold text-sub">
                                       {pt.kind_label}
                                     </span>
                                   )}
@@ -369,7 +381,7 @@ export default function SalesTrashModal({
             )}
           </div>
 
-          <div className="flex items-center justify-between border-t border-border bg-surface2/25 px-5 py-3">
+          <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-[var(--c-surface2)] px-5 py-3">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sub">
               <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
               Memulihkan deal akan langsung mengembalikan seluruh tugas paketnya ke board aktif.
@@ -377,7 +389,7 @@ export default function SalesTrashModal({
             <button
               type="button"
               onClick={() => onClose?.()}
-              className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-surface px-3.5 text-xs font-bold text-ink transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border border-border bg-[var(--c-surface)] px-3.5 text-xs font-bold text-ink transition hover:opacity-90 cursor-pointer"
             >
               Tutup
             </button>
@@ -390,8 +402,8 @@ export default function SalesTrashModal({
         open={Boolean(confirmState)}
         onOpenChange={(nextOpen) => !nextOpen && !busyActionKey && setConfirmState(null)}
       >
-        <DialogContent className="max-w-md rounded-2xl border border-border bg-surface p-0 overflow-hidden">
-          <DialogHeader className="border-b border-border bg-rose-50/60 px-5 py-4 text-left">
+        <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
+          <DialogHeader className="border-b border-border bg-rose-50 px-5 py-4 text-left">
             <div className="flex items-center gap-2 pr-6">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700">
                 <AlertTriangle className="h-4 w-4" />
@@ -420,12 +432,12 @@ export default function SalesTrashModal({
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex items-center justify-end gap-2 px-5 py-3.5 bg-surface">
+          <div className="flex items-center justify-end gap-2 bg-[var(--c-surface)] px-5 py-3.5">
             <button
               type="button"
               disabled={Boolean(busyActionKey)}
               onClick={() => setConfirmState(null)}
-              className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-border bg-[var(--c-surface)] px-4 text-xs font-bold text-sub transition hover:bg-[var(--c-surface2)] hover:text-ink disabled:opacity-50 cursor-pointer"
             >
               Batal
             </button>

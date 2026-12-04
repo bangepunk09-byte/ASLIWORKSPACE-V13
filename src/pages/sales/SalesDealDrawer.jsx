@@ -3631,8 +3631,8 @@ export default function SalesDealDrawer({
       open={confirmDeleteOpen}
       onOpenChange={(nextOpen) => !nextOpen && !deleting && setConfirmDeleteOpen(false)}
     >
-      <DialogContent className="max-w-md rounded-2xl border border-border bg-surface p-0 overflow-hidden">
-        <DialogHeader className="border-b border-border bg-rose-50/60 px-5 py-4 text-left">
+      <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
+        <DialogHeader className="border-b border-border bg-rose-50 px-5 py-4 text-left">
           <div className="flex items-center gap-2 pr-6">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700">
               <Trash2 className="h-4 w-4" />
@@ -3656,8 +3656,8 @@ export default function SalesDealDrawer({
         </DialogHeader>
 
         {deletePackageTasks.length > 0 && (
-          <div className="px-5 pt-3.5">
-            <div className="rounded-xl border border-border bg-surface2/35 p-3 space-y-2">
+          <div className="bg-[var(--c-surface)] px-5 pt-3.5">
+            <div className="rounded-xl border border-border bg-[var(--c-surface2)] p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px] font-bold text-sub">
                 <span className="inline-flex items-center gap-1.5">
                   <ListTodo className="h-3.5 w-3.5 text-brand shrink-0" />
@@ -3669,7 +3669,7 @@ export default function SalesDealDrawer({
                 {deletePackageTasks.map((pt) => (
                   <div
                     key={pt.id}
-                    className="flex items-center gap-2 rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-xs"
+                    className="flex items-center gap-2 rounded-lg border border-border bg-[var(--c-surface)] px-2.5 py-1.5 text-xs"
                   >
                     <span className="inline-flex h-5 shrink-0 items-center rounded border border-brand/25 bg-brand/10 px-1.5 text-[10px] font-bold text-brand tabular-nums">
                       {pt.key}
@@ -3687,7 +3687,7 @@ export default function SalesDealDrawer({
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 px-5 py-4 bg-surface">
+        <div className="flex items-center justify-end gap-2 bg-[var(--c-surface)] px-5 py-4">
           <button
             type="button"
             disabled={deleting}

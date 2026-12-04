@@ -214,10 +214,22 @@ export default function SalesPipeline() {
   const updateOverviewState = useCallback((updater) => {
     setOverview((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
-      if (next) writeCachedSalesOverview(next, currentUserId);
+      if (next && next !== prev) writeCachedSalesOverview(next, currentUserId);
       return next;
     });
   }, [currentUserId]);
+
+  const handleTrashCountChange = useCallback(
+    (nextCount) => {
+      const normalized = Number(nextCount || 0);
+      updateOverviewState((prev) => {
+        if (!prev) return prev;
+        if (Number(prev.trash_count ?? 0) === normalized) return prev;
+        return { ...prev, trash_count: normalized };
+      });
+    },
+    [updateOverviewState]
+  );
 
   const loadOverview = useCallback(
     async ({ silent = false, bypassCache = true } = {}) => {
@@ -2952,11 +2964,7 @@ export default function SalesPipeline() {
         onClose={() => setTrashModalOpen(false)}
         me={me}
         refreshNonce={trashRefreshNonce}
-        onTrashCountChange={(nextCount) => {
-          updateOverviewState((prev) =>
-            prev ? { ...prev, trash_count: Number(nextCount || 0) } : prev
-          );
-        }}
+        onTrashCountChange={handleTrashCountChange}
         onRestored={() => {
           loadOverview({ silent: true, bypassCache: true });
           reloadTasks?.();
