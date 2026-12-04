@@ -103,7 +103,8 @@ export function computeWorkspaceWorkload(
 ) {
   const todayStr = now.toISOString().slice(0, 10);
   const effectiveAnchor = anchor || todayStr;
-  const allTasks = Array.isArray(options?.tasks) ? options.tasks : (Array.isArray(db.tasks) ? db.tasks : []);
+  const rawTasks = Array.isArray(options?.tasks) ? options.tasks : (Array.isArray(db.tasks) ? db.tasks : []);
+  const allTasks = rawTasks.filter((t: any) => t && !t.sales_trashed && !t.trashed);
   const allUsers = Array.isArray(options?.users) ? options.users : (Array.isArray(db.users) ? db.users : []);
   const activeTasksTotal = allTasks.filter((t: any) => t.status !== "done" && !t.archived).length;
   const todayWibIdx = getWibDayIndex(now);
@@ -236,7 +237,7 @@ export function buildWorkspaceIntelligence(db: Record<string, any>, senderUser?:
   const userById = new Map<string, any>(allUsers.map((u: any) => [u.user_id, u]));
   const allBoards = Array.isArray(db.boards) ? db.boards : [];
   const boardById = new Map<string, any>(allBoards.map((b: any) => [b.id, b]));
-  const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
+  const allTasks = (Array.isArray(db.tasks) ? db.tasks : []).filter((t: any) => t && !t.sales_trashed && !t.trashed);
   const allProjects = Array.isArray(db.projects) ? db.projects : [];
   const allLabels = Array.isArray(db.labels) ? db.labels : [];
   const allPosts = Array.isArray(db.posts) ? db.posts : [];

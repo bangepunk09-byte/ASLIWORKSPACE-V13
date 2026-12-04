@@ -108,7 +108,7 @@ export function parseNaturalDateTime(rawInput: string, now = new Date(), default
 function findTaskByRef(db: Record<string, any>, refRaw: string): any | null {
   const ref = String(refRaw || "").trim();
   if (!ref) return null;
-  const tasks = Array.isArray(db.tasks) ? db.tasks : [];
+  const tasks = (Array.isArray(db.tasks) ? db.tasks : []).filter((t: any) => t && !t.sales_trashed && !t.trashed);
   const clean = ref.toLowerCase();
 
   // Direct ID or number_str (TSK-001 / T-001)
@@ -885,7 +885,7 @@ export async function tryExecuteCircleCommand(params: {
   if (cmdToken === "/auto-archive") {
     let archivedCount = 0;
     (db.tasks || []).forEach((t: any) => {
-      if (t.status === "done" && !t.archived) {
+      if (t && !t.sales_trashed && !t.trashed && t.status === "done" && !t.archived) {
         t.archived = true;
         t.archived_at = t.archived_at || now.toISOString();
         t.archived_month = t.archived_month || now.toISOString().slice(0, 7);
@@ -1104,7 +1104,7 @@ export async function tryExecuteCircleCommand(params: {
   // 16. /blockers — Bottleneck & Blocker Scanner
   // =========================================================================
   if (cmdToken === "/blockers" || /(kendala tim|ada kendala|bottleneck|blocker)/i.test(lower)) {
-    const rawTasks = Array.isArray(db.tasks) ? db.tasks : [];
+    const rawTasks = (Array.isArray(db.tasks) ? db.tasks : []).filter((t: any) => t && !t.sales_trashed && !t.trashed);
     const issueItems: string[] = [];
     const issueRows: any[] = [];
     rawTasks.forEach((t: any) => {
@@ -1209,7 +1209,7 @@ export async function tryExecuteCircleCommand(params: {
   // =========================================================================
   if (cmdToken === "/kpi" || /\b(kpi|scorecard)\b/i.test(lower)) {
     const targetUser = argRaw && isSlash ? findHumanUserByRef(db, argRaw) : null;
-    const rawTasks = Array.isArray(db.tasks) ? db.tasks : [];
+    const rawTasks = (Array.isArray(db.tasks) ? db.tasks : []).filter((t: any) => t && !t.sales_trashed && !t.trashed);
     const computeScorecard = (u: any) => {
       const assigned = rawTasks.filter((t: any) => (Array.isArray(t.assignee_ids) && t.assignee_ids.includes(u.user_id)) || t.assignee_id === u.user_id);
       const done = assigned.filter((t: any) => t.status === "done" || t.archived);
@@ -1337,7 +1337,7 @@ export async function tryExecuteCircleCommand(params: {
   // 18. /sla — SLA Compliance Report
   // =========================================================================
   if (cmdToken === "/sla" || /(ketepatan deadline|laporan sla)/i.test(lower)) {
-    const rawTasks = Array.isArray(db.tasks) ? db.tasks : [];
+    const rawTasks = (Array.isArray(db.tasks) ? db.tasks : []).filter((t: any) => t && !t.sales_trashed && !t.trashed);
     const doneTasks = rawTasks.filter((t: any) => t.status === "done" || t.archived);
     const doneOnTime = doneTasks.filter((t: any) => {
       if (!t.deadline) return true;
@@ -2510,7 +2510,7 @@ export async function tryExecuteCircleCommand(params: {
   if (cmdToken === "/content-matrix" || /(rekap jenis item|matriks konten)/i.test(lower)) {
     const countByType: Record<string, { total: number; done: number }> = {};
     (db.tasks || []).forEach((t: any) => {
-      if (t.archived) return;
+      if (!t || t.archived || t.sales_trashed || t.trashed) return;
       const it = t.item_type || "Lainnya";
       if (!countByType[it]) countByType[it] = { total: 0, done: 0 };
       countByType[it].total += 1;
@@ -3018,6 +3018,7 @@ export async function tryExecuteCircleCommand(params: {
     if (!kw) return { handled: true, text: `⚠️ Format: \`/search kata kunci\`` };
 
     const matchedTasks = (db.tasks || []).filter((t: any) =>
+      t && !t.sales_trashed && !t.trashed &&
       `${t.number_str || ""} ${t.title || ""} ${t.description || ""}`.toLowerCase().includes(kw)
     ).slice(0, 5);
     const matchedUsers = (db.users || []).filter((u: any) =>

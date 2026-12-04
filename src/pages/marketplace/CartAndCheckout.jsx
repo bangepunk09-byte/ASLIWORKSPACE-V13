@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Zap,
   RefreshCw,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, uploadFile, fileUrl } from "../../lib/api";
@@ -42,6 +43,16 @@ import { evaluateVoucherInstant } from "./marketplaceStore";
 
 const BANK_CHANNELS = ["BCA", "Mandiri", "BNI", "BRI"];
 const EWALLET_CHANNELS = ["GoPay", "OVO", "DANA", "ShopeePay"];
+
+function safeExternalUrl(raw) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
 
 export function CartDrawer({
   open,
@@ -208,6 +219,8 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
     info.gateway_enabled !== false &&
     order.payment_method !== "cod" &&
     order.payment_method !== "payroll";
+  const isLiveOrder = Boolean(info.live_api);
+  const liveRedirectUrl = isLiveOrder ? safeExternalUrl(info.redirect_url) : null;
   const providerLabel = info.provider_label || "Midtrans Snap";
   const gatewayEnv = (info.environment || "sandbox").toUpperCase();
   const snapToken = localSnapToken || info.snap_token || `SNAP-MIDTRANS-${order.order_number}`;
@@ -257,21 +270,46 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
     }
   };
 
+  const verifyLivePaymentRequest = async () => {
+    setSubmitting(true);
+    try {
+      const { data } = await api.post(`/marketplace/orders/${order.id}/pay`, {
+        proof_file_id: proofFileId,
+        sender_name: senderName || order.buyer_name,
+        transaction_ref: snapToken,
+        instant_simulate: true,
+        gateway_provider: providerLabel,
+      });
+      onPaid(data);
+      onClose();
+      toast.success(`Pembayaran ${providerLabel} terverifikasi lunas!`);
+    } catch (err) {
+      toast.error(errMsg(err, "Pembayaran belum tercatat lunas di gateway."));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const submitPayment = async (instantSimulate = true) => {
     // If window.snap is loaded on the page and live Midtrans token is used, trigger Snap popup first
     if (
       instantSimulate &&
       isGatewayActive &&
-      info.live_api &&
+      isLiveOrder &&
+      info.provider === "midtrans" &&
       typeof window !== "undefined" &&
       window.snap &&
       typeof window.snap.pay === "function"
     ) {
       window.snap.pay(snapToken, {
-        onSuccess: () => finalizePaymentRequest(true),
+        onSuccess: () => verifyLivePaymentRequest(),
         onPending: () => toast.info("Menunggu penyelesaian pembayaran di Midtrans."),
         onError: () => toast.error("Pembayaran Midtrans gagal atau dibatalkan."),
       });
+      return;
+    }
+    if (instantSimulate && isLiveOrder) {
+      await verifyLivePaymentRequest();
       return;
     }
     await finalizePaymentRequest(instantSimulate);
@@ -306,7 +344,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
       ],
     };
 
-    // 0ms optimistic UI transition
+    // 0ms optimistic UI transition for Sandbox / Manual modes
     const prevOrder = { ...order };
     onPaid(optimisticOrder);
     onClose();
@@ -495,6 +533,17 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
           >
             Bayar Nanti
           </button>
+          {liveRedirectUrl && (
+            <a
+              href={liveRedirectUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-10 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:opacity-90 inline-flex items-center justify-center gap-1.5"
+            >
+              <span>Buka Link {providerLabel}</span>
+              <ExternalLink size={13} />
+            </a>
+          )}
           {order.payment_method === "bank_transfer" && proofFileId && (
             <button
               type="button"
@@ -516,6 +565,8 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
             <span>
               {submitting
                 ? "Memverifikasi..."
+                : isLiveOrder
+                ? `Cek Status Pembayaran (${providerLabel})`
                 : isGatewayActive
                 ? `Bayar & Verifikasi Otomatis (${providerLabel})`
                 : "Konfirmasi Pembayaran Sekarang"}

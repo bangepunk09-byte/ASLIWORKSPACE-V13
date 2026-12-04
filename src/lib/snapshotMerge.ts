@@ -465,6 +465,12 @@ export function mergeTwoSnapshotsNonDestructive(primarySnap: any, secondarySnap:
     new Set([...pDelGcalIds, ...sDelGcalIds].map((id: any) => String(id || '').trim()).filter(Boolean))
   );
 
+  const pDelDealIds = Array.isArray(pRoot.deleted_sales_deal_ids) ? pRoot.deleted_sales_deal_ids : [];
+  const sDelDealIds = Array.isArray(sRoot.deleted_sales_deal_ids) ? sRoot.deleted_sales_deal_ids : [];
+  pRoot.deleted_sales_deal_ids = Array.from(
+    new Set([...pDelDealIds, ...sDelDealIds].map((id: any) => String(id || '').trim()).filter(Boolean))
+  );
+
   const pDelEntityIds = Array.isArray(pRoot.deleted_entity_ids) ? pRoot.deleted_entity_ids : [];
   const sDelEntityIds = Array.isArray(sRoot.deleted_entity_ids) ? sRoot.deleted_entity_ids : [];
   pRoot.deleted_entity_ids = Array.from(
@@ -473,6 +479,7 @@ export function mergeTwoSnapshotsNonDestructive(primarySnap: any, secondarySnap:
         ...pDelEntityIds,
         ...sDelEntityIds,
         ...pRoot.deleted_task_ids,
+        ...pRoot.deleted_sales_deal_ids,
         ...pRoot.deleted_note_ids,
         ...pRoot.deleted_meeting_ids,
       ]

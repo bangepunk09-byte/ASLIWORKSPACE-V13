@@ -123,6 +123,7 @@ export default function BillingPanel() {
   const [busyCheckout, setBusyCheckout] = useState(false);
   const [activeInvoice, setActiveInvoice] = useState(null);
   const [busyConfirm, setBusyConfirm] = useState(false);
+  const [busyCheckStatus, setBusyCheckStatus] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
   const [regeneratingCode, setRegeneratingCode] = useState(false);
@@ -215,6 +216,27 @@ export default function BillingPanel() {
       toast.error(errMsg(err, "Gagal mengkonfirmasi pembayaran"));
     } finally {
       setBusyConfirm(false);
+    }
+  };
+
+  const handleCheckLiveStatus = async (txId) => {
+    if (!txId) return;
+    setBusyCheckStatus(true);
+    try {
+      const { data: resData } = await api.post("/billing/check-status", { transaction_id: txId });
+      if (resData?.paid) {
+        toast.success("Pembayaran terkonfirmasi lunas! Paket workspace Anda sudah aktif.");
+        setCheckoutPlan(null);
+        setActiveInvoice(null);
+        await loadBilling({ force: true });
+        await reloadWs?.();
+      } else {
+        toast.info(resData?.detail || "Pembayaran masih menunggu penyelesaian di gateway.");
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal memeriksa status pembayaran"));
+    } finally {
+      setBusyCheckStatus(false);
     }
   };
 
@@ -940,8 +962,17 @@ export default function BillingPanel() {
                     <span>Lanjutkan ke Halaman Pembayaran {activeInvoice.provider || "Gateway"}</span>
                     <ExternalLink size={15} />
                   </a>
+                  <button
+                    type="button"
+                    disabled={busyCheckStatus}
+                    onClick={() => handleCheckLiveStatus(activeInvoice.transaction?.id)}
+                    className="h-9 w-full rounded-xl border border-border bg-surface hover:bg-surface2 text-xs font-bold text-ink flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw size={13} className={busyCheckStatus ? "animate-spin" : ""} />
+                    <span>{busyCheckStatus ? "Memeriksa Status..." : "Cek Status Pembayaran"}</span>
+                  </button>
                   <p className="text-[11px] text-sub text-center">
-                    Status paket akan otomatis aktif setelah webhook pembayaran diterima dari gateway.
+                    Status paket akan otomatis aktif setelah webhook pembayaran diterima atau setelah dicek di atas.
                   </p>
                 </div>
               ) : (

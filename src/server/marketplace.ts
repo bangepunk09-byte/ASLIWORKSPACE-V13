@@ -234,6 +234,7 @@ export function getPaymentGatewayEnvStatus(cfg: MarketplaceConfig) {
       ? String(rawIsProd).toLowerCase() === "true"
       : cfg.payment_gateway_env === "production";
   const hasXenditKey = Boolean(process.env.XENDIT_SECRET_KEY && process.env.XENDIT_SECRET_KEY.trim());
+  const hasXenditWebhookToken = Boolean(process.env.XENDIT_WEBHOOK_TOKEN && process.env.XENDIT_WEBHOOK_TOKEN.trim());
   const hasDokuKey = Boolean(process.env.DOKU_SECRET_KEY && process.env.DOKU_SECRET_KEY.trim());
 
   const activeProvider = cfg.payment_gateway_enabled ? cfg.payment_gateway_provider : "manual";
@@ -276,8 +277,11 @@ export function getPaymentGatewayEnvStatus(cfg: MarketplaceConfig) {
         ? "https://app.midtrans.com/snap/v1/transactions"
         : "https://app.sandbox.midtrans.com/snap/v1/transactions",
     webhook_paths: {
-      midtrans: "/api/marketplace/webhooks/midtrans",
-      unified: "/api/marketplace/webhooks/payment",
+      unified: "/api/payments/webhook",
+      midtrans: "/api/payments/webhook/midtrans",
+      xendit: "/api/payments/webhook/xendit",
+      marketplace_midtrans: "/api/marketplace/webhooks/midtrans",
+      marketplace_payment: "/api/marketplace/webhooks/payment",
     },
     env_vars_detected: {
       MIDTRANS_IS_PRODUCTION: effectiveEnv === "production",
@@ -285,6 +289,7 @@ export function getPaymentGatewayEnvStatus(cfg: MarketplaceConfig) {
       MIDTRANS_SERVER_KEY: hasMidtransServerKey,
       MIDTRANS_CLIENT_KEY: hasMidtransClientKey,
       XENDIT_SECRET_KEY: hasXenditKey,
+      XENDIT_WEBHOOK_TOKEN: hasXenditWebhookToken,
       DOKU_SECRET_KEY: hasDokuKey,
     },
   };
@@ -525,16 +530,31 @@ export function ensureMarketplaceData(db: Record<string, any>) {
   }
 }
 
+function safeTimingEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(String(a || ""), "utf8");
+  const bufB = Buffer.from(String(b || ""), "utf8");
+  if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 interface MarketplaceDeps {
   db: Record<string, any>;
   getReqUser: (req: any) => any;
   saveDbToFile: (immediate?: boolean) => void;
   broadcast: (data: any) => void;
   createNotification: (params: any) => any;
+  handleExternalGatewayWebhook?: (opts: {
+    payload: any;
+    headers: Record<string, any>;
+    providerHint?: string;
+  }) => {
+    status: number;
+    body: Record<string, any>;
+  };
 }
 
 export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
-  const { db, getReqUser, saveDbToFile, broadcast, createNotification } = deps;
+  const { db, getReqUser, saveDbToFile, broadcast, createNotification, handleExternalGatewayWebhook } = deps;
 
   const findUser = (uid: string) =>
     (Array.isArray(db.users) ? db.users : []).find((u: any) => u?.user_id === uid);
@@ -640,9 +660,10 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
       snap_token: snapToken,
       transaction_id: transactionId,
       expiry_minutes: expiryMinutes,
-      redirect_url: gwEnabled
-        ? `https://app.${cfg.payment_gateway_env === "production" ? "" : "sandbox."}midtrans.com/snap/v3/redirection/${snapToken}`
-        : null,
+      redirect_url:
+        gwEnabled && provider === "midtrans"
+          ? `https://app.${cfg.payment_gateway_env === "production" ? "" : "sandbox."}midtrans.com/snap/v3/redirection/${snapToken}`
+          : null,
     };
 
     if (method === "qris") {
@@ -715,63 +736,181 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
     };
   };
 
-  // Helper to request real Midtrans Snap Token when MIDTRANS_SERVER_KEY is configured
-  const requestLiveMidtransSnap = async (order: any, buyer: any, cfg: MarketplaceConfig) => {
-    const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
-    if (!serverKey || cfg.payment_gateway_provider !== "midtrans" || !cfg.payment_gateway_enabled) {
+  // Helper to request real Midtrans Snap or Xendit Invoice when live server credentials are configured
+  const requestLiveGatewayPayment = async (order: any, buyer: any, cfg: MarketplaceConfig) => {
+    if (!cfg.payment_gateway_enabled || order.payment_method === "cod" || order.payment_method === "payroll") {
       return null;
     }
-    try {
-      const endpoint =
-        cfg.payment_gateway_env === "production"
-          ? "https://app.midtrans.com/snap/v1/transactions"
-          : "https://app.sandbox.midtrans.com/snap/v1/transactions";
-      const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString("base64")}`;
-      const payload = {
-        transaction_details: {
-          order_id: order.order_number,
-          gross_amount: Math.round(Number(order.total_amount || 0)),
-        },
-        customer_details: {
-          first_name: buyer?.name || order.buyer_name || "Employee",
-          email: buyer?.email || "employee@workspace.local",
-          phone: order.buyer_phone || "",
-        },
-        item_details: (order.items || []).map((it: any) => ({
-          id: it.listing_id,
-          price: Math.round(Number(it.price || 0)),
-          quantity: Math.round(Number(it.qty || 1)),
-          name: String(it.title || "Produk").slice(0, 50),
-        })),
-        expiry: {
-          unit: "minutes",
-          duration: Math.max(5, Number(cfg.payment_expiry_minutes || 60)),
-        },
-      };
 
-      const resp = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          Accept: "application/json",
-          "Content-Type": "application/json",
-          Authorization: authHeader,
-        },
-        body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(3000),
-      });
-      if (!resp.ok) return null;
-      const data: any = await resp.json();
-      if (data?.token) {
-        return {
-          snap_token: data.token,
-          redirect_url: data.redirect_url || null,
-          live_api: true,
+    if (cfg.payment_gateway_provider === "midtrans") {
+      const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+      if (!serverKey) return null;
+      try {
+        const endpoint =
+          cfg.payment_gateway_env === "production"
+            ? "https://app.midtrans.com/snap/v1/transactions"
+            : "https://app.sandbox.midtrans.com/snap/v1/transactions";
+        const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString("base64")}`;
+        const payload = {
+          transaction_details: {
+            order_id: order.order_number,
+            gross_amount: Math.round(Number(order.total_amount || 0)),
+          },
+          customer_details: {
+            first_name: buyer?.name || order.buyer_name || "Employee",
+            email: buyer?.email || "employee@workspace.local",
+            phone: order.buyer_phone || "",
+          },
+          item_details: (order.items || []).map((it: any) => ({
+            id: it.listing_id,
+            price: Math.round(Number(it.price || 0)),
+            quantity: Math.round(Number(it.qty || 1)),
+            name: String(it.title || "Produk").slice(0, 50),
+          })),
+          expiry: {
+            unit: "minutes",
+            duration: Math.max(5, Number(cfg.payment_expiry_minutes || 60)),
+          },
         };
+
+        const resp = await fetch(endpoint, {
+          method: "POST",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            Authorization: authHeader,
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return null;
+        const data: any = await resp.json();
+        if (data?.token) {
+          return {
+            snap_token: data.token,
+            redirect_url: data.redirect_url || null,
+            external_invoice_id: null,
+            live_api: true,
+            provider: "midtrans",
+          };
+        }
+      } catch {
+        // Fallback to sandbox simulator token if network or key fails
       }
-    } catch {
-      // Fallback to sandbox simulator token if network or key fails
+      return null;
     }
+
+    if (cfg.payment_gateway_provider === "xendit") {
+      const xenditKey = (process.env.XENDIT_SECRET_KEY || "").trim();
+      if (!xenditKey) return null;
+      try {
+        const authHeader = `Basic ${Buffer.from(`${xenditKey}:`).toString("base64")}`;
+        const payload = {
+          external_id: order.order_number,
+          amount: Math.max(1000, Math.round(Number(order.total_amount || 0))),
+          payer_email: buyer?.email || "employee@workspace.local",
+          description: `ASLI Market ${order.order_number} (${(order.items || []).length} item)`.slice(0, 200),
+          currency: "IDR",
+          invoice_duration: Math.max(300, Math.round(Number(cfg.payment_expiry_minutes || 60) * 60)),
+        };
+
+        const resp = await fetch("https://api.xendit.co/v2/invoices", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: authHeader,
+          },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return null;
+        const data: any = await resp.json();
+        if (data?.id && data?.invoice_url) {
+          return {
+            snap_token: data.id,
+            redirect_url: data.invoice_url,
+            external_invoice_id: data.id,
+            live_api: true,
+            provider: "xendit",
+          };
+        }
+      } catch {
+        // Fallback to sandbox simulator if network fails
+      }
+      return null;
+    }
+
     return null;
+  };
+
+  // Query live Midtrans / Xendit transaction status directly from server
+  const verifyLiveGatewayOrderStatus = async (
+    order: any,
+    cfg: MarketplaceConfig
+  ): Promise<{ state: "paid" | "pending" | "failed" | "unknown"; ref?: string; detail?: string }> => {
+    const provider = String(order.payment_info?.provider || cfg.payment_gateway_provider || "midtrans").toLowerCase();
+
+    if (provider === "midtrans") {
+      const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+      if (!serverKey) return { state: "unknown", detail: "MIDTRANS_SERVER_KEY belum tersedia." };
+      try {
+        const apiBase =
+          (order.payment_info?.environment || cfg.payment_gateway_env) === "production"
+            ? "https://api.midtrans.com"
+            : "https://api.sandbox.midtrans.com";
+        const authHeader = `Basic ${Buffer.from(`${serverKey}:`).toString("base64")}`;
+        const resp = await fetch(`${apiBase}/v2/${encodeURIComponent(order.order_number)}/status`, {
+          method: "GET",
+          headers: { Accept: "application/json", Authorization: authHeader },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return { state: "pending" };
+        const data: any = await resp.json();
+        const txStatus = String(data?.transaction_status || "").toLowerCase();
+        const fraudStatus = String(data?.fraud_status || "accept").toLowerCase();
+        if (txStatus === "settlement" || (txStatus === "capture" && fraudStatus === "accept")) {
+          return { state: "paid", ref: String(data?.transaction_id || order.order_number) };
+        }
+        if (["deny", "cancel", "expire", "failure"].includes(txStatus)) {
+          return { state: "failed", detail: `Status transaksi Midtrans: ${txStatus}` };
+        }
+        return { state: "pending" };
+      } catch {
+        return { state: "unknown", detail: "Gagal memeriksa status ke server Midtrans." };
+      }
+    }
+
+    if (provider === "xendit") {
+      const xenditKey = (process.env.XENDIT_SECRET_KEY || "").trim();
+      if (!xenditKey) return { state: "unknown", detail: "XENDIT_SECRET_KEY belum tersedia." };
+      try {
+        const authHeader = `Basic ${Buffer.from(`${xenditKey}:`).toString("base64")}`;
+        const invId = String(order.payment_info?.external_invoice_id || "").trim();
+        const url = invId
+          ? `https://api.xendit.co/v2/invoices/${encodeURIComponent(invId)}`
+          : `https://api.xendit.co/v2/invoices?external_id=${encodeURIComponent(order.order_number)}`;
+        const resp = await fetch(url, {
+          method: "GET",
+          headers: { Accept: "application/json", Authorization: authHeader },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return { state: "pending" };
+        const raw: any = await resp.json();
+        const data = Array.isArray(raw) ? raw[0] : raw;
+        const st = String(data?.status || "").toUpperCase();
+        if (st === "PAID" || st === "SETTLED") {
+          return { state: "paid", ref: String(data?.id || order.order_number) };
+        }
+        if (st === "EXPIRED") {
+          return { state: "failed", detail: "Invoice Xendit telah kedaluwarsa." };
+        }
+        return { state: "pending" };
+      } catch {
+        return { state: "unknown", detail: "Gagal memeriksa status ke server Xendit." };
+      }
+    }
+
+    return { state: "unknown" };
   };
 
   // Config & status endpoint (always readable by authenticated users)
@@ -1328,11 +1467,13 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
         updated_at: now,
       };
 
-      // If live MIDTRANS_SERVER_KEY is present, fetch official Snap token
-      const liveSnap = await requestLiveMidtransSnap(order, reqUser, cfg);
-      if (liveSnap) {
-        order.payment_info.snap_token = liveSnap.snap_token;
-        order.payment_info.redirect_url = liveSnap.redirect_url;
+      // If live Midtrans / Xendit credentials are present, fetch official live invoice/snap token
+      const livePayment = await requestLiveGatewayPayment(order, reqUser, cfg);
+      if (livePayment) {
+        order.payment_info.snap_token = livePayment.snap_token;
+        order.payment_info.redirect_url = livePayment.redirect_url;
+        order.payment_info.external_invoice_id = livePayment.external_invoice_id || null;
+        order.payment_info.provider = livePayment.provider;
         order.payment_info.live_api = true;
       }
 
@@ -1391,10 +1532,12 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
       order.total_amount,
       cfg
     );
-    const liveSnap = await requestLiveMidtransSnap(order, reqUser, cfg);
-    if (liveSnap) {
-      refreshedInfo.snap_token = liveSnap.snap_token;
-      refreshedInfo.redirect_url = liveSnap.redirect_url;
+    const livePayment = await requestLiveGatewayPayment(order, reqUser, cfg);
+    if (livePayment) {
+      refreshedInfo.snap_token = livePayment.snap_token;
+      refreshedInfo.redirect_url = livePayment.redirect_url;
+      (refreshedInfo as any).external_invoice_id = livePayment.external_invoice_id || null;
+      (refreshedInfo as any).live_api = true;
     }
     order.payment_info = { ...(order.payment_info || {}), ...refreshedInfo };
     order.updated_at = new Date().toISOString();
@@ -1409,7 +1552,12 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
   });
 
   // Shared Webhook Processor for Midtrans HTTP Notification & Unified Gateway Callbacks
-  const processGatewayWebhook = (payload: any, sourceLabel = "midtrans", skipSignatureCheck = false) => {
+  const processGatewayWebhook = (
+    payload: any,
+    sourceLabel = "midtrans",
+    skipSignatureCheck = false,
+    headers: Record<string, any> = {}
+  ) => {
     ensureMarketplaceData(db);
     const cfg = getMarketplaceConfig(db);
     const orderIdOrNumber = String(payload?.order_id || payload?.external_id || payload?.order_number || "").trim();
@@ -1419,22 +1567,33 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
     const statusCode = String(payload?.status_code || "200");
     const grossAmountRaw = String(payload?.gross_amount ?? "0");
     const transactionId = String(
-      payload?.transaction_id || `${sourceLabel}-wh-${Date.now().toString().slice(-6)}`
+      payload?.transaction_id || payload?.id || `${sourceLabel}-wh-${Date.now().toString().slice(-6)}`
     );
 
-    // SHA-512 signature verification for Midtrans when MIDTRANS_SERVER_KEY is present
-    const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
-    let signatureVerified = true;
-    if (serverKey && !skipSignatureCheck) {
-      const providedSig = String(payload?.signature_key || "").trim().toLowerCase();
-      if (!providedSig) {
-        signatureVerified = false;
+    let signatureVerified = false;
+    let missingConfig = false;
+    if (skipSignatureCheck) {
+      signatureVerified = true;
+    } else if (sourceLabel === "xendit" || headers["x-callback-token"] !== undefined) {
+      const expectedTok = (process.env.XENDIT_WEBHOOK_TOKEN || "").trim();
+      const providedTok = String(headers["x-callback-token"] || "").trim();
+      if (!expectedTok) {
+        missingConfig = true;
       } else {
+        signatureVerified = safeTimingEqual(providedTok, expectedTok);
+      }
+    } else {
+      // Midtrans SHA-512 signature verification
+      const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+      if (!serverKey) {
+        missingConfig = true;
+      } else {
+        const providedSig = String(payload?.signature_key || "").trim().toLowerCase();
         const expectedSig = crypto
           .createHash("sha512")
           .update(`${orderIdOrNumber}${statusCode}${grossAmountRaw}${serverKey}`)
           .digest("hex");
-        signatureVerified = expectedSig === providedSig;
+        signatureVerified = safeTimingEqual(providedSig, expectedSig);
       }
     }
 
@@ -1531,12 +1690,23 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
     db.marketplace_webhook_logs = [logEntry, ...(db.marketplace_webhook_logs || [])].slice(0, 30);
     saveDbToFile(true);
     broadcast({ type: "marketplace:changed", order, webhook_log: logEntry });
-    return { signatureVerified, order, logEntry };
+    return { signatureVerified, missingConfig, order, logEntry };
   };
 
   // Official Midtrans HTTP Notification Webhook Endpoint (no user session cookie required, uses signature verification)
   app.post("/api/marketplace/webhooks/midtrans", (req, res) => {
-    const result = processGatewayWebhook(req.body || {}, "midtrans", false);
+    if (handleExternalGatewayWebhook) {
+      const out = handleExternalGatewayWebhook({
+        payload: req.body || {},
+        headers: req.headers || {},
+        providerHint: "midtrans",
+      });
+      return res.status(out.status).json(out.body);
+    }
+    const result = processGatewayWebhook(req.body || {}, "midtrans", false, req.headers || {});
+    if (result.missingConfig) {
+      return res.status(503).json({ status_code: "503", status_message: "Gateway webhook secret belum dikonfigurasi." });
+    }
     if (!result.signatureVerified) {
       return res.status(403).json({ status_code: "403", status_message: "Invalid Midtrans signature_key" });
     }
@@ -1550,12 +1720,27 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
 
   // Unified Payment Gateway Webhook Endpoint (Midtrans / Xendit / DOKU)
   app.post("/api/marketplace/webhooks/payment", (req, res) => {
-    const provider = String(req.body?.provider || req.query?.provider || "midtrans").toLowerCase();
-    const result = processGatewayWebhook(req.body || {}, provider, false);
+    const provider = String(
+      req.headers?.["x-callback-token"] !== undefined
+        ? "xendit"
+        : req.body?.provider || req.query?.provider || "midtrans"
+    ).toLowerCase();
+    if (handleExternalGatewayWebhook) {
+      const out = handleExternalGatewayWebhook({
+        payload: req.body || {},
+        headers: req.headers || {},
+        providerHint: provider,
+      });
+      return res.status(out.status).json(out.body);
+    }
+    const result = processGatewayWebhook(req.body || {}, provider, false, req.headers || {});
+    if (result.missingConfig) {
+      return res.status(503).json({ status_code: "503", status_message: "Gateway webhook secret belum dikonfigurasi." });
+    }
     if (!result.signatureVerified) {
       return res.status(403).json({
         status_code: "403",
-        status_message: "Invalid signature_key",
+        status_message: "Invalid webhook signature / token",
         log: result.logEntry,
       });
     }
@@ -1613,8 +1798,8 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
     });
   });
 
-  // Buyer submits/confirms payment
-  app.post("/api/marketplace/orders/:id/pay", (req, res) => {
+  // Buyer submits/confirms payment (or verifies live gateway status on server)
+  app.post("/api/marketplace/orders/:id/pay", async (req, res) => {
     const reqUser = checkEnabled(req, res);
     if (!reqUser) return;
 
@@ -1625,6 +1810,9 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
     }
     if (order.status === "cancelled" || order.status === "completed") {
       return res.status(400).json({ detail: "Status pesanan tidak dapat dibayar lagi." });
+    }
+    if (order.payment_status === "paid" || order.status === "paid_processing") {
+      return res.json(order);
     }
 
     const {
@@ -1638,6 +1826,43 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
     const cfg = getMarketplaceConfig(db);
     const now = new Date().toISOString();
     const isManualUpload = order.payment_method === "bank_transfer" && proof_file_id && !instant_simulate;
+    const isLiveOrder = Boolean(order.payment_info?.live_api);
+
+    // For live gateway orders (Midtrans / Xendit), never allow client-side instant_simulate without verifying against the real gateway API
+    let liveVerifiedRef = "";
+    if (isLiveOrder && !isManualUpload) {
+      const check = await verifyLiveGatewayOrderStatus(order, cfg);
+      if (check.state === "failed") {
+        order.status = "cancelled";
+        order.payment_status = "unpaid";
+        order.updated_at = now;
+        (order.items || []).forEach((it: any) => {
+          const listing = db.marketplace_listings.find((l: any) => l.id === it.listing_id);
+          if (listing) {
+            listing.stock = Number(listing.stock || 0) + Number(it.qty || 1);
+          }
+        });
+        order.history.unshift({
+          status: "cancelled",
+          label: `${check.detail || "Transaksi kedaluwarsa / dibatalkan di gateway"} · Stok dikembalikan`,
+          actor_name: "Payment Gateway",
+          at: now,
+        });
+        saveDbToFile(true);
+        broadcast({ type: "marketplace:changed", order });
+        return res.status(400).json({ detail: check.detail || "Pembayaran gagal atau kedaluwarsa di gateway." });
+      }
+      if (check.state !== "paid") {
+        return res.status(409).json({
+          code: "PAYMENT_PENDING",
+          detail:
+            check.detail ||
+            "Pembayaran belum tercatat lunas di gateway. Selesaikan pembayaran lewat tautan/popup gateway, lalu cek ulang.",
+        });
+      }
+      liveVerifiedRef = check.ref || "";
+    }
+
     const activeGatewayLabel =
       gateway_provider ||
       order.payment_info?.provider_label ||
@@ -1645,6 +1870,7 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
 
     order.payment_proof_file_id = proof_file_id || order.payment_proof_file_id;
     order.payment_ref =
+      liveVerifiedRef ||
       transaction_ref ||
       order.payment_info?.snap_token ||
       order.payment_info?.reference_code ||
@@ -1903,4 +2129,8 @@ export function registerMarketplaceRoutes(app: Express, deps: MarketplaceDeps) {
     broadcast({ type: "marketplace:changed", order, updated_listings: updatedListings, reviews: createdReviews });
     res.json({ reviews: createdReviews, order, updated_listings: updatedListings });
   });
+
+  return {
+    processGatewayWebhook,
+  };
 }

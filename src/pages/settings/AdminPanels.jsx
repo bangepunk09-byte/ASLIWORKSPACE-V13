@@ -3578,10 +3578,8 @@ export function MarketplaceSettingsCard({ compact = false }) {
 
   const webhookUrl =
     typeof window !== "undefined"
-      ? `${window.location.origin}/api/marketplace/webhooks/${
-          cfg.payment_gateway_provider === "midtrans" ? "midtrans" : "payment"
-        }`
-      : "/api/marketplace/webhooks/midtrans";
+      ? `${window.location.origin}/api/payments/webhook`
+      : "/api/payments/webhook";
 
   const copyWebhookUrl = async () => {
     try {
@@ -4296,7 +4294,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   {/* Compact Webhook URL Copy Bar */}
                   <div className="flex items-center gap-2 rounded-xl border bg-surface px-3 py-2">
                     <Webhook size={14} className="text-sub shrink-0" />
-                    <span className="text-[11px] font-semibold text-sub shrink-0">Webhook:</span>
+                    <span className="text-[11px] font-semibold text-sub shrink-0">Webhook Gabungan:</span>
                     <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink select-all">
                       {webhookUrl}
                     </code>
@@ -4319,10 +4317,10 @@ export function MarketplaceSettingsCard({ compact = false }) {
                           className="rounded-md bg-surface2 px-2 py-0.5 font-semibold text-ink border"
                           data-testid="env-midtrans-is-production"
                         >
-                          MIDTRANS_IS_PRODUCTION={cfg.payment_gateway_env === "production" ? "true" : "false"}
+                          ENV: {cfg.payment_gateway_env === "production" ? "PRODUCTION" : "SANDBOX"}
                         </span>
                         <span className="rounded-md bg-surface2 px-2 py-0.5 text-sub border">
-                          KEY: {envDetected.MIDTRANS_SERVER_KEY ? "LIVE" : "SANDBOX"}
+                          KEY: {isLiveKeyReady ? "LIVE" : "SANDBOX"}
                         </span>
                       </div>
 

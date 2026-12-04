@@ -263,7 +263,7 @@ export function executeLeaveTaskDelegation(params: {
   let skippedProtectedCount = 0;
 
   for (const t of tasks) {
-    if (isTaskDoneOrClosed(db, t)) continue;
+    if (!t || t.sales_trashed || t.trashed || isTaskDoneOrClosed(db, t)) continue;
     if (!isUserActiveAssigneeOnTask(t, requesterId)) continue;
 
     // Enforce protected Sales Pipeline access boundary

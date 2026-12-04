@@ -38,6 +38,13 @@ import {
   SheetTitle,
   SheetDescription,
 } from "../../components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker, TimePicker } from "../../components/ui/date-picker";
 import { Avatar, MentionText } from "../../components/common";
@@ -620,6 +627,7 @@ export default function SalesDealDrawer({
   const [localApprovedTargets, setLocalApprovedTargets] = useState({});
   const [localFeedbackLogs, setLocalFeedbackLogs] = useState({ nda: null, pks: null, invoice: null });
   const [deleting, setDeleting] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   // Quick Meeting Awal state (when stage === "initial_meeting")
   const [quickMeeting, setQuickMeeting] = useState({
@@ -763,6 +771,7 @@ export default function SalesDealDrawer({
     if (!open) {
       activeSessionRef.current = "__closed__";
       dirtyFieldsRef.current.clear();
+      setConfirmDeleteOpen(false);
       return;
     }
 
@@ -1541,14 +1550,21 @@ export default function SalesDealDrawer({
     if (!deal?.id) return;
     setDeleting(true);
     try {
-      await api.delete(`/sales/deals/${deal.id}`);
+      const { data } = await api.delete(`/sales/deals/${deal.id}`);
       invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/tasks");
       clearCachedSalesOverview(me?.user_id);
-      toast.success(`Deal ${deal.company_name} dihapus dari pipeline`);
-      onDeleted?.(deal.id);
+      const trashedCount = Number(data?.trashed_tasks_count ?? deletePackageTasks.length ?? 0);
+      toast.success(
+        trashedCount > 0
+          ? `Deal ${deal.company_name} & ${trashedCount} tugas terkait dipindahkan ke Trash`
+          : `Deal ${deal.company_name} dipindahkan ke Trash`
+      );
+      setConfirmDeleteOpen(false);
+      onDeleted?.(deal.id, data);
       onClose?.();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal menghapus deal");
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal memindahkan deal ke Trash");
     } finally {
       setDeleting(false);
     }
@@ -1651,6 +1667,52 @@ export default function SalesDealDrawer({
     }
     return list;
   }, [deal]);
+
+  const deletePackageTasks = useMemo(() => {
+    const taskArr = Array.isArray(ctxTasks) ? ctxTasks : [];
+    const byId = new Map();
+    const kindLabelMap = {
+      next_action: "Follow-Up",
+      legal_nda: "Legal NDA",
+      legal_pks: "Legal PKS",
+      legal: "Legal",
+      finance: "Invoice",
+      escalation: "Eskalasi",
+    };
+
+    for (const item of linkedTaskList) {
+      if (!item?.id) continue;
+      const live = taskArr.find((t) => t && t.id === item.id);
+      if (live && (live.sales_trashed || live.trashed)) continue;
+      byId.set(String(item.id), {
+        id: String(item.id),
+        key: live?.key || live?.number_str || item.key || "Task",
+        title: live?.title || item.title || "",
+        kindLabel: item.kindLabel || kindLabelMap[item.kind] || "Tugas Terkait",
+      });
+    }
+
+    if (deal?.id) {
+      for (const t of taskArr) {
+        if (!t || !t.id || t.sales_trashed || t.trashed) continue;
+        if (t.sales_deal_id === deal.id || t.sales_trashed_deal_id === deal.id) {
+          const existing = byId.get(String(t.id));
+          if (!existing) {
+            byId.set(String(t.id), {
+              id: String(t.id),
+              key: t.key || t.number_str || "Task",
+              title: t.title || "",
+              kindLabel: kindLabelMap[t.sales_task_kind] || "Tugas Terkait",
+            });
+          } else if (!existing.title && t.title) {
+            existing.title = t.title;
+          }
+        }
+      }
+    }
+
+    return Array.from(byId.values());
+  }, [linkedTaskList, ctxTasks, deal?.id]);
 
   const syncedTaskPreviews = useMemo(() => {
     const taskArr = Array.isArray(ctxTasks) ? ctxTasks : [];
@@ -1906,6 +1968,7 @@ export default function SalesDealDrawer({
   };
 
   return (
+    <>
     <Sheet open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
       <SheetContent
         side="right"
@@ -3528,11 +3591,11 @@ export default function SalesDealDrawer({
                 <button
                   type="button"
                   disabled={deleting}
-                  onClick={handleDelete}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 sm:px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                  onClick={() => setConfirmDeleteOpen(true)}
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2.5 sm:px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
                 >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{deleting ? "Menghapus..." : "Hapus"}</span>
+                  <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                  <span>{deleting ? "Memindahkan..." : "Hapus"}</span>
                 </button>
               )}
             </div>
@@ -3563,5 +3626,88 @@ export default function SalesDealDrawer({
         </form>
       </SheetContent>
     </Sheet>
+
+    <Dialog
+      open={confirmDeleteOpen}
+      onOpenChange={(nextOpen) => !nextOpen && !deleting && setConfirmDeleteOpen(false)}
+    >
+      <DialogContent className="max-w-md rounded-2xl border border-border bg-surface p-0 overflow-hidden">
+        <DialogHeader className="border-b border-border bg-rose-50/60 px-5 py-4 text-left">
+          <div className="flex items-center gap-2 pr-6">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700">
+              <Trash2 className="h-4 w-4" />
+            </span>
+            <DialogTitle className="text-sm font-extrabold text-ink">
+              Pindahkan Deal ke Trash?
+            </DialogTitle>
+          </div>
+          <DialogDescription className="pt-1 text-xs leading-relaxed text-sub">
+            Deal <strong className="text-ink">{deal?.company_name || "ini"}</strong>{" "}
+            {deletePackageTasks.length > 0 ? (
+              <>
+                beserta <strong className="text-ink tabular-nums">{deletePackageTasks.length} tugas terkait</strong> akan dipindahkan sebagai 1 paket ke <strong className="text-ink">Trash</strong>. Item tidak langsung hilang permanen dan masih bisa dipulihkan dari tombol Trash.
+              </>
+            ) : (
+              <>
+                akan dipindahkan ke <strong className="text-ink">Trash</strong> dan disembunyikan dari Sales Pipeline aktif. Anda masih bisa memulihkan atau menghapus permanen melalui tombol Trash.
+              </>
+            )}
+          </DialogDescription>
+        </DialogHeader>
+
+        {deletePackageTasks.length > 0 && (
+          <div className="px-5 pt-3.5">
+            <div className="rounded-xl border border-border bg-surface2/35 p-3 space-y-2">
+              <div className="flex items-center justify-between text-[11px] font-bold text-sub">
+                <span className="inline-flex items-center gap-1.5">
+                  <ListTodo className="h-3.5 w-3.5 text-brand shrink-0" />
+                  Tugas dalam 1 paket yang ikut dipindahkan:
+                </span>
+                <span className="text-ink tabular-nums">{deletePackageTasks.length} tugas</span>
+              </div>
+              <div className="max-h-40 overflow-y-auto space-y-1.5">
+                {deletePackageTasks.map((pt) => (
+                  <div
+                    key={pt.id}
+                    className="flex items-center gap-2 rounded-lg border border-border/70 bg-surface px-2.5 py-1.5 text-xs"
+                  >
+                    <span className="inline-flex h-5 shrink-0 items-center rounded border border-brand/25 bg-brand/10 px-1.5 text-[10px] font-bold text-brand tabular-nums">
+                      {pt.key}
+                    </span>
+                    <span className="shrink-0 text-[10px] font-semibold text-sub">
+                      {pt.kindLabel}
+                    </span>
+                    {pt.title && (
+                      <span className="truncate font-medium text-ink">{pt.title}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <div className="flex items-center justify-end gap-2 px-5 py-4 bg-surface">
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={() => setConfirmDeleteOpen(false)}
+            className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={handleDelete}
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-rose-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+          >
+            <Trash2 className="h-3.5 w-3.5 shrink-0" />
+            <span>{deleting ? "Memindahkan..." : "Pindahkan ke Trash"}</span>
+          </button>
+        </div>
+      </DialogContent>
+    </Dialog>
+    </>
   );
 }

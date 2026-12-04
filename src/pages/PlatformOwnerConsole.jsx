@@ -355,6 +355,7 @@ export default function PlatformOwnerConsole() {
     enabled_channels: ["qris", "va_bca", "va_mandiri", "va_bni", "gopay", "ovo", "dana"],
   });
   const [busyAction, setBusyAction] = useState("");
+  const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [chartRange, setChartRange] = useState("realtime");
   const [lastUpdatedAt, setLastUpdatedAt] = useState("");
 
@@ -1627,7 +1628,7 @@ export default function PlatformOwnerConsole() {
                         </span>
                       </div>
                       <div className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2">
-                        <span className="font-semibold">Xendit Secret Key</span>
+                        <span className="font-semibold">Xendit Secret & Webhook Token</span>
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                             data?.gateway?.env_ready?.xendit
@@ -1635,8 +1636,44 @@ export default function PlatformOwnerConsole() {
                               : "bg-amber-100 text-amber-800"
                           }`}
                         >
-                          {data?.gateway?.env_ready?.xendit ? "Terpasang di Server" : "Belum Diset di Env"}
+                          {data?.gateway?.env_ready?.xendit
+                            ? data?.gateway?.env_ready?.xendit_webhook
+                              ? "Siap di Server"
+                              : "Key Ada · Token Belum"
+                            : "Belum Diset di Env"}
                         </span>
+                      </div>
+                    </div>
+
+                    <div className="pt-1.5">
+                      <p className="mb-1 text-[11px] font-bold text-sub">
+                        1 URL Webhook Gabungan (SaaS + Marketplace Lintas Room)
+                      </p>
+                      <div className="flex items-center gap-2 rounded-xl border bg-surface px-3 py-2">
+                        <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink select-all">
+                          {typeof window !== "undefined"
+                            ? `${window.location.origin}/api/payments/webhook`
+                            : "/api/payments/webhook"}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const url =
+                                typeof window !== "undefined"
+                                  ? `${window.location.origin}/api/payments/webhook`
+                                  : "/api/payments/webhook";
+                              await navigator.clipboard.writeText(url);
+                              setCopiedWebhook(true);
+                              toast.success("URL Webhook Gabungan disalin!");
+                              setTimeout(() => setCopiedWebhook(false), 1800);
+                            } catch {}
+                          }}
+                          className="inline-flex h-7 items-center gap-1 rounded-lg border bg-surface2 px-2.5 text-[11px] font-bold text-ink hover:bg-surface whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {copiedWebhook ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                          <span>{copiedWebhook ? "Disalin" : "Salin URL"}</span>
+                        </button>
                       </div>
                     </div>
                   </div>

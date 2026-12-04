@@ -356,7 +356,9 @@ export function AppProvider({ children }) {
       }).catch(() => {});
       return false;
     }
-    const normalized = incomingList.map((t) => enforceTaskApprovalInvariant(t));
+    const normalized = incomingList
+      .filter((t) => t && !t.sales_trashed && !t.trashed)
+      .map((t) => enforceTaskApprovalInvariant(t));
     setTasks(normalized);
     hydrateTasksWorkspaceCache({ tasks: normalized });
     scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache", rid), normalized);
@@ -1668,7 +1670,15 @@ export function AppProvider({ children }) {
               curMe?.department && incoming.department &&
               String(curMe.department).trim().toLowerCase() === String(incoming.department).trim().toLowerCase()
             );
-            if (isSuper || isInvolved || matchesDept) {
+            if (incoming.sales_trashed || incoming.trashed) {
+              setTasks((prev) => {
+                const list = Array.isArray(prev) ? prev : [];
+                const next = list.filter((x) => x.id !== incoming.id);
+                scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), next);
+                scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
+                return next;
+              });
+            } else if (isSuper || isInvolved || matchesDept) {
               setTasks((prev) => {
                 const list = Array.isArray(prev) ? prev : [];
                 const existing = list.find((x) => x.id === incoming.id);

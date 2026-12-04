@@ -1616,11 +1616,20 @@ export class SaaSPlatformManager {
   getGatewayStatusInfo() {
     const midtransReady = Boolean(process.env.MIDTRANS_SERVER_KEY && process.env.MIDTRANS_CLIENT_KEY);
     const xenditReady = Boolean(process.env.XENDIT_SECRET_KEY);
+    const xenditWebhookReady = Boolean(process.env.XENDIT_WEBHOOK_TOKEN);
     return {
       ...this.gatewayConfig,
       env_ready: {
         midtrans: midtransReady,
         xendit: xenditReady,
+        xendit_webhook: xenditWebhookReady,
+      },
+      webhook_paths: {
+        unified: "/api/payments/webhook",
+        midtrans: "/api/payments/webhook/midtrans",
+        xendit: "/api/payments/webhook/xendit",
+        billing_midtrans: "/api/billing/webhook/midtrans",
+        billing_xendit: "/api/billing/webhook/xendit",
       },
       display_label:
         this.gatewayConfig.mode === "sandbox"

@@ -34,6 +34,8 @@ import {
   syncSalesDealOnTaskStatusChange,
   syncSalesDealOnTaskLinkChange,
   syncSalesDealOnTaskAssignmentChange,
+  isSalesDealTrashed,
+  isTaskSalesTrashed,
 } from './src/server/salesPipeline.js';
 import {
   makeMeetingKey,
@@ -424,9 +426,11 @@ async function startServer() {
     hr_offerings: [],
     hr_leave_records: [],
     hr_contract_reminders: [],
+    sales_deals: [],
     deleted_user_ids: [],
     deleted_user_emails: [],
     deleted_task_ids: [],
+    deleted_sales_deal_ids: [],
     deleted_marketplace_listing_ids: [],
   };
   const db: Record<string, any> = createScopedDbProxy(defaultDb);
@@ -3333,6 +3337,8 @@ async function startServer() {
       p.startsWith('/platform-owner') ||
       p.startsWith('/saas') ||
       p.startsWith('/billing/webhook') ||
+      p.startsWith('/payments/webhook') ||
+      p.startsWith('/marketplace/webhooks') ||
       p === '/health';
 
     const resolvedRoom = resolveRequestRoomSlug(req);
@@ -4092,9 +4098,12 @@ async function startServer() {
       "marketplace_vouchers",
       "marketplace_carts",
       "marketplace_wishlists",
+      "sales_deals",
+      "sales_settings",
       "deleted_user_ids",
       "deleted_user_emails",
       "deleted_task_ids",
+      "deleted_sales_deal_ids",
       "deleted_checkpoint_template_ids",
       "deleted_marketplace_listing_ids",
       "deleted_entity_ids",
@@ -4576,12 +4585,14 @@ async function startServer() {
       "marketplace_orders",
       "marketplace_reviews",
       "marketplace_vouchers",
+      "sales_deals",
     ];
 
     const tombstoneArrayKeys = [
       "deleted_user_ids",
       "deleted_user_emails",
       "deleted_task_ids",
+      "deleted_sales_deal_ids",
       "deleted_checkpoint_template_ids",
       "deleted_marketplace_listing_ids",
       "deleted_entity_ids",
@@ -5333,11 +5344,18 @@ async function startServer() {
       new Set([...prevDelTaskIds, ...nextDelTaskIds].map((id: any) => String(id || "").trim()).filter(Boolean))
     );
 
+    const prevDelDealIds = Array.isArray(db.deleted_sales_deal_ids) ? db.deleted_sales_deal_ids : [];
+    const nextDelDealIds = Array.isArray(rawData.deleted_sales_deal_ids) ? rawData.deleted_sales_deal_ids : [];
+    db.deleted_sales_deal_ids = Array.from(
+      new Set([...prevDelDealIds, ...nextDelDealIds].map((id: any) => String(id || "").trim()).filter(Boolean))
+    );
+
     const prevDelEntityIds = [
       ...(Array.isArray(db.deleted_entity_ids) ? db.deleted_entity_ids : []),
       ...(Array.isArray(db.deleted_note_ids) ? db.deleted_note_ids : []),
       ...(Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : []),
       ...(Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : []),
+      ...db.deleted_sales_deal_ids,
     ];
     const nextDelEntityIds = [
       ...(Array.isArray(rawData.deleted_entity_ids) ? rawData.deleted_entity_ids : []),
@@ -5457,6 +5475,7 @@ async function startServer() {
       "marketplace_orders",
       "marketplace_reviews",
       "marketplace_vouchers",
+      "sales_deals",
     ];
     for (const key of idCollections) {
       if (Array.isArray(rawData[key]) && rawData[key].length > 0) {
@@ -9070,7 +9089,7 @@ async function startServer() {
     // Check done cards. If it's Sunday 23:00 WIB or card was completed prior to the last Sunday 23:00 WIB, archive it.
     let count = 0;
     db.tasks.forEach((t: any) => {
-      if (t.status === "done" && !t.archived) {
+      if (t && !isTaskSalesTrashed(t) && t.status === "done" && !t.archived) {
         // If completed date exists and has passed the weekly archive cut-off
         const completedAt = t.completed_at ? new Date(t.completed_at) : (t.updated_at ? new Date(t.updated_at) : now);
         const compUtc = completedAt.getTime() + (completedAt.getTimezoneOffset() * 60000);
@@ -9127,7 +9146,7 @@ async function startServer() {
     if (autoArchiveCheck() > 0 || healedOnRead) saveDbToFile();
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    let list = [...db.tasks];
+    let list = db.tasks.filter((t: any) => t && !isTaskSalesTrashed(t));
     const { view, project_id, board_id, assignee_id, priority, label, department, item_type, q, month, archived, include_archived, report_year, report_month } = req.query;
 
     const isArchiveView = view === "archived" || archived === "true";
@@ -9148,7 +9167,7 @@ async function startServer() {
     if (cpRev !== lastCheckpointNotifyRev || cpLen !== lastCheckpointNotifyLen) {
       let checkpointSynced = false;
       (db.tasks || []).forEach((taskItem: any) => {
-        if (!taskItem || taskItem.archived || !Array.isArray(taskItem.checkpoints) || taskItem.checkpoints.length === 0) return;
+        if (!taskItem || taskItem.archived || isTaskSalesTrashed(taskItem) || !Array.isArray(taskItem.checkpoints) || taskItem.checkpoints.length === 0) return;
         const activeIdx = taskItem.checkpoints.findIndex((c: any) => !c.done);
         taskItem.checkpoints.forEach((c: any, idx: number) => {
           const isReached = !c.done && idx === activeIdx;
@@ -10058,7 +10077,7 @@ async function startServer() {
     const now = new Date();
     let archivedCount = 0;
     db.tasks.forEach((t: any) => {
-      if (t.status === "done" && !t.archived) {
+      if (t && !isTaskSalesTrashed(t) && t.status === "done" && !t.archived) {
         t.archived = true;
         t.archived_at = t.archived_at || now.toISOString();
         t.archived_month = t.archived_month || now.toISOString().slice(0, 7);
@@ -10124,7 +10143,7 @@ async function startServer() {
 
     const deletedIds: string[] = [];
     db.tasks = (db.tasks || []).filter((t: any) => {
-      if (!t || !t.archived || !targetIds.has(String(t.id))) return true;
+      if (!t || isTaskSalesTrashed(t) || !t.archived || !targetIds.has(String(t.id))) return true;
       if (!isTaskAccessible(t, reqUser)) return true;
       if (!isRequestor(t, reqUser.user_id)) return true;
       deletedIds.push(t.id);
@@ -10173,7 +10192,7 @@ async function startServer() {
     }
 
     const monthTasks = (db.tasks || []).filter(
-      (t: any) => t && t.archived === true && getTaskArchiveMonthKey(t) === month && isTaskAccessible(t, reqUser)
+      (t: any) => t && !isTaskSalesTrashed(t) && t.archived === true && getTaskArchiveMonthKey(t) === month && isTaskAccessible(t, reqUser)
     );
     if (monthTasks.length === 0) {
       return res.status(404).json({ detail: "Tidak ada tugas arsip pada folder bulan tersebut." });
@@ -10308,7 +10327,7 @@ async function startServer() {
       let deletedCount = 0;
       const monthDeletedIds: string[] = [];
       db.tasks = (db.tasks || []).filter((t: any) => {
-        if (t && t.archived === true && getTaskArchiveMonthKey(t) === reqObj.month) {
+        if (t && !isTaskSalesTrashed(t) && t.archived === true && getTaskArchiveMonthKey(t) === reqObj.month) {
           deletedCount++;
           if (t.id) monthDeletedIds.push(String(t.id));
           return false;
@@ -10386,7 +10405,7 @@ async function startServer() {
     let updated = 0;
     if (Array.isArray(ids) && patch && typeof patch === "object") {
       ids.forEach((id: string) => {
-        const t = db.tasks.find((x: any) => x.id === id);
+        const t = db.tasks.find((x: any) => x.id === id && !isTaskSalesTrashed(x));
         if (t && isTaskAccessible(t, reqUser)) {
           enforceTaskSaklekDone(t);
           const isLocked = getTaskApprovedList(t).length >= 2;
@@ -10477,7 +10496,7 @@ async function startServer() {
       return false;
     };
     let list = db.tasks.filter((t: any) => {
-      if (!isTaskAccessible(t, user)) return false;
+      if (!t || isTaskSalesTrashed(t) || !isTaskAccessible(t, user)) return false;
       if (includeArchivedOnly) return Boolean(t.archived);
       if (includeAllArchiveStates) return true;
       return !t.archived;
@@ -10590,7 +10609,7 @@ async function startServer() {
   app.get("/api/tasks/:id", (req, res) => {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(t, user)) {
       return res.status(403).json({ detail: "Akses ditolak. Tugas ini hanya dapat diakses oleh divisi terkait atau anggota terundang." });
@@ -10630,7 +10649,7 @@ async function startServer() {
   app.patch("/api/tasks/:id", (req, res) => {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(t, user)) {
       return res.status(403).json({ detail: "Akses ditolak. Anda tidak memiliki izin untuk mengedit tugas divisi lain." });
@@ -11490,7 +11509,7 @@ async function startServer() {
   app.post("/api/tasks/:id/assignment-response", (req, res) => {
     const curUser = getReqUser(req);
     if (!curUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Tugas tidak ditemukan." });
 
     const decision = String(req.body?.decision || "").trim().toLowerCase();
@@ -11791,7 +11810,7 @@ async function startServer() {
   app.delete("/api/tasks/:id/pending-assignees/:userId", (req, res) => {
     const curUser = getReqUser(req);
     if (!curUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Tugas tidak ditemukan." });
     if (!isTaskAccessible(t, curUser)) {
       return res.status(403).json({ detail: "Akses ditolak." });
@@ -11857,7 +11876,7 @@ async function startServer() {
   app.post("/api/tasks/:id/checkpoints/:cpId/notify", (req, res) => {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(t, actor)) {
       return res.status(403).json({ detail: "Akses ditolak." });
@@ -11887,7 +11906,7 @@ async function startServer() {
   app.delete("/api/tasks/:id", (req, res) => {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(t, user)) {
       return res.status(403).json({ detail: "Akses ditolak. Anda tidak memiliki izin untuk menghapus tugas divisi lain." });
@@ -11915,7 +11934,7 @@ async function startServer() {
   app.post("/api/tasks/:id/comments", (req, res) => {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(t, actor)) {
       return res.status(403).json({ detail: "Akses ditolak." });
@@ -12066,7 +12085,7 @@ async function startServer() {
   app.patch("/api/tasks/:id/comments/:commentId", (req, res) => {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const t = db.tasks.find((x: any) => x.id === req.params.id);
+    const t = db.tasks.find((x: any) => x.id === req.params.id && !isTaskSalesTrashed(x));
     if (!t) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(t, actor)) return res.status(403).json({ detail: "Akses ditolak." });
     const c = (t.comments || []).find((x: any) => x.id === req.params.commentId);
@@ -12154,7 +12173,7 @@ async function startServer() {
         if (!canUserAccessProject(user, p, linkedBoard)) return null;
         const boardId = p.board_id || linkedBoard?.id || null;
         const tasks = tasksAll.filter(
-          (t: any) => !t.archived && (t.project_id === p.id || (boardId && t.board_id === boardId))
+          (t: any) => !t.archived && !isTaskSalesTrashed(t) && (t.project_id === p.id || (boardId && t.board_id === boardId))
         );
         const task_done = tasks.filter((t: any) => t.status === "done").length;
         const task_total = tasks.length;
@@ -12195,7 +12214,7 @@ async function startServer() {
     }
     const boardId = p.board_id || linkedBoard?.id || null;
     const tasks = (db.tasks || []).filter(
-      (t: any) => !t.archived && (t.project_id === p.id || (boardId && t.board_id === boardId))
+      (t: any) => !t.archived && !isTaskSalesTrashed(t) && (t.project_id === p.id || (boardId && t.board_id === boardId))
     );
     const task_done = tasks.filter((t: any) => t.status === "done").length;
     const task_total = tasks.length;
@@ -12335,7 +12354,7 @@ async function startServer() {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
 
-    const activeTasks = (db.tasks || []).filter((t: any) => t && !t.archived);
+    const activeTasks = (db.tasks || []).filter((t: any) => t && !t.archived && !isTaskSalesTrashed(t));
     const countsByBoardId: Record<string, number> = {};
     const countsByDeptNoBoard: Record<string, number> = {};
     activeTasks.forEach((t: any) => {
@@ -13116,7 +13135,7 @@ async function startServer() {
     };
 
     const allBoards = Array.isArray(db.boards) ? db.boards : [];
-    const allDbTasks = Array.isArray(db.tasks) ? db.tasks : [];
+    const allDbTasks = (Array.isArray(db.tasks) ? db.tasks : []).filter((t: any) => !isTaskSalesTrashed(t));
     const allDbUsers = Array.isArray(db.users) ? db.users : [];
 
     const taskMatchesBoard = (t: any, b: any) => {
@@ -15940,7 +15959,7 @@ async function startServer() {
 
     const mapAccessibleTasks = (slimForCore: boolean) =>
       (db.tasks || [])
-        .filter((t: any) => !t.archived && isTaskAccessible(t, reqUser))
+        .filter((t: any) => !t.archived && !isTaskSalesTrashed(t) && isTaskAccessible(t, reqUser))
         .map((t: any) => {
           const reqIds = Array.isArray(t.requestor_ids) && t.requestor_ids.length
             ? t.requestor_ids
@@ -16008,7 +16027,7 @@ async function startServer() {
     const boardCounts: Record<string, number> = {};
     const deptNoBoardCounts: Record<string, number> = {};
     (db.tasks || []).forEach((t: any) => {
-      if (!t || t.archived) return;
+      if (!t || t.archived || isTaskSalesTrashed(t)) return;
       if (t.board_id) {
         boardCounts[t.board_id] = (boardCounts[t.board_id] || 0) + 1;
       } else {
@@ -16120,9 +16139,9 @@ async function startServer() {
               departments: Array.isArray(db.workspace.divisions) ? db.workspace.divisions.length : 0,
               groups: db.conversations.filter((c: any) => c.type === "group").length,
               active_projects: db.projects.filter((p: any) => p.status === "active").length,
-              open_tasks: db.tasks.filter((t: any) => t.status !== "done" && !t.archived).length,
+              open_tasks: db.tasks.filter((t: any) => !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived).length,
               overdue_tasks: db.tasks.filter(
-                (t: any) => t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline).getTime() < nowMs
+                (t: any) => !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline).getTime() < nowMs
               ).length,
             },
             audit_logs: (db.audit_logs || []).slice(0, 100).map((log: any) => ({
@@ -17846,7 +17865,7 @@ async function startServer() {
   app.post("/api/tasks/:id/share", (req, res) => {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const task = db.tasks.find((t: any) => t.id === req.params.id);
+    const task = db.tasks.find((t: any) => t.id === req.params.id && !isTaskSalesTrashed(t));
     if (!task) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(task, actor)) return res.status(403).json({ detail: "Anda tidak memiliki akses ke tugas ini." });
     const { conversation_id } = req.body;
@@ -17949,7 +17968,7 @@ async function startServer() {
   app.post("/api/tasks/:id/approval", (req, res) => {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const task = db.tasks.find((t: any) => t.id === req.params.id);
+    const task = db.tasks.find((t: any) => t.id === req.params.id && !isTaskSalesTrashed(t));
     if (!task) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(task, actor)) return res.status(403).json({ detail: "Anda tidak memiliki akses ke tugas ini." });
     const { decision, note } = req.body;
@@ -18280,8 +18299,8 @@ async function startServer() {
     const departmentsCount = db.workspace.divisions?.length || 4;
     const groupsCount = db.conversations.filter((c: any) => c.type === "group").length;
     const activeProjectsCount = db.projects.filter((p: any) => p.status === "active").length;
-    const openTasksCount = db.tasks.filter((t: any) => t.status !== "done" && !t.archived).length;
-    const overdueTasksCount = db.tasks.filter((t: any) => t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline) < new Date()).length;
+    const openTasksCount = db.tasks.filter((t: any) => !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived).length;
+    const overdueTasksCount = db.tasks.filter((t: any) => !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline) < new Date()).length;
 
     res.json({
       total_employees: totalEmployees,
@@ -18556,7 +18575,7 @@ async function startServer() {
       matchedUsers.push(reqUser);
     }
 
-    const activeTasks = (db.tasks || []).filter((t: any) => t && !t.archived);
+    const activeTasks = (db.tasks || []).filter((t: any) => t && !t.archived && !isTaskSalesTrashed(t));
     const totalTasks = activeTasks.length;
     const doneTasks = activeTasks.filter((t: any) => t.status === "done").length;
     const inProgressTasks = activeTasks.filter((t: any) => t.status === "in_progress" || t.status === "in_review" || t.status === "review").length;
@@ -20844,7 +20863,14 @@ async function startServer() {
     });
   });
 
-  registerMarketplaceRoutes(app, { db, getReqUser, saveDbToFile, broadcast, createNotification });
+  const marketplaceWebhookHandler = registerMarketplaceRoutes(app, {
+    db,
+    getReqUser,
+    saveDbToFile,
+    broadcast,
+    createNotification,
+    handleExternalGatewayWebhook: (opts) => handleUnifiedGatewayWebhook(opts),
+  });
 
   registerHrHubRoutes(app, {
     db,
@@ -20866,6 +20892,7 @@ async function startServer() {
     broadcast,
     createNotification,
     normalizeEmployeeOrgLevel,
+    recordDeletedIds: recordServerDeletedIds,
     sendTaskAssignmentInvites,
   });
 
@@ -22642,7 +22669,7 @@ async function startServer() {
         .slice(0, 6)
         .map((u: any) => sanitizeUser(u)),
       tasks: (db.tasks || [])
-        .filter((t: any) => isTaskAccessible(t, reqUser) && `${t.title} ${t.number_str || ""}`.toLowerCase().includes(q))
+        .filter((t: any) => !isTaskSalesTrashed(t) && isTaskAccessible(t, reqUser) && `${t.title} ${t.number_str || ""}`.toLowerCase().includes(q))
         .slice(0, 6),
       groups: (db.conversations || [])
         .filter((c: any) => c.type === "group" && canSeeConv(c) && (c.name || "").toLowerCase().includes(q))
@@ -23797,6 +23824,7 @@ async function startServer() {
             status: "pending" as const,
             created_at: nowIso,
             snap_url: data.invoice_url,
+            external_invoice_id: data.id,
           };
           saas.transactions.unshift(tx);
           saas.savePlatformState();
@@ -23871,53 +23899,250 @@ async function startServer() {
     });
   });
 
-  app.post("/api/billing/webhook/midtrans", (req, res) => {
-    const { order_id, status_code, gross_amount, signature_key, transaction_status, fraud_status } = req.body || {};
-    const serverKey = process.env.MIDTRANS_SERVER_KEY || "";
-    if (!serverKey) return res.status(503).json({ detail: "Midtrans webhook belum dikonfigurasi." });
-    const expectedSig = crypto
-      .createHash("sha512")
-      .update(`${order_id}${status_code}${gross_amount}${serverKey}`)
-      .digest("hex");
-    if (String(signature_key || "") !== expectedSig) {
-      return res.status(403).json({ detail: "Invalid Midtrans signature" });
+  app.post("/api/billing/check-status", async (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser || reqUser.role !== "super_admin") {
+      return res.status(403).json({ detail: "Menu Langganan & Kuota hanya berlaku untuk Super Admin." });
     }
-    const tx = saas.transactions.find((t) => t.invoice_no === order_id);
-    if (tx) {
-      const isSettled =
-        transaction_status === "settlement" ||
-        (transaction_status === "capture" && fraud_status === "accept");
-      if (isSettled) {
-        tx.status = "paid";
-        tx.paid_at = new Date().toISOString();
-        activateRoomSubscription(tx.room_slug, tx.plan_id, tx.billing_cycle);
-      } else if (["deny", "cancel", "expire"].includes(String(transaction_status))) {
-        tx.status = "failed";
-        saas.savePlatformState();
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    const { transaction_id } = req.body || {};
+    const tx: any = saas.transactions.find((t) => t.id === transaction_id && t.room_slug === activeSlug);
+    if (!tx) {
+      return res.status(404).json({ detail: "Transaksi tidak ditemukan." });
+    }
+    if (tx.status === "paid") {
+      return res.json({ paid: true, transaction: tx, workspace: db.workspace });
+    }
+    if (tx.gateway_mode !== "live") {
+      return res.status(400).json({ detail: "Gunakan tombol konfirmasi Sandbox untuk transaksi lokal." });
+    }
+
+    if (tx.gateway_provider === "midtrans") {
+      const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+      if (!serverKey) return res.status(503).json({ detail: "MIDTRANS_SERVER_KEY belum dikonfigurasi." });
+      try {
+        const apiBase = saas.gatewayConfig.midtrans_is_production
+          ? "https://api.midtrans.com"
+          : "https://api.sandbox.midtrans.com";
+        const authBasic = Buffer.from(`${serverKey}:`).toString("base64");
+        const resp = await fetch(`${apiBase}/v2/${encodeURIComponent(tx.invoice_no)}/status`, {
+          method: "GET",
+          headers: { Accept: "application/json", Authorization: `Basic ${authBasic}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return res.json({ paid: false, transaction: tx, detail: "Menunggu pembayaran diselesaikan di Midtrans." });
+        const data: any = await resp.json();
+        const st = String(data?.transaction_status || "").toLowerCase();
+        const fraud = String(data?.fraud_status || "accept").toLowerCase();
+        if (st === "settlement" || (st === "capture" && fraud === "accept")) {
+          tx.status = "paid";
+          tx.paid_at = new Date().toISOString();
+          activateRoomSubscription(tx.room_slug, tx.plan_id, tx.billing_cycle);
+          return res.json({ paid: true, transaction: tx, workspace: db.workspace });
+        }
+        if (["deny", "cancel", "expire"].includes(st)) {
+          tx.status = "failed";
+          saas.savePlatformState();
+          return res.status(400).json({ detail: `Transaksi Midtrans berstatus ${st}. Silakan buat tagihan baru.` });
+        }
+        return res.json({ paid: false, transaction: tx, detail: "Pembayaran belum diselesaikan di Midtrans." });
+      } catch {
+        return res.status(502).json({ detail: "Gagal terhubung ke server Midtrans." });
       }
     }
-    res.json({ ok: true });
+
+    if (tx.gateway_provider === "xendit") {
+      const xenditKey = (process.env.XENDIT_SECRET_KEY || "").trim();
+      if (!xenditKey) return res.status(503).json({ detail: "XENDIT_SECRET_KEY belum dikonfigurasi." });
+      try {
+        const authBasic = Buffer.from(`${xenditKey}:`).toString("base64");
+        const invId = String(tx.external_invoice_id || "").trim();
+        const url = invId
+          ? `https://api.xendit.co/v2/invoices/${encodeURIComponent(invId)}`
+          : `https://api.xendit.co/v2/invoices?external_id=${encodeURIComponent(tx.invoice_no)}`;
+        const resp = await fetch(url, {
+          method: "GET",
+          headers: { Accept: "application/json", Authorization: `Basic ${authBasic}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!resp.ok) return res.json({ paid: false, transaction: tx, detail: "Menunggu pembayaran di Xendit." });
+        const raw: any = await resp.json();
+        const data = Array.isArray(raw) ? raw[0] : raw;
+        const st = String(data?.status || "").toUpperCase();
+        if (st === "PAID" || st === "SETTLED") {
+          tx.status = "paid";
+          tx.paid_at = new Date().toISOString();
+          activateRoomSubscription(tx.room_slug, tx.plan_id, tx.billing_cycle);
+          return res.json({ paid: true, transaction: tx, workspace: db.workspace });
+        }
+        if (st === "EXPIRED") {
+          tx.status = "failed";
+          saas.savePlatformState();
+          return res.status(400).json({ detail: "Invoice Xendit telah kedaluwarsa. Silakan buat tagihan baru." });
+        }
+        return res.json({ paid: false, transaction: tx, detail: "Invoice Xendit masih menunggu pembayaran." });
+      } catch {
+        return res.status(502).json({ detail: "Gagal terhubung ke server Xendit." });
+      }
+    }
+
+    return res.json({ paid: false, transaction: tx });
+  });
+
+  function safeTimingEqualWebhook(a: string, b: string): boolean {
+    const bufA = Buffer.from(String(a || ""), "utf8");
+    const bufB = Buffer.from(String(b || ""), "utf8");
+    if (bufA.length === 0 || bufA.length !== bufB.length) return false;
+    return crypto.timingSafeEqual(bufA, bufB);
+  }
+
+  function handleUnifiedGatewayWebhook(opts: {
+    payload: any;
+    headers: Record<string, any>;
+    providerHint?: string;
+  }): { status: number; body: Record<string, any> } {
+    const payload = opts.payload && typeof opts.payload === "object" ? opts.payload : {};
+    const headers = opts.headers && typeof opts.headers === "object" ? opts.headers : {};
+    const hasXenditHeader = headers["x-callback-token"] !== undefined;
+    const provider = String(
+      opts.providerHint ||
+        (hasXenditHeader || (payload.external_id && !payload.signature_key) ? "xendit" : "midtrans")
+    )
+      .trim()
+      .toLowerCase();
+
+    if (provider === "xendit") {
+      const expectedTok = (process.env.XENDIT_WEBHOOK_TOKEN || "").trim();
+      const providedTok = String(headers["x-callback-token"] || "").trim();
+      if (!expectedTok) {
+        return { status: 503, body: { detail: "Xendit webhook token belum dikonfigurasi." } };
+      }
+      if (!safeTimingEqualWebhook(providedTok, expectedTok)) {
+        return { status: 403, body: { detail: "Invalid Xendit callback token" } };
+      }
+    } else {
+      const serverKey = (process.env.MIDTRANS_SERVER_KEY || "").trim();
+      if (!serverKey) {
+        return { status: 503, body: { detail: "Midtrans webhook belum dikonfigurasi." } };
+      }
+      const orderIdRaw = String(payload.order_id || "");
+      const statusCodeRaw = String(payload.status_code || "");
+      const grossAmountRaw = String(payload.gross_amount ?? "");
+      const providedSig = String(payload.signature_key || "").trim().toLowerCase();
+      const expectedSig = crypto
+        .createHash("sha512")
+        .update(`${orderIdRaw}${statusCodeRaw}${grossAmountRaw}${serverKey}`)
+        .digest("hex");
+      if (!safeTimingEqualWebhook(providedSig, expectedSig)) {
+        return { status: 403, body: { status_code: "403", status_message: "Invalid Midtrans signature_key" } };
+      }
+    }
+
+    const refId = String(payload.order_id || payload.external_id || payload.order_number || "").trim();
+
+    // 1. Check SaaS Subscription Invoice (INV-... or matching saas.transactions)
+    const saasTx = saas.transactions.find((t) => t.invoice_no === refId || t.id === refId);
+    if (saasTx) {
+      if (provider === "xendit") {
+        const st = String(payload.status || "").toUpperCase();
+        if (st === "PAID" || st === "SETTLED") {
+          saasTx.status = "paid";
+          saasTx.paid_at = new Date().toISOString();
+          activateRoomSubscription(saasTx.room_slug, saasTx.plan_id, saasTx.billing_cycle);
+        } else if (st === "EXPIRED") {
+          saasTx.status = "failed";
+          saas.savePlatformState();
+        }
+      } else {
+        const txSt = String(payload.transaction_status || "").toLowerCase();
+        const fraudSt = String(payload.fraud_status || "accept").toLowerCase();
+        const isSettled = txSt === "settlement" || (txSt === "capture" && fraudSt === "accept");
+        if (isSettled) {
+          saasTx.status = "paid";
+          saasTx.paid_at = new Date().toISOString();
+          activateRoomSubscription(saasTx.room_slug, saasTx.plan_id, saasTx.billing_cycle);
+        } else if (["deny", "cancel", "expire"].includes(txSt)) {
+          saasTx.status = "failed";
+          saas.savePlatformState();
+        }
+      }
+      return {
+        status: 200,
+        body: { ok: true, scope: "saas", invoice_no: saasTx.invoice_no, status: saasTx.status },
+      };
+    }
+
+    // 2. Scan all active rooms for a matching Marketplace order
+    const candidateSlugs = Array.from(new Set([DEFAULT_ROOM_SLUG, ...Object.keys(saas.roomsMeta || {})]));
+    let targetSlug = DEFAULT_ROOM_SLUG;
+    let targetRoomDb = saas.getRoomDb(DEFAULT_ROOM_SLUG);
+    if (refId) {
+      for (const slug of candidateSlugs) {
+        const rdb = saas.getRoomDb(slug);
+        const found = (rdb?.marketplace_orders || []).find(
+          (o: any) => o && (o.order_number === refId || o.id === refId)
+        );
+        if (found) {
+          targetSlug = slug;
+          targetRoomDb = rdb;
+          break;
+        }
+      }
+    }
+
+    const mktResult = roomAls.run({ slug: targetSlug, db: targetRoomDb }, () =>
+      marketplaceWebhookHandler.processGatewayWebhook(payload, provider, true, headers)
+    );
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        status_code: "200",
+        status_message: "OK",
+        scope: mktResult.order ? "marketplace" : "ping",
+        room_slug: targetSlug,
+        order_number: mktResult.logEntry?.order_number || refId,
+        transaction_status: mktResult.logEntry?.transaction_status || "ok",
+      },
+    };
+  }
+
+  // Unified Payment Gateway Webhook Endpoints (1 URL for both SaaS Billing & Multi-Room Marketplace)
+  app.post("/api/payments/webhook", (req, res) => {
+    const out = handleUnifiedGatewayWebhook({
+      payload: req.body || {},
+      headers: req.headers || {},
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  app.post("/api/payments/webhook/:provider", (req, res) => {
+    const prov = String(req.params.provider || "").trim().toLowerCase();
+    const out = handleUnifiedGatewayWebhook({
+      payload: req.body || {},
+      headers: req.headers || {},
+      providerHint: prov === "xendit" ? "xendit" : prov === "midtrans" ? "midtrans" : undefined,
+    });
+    res.status(out.status).json(out.body);
+  });
+
+  app.post("/api/billing/webhook/midtrans", (req, res) => {
+    const out = handleUnifiedGatewayWebhook({
+      payload: req.body || {},
+      headers: req.headers || {},
+      providerHint: "midtrans",
+    });
+    res.status(out.status).json(out.body);
   });
 
   app.post("/api/billing/webhook/xendit", (req, res) => {
-    const expectedTok = process.env.XENDIT_WEBHOOK_TOKEN || "";
-    const providedTok = String(req.headers?.["x-callback-token"] || "");
-    if (!expectedTok || providedTok !== expectedTok) {
-      return res.status(403).json({ detail: "Invalid Xendit callback token" });
-    }
-    const { external_id, status } = req.body || {};
-    const tx = saas.transactions.find((t) => t.invoice_no === external_id);
-    if (tx) {
-      if (String(status).toUpperCase() === "PAID" || String(status).toUpperCase() === "SETTLED") {
-        tx.status = "paid";
-        tx.paid_at = new Date().toISOString();
-        activateRoomSubscription(tx.room_slug, tx.plan_id, tx.billing_cycle);
-      } else if (String(status).toUpperCase() === "EXPIRED") {
-        tx.status = "failed";
-        saas.savePlatformState();
-      }
-    }
-    res.json({ ok: true });
+    const out = handleUnifiedGatewayWebhook({
+      payload: req.body || {},
+      headers: req.headers || {},
+      providerHint: "xendit",
+    });
+    res.status(out.status).json(out.body);
   });
 
   // ---- Platform Owner Console (Superpower Admin) ----

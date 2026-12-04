@@ -12,11 +12,118 @@ export interface SalesPipelineDeps {
   createNotification: (payload: any) => any;
   normalizeEmployeeOrgLevel: (lvl: any) => string | null;
   createAuditLog?: (actorId: string, action: string, meta?: any) => void;
+  recordDeletedIds?: (ids: (string | undefined | null)[], specificKey?: string) => void;
   sendTaskAssignmentInvites?: (
     task: any,
     rawTargetIds: string[],
     actor: any
   ) => Array<{ user_id: string; name: string; invite_id: string; conversation_id: string; message_id: string }>;
+}
+
+export function isSalesDealTrashed(deal: any): boolean {
+  return Boolean(deal && (deal.trashed === true || deal.deleted === true));
+}
+
+export function isTaskSalesTrashed(task: any): boolean {
+  return Boolean(task && (task.sales_trashed === true || task.trashed === true));
+}
+
+const LINKED_TASK_KIND_LABELS: Record<string, string> = {
+  next_action: "Follow-Up",
+  legal_nda: "Legal NDA",
+  legal_pks: "Legal PKS",
+  legal: "Legal",
+  finance: "Invoice",
+  escalation: "Eskalasi",
+};
+
+function resolvePackagedTaskKind(task: any, deal: any): string {
+  const lt = deal?.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
+  for (const k of ["next_action", "legal_nda", "legal_pks", "legal", "finance", "escalation"]) {
+    if (lt[`${k}_task_id`] && lt[`${k}_task_id`] === task?.id) return k;
+  }
+  if (task?.sales_task_kind) return String(task.sales_task_kind);
+  return "next_action";
+}
+
+export function collectDealPackagedTasks(db: Record<string, any>, deal: any): any[] {
+  if (!deal || !Array.isArray(db.tasks)) return [];
+  const dealId = String(deal.id || "").trim();
+  if (!dealId) return [];
+
+  const linkedIds = new Set<string>();
+  if (deal.primary_task_id) linkedIds.add(String(deal.primary_task_id));
+  if (Array.isArray(deal.trashed_task_ids)) {
+    for (const id of deal.trashed_task_ids) {
+      if (id) linkedIds.add(String(id));
+    }
+  }
+  const lt = deal.linked_tasks;
+  if (lt && typeof lt === "object" && !Array.isArray(lt)) {
+    for (const [k, v] of Object.entries(lt)) {
+      if (k.endsWith("_task_id") && typeof v === "string" && v.trim()) {
+        linkedIds.add(v.trim());
+      }
+    }
+  }
+
+  const out: any[] = [];
+  const seen = new Set<string>();
+  for (const t of db.tasks) {
+    if (!t || !t.id) continue;
+    const tid = String(t.id);
+    if (seen.has(tid)) continue;
+    if (
+      t.sales_deal_id === dealId ||
+      t.sales_trashed_deal_id === dealId ||
+      linkedIds.has(tid)
+    ) {
+      seen.add(tid);
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+function buildPackagedTaskPreviews(db: Record<string, any>, deal: any, packagedTasks: any[]) {
+  const boards = Array.isArray(db.boards) ? db.boards : [];
+  return packagedTasks.map((t: any) => {
+    const kind = resolvePackagedTaskKind(t, deal);
+    const board = t.board_id ? boards.find((b: any) => b && b.id === t.board_id) : null;
+    return {
+      id: t.id,
+      key: t.key || t.number_str || "Task",
+      title: t.title || "Tugas terkait deal",
+      kind,
+      kind_label: LINKED_TASK_KIND_LABELS[kind] || "Tugas",
+      status: t.status || "todo",
+      archived: Boolean(t.archived),
+      board_id: t.board_id || null,
+      board_name: board?.name || board?.department || t.department || "",
+    };
+  });
+}
+
+function canViewDealInSales(deal: any, reqUser: any, roleInfo: any): boolean {
+  if (!deal || !reqUser?.user_id) return false;
+  if (roleInfo?.canViewAllDeals) return true;
+  const uid = reqUser.user_id;
+  return Boolean(
+    deal.sales_owner_id === uid ||
+      deal.created_by === uid ||
+      deal.legal_pic_id === uid ||
+      deal.finance_pic_id === uid ||
+      deal.legal_tracker?.nda?.pic_user_id === uid ||
+      deal.legal_tracker?.pks?.pic_user_id === uid ||
+      deal.invoice_tracker?.pic_finance_id === uid
+  );
+}
+
+function canModifyDealLifecycle(deal: any, reqUser: any, roleInfo: any): boolean {
+  if (!deal || !reqUser?.user_id) return false;
+  if (roleInfo?.canManageSettings) return true;
+  const uid = reqUser.user_id;
+  return Boolean(deal.sales_owner_id === uid || deal.created_by === uid);
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1015,7 +1122,7 @@ export function syncLinkedTasksStatusForDeal(
   } = {}
 ): any[] {
   const { db, broadcast } = deps;
-  if (!deal || !Array.isArray(db.tasks)) return [];
+  if (!deal || isSalesDealTrashed(deal) || !Array.isArray(db.tasks)) return [];
   if (!deal.linked_tasks || typeof deal.linked_tasks !== "object" || Array.isArray(deal.linked_tasks)) {
     deal.linked_tasks = {};
   }
@@ -1037,7 +1144,7 @@ export function syncLinkedTasksStatusForDeal(
     if (kind === "next_action" && opts.skipNextAction) continue;
     const tid = deal.linked_tasks[`${kind}_task_id`];
     if (!tid) continue;
-    const task = db.tasks.find((t: any) => t && t.id === tid && !t.archived);
+    const task = db.tasks.find((t: any) => t && t.id === tid && !t.archived && !isTaskSalesTrashed(t));
     if (!task) continue;
 
     const taskBoard =
@@ -1302,7 +1409,7 @@ export function upsertSalesDealTask(
   let existingTaskId = deal.linked_tasks[idField];
   // Legacy migration: if a deal only had generic `legal_task_id`, reuse it for NDA/PKS if title matches or no split yet
   if (!existingTaskId && (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") && deal.linked_tasks.legal_task_id) {
-    const legacyTask = db.tasks.find((t: any) => t && t.id === deal.linked_tasks.legal_task_id && !t.archived);
+    const legacyTask = db.tasks.find((t: any) => t && t.id === deal.linked_tasks.legal_task_id && !t.archived && !isTaskSalesTrashed(t));
     if (legacyTask) {
       const legacyTitle = String(legacyTask.title || "").toUpperCase();
       const matchesNda = legacyTitle.includes("NDA") && canonicalKind === "legal_nda";
@@ -1316,7 +1423,7 @@ export function upsertSalesDealTask(
   }
 
   const existingTask = existingTaskId
-    ? db.tasks.find((t: any) => t && t.id === existingTaskId && !t.archived)
+    ? db.tasks.find((t: any) => t && t.id === existingTaskId && !t.archived && !isTaskSalesTrashed(t))
     : null;
 
   const prevAssigneeIds: string[] = existingTask
@@ -1656,7 +1763,7 @@ function syncAutoDepartmentTasksForDeal(
   const results: Array<{ task: any; created: boolean; board: any; canonicalKind: string }> = [];
   const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
   const hasActiveTask = (tid?: string | null) =>
-    Boolean(tid && allTasks.some((t: any) => t && t.id === tid && !t.archived));
+    Boolean(tid && allTasks.some((t: any) => t && t.id === tid && !t.archived && !isTaskSalesTrashed(t)));
 
   // Legal NDA, Legal PKS, and Finance Invoice tasks are only created explicitly when Sales
   // clicks "Klik Buat Task ..." so broadcast invites are sent intentionally and never double-created.
@@ -1704,9 +1811,9 @@ export function syncSalesDealOnTaskStatusChange(
   isDone: boolean,
   broadcast?: (payload: any) => void
 ) {
-  if (!task || !Array.isArray(db.sales_deals)) return null;
+  if (!task || isTaskSalesTrashed(task) || !Array.isArray(db.sales_deals)) return null;
   const linkedDeal = db.sales_deals.find((d: any) => {
-    if (!d) return false;
+    if (!d || isSalesDealTrashed(d)) return false;
     if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
     const lt = d.linked_tasks;
     if (!lt || typeof lt !== "object") return false;
@@ -1783,9 +1890,9 @@ export function syncSalesDealOnTaskLinkChange(
   prevLinkUrl: string,
   broadcast?: (payload: any) => void
 ) {
-  if (!task || !Array.isArray(db.sales_deals)) return null;
+  if (!task || isTaskSalesTrashed(task) || !Array.isArray(db.sales_deals)) return null;
   const linkedDeal = db.sales_deals.find((d: any) => {
-    if (!d) return false;
+    if (!d || isSalesDealTrashed(d)) return false;
     if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
     const lt = d.linked_tasks;
     if (!lt || typeof lt !== "object") return false;
@@ -1914,9 +2021,9 @@ export function syncSalesDealOnTaskAssignmentChange(
   decision: "accept" | "reject" | "sync",
   broadcast?: (payload: any) => void
 ) {
-  if (!task || !Array.isArray(db.sales_deals)) return null;
+  if (!task || isTaskSalesTrashed(task) || !Array.isArray(db.sales_deals)) return null;
   const linkedDeal = db.sales_deals.find((d: any) => {
-    if (!d) return false;
+    if (!d || isSalesDealTrashed(d)) return false;
     if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
     const lt = d.linked_tasks;
     if (!lt || typeof lt !== "object") return false;
@@ -2009,6 +2116,7 @@ export function syncSalesDealOnTaskAssignmentChange(
 function ensureSalesCollections(db: Record<string, any>) {
   if (!Array.isArray(db.sales_deals)) db.sales_deals = [];
   if (!Array.isArray(db.sales_reminder_logs)) db.sales_reminder_logs = [];
+  if (!Array.isArray(db.deleted_sales_deal_ids)) db.deleted_sales_deal_ids = [];
   if (!db.sales_settings || typeof db.sales_settings !== "object") {
     db.sales_settings = JSON.parse(JSON.stringify(DEFAULT_SALES_SETTINGS));
   } else {
@@ -2069,7 +2177,8 @@ function ensureSalesCollections(db: Record<string, any>) {
     db.sales_deals.length <= 3 &&
     db.sales_deals.every((d: any) => String(d?.id || "").startsWith("sdeal_seed_"));
 
-  if (!db.workspace.sales_pipeline_seeded_v2 && (db.sales_deals.length === 0 || onlyOldSeed)) {
+  const hasDeletedDeals = Array.isArray(db.deleted_sales_deal_ids) && db.deleted_sales_deal_ids.length > 0;
+  if (!db.workspace.sales_pipeline_seeded_v2 && !hasDeletedDeals && (db.sales_deals.length === 0 || onlyOldSeed)) {
     db.workspace.sales_pipeline_seeded = true;
     db.workspace.sales_pipeline_seeded_v2 = true;
 
@@ -3015,7 +3124,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   for (const k of ["next_action", "legal_nda", "legal_pks", "legal", "finance", "escalation"]) {
     const tid = rawLinked[`${k}_task_id`];
     if (tid) {
-      const found = allTasks.find((t: any) => t && t.id === tid && !t.archived);
+      const found = allTasks.find((t: any) => t && t.id === tid && !t.archived && !isTaskSalesTrashed(t));
       if (!found) {
         rawLinked[`${k}_task_id`] = null;
         rawLinked[`${k}_task_key`] = null;
@@ -3046,10 +3155,10 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   // Resolve live Preview attachment links & accepted/pending PICs from linked Legal (NDA / PKS) & Finance (Invoice) tasks
   // Include archived tasks as fallback so completed/archived task links remain visible on the deal.
   const findTaskAny = (tid?: string | null) =>
-    tid ? allTasks.find((t: any) => t && t.id === tid) || null : null;
+    tid ? allTasks.find((t: any) => t && t.id === tid && !isTaskSalesTrashed(t)) || null : null;
   const findTaskByDealKind = (kind: string) => {
     const matches = allTasks.filter(
-      (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === kind
+      (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === kind && !isTaskSalesTrashed(t)
     );
     if (matches.length === 0) return null;
     const active = matches.find((t: any) => !t.archived);
@@ -3407,7 +3516,7 @@ export function evaluateSalesPipelineReminders(
   };
 
   for (const rawDeal of db.sales_deals || []) {
-    if (!rawDeal) continue;
+    if (!rawDeal || isSalesDealTrashed(rawDeal)) continue;
     if (options.targetDealId && rawDeal.id !== options.targetDealId) continue;
 
     const dec = decorateSalesDeal(rawDeal, db);
@@ -3890,7 +3999,9 @@ export function buildExecutiveSalesReportData(
   } = {}
 ) {
   ensureSalesCollections(db);
-  const allDecorated = (db.sales_deals || []).map((d: any) => decorateSalesDeal(d, db));
+  const allDecorated = (db.sales_deals || [])
+    .filter((d: any) => d && !isSalesDealTrashed(d))
+    .map((d: any) => decorateSalesDeal(d, db));
   const activeDeals = allDecorated.filter((d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost");
   const wonDeals = allDecorated.filter((d: any) => d.stage === "closed_won");
   const stalledDeals = allDecorated.filter((d: any) => d.is_stalled);
@@ -4159,7 +4270,9 @@ export function buildExecutiveSalesReportData(
 
 export function getSalesPipelineSnapshotForAssistant(db: Record<string, any>) {
   ensureSalesCollections(db);
-  const allDecorated = (db.sales_deals || []).map((d: any) => decorateSalesDeal(d, db));
+  const allDecorated = (db.sales_deals || [])
+    .filter((d: any) => d && !isSalesDealTrashed(d))
+    .map((d: any) => decorateSalesDeal(d, db));
   const activeDeals = allDecorated.filter((d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost");
   const wonDeals = allDecorated.filter((d: any) => d.stage === "closed_won");
   const lostDeals = allDecorated.filter((d: any) => d.stage === "closed_lost");
@@ -4237,7 +4350,9 @@ export function answerSalesPipelineQuery(
     .trim();
   if (!norm) return { handled: false, text: "", report: null };
 
-  const allDecorated = (db.sales_deals || []).map((d: any) => decorateSalesDeal(d, db));
+  const allDecorated = (db.sales_deals || [])
+    .filter((d: any) => d && !isSalesDealTrashed(d))
+    .map((d: any) => decorateSalesDeal(d, db));
   if (allDecorated.length === 0) return { handled: false, text: "", report: null };
 
   const stageProgressFor = (stage: string) =>
@@ -4955,6 +5070,39 @@ function applyDealTrackerFieldsFromBody(
   }
 }
 
+export function decorateTrashedSalesDeal(
+  deal: any,
+  db: Record<string, any>,
+  reqUser?: any,
+  roleInfo?: any
+) {
+  const base = decorateSalesDeal(deal, db);
+  const livePackaged = collectDealPackagedTasks(db, deal);
+  const livePreviews = buildPackagedTaskPreviews(db, deal, livePackaged);
+  const storedPreviews = Array.isArray(deal?.trashed_task_previews) ? deal.trashed_task_previews : [];
+  const mergedMap = new Map<string, any>();
+  for (const p of storedPreviews) {
+    if (p && p.id) mergedMap.set(String(p.id), p);
+  }
+  for (const p of livePreviews) {
+    if (p && p.id) mergedMap.set(String(p.id), p);
+  }
+  const packagedTasks = Array.from(mergedMap.values());
+  const canModify = reqUser ? canModifyDealLifecycle(deal, reqUser, roleInfo) : false;
+
+  return {
+    ...base,
+    trashed: true,
+    trashed_at: deal.trashed_at || deal.updated_at || new Date().toISOString(),
+    trashed_by: deal.trashed_by || null,
+    trashed_by_name: deal.trashed_by_name || "Tim Sales",
+    packaged_tasks: packagedTasks,
+    packaged_tasks_count: packagedTasks.length,
+    can_restore: canModify,
+    can_permanent_delete: canModify,
+  };
+}
+
 export function buildSalesOverviewForUser(
   db: Record<string, any>,
   reqUser: any,
@@ -4962,23 +5110,22 @@ export function buildSalesOverviewForUser(
 ) {
   ensureSalesCollections(db);
   const roleInfo = classifyUserSalesRole(reqUser);
-  const allDecorated = (db.sales_deals || []).map((d: any) => decorateSalesDeal(d, db));
+  const rawDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
+  const allDecorated = rawDeals
+    .filter((d: any) => d && !isSalesDealTrashed(d))
+    .map((d: any) => decorateSalesDeal(d, db));
 
-  const visibleDeals = (
-    roleInfo.canViewAllDeals
-      ? allDecorated
-      : allDecorated.filter(
-          (d: any) =>
-            d.sales_owner_id === reqUser?.user_id ||
-            d.created_by === reqUser?.user_id ||
-            d.legal_pic_id === reqUser?.user_id ||
-            d.finance_pic_id === reqUser?.user_id
-        )
-  ).sort((a: any, b: any) =>
-    String(b.updated_at || b.created_at || "").localeCompare(
-      String(a.updated_at || a.created_at || "")
-    )
-  );
+  const visibleDeals = allDecorated
+    .filter((d: any) => canViewDealInSales(d, reqUser, roleInfo))
+    .sort((a: any, b: any) =>
+      String(b.updated_at || b.created_at || "").localeCompare(
+        String(a.updated_at || a.created_at || "")
+      )
+    );
+
+  const trashCount = rawDeals.filter(
+    (d: any) => isSalesDealTrashed(d) && canViewDealInSales(d, reqUser, roleInfo)
+  ).length;
 
   const visibleDealIds = new Set(visibleDeals.map((d: any) => d.id));
 
@@ -5087,6 +5234,7 @@ export function buildSalesOverviewForUser(
     executive_report_preview: reportPreview.assistantReport,
     persona: roleInfo.persona,
     can_manage_settings: roleInfo.canManageSettings,
+    trash_count: trashCount,
     access: roleInfo,
   };
 }
@@ -5357,7 +5505,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ensureSalesCollections(db);
 
     const { reqUser } = auth;
-    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) {
       return res.status(404).json({ detail: "Data deal tidak ditemukan." });
     }
@@ -5592,7 +5740,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ensureSalesCollections(db);
 
     const { reqUser } = auth;
-    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) {
       return res.status(404).json({ detail: "Data deal tidak ditemukan." });
     }
@@ -5759,17 +5907,325 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
   });
 
-  // DELETE /api/sales/deals/:id
+  const permanentlyDeleteDealPackage = (deal: any, reqUser: any) => {
+    const dealId = String(deal.id || "").trim();
+    const packagedTasks = collectDealPackagedTasks(db, deal);
+    const packagedTaskIds = packagedTasks.map((t: any) => String(t.id)).filter(Boolean);
+    const taskIdSet = new Set(packagedTaskIds);
+
+    if (Array.isArray(db.tasks) && taskIdSet.size > 0) {
+      db.tasks = db.tasks.filter((t: any) => !t || !taskIdSet.has(String(t.id)));
+    }
+    db.sales_deals = (db.sales_deals || []).filter((d: any) => d && d.id !== dealId);
+
+    if (!Array.isArray(db.deleted_sales_deal_ids)) db.deleted_sales_deal_ids = [];
+    if (!Array.isArray(db.deleted_task_ids)) db.deleted_task_ids = [];
+    if (!Array.isArray(db.deleted_entity_ids)) db.deleted_entity_ids = [];
+
+    db.deleted_sales_deal_ids = Array.from(new Set([...db.deleted_sales_deal_ids, dealId]));
+    db.deleted_task_ids = Array.from(new Set([...db.deleted_task_ids, ...packagedTaskIds]));
+    db.deleted_entity_ids = Array.from(new Set([...db.deleted_entity_ids, dealId, ...packagedTaskIds]));
+    deps.recordDeletedIds?.([dealId], "deleted_sales_deal_ids");
+    if (packagedTaskIds.length > 0) {
+      deps.recordDeletedIds?.(packagedTaskIds, "deleted_task_ids");
+    }
+
+    const nowIso = new Date().toISOString();
+    const actionText = `menghapus permanen deal "${deal.company_name || dealId}" beserta ${packagedTaskIds.length} tugas terkait dari Trash Sales Pipeline`;
+    if (createAuditLog) {
+      createAuditLog(reqUser.user_id, actionText, { deal_id: dealId, deleted_task_ids: packagedTaskIds });
+    } else {
+      if (!Array.isArray(db.audit_logs)) db.audit_logs = [];
+      db.audit_logs.unshift({
+        id: `log_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Tim Sales",
+        action: actionText,
+        created_at: nowIso,
+      });
+    }
+
+    return { dealId, packagedTaskIds };
+  };
+
+  // DELETE /api/sales/deals/:id — Soft-delete deal & all packaged linked tasks to Trash (or permanent if ?permanent=true)
   app.delete("/api/sales/deals/:id", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
     ensureSalesCollections(db);
-    const idx = (db.sales_deals || []).findIndex((d: any) => d && d.id === req.params.id);
-    if (idx === -1) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
-    const [removed] = db.sales_deals.splice(idx, 1);
-    saveDbToFile(false);
-    broadcast({ type: "sales:changed", deal_id: removed?.id });
-    res.json({ success: true });
+    const { reqUser, roleInfo } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+    if (!canModifyDealLifecycle(deal, reqUser, roleInfo)) {
+      return res.status(403).json({
+        detail: "Hanya pemilik deal, Pimpinan, atau Admin yang dapat menghapus deal ini.",
+      });
+    }
+
+    const forcePermanent = String(req.query?.permanent || "").toLowerCase() === "true";
+    if (forcePermanent) {
+      const { dealId, packagedTaskIds } = permanentlyDeleteDealPackage(deal, reqUser);
+      saveDbToFile(true);
+      if (packagedTaskIds.length > 0) {
+        broadcast({ type: "tasks:changed", deleted_ids: packagedTaskIds });
+      } else {
+        broadcast({ type: "tasks:changed" });
+      }
+      broadcast({ type: "boards:changed" });
+      broadcast({ type: "sales:changed", deal_id: dealId, permanent: true });
+      return res.json({
+        success: true,
+        permanent: true,
+        deleted_deal_id: dealId,
+        deleted_task_ids: packagedTaskIds,
+        deleted_tasks_count: packagedTaskIds.length,
+      });
+    }
+
+    if (isSalesDealTrashed(deal)) {
+      return res.json({
+        success: true,
+        soft_deleted: true,
+        already_trashed: true,
+        deal_id: deal.id,
+        trashed_tasks_count: Array.isArray(deal.trashed_task_ids) ? deal.trashed_task_ids.length : 0,
+        deal: decorateTrashedSalesDeal(deal, db, reqUser, roleInfo),
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const packagedTasks = collectDealPackagedTasks(db, deal);
+    const packagedTaskIds = packagedTasks.map((t: any) => String(t.id)).filter(Boolean);
+    const packagedPreviews = buildPackagedTaskPreviews(db, deal, packagedTasks);
+
+    deal.trashed = true;
+    deal.trashed_at = nowIso;
+    deal.trashed_by = reqUser.user_id;
+    deal.trashed_by_name = reqUser.name || "Tim Sales";
+    deal.trashed_task_ids = packagedTaskIds;
+    deal.trashed_task_previews = packagedPreviews;
+    deal.updated_at = nowIso;
+
+    for (const task of packagedTasks) {
+      task.sales_trashed = true;
+      task.sales_trashed_deal_id = deal.id;
+      task.sales_trashed_at = nowIso;
+      task.sales_trashed_by = reqUser.user_id;
+      task.updated_at = nowIso;
+    }
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_trash_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "deal_trashed",
+      text: `${reqUser.name || "Tim Sales"} memindahkan deal ke Trash beserta ${packagedTaskIds.length} tugas terkait (1 paket).`,
+      actor_id: reqUser.user_id,
+      actor_name: reqUser.name || "Tim Sales",
+      created_at: nowIso,
+    });
+
+    const trashActionText = `memindahkan deal "${deal.company_name || deal.id}" dan ${packagedTaskIds.length} tugas terkait ke Trash Sales Pipeline`;
+    if (createAuditLog) {
+      createAuditLog(reqUser.user_id, trashActionText, { deal_id: deal.id, trashed_task_ids: packagedTaskIds });
+    } else {
+      if (!Array.isArray(db.audit_logs)) db.audit_logs = [];
+      db.audit_logs.unshift({
+        id: `log_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Tim Sales",
+        action: trashActionText,
+        created_at: nowIso,
+      });
+    }
+
+    saveDbToFile(true);
+    // NOTE: Do NOT attach deleted_ids on soft-delete so clients do not permanently tombstone tasks locally
+    broadcast({ type: "sales:changed", deal_id: deal.id, trashed: true });
+    broadcast({ type: "tasks:changed" });
+    broadcast({ type: "boards:changed" });
+
+    res.json({
+      success: true,
+      soft_deleted: true,
+      deal_id: deal.id,
+      trashed_tasks_count: packagedTaskIds.length,
+      trashed_task_ids: packagedTaskIds,
+      deal: decorateTrashedSalesDeal(deal, db, reqUser, roleInfo),
+    });
+  });
+
+  // GET /api/sales/trash — List soft-deleted deals and their packaged linked tasks
+  app.get("/api/sales/trash", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+    const { reqUser, roleInfo } = auth;
+
+    const items = (db.sales_deals || [])
+      .filter((d: any) => isSalesDealTrashed(d) && canViewDealInSales(d, reqUser, roleInfo))
+      .sort((a: any, b: any) =>
+        String(b.trashed_at || b.updated_at || "").localeCompare(
+          String(a.trashed_at || a.updated_at || "")
+        )
+      )
+      .map((d: any) => decorateTrashedSalesDeal(d, db, reqUser, roleInfo));
+
+    res.json({
+      items,
+      count: items.length,
+      can_manage_settings: roleInfo.canManageSettings,
+    });
+  });
+
+  // POST /api/sales/trash/:id/restore — Restore deal & all packaged linked tasks back to active
+  app.post("/api/sales/trash/:id/restore", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+    const { reqUser, roleInfo } = auth;
+
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && isSalesDealTrashed(d));
+    if (!deal) return res.status(404).json({ detail: "Data deal di Trash tidak ditemukan." });
+    if (!canModifyDealLifecycle(deal, reqUser, roleInfo)) {
+      return res.status(403).json({
+        detail: "Hanya pemilik deal, Pimpinan, atau Admin yang dapat memulihkan deal dari Trash.",
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    const packagedTasks = collectDealPackagedTasks(db, deal);
+
+    delete deal.trashed;
+    delete deal.trashed_at;
+    delete deal.trashed_by;
+    delete deal.trashed_by_name;
+    delete deal.trashed_task_ids;
+    delete deal.trashed_task_previews;
+    deal.updated_at = nowIso;
+
+    for (const task of packagedTasks) {
+      delete task.sales_trashed;
+      delete task.sales_trashed_deal_id;
+      delete task.sales_trashed_at;
+      delete task.sales_trashed_by;
+      task.updated_at = nowIso;
+    }
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_restore_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "deal_restored",
+      text: `${reqUser.name || "Tim Sales"} memulihkan deal dari Trash beserta ${packagedTasks.length} tugas terkait.`,
+      actor_id: reqUser.user_id,
+      actor_name: reqUser.name || "Tim Sales",
+      created_at: nowIso,
+    });
+
+    const restoreActionText = `memulihkan deal "${deal.company_name || deal.id}" beserta ${packagedTasks.length} tugas terkait dari Trash Sales Pipeline`;
+    if (createAuditLog) {
+      createAuditLog(reqUser.user_id, restoreActionText, { deal_id: deal.id, restored_tasks_count: packagedTasks.length });
+    } else {
+      if (!Array.isArray(db.audit_logs)) db.audit_logs = [];
+      db.audit_logs.unshift({
+        id: `log_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Tim Sales",
+        action: restoreActionText,
+        created_at: nowIso,
+      });
+    }
+
+    saveDbToFile(true);
+    broadcast({ type: "sales:changed", deal_id: deal.id, restored: true });
+    broadcast({ type: "tasks:changed" });
+    broadcast({ type: "boards:changed" });
+
+    res.json({
+      success: true,
+      deal: decorateSalesDeal(deal, db),
+      restored_tasks_count: packagedTasks.length,
+    });
+  });
+
+  // DELETE /api/sales/trash/:id — Permanently delete single trashed deal & all packaged tasks
+  app.delete("/api/sales/trash/:id", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+    const { reqUser, roleInfo } = auth;
+
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && isSalesDealTrashed(d));
+    if (!deal) return res.status(404).json({ detail: "Data deal di Trash tidak ditemukan." });
+    if (!canModifyDealLifecycle(deal, reqUser, roleInfo)) {
+      return res.status(403).json({
+        detail: "Hanya pemilik deal, Pimpinan, atau Admin yang dapat menghapus permanen deal ini.",
+      });
+    }
+
+    const { dealId, packagedTaskIds } = permanentlyDeleteDealPackage(deal, reqUser);
+    saveDbToFile(true);
+    if (packagedTaskIds.length > 0) {
+      broadcast({ type: "tasks:changed", deleted_ids: packagedTaskIds });
+    } else {
+      broadcast({ type: "tasks:changed" });
+    }
+    broadcast({ type: "boards:changed" });
+    broadcast({ type: "sales:changed", deal_id: dealId, permanent: true });
+
+    res.json({
+      success: true,
+      permanent: true,
+      deleted_deal_id: dealId,
+      deleted_task_ids: packagedTaskIds,
+      deleted_tasks_count: packagedTaskIds.length,
+    });
+  });
+
+  // DELETE /api/sales/trash — Permanently empty all permitted trashed deals & packaged tasks
+  app.delete("/api/sales/trash", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+    const { reqUser, roleInfo } = auth;
+
+    const visibleTrashed = (db.sales_deals || []).filter(
+      (d: any) => isSalesDealTrashed(d) && canViewDealInSales(d, reqUser, roleInfo)
+    );
+    if (visibleTrashed.length === 0) {
+      return res.json({ success: true, deleted_deals_count: 0, deleted_tasks_count: 0, deleted_task_ids: [] });
+    }
+
+    const permittedDeals = visibleTrashed.filter((d: any) => canModifyDealLifecycle(d, reqUser, roleInfo));
+    if (permittedDeals.length === 0) {
+      return res.status(403).json({
+        detail: "Anda tidak memiliki izin untuk mengosongkan deal milik anggota lain di Trash.",
+      });
+    }
+
+    const allDeletedTaskIds: string[] = [];
+    const allDeletedDealIds: string[] = [];
+    for (const d of permittedDeals) {
+      const { dealId, packagedTaskIds } = permanentlyDeleteDealPackage(d, reqUser);
+      allDeletedDealIds.push(dealId);
+      allDeletedTaskIds.push(...packagedTaskIds);
+    }
+
+    saveDbToFile(true);
+    if (allDeletedTaskIds.length > 0) {
+      broadcast({ type: "tasks:changed", deleted_ids: allDeletedTaskIds });
+    } else {
+      broadcast({ type: "tasks:changed" });
+    }
+    broadcast({ type: "boards:changed" });
+    broadcast({ type: "sales:changed", permanent: true });
+
+    res.json({
+      success: true,
+      deleted_deals_count: allDeletedDealIds.length,
+      deleted_tasks_count: allDeletedTaskIds.length,
+      deleted_deal_ids: allDeletedDealIds,
+      deleted_task_ids: allDeletedTaskIds,
+    });
   });
 
   // POST /api/sales/deals/:id/bottlenecks — Record a new bottleneck item on the current (or specified) stage
@@ -5779,7 +6235,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ensureSalesCollections(db);
 
     const { reqUser } = auth;
-    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -5889,7 +6345,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ensureSalesCollections(db);
 
     const { reqUser } = auth;
-    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
     deal.bottleneck_history = normalizeBottleneckHistoryList(deal);
@@ -5948,7 +6404,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ensureSalesCollections(db);
 
     const { reqUser } = auth;
-    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -6115,7 +6571,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ensureSalesCollections(db);
 
     const { reqUser } = auth;
-    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -6151,15 +6607,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
 
     let targetTask =
-      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived)) ||
+      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived && !isTaskSalesTrashed(t))) ||
       allTasks.find(
-        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived
+        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived && !isTaskSalesTrashed(t)
       ) ||
       null;
 
     // Fallback to legacy shared legal_task_id if matching doc type
     if (!targetTask && (target === "nda" || target === "pks") && lt.legal_task_id) {
-      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived);
+      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived && !isTaskSalesTrashed(t));
       if (legacyTask) {
         const matchesDoc = target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
         if (matchesDoc) targetTask = legacyTask;
@@ -6354,7 +6810,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ensureSalesCollections(db);
 
     const { reqUser } = auth;
-    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -6388,15 +6844,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
 
     let targetTask =
-      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived)) ||
+      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived && !isTaskSalesTrashed(t))) ||
       allTasks.find(
-        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived
+        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived && !isTaskSalesTrashed(t)
       ) ||
       null;
 
     // Fallback to legacy shared legal_task_id if matching doc type
     if (!targetTask && (target === "nda" || target === "pks") && lt.legal_task_id) {
-      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived);
+      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived && !isTaskSalesTrashed(t));
       if (legacyTask) {
         const matchesDoc = target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
         if (matchesDoc) targetTask = legacyTask;

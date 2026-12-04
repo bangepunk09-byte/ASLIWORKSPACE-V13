@@ -345,7 +345,18 @@ export function createDivisionScopedDb(
 ): { scopedDb: Record<string, any>; scope: AssistantAccessScope } {
   const scope = resolveAssistantAccessScope(senderUser);
   if (scope.isSuperAdmin) {
-    return { scopedDb: rawDb, scope };
+    return {
+      scopedDb: {
+        ...rawDb,
+        tasks: (Array.isArray(rawDb.tasks) ? rawDb.tasks : []).filter(
+          (t: any) => t && !t.sales_trashed && !t.trashed
+        ),
+        sales_deals: (Array.isArray(rawDb.sales_deals) ? rawDb.sales_deals : []).filter(
+          (d: any) => d && !d.trashed && !d.deleted
+        ),
+      },
+      scope,
+    };
   }
 
   const allUsers = Array.isArray(rawDb.users) ? rawDb.users : [];
@@ -387,7 +398,7 @@ export function createDivisionScopedDb(
 
   const allTasks = Array.isArray(rawDb.tasks) ? rawDb.tasks : [];
   const scopedTasks = allTasks.filter((t: any) => {
-    if (!t) return false;
+    if (!t || t.sales_trashed || t.trashed) return false;
     if (scope.userId && isAssignedToTask(t, scope.userId)) return true;
     if (t.board_id && allowedBoardIds.has(String(t.board_id))) return true;
     if (scope.divisionKey && t.department && isSameDivision(t.department, scope.divisionName)) return true;
@@ -485,7 +496,9 @@ export function createDivisionScopedDb(
     return false;
   });
 
-  const allSalesDeals = Array.isArray(rawDb.sales_deals) ? rawDb.sales_deals : [];
+  const allSalesDeals = (Array.isArray(rawDb.sales_deals) ? rawDb.sales_deals : []).filter(
+    (d: any) => d && !d.trashed && !d.deleted
+  );
   let scopedSalesDeals: any[] = [];
   if (scope.salesAccessMode === "sales") {
     scopedSalesDeals = allSalesDeals.filter(
@@ -694,7 +707,7 @@ function mentionsSalesDealOrClient(norm: string, rawDb: Record<string, any>): bo
   ]);
 
   for (const d of deals) {
-    if (!d) continue;
+    if (!d || d.trashed || d.deleted) continue;
     const compNorm = normalizeText(d.company_name || "");
     const picNorm = normalizeText(d.client_pic_name || "");
     const compTokens = compNorm.split(" ").filter((t) => t.length >= 4 && !STOP_CLIENT_TOKENS.has(t));

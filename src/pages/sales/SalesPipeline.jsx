@@ -20,6 +20,7 @@ import {
   Send,
   FileText,
   Flame,
+  Trash2,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -40,6 +41,7 @@ import {
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import SalesDealDrawer from "./SalesDealDrawer";
 import SalesReminderSettingsModal from "./SalesReminderSettingsModal";
+import SalesTrashModal from "./SalesTrashModal";
 import {
   SALES_STAGES,
   STAGE_MAP,
@@ -154,6 +156,8 @@ export default function SalesPipeline() {
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState("jadwal");
+  const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [trashRefreshNonce, setTrashRefreshNonce] = useState(0);
 
   // 1-Click Quick Follow-Up Modal state
   const [quickFollowupDeal, setQuickFollowupDeal] = useState(null);
@@ -337,11 +341,16 @@ export default function SalesPipeline() {
         msg?.type === "tasks:changed" ||
         msg?.type === "users:changed"
       ) {
+        if (msg?.type === "sales:changed") {
+          setTrashRefreshNonce((n) => n + 1);
+        }
         clearCachedSalesOverview(currentUserId);
         loadOverview({ silent: true, bypassCache: true });
       }
     });
   }, [subscribe, canAccessSales, loadOverview, currentUserId]);
+
+  const trashCount = Number(overview?.trash_count ?? 0);
 
   const deals = useMemo(
     () => (Array.isArray(overview?.deals) ? overview.deals : []),
@@ -1295,18 +1304,38 @@ export default function SalesPipeline() {
             <button
               type="button"
               onClick={() => exportSalesDealsToCsv(filteredDeals)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5 text-sub" />
+              <Download className="h-3.5 w-3.5 shrink-0 text-sub" />
               CSV
             </button>
             <button
               type="button"
               onClick={() => exportSalesDealsToExcel(filteredDeals)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-emerald-600" />
+              <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
               Excel
+            </button>
+            <button
+              type="button"
+              onClick={() => setTrashModalOpen(true)}
+              title="Buka Trash Sales Pipeline"
+              className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold shadow-xs transition cursor-pointer ${
+                trashCount > 0
+                  ? "border-rose-200 bg-rose-50/75 text-rose-700 hover:bg-rose-100/80"
+                  : "border-border bg-surface text-ink hover:bg-surface2"
+              }`}
+            >
+              <Trash2
+                className={`h-3.5 w-3.5 shrink-0 ${trashCount > 0 ? "text-rose-600" : "text-sub"}`}
+              />
+              <span>Trash</span>
+              {trashCount > 0 && (
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-md bg-rose-600 px-1.5 text-[10px] font-bold text-white tabular-nums">
+                  {trashCount}
+                </span>
+              )}
             </button>
           </div>
         </div>
@@ -2679,7 +2708,12 @@ export default function SalesPipeline() {
           );
         }}
         me={me}
-        canDelete={Boolean(overview?.can_manage_settings)}
+        canDelete={Boolean(
+          overview?.can_manage_settings ||
+            (selectedDeal &&
+              (selectedDeal.sales_owner_id === me?.user_id ||
+                selectedDeal.created_by === me?.user_id))
+        )}
         onClose={() => {
           setSelectedDealId(null);
           setSelectedDealInitialTab("utama");
@@ -2706,9 +2740,11 @@ export default function SalesPipeline() {
               return {
                 ...prev,
                 deals: prev.deals.filter((d) => d.id !== deletedId),
+                trash_count: Number(prev.trash_count || 0) + 1,
               };
             });
           }
+          setTrashRefreshNonce((n) => n + 1);
           loadOverview({ silent: true, bypassCache: true });
           reloadTasks?.();
         }}
@@ -2909,6 +2945,27 @@ export default function SalesPipeline() {
           </form>
         </DialogContent>
       </Dialog>
+
+      {/* Sales Pipeline Trash Modal */}
+      <SalesTrashModal
+        open={trashModalOpen}
+        onClose={() => setTrashModalOpen(false)}
+        me={me}
+        refreshNonce={trashRefreshNonce}
+        onTrashCountChange={(nextCount) => {
+          updateOverviewState((prev) =>
+            prev ? { ...prev, trash_count: Number(nextCount || 0) } : prev
+          );
+        }}
+        onRestored={() => {
+          loadOverview({ silent: true, bypassCache: true });
+          reloadTasks?.();
+        }}
+        onPermanentlyDeleted={() => {
+          loadOverview({ silent: true, bypassCache: true });
+          reloadTasks?.();
+        }}
+      />
     </div>
   );
 }
