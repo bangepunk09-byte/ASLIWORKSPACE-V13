@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   FileText,
   Upload,
@@ -10,27 +11,41 @@ import {
   Download,
   Calculator,
   CheckCircle2,
+  Send,
+  Users,
+  User,
+  Search,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useApp } from "../../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
+import { Avatar } from "../../components/common";
+import { useDraftPersistence, mergeRestoredForm } from "../../hooks/useDraft";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
 import {
-  RECRUITMENT_STAGES,
-  formatRupiah,
+  getLocalizedRecruitmentStages,
 } from "../../lib/hrUtils";
 
 const inp =
   "h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm text-ink outline-none focus:border-brand";
 
-const RECOMMENDATIONS = [
-  ["", "Pilih rekomendasi"],
-  ["Strong Hire", "Strong Hire (Sangat Direkomendasikan)"],
-  ["Hire", "Hire (Direkomendasikan)"],
-  ["Hold", "Hold (Pertimbangkan / Cadangan)"],
-  ["No Hire", "No Hire (Belum Sesuai)"],
+const BASE_RECOMMENDATIONS = [
+  ["", "hr_cand_rec_choose", "Pilih rekomendasi"],
+  ["Strong Hire", "hr_cand_rec_strong", "Strong Hire (Sangat Direkomendasikan)"],
+  ["Hire", "hr_cand_rec_hire", "Hire (Direkomendasikan)"],
+  ["Hold", "hr_cand_rec_hold", "Hold (Pertimbangkan / Cadangan)"],
+  ["No Hire", "hr_cand_rec_no_hire", "No Hire (Belum Sesuai)"],
 ];
 
 function ScoreSelector({ label, value, onChange }) {
@@ -57,20 +72,40 @@ function ScoreSelector({ label, value, onChange }) {
   );
 }
 
-export default function CandidateMomDrawer({
-  open,
-  onOpenChange,
-  candidate = null,
-  divisions = [],
-  onSaved,
-  onOpenOffering,
-  onOpenConvert,
-}) {
-  const isEdit = Boolean(candidate?.id);
-  const [saving, setSaving] = useState(false);
-  const [uploadingCv, setUploadingCv] = useState(false);
-
-  const [form, setForm] = useState({
+function buildCandidateInitialForm(candidate, divisions = []) {
+  if (candidate) {
+    return {
+      name: candidate.name || "",
+      email: candidate.email || "",
+      phone: candidate.phone || "",
+      position: candidate.position || "",
+      department: candidate.department || divisions[0] || "",
+      stage: candidate.stage || "screening",
+      source: candidate.source || "",
+      location: candidate.location || "",
+      experience_years: candidate.experience_years ?? "",
+      notice_period: candidate.notice_period || "",
+      skillsText: Array.isArray(candidate.skills) ? candidate.skills.join(", ") : "",
+      previous_salary: Number(candidate.previous_salary || 0),
+      expected_salary: Number(candidate.expected_salary || 0),
+      cv_attachment: candidate.cv_attachment || null,
+      scores: {
+        technical: Number(candidate.scores?.technical || 0),
+        communication: Number(candidate.scores?.communication || 0),
+        culture_fit: Number(candidate.scores?.culture_fit || 0),
+      },
+      mom: {
+        interview_date: candidate.mom?.interview_date || "",
+        interviewers: candidate.mom?.interviewers || "",
+        summary: candidate.mom?.summary || "",
+        strengths: candidate.mom?.strengths || "",
+        concerns: candidate.mom?.concerns || "",
+        recommendation: candidate.mom?.recommendation || "",
+        notes: candidate.mom?.notes || "",
+      },
+    };
+  }
+  return {
     name: "",
     email: "",
     phone: "",
@@ -95,70 +130,107 @@ export default function CandidateMomDrawer({
       recommendation: "",
       notes: "",
     },
+  };
+}
+
+export default function CandidateMomDrawer({
+  open,
+  onOpenChange,
+  candidate = null,
+  divisions = [],
+  onSaved,
+  onOpenOffering,
+  onOpenConvert,
+}) {
+  const { me, users = [], t } = useApp();
+  const navigate = useNavigate();
+  const isEdit = Boolean(candidate?.id);
+  const [saving, setSaving] = useState(false);
+  const [uploadingCv, setUploadingCv] = useState(false);
+  const recruitmentStages = useMemo(() => getLocalizedRecruitmentStages(t), [t]);
+  const recommendations = useMemo(
+    () => BASE_RECOMMENDATIONS.map(([val, key, fb]) => [val, t(key, fb)]),
+    [t]
+  );
+
+  const baselineForm = useMemo(
+    () => buildCandidateInitialForm(candidate, divisions),
+    [candidate, divisions]
+  );
+
+  const [form, setForm] = useState(() => baselineForm);
+
+  // Share MOM to Group / Personal modal state
+  const [shareMomOpen, setShareMomOpen] = useState(false);
+  const [shareTargetType, setShareTargetType] = useState("group"); // 'group' | 'personal'
+  const [groupsList, setGroupsList] = useState([]);
+  const [shareGroupId, setShareGroupId] = useState("");
+  const [shareUserId, setShareUserId] = useState("");
+  const [shareSearch, setShareSearch] = useState("");
+  const [shareExtraNote, setShareExtraNote] = useState("");
+  const [sendingMom, setSendingMom] = useState(false);
+
+  const personalUsers = useMemo(
+    () =>
+      (Array.isArray(users) ? users : [])
+        .filter(
+          (u) =>
+            u &&
+            u.user_id &&
+            u.user_id !== me?.user_id &&
+            !u.is_bot &&
+            u.role !== "assistant" &&
+            u.user_id !== "user_circle_assistant" &&
+            u.status !== "deleted"
+        )
+        .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" })),
+    [users, me?.user_id]
+  );
+
+  const filteredGroups = useMemo(() => {
+    const q = shareSearch.trim().toLowerCase();
+    if (!q) return groupsList;
+    return groupsList.filter((g) => String(g.name || "").toLowerCase().includes(q));
+  }, [groupsList, shareSearch]);
+
+  const filteredPersonalUsers = useMemo(() => {
+    const q = shareSearch.trim().toLowerCase();
+    if (!q) return personalUsers;
+    return personalUsers.filter(
+      (u) =>
+        String(u.name || "").toLowerCase().includes(q) ||
+        String(u.department || "").toLowerCase().includes(q) ||
+        String(u.job_title || "").toLowerCase().includes(q)
+    );
+  }, [personalUsers, shareSearch]);
+
+  const { clearDraft: clearMomDraft } = useDraftPersistence({
+    scopeKey: open ? `hr:mom:${candidate?.id || "new"}` : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && me?.user_id),
+    value: form,
+    baselineValue: baselineForm,
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setForm((prev) => {
+          const merged = mergeRestoredForm(baselineForm, saved.value);
+          return {
+            ...prev,
+            ...merged,
+            scores: { ...baselineForm.scores, ...(saved.value.scores || {}) },
+            mom: { ...baselineForm.mom, ...(saved.value.mom || {}) },
+          };
+        });
+      } else {
+        setForm(baselineForm);
+      }
+    },
   });
 
   useEffect(() => {
     if (!open) return;
-    if (candidate) {
-      setForm({
-        name: candidate.name || "",
-        email: candidate.email || "",
-        phone: candidate.phone || "",
-        position: candidate.position || "",
-        department: candidate.department || divisions[0] || "",
-        stage: candidate.stage || "screening",
-        source: candidate.source || "",
-        location: candidate.location || "",
-        experience_years: candidate.experience_years ?? "",
-        notice_period: candidate.notice_period || "",
-        skillsText: Array.isArray(candidate.skills) ? candidate.skills.join(", ") : "",
-        previous_salary: Number(candidate.previous_salary || 0),
-        expected_salary: Number(candidate.expected_salary || 0),
-        cv_attachment: candidate.cv_attachment || null,
-        scores: {
-          technical: Number(candidate.scores?.technical || 0),
-          communication: Number(candidate.scores?.communication || 0),
-          culture_fit: Number(candidate.scores?.culture_fit || 0),
-        },
-        mom: {
-          interview_date: candidate.mom?.interview_date || "",
-          interviewers: candidate.mom?.interviewers || "",
-          summary: candidate.mom?.summary || "",
-          strengths: candidate.mom?.strengths || "",
-          concerns: candidate.mom?.concerns || "",
-          recommendation: candidate.mom?.recommendation || "",
-          notes: candidate.mom?.notes || "",
-        },
-      });
-    } else {
-      setForm({
-        name: "",
-        email: "",
-        phone: "",
-        position: "",
-        department: divisions[0] || "",
-        stage: "screening",
-        source: "",
-        location: "",
-        experience_years: "",
-        notice_period: "",
-        skillsText: "",
-        previous_salary: 0,
-        expected_salary: 0,
-        cv_attachment: null,
-        scores: { technical: 0, communication: 0, culture_fit: 0 },
-        mom: {
-          interview_date: new Date().toISOString().slice(0, 10),
-          interviewers: "",
-          summary: "",
-          strengths: "",
-          concerns: "",
-          recommendation: "",
-          notes: "",
-        },
-      });
-    }
-  }, [open, candidate, divisions]);
+    setForm((prev) => prev || baselineForm);
+  }, [open, baselineForm]);
 
   const handleUploadCv = async (e) => {
     const file = e.target.files?.[0];
@@ -175,9 +247,9 @@ export default function CandidateMomDrawer({
           content_type: file.type,
         },
       }));
-      toast.success("Lampiran CV berhasil diunggah.");
+      toast.success(t("hr_cand_cv_uploaded", "Lampiran CV berhasil diunggah."));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah CV."));
+      toast.error(errMsg(err, t("hr_cand_cv_upload_err", "Gagal mengunggah CV.")));
     } finally {
       setUploadingCv(false);
       e.target.value = "";
@@ -186,8 +258,8 @@ export default function CandidateMomDrawer({
 
   const handleSave = async (e) => {
     if (e) e.preventDefault();
-    if (!form.name.trim()) return toast.error("Nama kandidat wajib diisi.");
-    if (!form.position.trim()) return toast.error("Posisi yang dilamar wajib diisi.");
+    if (!form.name.trim()) return toast.error(t("hr_cand_name_req", "Nama kandidat wajib diisi."));
+    if (!form.position.trim()) return toast.error(t("hr_cand_pos_req", "Posisi yang dilamar wajib diisi."));
 
     setSaving(true);
     try {
@@ -214,15 +286,16 @@ export default function CandidateMomDrawer({
       };
       if (isEdit) {
         await api.patch(`/hr/candidates/${candidate.id}`, payload);
-        toast.success("Profil kandidat & MOM interview berhasil disimpan.");
+        toast.success(t("hr_cand_saved_toast", "Profil kandidat & MOM interview berhasil disimpan."));
       } else {
         await api.post("/hr/candidates", payload);
-        toast.success("Kandidat baru & MOM interview berhasil ditambahkan.");
+        toast.success(t("hr_cand_added_toast", "Kandidat baru & MOM interview berhasil ditambahkan."));
       }
+      clearMomDraft();
       onSaved?.();
       onOpenChange(false);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan data kandidat."));
+      toast.error(errMsg(err, t("hr_cand_save_err", "Gagal menyimpan data kandidat.")));
     } finally {
       setSaving(false);
     }
@@ -233,6 +306,102 @@ export default function CandidateMomDrawer({
     if (!vals.length) return 0;
     return Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10;
   })();
+
+  const openShareMomModal = async () => {
+    if (!form.name.trim()) {
+      toast.error(t("hr_cand_share_name_req", "Isi nama kandidat terlebih dahulu sebelum mengirim MOM."));
+      return;
+    }
+    setShareTargetType("group");
+    setShareSearch("");
+    setShareExtraNote("");
+    setShareGroupId("");
+    setShareUserId(personalUsers[0]?.user_id || "");
+    setShareMomOpen(true);
+    try {
+      const [convRes, browseRes] = await Promise.all([
+        api.get("/conversations").catch(() => ({ data: [] })),
+        api.get("/groups/browse").catch(() => ({ data: [] })),
+      ]);
+      const convGroups = Array.isArray(convRes.data)
+        ? convRes.data.filter((c) => c && c.type === "group")
+        : [];
+      const browseGroups = Array.isArray(browseRes.data)
+        ? browseRes.data.filter(
+            (g) =>
+              g &&
+              (g.is_member ||
+                (Array.isArray(g.member_ids) && g.member_ids.includes(me?.user_id)) ||
+                me?.role === "super_admin")
+          )
+        : [];
+      const mergedMap = new Map();
+      [...convGroups, ...browseGroups].forEach((g) => {
+        if (!g?.id) return;
+        mergedMap.set(g.id, { ...(mergedMap.get(g.id) || {}), ...g });
+      });
+      const list = Array.from(mergedMap.values()).sort((a, b) =>
+        String(a.name || "").localeCompare(String(b.name || ""))
+      );
+      setGroupsList(list);
+      if (list.length > 0) setShareGroupId(list[0].id);
+    } catch {}
+  };
+
+  const buildMomMessageText = () => {
+    const lines = [
+      `📋 **${t("hr_mom_msg_header", "MOM Interview")} — ${form.name.trim()}**`,
+      `• ${t("hr_mom_msg_pos", "Posisi")}: ${form.position.trim() || "-"}${form.department ? ` (${form.department})` : ""}`,
+      form.mom.interview_date ? `• ${t("hr_mom_msg_date", "Tanggal Interview")}: ${form.mom.interview_date}` : null,
+      form.mom.interviewers ? `• ${t("hr_mom_msg_interviewers", "Pewawancara")}: ${form.mom.interviewers.trim()}` : null,
+      avgScore > 0
+        ? `• ${t("hr_mom_msg_score", "Skor Penilaian")}: ${avgScore}/5 (${t("hr_mom_msg_tech", "Teknis")} ${form.scores.technical}/5 · ${t("hr_mom_msg_comm", "Komunikasi")} ${form.scores.communication}/5 · ${t("hr_mom_msg_culture", "Culture")} ${form.scores.culture_fit}/5)`
+        : null,
+      form.mom.recommendation ? `• ${t("hr_mom_msg_rec", "Rekomendasi")}: ${form.mom.recommendation}` : null,
+      form.mom.summary?.trim() ? `\n**${t("hr_mom_msg_summary", "Ringkasan:")}**\n${form.mom.summary.trim()}` : null,
+      form.mom.strengths?.trim() ? `\n**${t("hr_mom_msg_strengths", "Kelebihan:")}**\n${form.mom.strengths.trim()}` : null,
+      form.mom.concerns?.trim() ? `\n**${t("hr_mom_msg_concerns", "Catatan / Risiko:")}**\n${form.mom.concerns.trim()}` : null,
+      form.mom.notes?.trim() ? `\n**${t("hr_mom_msg_notes", "Tindak Lanjut:")}**\n${form.mom.notes.trim()}` : null,
+      shareExtraNote.trim() ? `\n💬 **${t("hr_mom_msg_sender_note", "Catatan Pengirim:")}**\n${shareExtraNote.trim()}` : null,
+    ].filter(Boolean);
+    return lines.join("\n");
+  };
+
+  const handleConfirmSendMom = async (e) => {
+    e.preventDefault();
+    if (shareTargetType === "group" && !shareGroupId) return;
+    if (shareTargetType === "personal" && !shareUserId) return;
+    setSendingMom(true);
+    try {
+      let targetConvId = shareGroupId;
+      let targetName = groupsList.find((g) => g.id === shareGroupId)?.name || t("hr_mom_target_group_fallback", "Grup");
+      if (shareTargetType === "personal") {
+        const dmRes = await api.post("/conversations/dm", { user_id: shareUserId });
+        targetConvId = dmRes.data?.id || "";
+        targetName = personalUsers.find((u) => u.user_id === shareUserId)?.name || t("hr_mom_target_personal_fallback", "Personal");
+        if (!targetConvId) throw new Error(t("hr_mom_dm_open_err", "Gagal membuka chat personal tujuan."));
+      }
+      await api.post(`/conversations/${targetConvId}/messages`, {
+        text: buildMomMessageText(),
+      });
+      setShareMomOpen(false);
+      toast.success(
+        shareTargetType === "personal"
+          ? `${t("hr_mom_sent_personal_prefix", "MOM interview dikirim ke")} ${targetName}`
+          : `${t("hr_mom_sent_group_prefix", "MOM interview dikirim ke grup")} #${targetName}`,
+        {
+          action: {
+            label: shareTargetType === "personal" ? t("hr_mom_open_chat_btn", "Buka Chat") : t("hr_mom_open_group_btn", "Buka Grup"),
+            onClick: () => navigate(`/messages/${targetConvId}`),
+          },
+        }
+      );
+    } catch (err) {
+      toast.error(errMsg(err, t("hr_mom_send_err", "Gagal mengirim MOM interview")));
+    } finally {
+      setSendingMom(false);
+    }
+  };
 
   const divisionOptions = Array.from(new Set([...divisions, form.department].filter(Boolean)));
 
@@ -248,37 +417,48 @@ export default function CandidateMomDrawer({
             <div>
               <SheetTitle className="text-base font-bold text-ink flex items-center gap-2">
                 <FileText size={17} className="text-brand" />
-                <span>{isEdit ? `MOM & Profil: ${candidate.name}` : "Tambah Kandidat & MOM Interview"}</span>
+                <span>{isEdit ? `${t("hr_cand_title_edit_prefix", "MOM & Profil:")} ${candidate.name}` : t("hr_cand_title_add", "Tambah Kandidat & MOM Interview")}</span>
               </SheetTitle>
               <SheetDescription className="text-xs text-sub mt-0.5">
-                Catat detail kandidat, keahlian, ekspektasi gaji, skor penilaian, CV, dan risalah interview (MOM).
+                {t("hr_cand_subtitle", "Catat detail kandidat, keahlian, ekspektasi gaji, skor penilaian, CV, dan risalah interview (MOM).")}
               </SheetDescription>
             </div>
           </div>
-          {isEdit && (
+          {(isEdit || form.name.trim()) && (
             <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-border pt-3">
               <button
                 type="button"
-                onClick={() => onOpenOffering?.(candidate)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand/40 bg-brand/[0.06] px-3 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                onClick={openShareMomModal}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:border-brand hover:text-brand transition-colors cursor-pointer whitespace-nowrap"
+                data-testid="cand-send-mom-btn"
               >
-                <Calculator size={13} />
-                <span>Buat / Kirim Offering Gaji</span>
+                <Send size={13} />
+                <span>{t("hr_cand_send_mom_btn", "Kirim MOM (Grup / Personal)")}</span>
               </button>
-              {!candidate.converted_user_id && (
+              {isEdit && (
+                <button
+                  type="button"
+                  onClick={() => onOpenOffering?.(candidate)}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-brand/40 bg-brand/[0.06] px-3 text-xs font-semibold text-brand hover:bg-brand hover:text-white transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Calculator size={13} />
+                  <span>{t("hr_cand_offering_btn", "Buat / Kirim Offering Gaji")}</span>
+                </button>
+              )}
+              {isEdit && !candidate.converted_user_id && (
                 <button
                   type="button"
                   onClick={() => onOpenConvert?.(candidate)}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-3 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <UserPlus size={13} />
-                  <span>Konversi ke Karyawan Aktif</span>
+                  <span>{t("hr_cand_convert_btn", "Konversi ke Karyawan Aktif")}</span>
                 </button>
               )}
-              {candidate.converted_user_id && (
+              {isEdit && candidate.converted_user_id && (
                 <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
                   <CheckCircle2 size={13} />
-                  Sudah Menjadi Karyawan Aktif
+                  {t("hr_cand_already_converted", "Sudah Menjadi Karyawan Aktif")}
                 </span>
               )}
             </div>
@@ -289,54 +469,54 @@ export default function CandidateMomDrawer({
           <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
             {/* Candidate Identity */}
             <section className="space-y-3">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-sub">Identitas & Pipeline</p>
+              <p className="text-[11px] font-bold uppercase tracking-wider text-sub">{t("hr_cand_sec_identity", "Identitas & Pipeline")}</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">
-                    Nama Kandidat <span className="text-rose-500">*</span>
+                    {t("hr_cand_field_name", "Nama Kandidat")} <span className="text-rose-500">*</span>
                   </label>
                   <input
                     value={form.name}
                     onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                    placeholder="Nama lengkap kandidat"
+                    placeholder={t("hr_cand_field_name_ph", "Nama lengkap kandidat")}
                     className={inp}
                     data-testid="cand-name-input"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">
-                    Posisi Dilamar <span className="text-rose-500">*</span>
+                    {t("hr_cand_field_position", "Posisi Dilamar")} <span className="text-rose-500">*</span>
                   </label>
                   <input
                     value={form.position}
                     onChange={(e) => setForm((p) => ({ ...p, position: e.target.value }))}
-                    placeholder="mis. Frontend Engineer"
+                    placeholder={t("hr_cand_field_position_ph", "mis. Frontend Engineer")}
                     className={inp}
                     data-testid="cand-position-input"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Email Kandidat</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_email", "Email Kandidat")}</label>
                   <input
                     type="email"
                     value={form.email}
                     onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
-                    placeholder="kandidat@email.com"
+                    placeholder={t("hr_cand_field_email_ph", "kandidat@email.com")}
                     className={inp}
                     data-testid="cand-email-input"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">No. HP / WhatsApp</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_phone", "No. HP / WhatsApp")}</label>
                   <input
                     value={form.phone}
                     onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
-                    placeholder="08xx"
+                    placeholder={t("hr_emp_field_phone_ph", "08xx")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Divisi Tujuan</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_division", "Divisi Tujuan")}</label>
                   <AppSelect
                     value={form.department}
                     onChange={(e) => setForm((p) => ({ ...p, department: e.target.value }))}
@@ -348,34 +528,34 @@ export default function CandidateMomDrawer({
                   </AppSelect>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Tahap Rekrutmen</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_stage", "Tahap Rekrutmen")}</label>
                   <AppSelect
                     value={form.stage}
                     onChange={(e) => setForm((p) => ({ ...p, stage: e.target.value }))}
                     className={inp}
                     data-testid="cand-stage-select"
                   >
-                    {RECRUITMENT_STAGES.map((s) => (
+                    {recruitmentStages.map((s) => (
                       <option key={s.id} value={s.id}>{s.label}</option>
                     ))}
                   </AppSelect>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Domisili / Lokasi</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_location", "Domisili / Lokasi")}</label>
                   <input
                     value={form.location}
                     onChange={(e) => setForm((p) => ({ ...p, location: e.target.value }))}
-                    placeholder="mis. Jakarta / Bandung"
+                    placeholder={t("hr_cand_field_location_ph", "mis. Jakarta / Bandung")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Notice Period & Pengalaman</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_notice_exp", "Notice Period & Pengalaman")}</label>
                   <div className="grid grid-cols-2 gap-2">
                     <input
                       value={form.notice_period}
                       onChange={(e) => setForm((p) => ({ ...p, notice_period: e.target.value }))}
-                      placeholder="1 Bulan / Segera"
+                      placeholder={t("hr_cand_field_notice_ph", "1 Bulan / Segera")}
                       className={inp}
                     />
                     <input
@@ -384,17 +564,17 @@ export default function CandidateMomDrawer({
                       max={40}
                       value={form.experience_years}
                       onChange={(e) => setForm((p) => ({ ...p, experience_years: e.target.value }))}
-                      placeholder="Thn exp"
+                      placeholder={t("hr_cand_field_exp_ph", "Thn exp")}
                       className={`${inp} tabular-nums`}
                     />
                   </div>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-sub">Keahlian / Skills (pisahkan dengan koma)</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_skills", "Keahlian / Skills (pisahkan dengan koma)")}</label>
                   <input
                     value={form.skillsText}
                     onChange={(e) => setForm((p) => ({ ...p, skillsText: e.target.value }))}
-                    placeholder="mis. React, TypeScript, UI/UX, Leadership, SQL"
+                    placeholder={t("hr_cand_field_skills_ph", "mis. React, TypeScript, UI/UX, Leadership, SQL")}
                     className={inp}
                   />
                 </div>
@@ -404,11 +584,11 @@ export default function CandidateMomDrawer({
             {/* Salary Benchmark & CV */}
             <section className="border-t border-border pt-4 space-y-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                Kompensasi & Lampiran CV
+                {t("hr_cand_sec_comp_cv", "Kompensasi & Lampiran CV")}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Gaji Sebelumnya (Rp / bln)</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_prev_salary", "Gaji Sebelumnya (Rp / bln)")}</label>
                   <IdrCurrencyInput
                     value={form.previous_salary || ""}
                     onValueChange={(val) => setForm((p) => ({ ...p, previous_salary: Number(val || 0) }))}
@@ -418,7 +598,7 @@ export default function CandidateMomDrawer({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Ekspektasi Gaji (Rp / bln)</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_field_exp_salary", "Ekspektasi Gaji (Rp / bln)")}</label>
                   <IdrCurrencyInput
                     value={form.expected_salary || ""}
                     onValueChange={(val) => setForm((p) => ({ ...p, expected_salary: Number(val || 0) }))}
@@ -442,11 +622,11 @@ export default function CandidateMomDrawer({
                         className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand hover:underline"
                       >
                         <Download size={11} />
-                        <span>Unduh / Lihat CV</span>
+                        <span>{t("hr_cand_cv_download", "Unduh / Lihat CV")}</span>
                       </a>
                     </div>
                   ) : (
-                    <span className="text-xs text-sub">Belum ada CV atau Portofolio terlampir</span>
+                    <span className="text-xs text-sub">{t("hr_cand_cv_empty", "Belum ada CV atau Portofolio terlampir")}</span>
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
@@ -455,14 +635,14 @@ export default function CandidateMomDrawer({
                       type="button"
                       onClick={() => setForm((p) => ({ ...p, cv_attachment: null }))}
                       className="flex h-8 w-8 items-center justify-center rounded-lg border border-border text-sub hover:text-rose-600 cursor-pointer"
-                      title="Hapus CV"
+                      title={t("hr_cand_cv_remove_tip", "Hapus CV")}
                     >
                       <Trash2 size={13} />
                     </button>
                   )}
                   <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 whitespace-nowrap">
                     {uploadingCv ? <Loader2 size={13} className="animate-spin" /> : <Upload size={13} />}
-                    <span>{uploadingCv ? "Mengunggah..." : form.cv_attachment ? "Ganti CV" : "Upload CV"}</span>
+                    <span>{uploadingCv ? t("hr_cand_cv_uploading", "Mengunggah...") : form.cv_attachment ? t("hr_cand_cv_replace", "Ganti CV") : t("hr_cand_cv_upload", "Upload CV")}</span>
                     <input
                       type="file"
                       accept=".pdf,.doc,.docx,.png,.jpg,.jpeg"
@@ -478,25 +658,25 @@ export default function CandidateMomDrawer({
             {/* Scoring */}
             <section className="border-t border-border pt-4 space-y-2.5">
               <div className="flex items-center justify-between">
-                <p className="text-[11px] font-bold uppercase tracking-wider text-sub">Skor Penilaian (1 – 5)</p>
+                <p className="text-[11px] font-bold uppercase tracking-wider text-sub">{t("hr_cand_sec_score", "Skor Penilaian (1 – 5)")}</p>
                 <span className="inline-flex items-center gap-1 text-xs font-bold text-ink tabular-nums">
                   <Star size={13} className="text-amber-500 fill-amber-500" />
-                  Rata-rata: {avgScore ? `${avgScore} / 5` : "Belum dinilai"}
+                  {t("hr_cand_score_avg_prefix", "Rata-rata:")} {avgScore ? `${avgScore} / 5` : t("hr_cand_score_none", "Belum dinilai")}
                 </span>
               </div>
               <div className="grid grid-cols-1 gap-2">
                 <ScoreSelector
-                  label="Kompetensi Teknis / Skill"
+                  label={t("hr_cand_score_tech", "Kompetensi Teknis / Skill")}
                   value={form.scores.technical}
                   onChange={(v) => setForm((p) => ({ ...p, scores: { ...p.scores, technical: v } }))}
                 />
                 <ScoreSelector
-                  label="Komunikasi & Sikap"
+                  label={t("hr_cand_score_comm", "Komunikasi & Sikap")}
                   value={form.scores.communication}
                   onChange={(v) => setForm((p) => ({ ...p, scores: { ...p.scores, communication: v } }))}
                 />
                 <ScoreSelector
-                  label="Culture Fit & Motivasi"
+                  label={t("hr_cand_score_culture", "Culture Fit & Motivasi")}
                   value={form.scores.culture_fit}
                   onChange={(v) => setForm((p) => ({ ...p, scores: { ...p.scores, culture_fit: v } }))}
                 />
@@ -506,36 +686,36 @@ export default function CandidateMomDrawer({
             {/* Interview MOM Notes */}
             <section className="border-t border-border pt-4 space-y-3">
               <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                Risalah Interview (MOM — Minutes of Meeting)
+                {t("hr_cand_sec_mom", "Risalah Interview (MOM — Minutes of Meeting)")}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Tanggal Interview</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_mom_date", "Tanggal Interview")}</label>
                   <DatePicker
                     showQuickPresets={false}
                     value={form.mom.interview_date}
                     onChange={(val) => setForm((p) => ({ ...p, mom: { ...p.mom, interview_date: val } }))}
-                    placeholder="Pilih tanggal"
+                    placeholder={t("hr_cand_mom_date_ph", "Pilih tanggal")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Pewawancara (Interviewer)</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_mom_interviewers", "Pewawancara (Interviewer)")}</label>
                   <input
                     value={form.mom.interviewers}
                     onChange={(e) => setForm((p) => ({ ...p, mom: { ...p.mom, interviewers: e.target.value } }))}
-                    placeholder="mis. Rina (HR), Budi (Lead)"
+                    placeholder={t("hr_cand_mom_interviewers_ph", "mis. Rina (HR), Budi (Lead)")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Rekomendasi</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_mom_rec", "Rekomendasi")}</label>
                   <AppSelect
                     value={form.mom.recommendation}
                     onChange={(e) => setForm((p) => ({ ...p, mom: { ...p.mom, recommendation: e.target.value } }))}
                     className={inp}
                   >
-                    {RECOMMENDATIONS.map(([v, l]) => (
+                    {recommendations.map(([v, l]) => (
                       <option key={v} value={v}>{l}</option>
                     ))}
                   </AppSelect>
@@ -543,46 +723,46 @@ export default function CandidateMomDrawer({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Ringkasan Hasil Interview</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_mom_summary", "Ringkasan Hasil Interview")}</label>
                 <textarea
                   rows={2}
                   value={form.mom.summary}
                   onChange={(e) => setForm((p) => ({ ...p, mom: { ...p.mom, summary: e.target.value } }))}
-                  placeholder="Ringkasan latar belakang pengalaman, portofolio, dan kecocokan posisi..."
+                  placeholder={t("hr_cand_mom_summary_ph", "Ringkasan latar belakang pengalaman, portofolio, dan kecocokan posisi...")}
                   className="w-full rounded-xl border border-border bg-surface2/70 p-3 text-xs text-ink outline-none focus:border-brand resize-none"
                 />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Kelebihan (Strengths)</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_mom_strengths", "Kelebihan (Strengths)")}</label>
                   <textarea
                     rows={3}
                     value={form.mom.strengths}
                     onChange={(e) => setForm((p) => ({ ...p, mom: { ...p.mom, strengths: e.target.value } }))}
-                    placeholder="Poin positif yang menonjol saat interview..."
+                    placeholder={t("hr_cand_mom_strengths_ph", "Poin positif yang menonjol saat interview...")}
                     className="w-full rounded-xl border border-border bg-surface2/70 p-3 text-xs text-ink outline-none focus:border-brand resize-none"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Catatan / Risiko (Concerns)</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_mom_concerns", "Catatan / Risiko (Concerns)")}</label>
                   <textarea
                     rows={3}
                     value={form.mom.concerns}
                     onChange={(e) => setForm((p) => ({ ...p, mom: { ...p.mom, concerns: e.target.value } }))}
-                    placeholder="Area yang perlu perhatian atau klarifikasi lanjutan..."
+                    placeholder={t("hr_cand_mom_concerns_ph", "Area yang perlu perhatian atau klarifikasi lanjutan...")}
                     className="w-full rounded-xl border border-border bg-surface2/70 p-3 text-xs text-ink outline-none focus:border-brand resize-none"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Catatan Detail / Tindak Lanjut MOM</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_cand_mom_notes", "Catatan Detail / Tindak Lanjut MOM")}</label>
                 <textarea
                   rows={3}
                   value={form.mom.notes}
                   onChange={(e) => setForm((p) => ({ ...p, mom: { ...p.mom, notes: e.target.value } }))}
-                  placeholder="Detail diskusi ekspektasi benefit, jadwal test, atau kesepakatan lainnya..."
+                  placeholder={t("hr_cand_mom_notes_ph", "Detail diskusi ekspektasi benefit, jadwal test, atau kesepakatan lainnya...")}
                   className="w-full rounded-xl border border-border bg-surface2/70 p-3 text-xs text-ink outline-none focus:border-brand resize-none"
                 />
               </div>
@@ -595,7 +775,7 @@ export default function CandidateMomDrawer({
               onClick={() => onOpenChange(false)}
               className="h-10 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
             >
-              Batal
+              {t("common_cancel", "Batal")}
             </button>
             <button
               type="submit"
@@ -604,11 +784,188 @@ export default function CandidateMomDrawer({
               data-testid="cand-save-btn"
             >
               {saving && <Loader2 size={14} className="animate-spin" />}
-              <span>{isEdit ? "Simpan Perubahan MOM" : "Simpan Kandidat & MOM"}</span>
+              <span>{isEdit ? t("hr_cand_save_edit_btn", "Simpan Perubahan MOM") : t("hr_cand_save_add_btn", "Simpan Kandidat & MOM")}</span>
             </button>
           </div>
         </form>
       </SheetContent>
+
+      <Dialog open={shareMomOpen} onOpenChange={setShareMomOpen}>
+        <DialogContent className="max-w-md p-0 bg-surface rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+          <DialogHeader className="px-5 pt-5 pb-3 border-b text-left pr-10">
+            <DialogTitle className="text-base font-extrabold text-ink">
+              {t("hr_mom_share_title", "Kirim Risalah Interview (MOM)")}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-sub">
+              {t("hr_mom_share_desc_prefix", "Bagikan ringkasan MOM & penilaian")} {form.name || t("hr_mom_cand_fallback", "kandidat")} {t("hr_mom_share_desc_suffix", "ke grup tim atau langsung ke chat personal.")}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmSendMom} className="p-5 space-y-4">
+            <div className="rounded-xl border bg-surface2/60 p-3 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2 font-bold text-ink">
+                <span className="truncate">{form.name || t("hr_mom_cand_title_fallback", "Kandidat")}</span>
+                {avgScore > 0 && (
+                  <span className="font-mono tabular-nums text-amber-600 dark:text-amber-400 shrink-0">
+                    {avgScore}/5
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-sub truncate">
+                {form.position || t("hr_mom_pos_empty", "Posisi belum diisi")}
+                {form.mom.recommendation ? ` · ${form.mom.recommendation}` : ""}
+              </p>
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-2 gap-1 rounded-xl border bg-surface2 p-1 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShareTargetType("group");
+                    setShareSearch("");
+                  }}
+                  className={`flex h-8 items-center justify-center gap-1.5 rounded-lg transition-colors cursor-pointer ${
+                    shareTargetType === "group"
+                      ? "bg-surface text-ink shadow-xs"
+                      : "text-sub hover:text-ink"
+                  }`}
+                  data-testid="mom-send-tab-group"
+                >
+                  <Users size={13} />
+                  <span>{t("hr_mom_tab_group", "Grup")} ({groupsList.length})</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShareTargetType("personal");
+                    setShareSearch("");
+                    if (!shareUserId && personalUsers[0]?.user_id) {
+                      setShareUserId(personalUsers[0].user_id);
+                    }
+                  }}
+                  className={`flex h-8 items-center justify-center gap-1.5 rounded-lg transition-colors cursor-pointer ${
+                    shareTargetType === "personal"
+                      ? "bg-surface text-ink shadow-xs"
+                      : "text-sub hover:text-ink"
+                  }`}
+                  data-testid="mom-send-tab-personal"
+                >
+                  <User size={13} />
+                  <span>{t("hr_mom_tab_personal", "Personal")} ({personalUsers.length})</span>
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+                <input
+                  value={shareSearch}
+                  onChange={(e) => setShareSearch(e.target.value)}
+                  placeholder={shareTargetType === "group" ? t("hr_mom_search_group_ph", "Cari grup...") : t("hr_mom_search_personal_ph", "Cari rekan kerja atau divisi...")}
+                  className="h-9 w-full rounded-xl border bg-surface2 pl-8 pr-3 text-xs outline-none focus:border-brand"
+                />
+              </div>
+
+              {shareTargetType === "group" ? (
+                filteredGroups.length === 0 ? (
+                  <p className="rounded-xl border border-dashed p-3 text-xs text-sub text-center">
+                    {groupsList.length === 0 ? t("hr_mom_no_groups", "Anda belum tergabung di grup mana pun.") : t("hr_mom_no_match_groups", "Tidak ada grup yang cocok.")}
+                  </p>
+                ) : (
+                  <div className="max-h-44 overflow-y-auto scroll-thin space-y-1.5">
+                    {filteredGroups.map((grp) => {
+                      const active = shareGroupId === grp.id;
+                      return (
+                        <button
+                          key={grp.id}
+                          type="button"
+                          onClick={() => setShareGroupId(grp.id)}
+                          className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors cursor-pointer ${
+                            active ? "border-brand bg-brand/8 text-ink" : "bg-surface2/40 text-sub hover:text-ink"
+                          }`}
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Users size={13} className="shrink-0 text-brand" />
+                            <span className="truncate">#{grp.name}</span>
+                          </span>
+                          <span className="text-[10.5px] font-semibold text-sub shrink-0">
+                            {grp.group_type === "department" ? t("hr_mom_group_div", "Divisi") : t("hr_mom_tab_group", "Grup")}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )
+              ) : filteredPersonalUsers.length === 0 ? (
+                <p className="rounded-xl border border-dashed p-3 text-xs text-sub text-center">
+                  {t("hr_mom_no_match_users", "Tidak ada rekan yang cocok.")}
+                </p>
+              ) : (
+                <div className="max-h-44 overflow-y-auto scroll-thin space-y-1.5">
+                  {filteredPersonalUsers.map((u) => {
+                    const active = shareUserId === u.user_id;
+                    return (
+                      <button
+                        key={u.user_id}
+                        type="button"
+                        onClick={() => setShareUserId(u.user_id)}
+                        className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors cursor-pointer ${
+                          active ? "border-brand bg-brand/8 text-ink" : "bg-surface2/40 text-sub hover:text-ink"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <Avatar user={u} size={22} showStatus={false} />
+                          <span className="truncate">{u.name}</span>
+                        </span>
+                        {(u.department || u.job_title) && (
+                          <span className="text-[10.5px] font-semibold text-sub truncate max-w-[120px] shrink-0">
+                            {u.department || u.job_title}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-bold text-ink">{t("hr_mom_extra_note_lbl", "Catatan Pengirim (Opsional)")}</label>
+              <input
+                value={shareExtraNote}
+                onChange={(e) => setShareExtraNote(e.target.value)}
+                placeholder={t("hr_mom_extra_note_ph", "Mis. Mohon review untuk lanjut ke tahap offering")}
+                className="h-9 w-full rounded-xl border bg-surface2 px-3 text-xs outline-none focus:border-brand"
+              />
+            </div>
+
+            <DialogFooter className="flex gap-2 justify-end">
+              <button
+                type="button"
+                onClick={() => setShareMomOpen(false)}
+                className="h-9 rounded-xl border bg-surface px-4 text-xs font-bold text-sub cursor-pointer"
+              >
+                {t("common_cancel", "Batal")}
+              </button>
+              <button
+                type="submit"
+                disabled={sendingMom || (shareTargetType === "group" ? !shareGroupId : !shareUserId)}
+                className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                data-testid="confirm-send-mom-btn"
+              >
+                <Send size={13} />
+                <span>
+                  {sendingMom
+                    ? t("hr_mom_sending", "Mengirim...")
+                    : shareTargetType === "personal"
+                    ? t("hr_mom_send_personal_btn", "Kirim ke Personal")
+                    : t("hr_mom_send_group_btn", "Kirim ke Grup")}
+                </span>
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </Sheet>
   );
 }

@@ -8,34 +8,38 @@ import { fileUrl } from "../../lib/api";
 export const MARKETPLACE_HERO_IMAGE = heroBannerImg;
 
 export const BANNER_IMAGE_PRESETS = [
-  { key: "preset_default", label: "Studio Kopi & Audio (Default)", src: heroBannerImg },
-  { key: "preset_keyboard", label: "Setup Meja & Keyboard", src: mechKeyboardImg },
-  { key: "preset_coffee", label: "Roastery & Cold Brew", src: artisanCoffeeImg },
-  { key: "preset_tote", label: "Work Tote & Lifestyle", src: workToteImg },
-  { key: "preset_charger", label: "Desk Organizer Oak", src: deskChargerImg },
+  { key: "preset_default", labelKey: "mkt_banner_preset_default", label: "Studio Kopi & Audio (Default)", src: heroBannerImg },
+  { key: "preset_keyboard", labelKey: "mkt_banner_preset_keyboard", label: "Setup Meja & Keyboard", src: mechKeyboardImg },
+  { key: "preset_coffee", labelKey: "mkt_banner_preset_coffee", label: "Roastery & Cold Brew", src: artisanCoffeeImg },
+  { key: "preset_tote", labelKey: "mkt_banner_preset_tote", label: "Work Tote & Lifestyle", src: workToteImg },
+  { key: "preset_charger", labelKey: "mkt_banner_preset_charger", label: "Desk Organizer Oak", src: deskChargerImg },
 ];
 
 export const BANNER_OVERLAY_STYLES = [
   {
     id: "dark_slate",
+    labelKey: "mkt_banner_overlay_dark_slate",
     label: "Slate Dark (Default)",
     overlayClass: "from-slate-950/90 via-slate-950/60 to-transparent",
     kickerClass: "text-rose-300",
   },
   {
     id: "brand_gradient",
+    labelKey: "mkt_banner_overlay_brand",
     label: "Crimson Brand",
     overlayClass: "from-rose-950/95 via-slate-950/70 to-transparent",
     kickerClass: "text-amber-300",
   },
   {
     id: "emerald_dark",
+    labelKey: "mkt_banner_overlay_emerald",
     label: "Emerald Executive",
     overlayClass: "from-emerald-950/95 via-slate-950/65 to-transparent",
     kickerClass: "text-emerald-300",
   },
   {
     id: "indigo_dark",
+    labelKey: "mkt_banner_overlay_indigo",
     label: "Midnight Indigo",
     overlayClass: "from-indigo-950/95 via-slate-950/65 to-transparent",
     kickerClass: "text-sky-300",
@@ -66,10 +70,10 @@ export function resolveMarketplaceBannerOverlay(styleId) {
 }
 
 export const STUDIO_PRODUCT_PRESETS = [
-  { key: "seed_keyboard", label: "Keyboard Mekanikal", src: mechKeyboardImg },
-  { key: "seed_coffee", label: "Kopi & Minuman", src: artisanCoffeeImg },
-  { key: "seed_tote", label: "Tas & Aksesoris", src: workToteImg },
-  { key: "seed_charger", label: "Meja & Gadget", src: deskChargerImg },
+  { key: "seed_keyboard", labelKey: "mkt_preset_keyboard", label: "Keyboard Mekanikal", src: mechKeyboardImg },
+  { key: "seed_coffee", labelKey: "mkt_preset_coffee", label: "Kopi & Minuman", src: artisanCoffeeImg },
+  { key: "seed_tote", labelKey: "mkt_preset_tote", label: "Tas & Aksesoris", src: workToteImg },
+  { key: "seed_charger", labelKey: "mkt_preset_charger", label: "Meja & Gadget", src: deskChargerImg },
 ];
 
 export const MARKETPLACE_CATEGORIES = [
@@ -82,22 +86,49 @@ export const MARKETPLACE_CATEGORIES = [
   "Titip Beli",
 ];
 
+const CATEGORY_KEY_MAP = {
+  "Semua": "mkt_cat_all",
+  "Barang": "mkt_cat_goods",
+  "Makanan & Minuman": "mkt_cat_food",
+  "Elektronik": "mkt_cat_electronics",
+  "Preloved": "mkt_cat_preloved",
+  "Jasa & Keahlian": "mkt_cat_services",
+  "Titip Beli": "mkt_cat_jastip",
+};
+
+export function getMarketplaceCategoryLabel(cat, t) {
+  const key = CATEGORY_KEY_MAP[cat];
+  return key && t ? t(key, cat) : cat;
+}
+
 export const PRODUCT_CONDITIONS = ["Baru", "Bekas Mulus", "Pre-Order", "Jasa"];
 
+const CONDITION_KEY_MAP = {
+  "Baru": "mkt_cond_new",
+  "Bekas Mulus": "mkt_cond_used_good",
+  "Pre-Order": "mkt_cond_preorder",
+  "Jasa": "mkt_cond_service",
+};
+
+export function getProductConditionLabel(cond, t) {
+  const key = CONDITION_KEY_MAP[cond];
+  return key && t ? t(key, cond) : cond;
+}
+
 export const DELIVERY_OPTIONS = [
-  { id: "pickup_office", label: "Ambil di Meja / Kantor", fee: 0, desc: "Ambil langsung di meja penjual atau pantry kantor (Gratis)" },
-  { id: "desk_delivery", label: "Antar Antar-Divisi", fee: 0, desc: "Penjual mengantar langsung ke meja kerja Anda (Gratis)" },
-  { id: "courier", label: "Kurir / Ojol", fee: 10000, desc: "Pengiriman via kurir instan / reguler (+Rp 10.000)" },
+  { id: "pickup_office", labelKey: "mkt_deliv_pickup_label", label: "Ambil di Meja / Kantor", fee: 0, descKey: "mkt_deliv_pickup_desc", desc: "Ambil langsung di meja penjual atau pantry kantor (Gratis)" },
+  { id: "desk_delivery", labelKey: "mkt_deliv_desk_label", label: "Antar Antar-Divisi", fee: 0, descKey: "mkt_deliv_desk_desc", desc: "Penjual mengantar langsung ke meja kerja Anda (Gratis)" },
+  { id: "courier", labelKey: "mkt_deliv_courier_label", label: "Kurir / Ojol", fee: 10000, descKey: "mkt_deliv_courier_desc", desc: "Pengiriman via kurir instan / reguler (+Rp 10.000)" },
 ];
 
 export const ORDER_STATUS_META = {
-  pending_payment: { label: "Menunggu Pembayaran", tone: "text-amber-600 dark:text-amber-400" },
-  awaiting_verification: { label: "Menunggu Verifikasi", tone: "text-blue-600 dark:text-blue-400" },
-  paid_processing: { label: "Diproses Penjual", tone: "text-indigo-600 dark:text-indigo-400" },
-  ready_pickup: { label: "Siap Diambil", tone: "text-emerald-600 dark:text-emerald-400" },
-  shipped: { label: "Dalam Pengiriman", tone: "text-emerald-600 dark:text-emerald-400" },
-  completed: { label: "Selesai", tone: "text-emerald-600 dark:text-emerald-400" },
-  cancelled: { label: "Dibatalkan", tone: "text-rose-600 dark:text-rose-400" },
+  pending_payment: { labelKey: "mkt_status_pending_payment", label: "Menunggu Pembayaran", tone: "text-amber-600 dark:text-amber-400" },
+  awaiting_verification: { labelKey: "mkt_status_awaiting_verification", label: "Menunggu Verifikasi", tone: "text-blue-600 dark:text-blue-400" },
+  paid_processing: { labelKey: "mkt_status_paid_processing", label: "Diproses Penjual", tone: "text-indigo-600 dark:text-indigo-400" },
+  ready_pickup: { labelKey: "mkt_status_ready_pickup", label: "Siap Diambil", tone: "text-emerald-600 dark:text-emerald-400" },
+  shipped: { labelKey: "mkt_status_shipped", label: "Dalam Pengiriman", tone: "text-emerald-600 dark:text-emerald-400" },
+  completed: { labelKey: "mkt_status_completed", label: "Selesai", tone: "text-emerald-600 dark:text-emerald-400" },
+  cancelled: { labelKey: "mkt_status_cancelled", label: "Dibatalkan", tone: "text-rose-600 dark:text-rose-400" },
 };
 
 export function resolveProductImage(item) {
@@ -112,7 +143,7 @@ export function formatIDR(n) {
   return `Rp ${Math.round(Number(n || 0)).toLocaleString("id-ID")}`;
 }
 
-export function QrisCodeSvg({ seed = "ASLI-QRIS", size = 180 }) {
+export function QrisCodeSvg({ seed = "ASLI-QRIS", size = 180, ariaLabel = "Kode QRIS Pembayaran" }) {
   const grid = 21;
   let h = 2166136261;
   const s = String(seed || "ASLIWORKSPACE");
@@ -159,7 +190,7 @@ export function QrisCodeSvg({ seed = "ASLI-QRIS", size = 180 }) {
       height={size}
       className="text-slate-900 dark:text-slate-950"
       role="img"
-      aria-label="Kode QRIS Pembayaran"
+      aria-label={ariaLabel}
     >
       <rect x="0" y="0" width={grid + 2} height={grid + 2} fill="#FFFFFF" rx="1" />
       {rects}

@@ -283,10 +283,9 @@ export function getUserSalesPersona(user) {
   if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return "none";
   const role = String(user.role || "").toLowerCase();
   if (role === "super_admin") return "admin";
-  if (user.can_access_sales === false) return "none";
+  if (user.can_access_sales !== true) return "none";
   const manualRole = String(user.sales_team_role || "").toLowerCase();
   const hasManualRole = VALID_MANUAL_SALES_ROLES.has(manualRole);
-  if (user.can_access_sales !== true && !hasManualRole) return "none";
   if (hasManualRole) return manualRole;
   return inferAssignedSalesPersona(user);
 }

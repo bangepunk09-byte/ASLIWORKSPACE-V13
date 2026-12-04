@@ -27,20 +27,21 @@ export default function Employees() {
         ),
     [users]
   );
+  const fallbackDeptLabel = t("employee_division_other", "Lainnya");
   const divisions = useMemo(
-    () => [...new Set(humanUsers.map((u) => u.department || "Lainnya"))].sort(),
-    [humanUsers]
+    () => [...new Set(humanUsers.map((u) => u.department || fallbackDeptLabel))].sort(),
+    [humanUsers, fallbackDeptLabel]
   );
   const list = useMemo(
     () =>
       humanUsers.filter(
         (u) =>
-          (!sel.length || sel.includes(u.department || "Lainnya")) &&
+          (!sel.length || sel.includes(u.department || fallbackDeptLabel)) &&
           `${u.name} ${u.job_title || ""} ${u.email || ""} ${u.department || ""}`
             .toLowerCase()
             .includes(q.toLowerCase())
       ),
-    [humanUsers, sel, q]
+    [humanUsers, sel, q, fallbackDeptLabel]
   );
 
   const toggle = (d) => setSel(sel.includes(d) ? sel.filter((x) => x !== d) : [...sel, d]);
@@ -54,7 +55,7 @@ export default function Employees() {
         navigate(`/messages/${data.id}`);
       }
     } catch (e) {
-      toast.error(errMsg(e, "Gagal membuka obrolan"));
+      toast.error(errMsg(e, t("employee_err_dm", "Gagal membuka obrolan")));
     } finally {
       dmBusyRef.current = false;
     }
@@ -92,7 +93,7 @@ export default function Employees() {
             >
               {d}{" "}
               <span className="opacity-70">
-                {humanUsers.filter((u) => (u.department || "Lainnya") === d).length}
+                {humanUsers.filter((u) => (u.department || fallbackDeptLabel) === d).length}
               </span>
             </button>
           ))}

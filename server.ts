@@ -9348,15 +9348,29 @@ async function startServer() {
     return conv;
   };
 
-  const sendTaskAssignmentInvites = (task: any, rawTargetIds: string[], actor: any) => {
+  const sendTaskAssignmentInvites = (
+    task: any,
+    rawTargetIds: string[],
+    actor: any,
+    options?: { skipActiveCheck?: boolean; previouslyActiveIds?: string[] }
+  ) => {
     if (!task || !actor?.user_id || !Array.isArray(rawTargetIds) || rawTargetIds.length === 0) {
       return [];
     }
     const actorId = actor.user_id;
     const actorName = actor.name || "Rekan Kerja";
     const actorSafe = sanitizeUser(actor);
-    const activeSet = new Set(Array.isArray(task.assignee_ids) ? task.assignee_ids.filter(Boolean) : []);
-    if (task.assignee_id) activeSet.add(task.assignee_id);
+    const activeSet = new Set<string>();
+    if (!options?.skipActiveCheck) {
+      if (Array.isArray(options?.previouslyActiveIds)) {
+        options.previouslyActiveIds.filter(Boolean).forEach((uid: string) => activeSet.add(String(uid)));
+      } else {
+        if (Array.isArray(task.assignee_ids)) {
+          task.assignee_ids.filter(Boolean).forEach((uid: string) => activeSet.add(String(uid)));
+        }
+        if (task.assignee_id) activeSet.add(String(task.assignee_id));
+      }
+    }
 
     task.pending_assignees = Array.isArray(task.pending_assignees) ? task.pending_assignees : [];
     const pendingSet = new Set(
@@ -9542,7 +9556,7 @@ async function startServer() {
       }
     }
 
-    const immediateAssigneeIds = requestedAssigneeIds.filter((uid: string) => uid === creatorId);
+    const immediateAssigneeIds = requestedAssigneeIds.filter((uid: string) => uid === creatorId || isHumanWorkspaceUser(uid));
     const pendingTargetIds = Array.from(
       new Set([
         ...requestedAssigneeIds.filter((uid: string) => uid !== creatorId && isHumanWorkspaceUser(uid)),
@@ -9556,14 +9570,9 @@ async function startServer() {
     const createFirstActiveIdx = normalizedInputCps.findIndex((c: any) => !c?.done);
     const cps = normalizedInputCps.map((c: any, idx: number) => {
       if (!c || typeof c !== "object") return c;
-      let nextCp = { ...c };
-      if (nextCp.assignee_id && pendingTargetSet.has(nextCp.assignee_id)) {
-        nextCp.pending_assignee_id = nextCp.assignee_id;
-        nextCp.assignee_id = null;
-      } else if (!nextCp.assignee_id && !nextCp.unassigned && primaryAssigneeId) {
+      const nextCp = { ...c };
+      if (!nextCp.assignee_id && !nextCp.unassigned && primaryAssigneeId) {
         nextCp.assignee_id = primaryAssigneeId;
-      } else if (!nextCp.assignee_id && !nextCp.unassigned && !primaryAssigneeId && pendingTargetIds[0]) {
-        nextCp.pending_assignee_id = pendingTargetIds[0];
       }
       if (idx === createFirstActiveIdx && !nextCp.started_at) {
         return { ...nextCp, started_at: createNowIso };
@@ -9713,7 +9722,7 @@ async function startServer() {
     });
 
     // Send DM approval boxes (Terima / Tolak) to all invited assignees (other than creator)
-    const newlyInvited = sendTaskAssignmentInvites(t, pendingTargetIds, curUser);
+    const newlyInvited = sendTaskAssignmentInvites(t, pendingTargetIds, curUser, { skipActiveCheck: true });
     if (newlyInvited.length > 0) {
       const invitedNames = newlyInvited.map((x) => x.name).join(", ");
       const invAct = {
@@ -11029,24 +11038,39 @@ async function startServer() {
 
     const cpAddedCollaborators: string[] = [];
     const oldAssigneesEarly: string[] = Array.isArray(t.assignee_ids) && t.assignee_ids.length ? t.assignee_ids : (t.assignee_id ? [t.assignee_id] : []);
-    const oldAssigneeEarlySet = new Set(oldAssigneesEarly);
+    const oldAssigneeEarlySet = new Set(oldAssigneesEarly.map(String));
+    const oldCheckpointPicSet = new Set(
+      (Array.isArray(t.checkpoints) ? t.checkpoints : [])
+        .map((c: any) => c?.assignee_id)
+        .filter(Boolean)
+        .map(String)
+    );
+    const existingPendingSet = new Set<string>(
+      (Array.isArray(t.pending_assignees) ? t.pending_assignees : [])
+        .filter((p: any) => p && p.status === "pending" && p.user_id)
+        .map((p: any) => String(p.user_id))
+    );
     const pendingAssignInviteIds: string[] = [];
 
-    // Withhold any newly requested assignees (other than actorId & already-accepted assignees) until they accept via DM approval box
+    // Immediately populate requested assignees so names appear right away, while queueing DM confirmation for newly added colleagues
     if (req.body.assignee_ids !== undefined || req.body.assignee_id !== undefined) {
-      const requestedList: string[] = Array.isArray(req.body.assignee_ids)
-        ? req.body.assignee_ids.filter(Boolean)
-        : (req.body.assignee_id ? [req.body.assignee_id] : []);
-      const immediateList: string[] = [];
+      const requestedList: string[] = Array.from(
+        new Set(
+          (Array.isArray(req.body.assignee_ids)
+            ? req.body.assignee_ids
+            : req.body.assignee_id
+            ? [req.body.assignee_id]
+            : []
+          ).filter(Boolean).map(String)
+        )
+      );
       requestedList.forEach((uid: string) => {
-        if (uid === actorId || oldAssigneeEarlySet.has(uid)) {
-          if (!immediateList.includes(uid)) immediateList.push(uid);
-        } else if (isHumanWorkspaceUser(uid)) {
+        if (uid !== actorId && !oldAssigneeEarlySet.has(uid) && !existingPendingSet.has(uid) && isHumanWorkspaceUser(uid)) {
           if (!pendingAssignInviteIds.includes(uid)) pendingAssignInviteIds.push(uid);
         }
       });
-      req.body.assignee_ids = immediateList;
-      req.body.assignee_id = immediateList[0] || null;
+      req.body.assignee_ids = requestedList;
+      req.body.assignee_id = requestedList[0] || null;
     }
 
     const activeAfterPatchSet = new Set<string>(
@@ -11066,21 +11090,22 @@ async function startServer() {
         const oldCp = oldCheckpoints.find((oc: any) => oc.id === nc.id);
         const isNewCp = !oldCp;
         let updated = { ...nc };
-        // If checkpoint assigns a newly invited user who hasn't accepted yet, store as pending_assignee_id
         if (
           updated.assignee_id &&
           updated.assignee_id !== actorId &&
-          !activeAfterPatchSet.has(updated.assignee_id) &&
+          !oldAssigneeEarlySet.has(String(updated.assignee_id)) &&
           oldCp?.assignee_id !== updated.assignee_id &&
+          !existingPendingSet.has(String(updated.assignee_id)) &&
           isHumanWorkspaceUser(updated.assignee_id)
         ) {
           if (!pendingAssignInviteIds.includes(updated.assignee_id)) {
             pendingAssignInviteIds.push(updated.assignee_id);
           }
-          updated.pending_assignee_id = updated.assignee_id;
-          updated.assignee_id = null;
         }
-        if (isNewCp && !updated.assignee_id && !updated.pending_assignee_id && !updated.unassigned && effectivePrimaryAssignee) {
+        if (updated.pending_assignee_id && updated.assignee_id) {
+          delete updated.pending_assignee_id;
+        }
+        if (isNewCp && !updated.assignee_id && !updated.unassigned && effectivePrimaryAssignee) {
           updated = { ...updated, assignee_id: effectivePrimaryAssignee };
         }
         if (updated.done && !oldCp?.done && !updated.done_at) {
@@ -11231,7 +11256,11 @@ async function startServer() {
           return;
         }
 
-        if (!newCp.assignee_id) {
+        const isTargetPending =
+          newCp.assignee_id &&
+          (pendingAssignInviteIds.includes(newCp.assignee_id) || existingPendingSet.has(String(newCp.assignee_id)));
+
+        if (!newCp.assignee_id || isTargetPending) {
           newCp.notified_ready_for = null;
           return;
         }
@@ -11453,9 +11482,51 @@ async function startServer() {
     }
     enforceTaskSaklekDone(t);
 
+    // Cancel any pending invites for assignees that the assigner removed during this edit
+    if (
+      (req.body.assignee_ids !== undefined || req.body.assignee_id !== undefined || Array.isArray(req.body.checkpoints)) &&
+      Array.isArray(t.pending_assignees) &&
+      t.pending_assignees.length > 0
+    ) {
+      const currentAssignedSet = new Set<string>([
+        ...(Array.isArray(t.assignee_ids) ? t.assignee_ids.filter(Boolean).map(String) : []),
+        ...(t.assignee_id ? [String(t.assignee_id)] : []),
+        ...((Array.isArray(t.checkpoints) ? t.checkpoints : [])
+          .map((c: any) => c?.assignee_id)
+          .filter(Boolean)
+          .map(String)),
+      ]);
+      const cancelNowIso = new Date().toISOString();
+      t.pending_assignees.forEach((inv: any) => {
+        if (!inv || inv.status !== "pending" || !inv.user_id) return;
+        const uidStr = String(inv.user_id);
+        const wasPreviouslyAssigned = oldAssigneeEarlySet.has(uidStr) || oldCheckpointPicSet.has(uidStr);
+        if (wasPreviouslyAssigned && !currentAssignedSet.has(uidStr)) {
+          inv.status = "cancelled";
+          inv.responded_at = cancelNowIso;
+          (db.messages || []).forEach((m: any) => {
+            if (
+              m &&
+              m.type === "task_assignment_approval" &&
+              m.task_assignment &&
+              (m.id === inv.dm_message_id || m.task_assignment.invite_id === inv.id)
+            ) {
+              m.task_assignment = {
+                ...m.task_assignment,
+                status: "cancelled",
+                responded_at: cancelNowIso,
+              };
+              m.updated_at = cancelNowIso;
+              broadcast({ type: "message:update", data: m });
+            }
+          });
+        }
+      });
+    }
+
     // Send DM approval boxes for any newly invited assignees
     const newlyInvitedAssignees = pendingAssignInviteIds.length > 0
-      ? sendTaskAssignmentInvites(t, pendingAssignInviteIds, user)
+      ? sendTaskAssignmentInvites(t, pendingAssignInviteIds, user, { previouslyActiveIds: oldAssigneesEarly })
       : [];
     if (newlyInvitedAssignees.length > 0) {
       const invitedNames = newlyInvitedAssignees.map((x) => x.name);
@@ -11495,6 +11566,15 @@ async function startServer() {
     if (req.body.assignee_ids !== undefined || req.body.assignee_id !== undefined) {
       syncSalesDealOnTaskAssignmentChange(db, t, user, "sync", broadcast);
     }
+
+    // Keep embedded task snapshots in chat approval_card / task messages synced (including preview link_url)
+    (db.messages || []).forEach((m: any) => {
+      if (m && m.task_id === t.id && (m.type === "approval_card" || m.type === "task")) {
+        m.task = slimEmbeddedTaskSnapshot(t);
+        if (t.approvals) m.approvals = { ...t.approvals };
+        broadcast({ type: "message:update", data: m });
+      }
+    });
 
     saveDbToFile(true);
     broadcast({ type: "tasks:changed", task: t });
@@ -11607,12 +11687,12 @@ async function startServer() {
 
       const autoRejectedUserIds = new Set(autoRejectedInvites.map((p: any) => String(p.user_id)));
 
-      // Activate any checkpoints that were waiting for this assignee (and clear auto-rejected pending assignees)
+      // Activate any checkpoints for this assignee (both legacy pending_assignee_id and immediately-set assignee_id)
       if (Array.isArray(t.checkpoints)) {
         const firstActiveIdx = t.checkpoints.findIndex((c: any) => c && !c.done);
         t.checkpoints = t.checkpoints.map((c: any, idx: number) => {
           if (!c || typeof c !== "object") return c;
-          if (c.pending_assignee_id === curUser.user_id) {
+          if (c.pending_assignee_id === curUser.user_id || c.assignee_id === curUser.user_id) {
             const nextCp = { ...c, assignee_id: curUser.user_id };
             delete nextCp.pending_assignee_id;
             if (idx === firstActiveIdx) {
@@ -11657,7 +11737,7 @@ async function startServer() {
         createNotification({
           user_id: invite.invited_by,
           title: "Penugasan Diterima",
-          body: `${actorName} menerima tugas "${t.title}" (${taskRef}). Tugas sekarang aktif atas nama ${actorName}.`,
+          body: `${actorName} menerima konfirmasi tugas "${t.title}" (${taskRef}).`,
           type: "task_assign_accepted",
           category: "tasks",
           actor_id: curUser.user_id,
@@ -11671,15 +11751,31 @@ async function startServer() {
       invite.responded_at = nowIso;
       invite.note = note;
 
-      // Clear any checkpoint pending_assignee_id for the declining user
+      // Remove declining user from immediate assignees & checkpoints
+      if (Array.isArray(t.assignee_ids)) {
+        t.assignee_ids = t.assignee_ids.filter((id: any) => String(id) !== String(curUser.user_id));
+      } else {
+        t.assignee_ids = [];
+      }
+      t.assignee_id = t.assignee_ids[0] || null;
+
       if (Array.isArray(t.checkpoints)) {
         t.checkpoints = t.checkpoints.map((c: any) => {
-          if (c && c.pending_assignee_id === curUser.user_id) {
-            const nextCp = { ...c };
+          if (!c || typeof c !== "object") return c;
+          let changed = false;
+          const nextCp = { ...c };
+          if (nextCp.pending_assignee_id === curUser.user_id) {
             delete nextCp.pending_assignee_id;
-            return nextCp;
+            changed = true;
           }
-          return c;
+          if (nextCp.assignee_id === curUser.user_id) {
+            nextCp.assignee_id = null;
+            if (nextCp.notified_ready_for === curUser.user_id) {
+              nextCp.notified_ready_for = null;
+            }
+            changed = true;
+          }
+          return changed ? nextCp : c;
         });
       }
 
@@ -11857,14 +11953,27 @@ async function startServer() {
       });
     });
 
+    if (Array.isArray(t.assignee_ids)) {
+      t.assignee_ids = t.assignee_ids.filter((id: any) => String(id) !== targetUid);
+    } else {
+      t.assignee_ids = [];
+    }
+    t.assignee_id = t.assignee_ids[0] || null;
+
     if (Array.isArray(t.checkpoints)) {
       t.checkpoints = t.checkpoints.map((c: any) => {
-        if (c && c.pending_assignee_id === targetUid) {
-          const nextCp = { ...c };
+        if (!c || typeof c !== "object") return c;
+        let changed = false;
+        const nextCp = { ...c };
+        if (nextCp.pending_assignee_id === targetUid) {
           delete nextCp.pending_assignee_id;
-          return nextCp;
+          changed = true;
         }
-        return c;
+        if (nextCp.assignee_id === targetUid) {
+          nextCp.assignee_id = null;
+          changed = true;
+        }
+        return changed ? nextCp : c;
       });
     }
     t.updated_at = nowIso;
@@ -17868,7 +17977,7 @@ async function startServer() {
     const task = db.tasks.find((t: any) => t.id === req.params.id && !isTaskSalesTrashed(t));
     if (!task) return res.status(404).json({ detail: "Task not found" });
     if (!isTaskAccessible(task, actor)) return res.status(403).json({ detail: "Anda tidak memiliki akses ke tugas ini." });
-    const { conversation_id } = req.body;
+    const { conversation_id, recipient_user_id } = req.body || {};
     const actorId = actor.user_id;
     const actorName = actor.name || "User";
     
@@ -17896,9 +18005,40 @@ async function startServer() {
     task.approval = task.approvals;
     task.updated_at = new Date().toISOString();
 
-    if (conversation_id) {
-      const shareConv = (db.conversations || []).find((c: any) => c && c.id === conversation_id) ||
-        (db.groups || []).find((g: any) => g && g.id === conversation_id);
+    let resolvedConvId = conversation_id ? String(conversation_id).trim() : "";
+    let shareConv = resolvedConvId
+      ? ((db.conversations || []).find((c: any) => c && c.id === resolvedConvId) ||
+         (db.groups || []).find((g: any) => g && g.id === resolvedConvId))
+      : null;
+
+    if (!shareConv && recipient_user_id) {
+      const targetUid = String(recipient_user_id).trim();
+      const expectedPair = Array.from(new Set([actorId, targetUid])).sort();
+      shareConv = (db.conversations || []).find((x: any) => {
+        if (!x || x.type !== "dm" || String(x.id || "").startsWith("conv_circle_")) return false;
+        const rawMems = Array.isArray(x.member_ids) ? x.member_ids : (Array.isArray(x.members) ? x.members : []);
+        const uniqueMems = Array.from(new Set(rawMems.filter(Boolean))).sort();
+        return uniqueMems.length === expectedPair.length && uniqueMems.every((id, idx) => id === expectedPair[idx]);
+      });
+      if (!shareConv) {
+        const mems = Array.from(new Set([actorId, targetUid].filter(Boolean)));
+        shareConv = {
+          id: `conv_dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          type: "dm",
+          name: "",
+          admin_ids: [],
+          members: mems,
+          member_ids: mems,
+          unread: 0,
+          last_message_preview: "",
+          last_message_at: new Date().toISOString()
+        };
+        db.conversations.push(shareConv);
+      }
+      resolvedConvId = shareConv.id;
+    }
+
+    if (resolvedConvId) {
       const shareLeft = new Set(Array.isArray(shareConv?.left_member_ids) ? shareConv.left_member_ids : []);
       const rawShareMems = Array.isArray(shareConv?.member_ids)
         ? shareConv.member_ids
@@ -17908,7 +18048,7 @@ async function startServer() {
       );
       const msg = {
         id: `msg_${Date.now()}`,
-        conversation_id,
+        conversation_id: resolvedConvId,
         sender_id: actorId,
         user_id: actorId,
         text: `${task.title} (${task.number_str})`,
@@ -17936,13 +18076,14 @@ async function startServer() {
       });
     }
 
+    const targetIsDm = shareConv?.type === "dm";
     const shareAct = {
       id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       actor_id: actorId,
       action:
         task.status === "done"
-          ? `mengirimkan preview tugas yang sudah Done (2/2 Approved) ke grup`
-          : `mengirimkan preview tugas ke grup untuk review & approval (status: In Review)`,
+          ? `mengirimkan preview tugas yang sudah Done (2/2 Approved) ke ${targetIsDm ? "chat personal" : "grup"}`
+          : `mengirimkan preview tugas ke ${targetIsDm ? "chat personal" : "grup"} untuk review & approval (status: In Review)`,
       task_id: task.id,
       task_title: task.title,
       created_at: new Date().toISOString()
@@ -18962,7 +19103,7 @@ async function startServer() {
     res.json({ success: true, id: req.params.id, deleted_id: req.params.id });
   });
 
-  app.post("/api/notes/:id/send-to-group", (req, res) => {
+  const handleSendNoteToChat = (req: any, res: any) => {
     const reqUser = getReqUser(req);
     if (!reqUser) return res.status(401).json({ detail: "Unauthorized" });
     if (!Array.isArray(db.circle_notes)) db.circle_notes = [];
@@ -18973,18 +19114,62 @@ async function startServer() {
       return res.status(403).json({ detail: "Anda tidak memiliki izin membagikan catatan ini." });
     }
     const note = normalizeStickyNote(rawNote);
-    const { conversation_id, extra_note = "" } = req.body || {};
-    if (!conversation_id) {
-      return res.status(400).json({ detail: "Pilih grup tujuan terlebih dahulu." });
+    const { conversation_id, recipient_user_id, extra_note = "" } = req.body || {};
+    if (!conversation_id && !recipient_user_id) {
+      return res.status(400).json({ detail: "Pilih grup atau rekan tujuan terlebih dahulu." });
     }
-    const conv = (db.conversations || []).find((c: any) => c.id === conversation_id && c.type === "group");
-    if (!conv) {
-      return res.status(404).json({ detail: "Grup tujuan tidak ditemukan." });
+
+    let conv: any = null;
+    if (conversation_id) {
+      conv = (db.conversations || []).find(
+        (c: any) => c && c.id === conversation_id && (c.type === "group" || c.type === "dm")
+      );
+      if (!conv) {
+        return res.status(404).json({ detail: "Percakapan tujuan tidak ditemukan." });
+      }
+    } else if (recipient_user_id) {
+      const targetUid = String(recipient_user_id).trim();
+      const targetUser = (db.users || []).find((u: any) => u && u.user_id === targetUid);
+      if (!targetUser) {
+        return res.status(404).json({ detail: "Penerima tidak ditemukan." });
+      }
+      if (targetUid === CIRCLE_BOT_ID) {
+        conv = ensureUserCircleConversation(reqUser.user_id);
+      } else {
+        const expectedPair = Array.from(new Set([reqUser.user_id, targetUid])).sort();
+        conv = (db.conversations || []).find((x: any) => {
+          if (!x || x.type !== "dm" || String(x.id || "").startsWith("conv_circle_")) return false;
+          const rawMems = Array.isArray(x.member_ids) ? x.member_ids : (Array.isArray(x.members) ? x.members : []);
+          const uniqueMems = Array.from(new Set(rawMems.filter(Boolean))).sort();
+          return uniqueMems.length === expectedPair.length && uniqueMems.every((id, idx) => id === expectedPair[idx]);
+        });
+        if (!conv) {
+          const mems = Array.from(new Set([reqUser.user_id, targetUid].filter(Boolean)));
+          conv = {
+            id: `conv_dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            type: "dm",
+            name: "",
+            admin_ids: [],
+            members: mems,
+            member_ids: mems,
+            unread: 0,
+            last_message_preview: "",
+            last_message_at: new Date().toISOString()
+          };
+          db.conversations.push(conv);
+        }
+      }
     }
+
     const mems = Array.isArray(conv.member_ids) ? conv.member_ids : (Array.isArray(conv.members) ? conv.members : []);
     if (!mems.includes(reqUser.user_id)) {
-      return res.status(403).json({ detail: "Anda belum menjadi anggota grup ini." });
+      return res.status(403).json({ detail: "Anda belum menjadi anggota percakapan ini." });
     }
+
+    const isDm = conv.type === "dm";
+    const otherUid = isDm ? mems.find((id: string) => id !== reqUser.user_id) || recipient_user_id : null;
+    const otherUser = otherUid ? (db.users || []).find((u: any) => u && u.user_id === otherUid) : null;
+    const targetDisplayName = isDm ? (otherUser?.name || "Personal") : (conv.name || "Grup");
 
     const ownerUser = (db.users || []).find((u: any) => u.user_id === note.user_id);
     const ownerName = ownerUser?.name || reqUser.name || "Anggota";
@@ -19044,7 +19229,9 @@ async function startServer() {
 
     const sentEntry = {
       conversation_id: conv.id,
-      group_name: conv.name || "Grup",
+      group_name: targetDisplayName,
+      target_type: isDm ? "dm" : "group",
+      ...(otherUid ? { recipient_id: otherUid } : {}),
       sent_at: nowIso,
       pct,
     };
@@ -19060,7 +19247,9 @@ async function startServer() {
       if (!targetUid || targetUid === reqUser.user_id || targetUid === CIRCLE_BOT_ID) return;
       sendWebPushToUser(targetUid, {
         id: msg.id,
-        title: `${reqUser.name || "Rekan Kerja"} di ${conv.name || "Grup"}`,
+        title: isDm
+          ? `${reqUser.name || "Rekan Kerja"} (Pesan Langsung)`
+          : `${reqUser.name || "Rekan Kerja"} di ${conv.name || "Grup"}`,
         body: `📌 Sticky Note: ${note.title} (${pct}%)`,
         type: "message",
         category: "dm",
@@ -19070,8 +19259,18 @@ async function startServer() {
       });
     });
 
-    res.json({ success: true, note, message: msg, group_name: conv.name });
-  });
+    res.json({
+      success: true,
+      note,
+      message: msg,
+      group_name: targetDisplayName,
+      target_name: targetDisplayName,
+      target_type: isDm ? "dm" : "group",
+    });
+  };
+
+  app.post("/api/notes/:id/send-to-group", handleSendNoteToChat);
+  app.post("/api/notes/:id/send", handleSendNoteToChat);
 
   app.post("/api/messages/:id/sticky-toggle", (req, res) => {
     const reqUser = getReqUser(req);
@@ -21959,6 +22158,8 @@ async function startServer() {
     }
   });
 
+  let igBackgroundRefreshInFlight = false;
+
   app.get("/api/instagram-tracker", async (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
@@ -21986,20 +22187,48 @@ async function startServer() {
       .slice(0, 8);
 
     if (candidates.length > 0) {
-      const nowIso = new Date().toISOString();
-      candidates.forEach((acc: any) => igHydrationAttempts.set(acc.id, now));
-      await Promise.allSettled(
-        candidates.map(async (acc: any) => {
-          const meta = await fetchInstagramPublicMeta(
-            acc.username,
-            acc.latest_post_url,
-            acc.latest_shortcode,
-            { forceAvatar: forceRefresh && !acc.avatar_url && !readCachedIgAvatarMeta(acc.username)?.exists }
-          );
-          applyInstagramMetaToAccount(acc, meta, nowIso);
-        })
-      );
-      saveDbToFile(true);
+      if (forceRefresh) {
+        const nowIso = new Date().toISOString();
+        candidates.forEach((acc: any) => igHydrationAttempts.set(acc.id, now));
+        await Promise.allSettled(
+          candidates.map(async (acc: any) => {
+            const meta = await fetchInstagramPublicMeta(
+              acc.username,
+              acc.latest_post_url,
+              acc.latest_shortcode,
+              { forceAvatar: !acc.avatar_url && !readCachedIgAvatarMeta(acc.username)?.exists }
+            );
+            applyInstagramMetaToAccount(acc, meta, nowIso);
+          })
+        );
+        saveDbToFile(true);
+      } else if (!igBackgroundRefreshInFlight) {
+        igBackgroundRefreshInFlight = true;
+        const nowIso = new Date().toISOString();
+        candidates.forEach((acc: any) => igHydrationAttempts.set(acc.id, now));
+        void (async () => {
+          try {
+            await Promise.allSettled(
+              candidates.map(async (acc: any) => {
+                const meta = await fetchInstagramPublicMeta(
+                  acc.username,
+                  acc.latest_post_url,
+                  acc.latest_shortcode,
+                  { forceAvatar: false }
+                );
+                applyInstagramMetaToAccount(acc, meta, nowIso);
+              })
+            );
+            const hydrated = hydrateIgAccountsWithCacheMeta(accounts);
+            saveDbToFile(true);
+            broadcast({ type: "instagram_tracker:changed", accounts: hydrated });
+          } catch {
+            // ignore background refresh error
+          } finally {
+            igBackgroundRefreshInFlight = false;
+          }
+        })();
+      }
     }
 
     res.json({ accounts: hydrateIgAccountsWithCacheMeta(accounts) });

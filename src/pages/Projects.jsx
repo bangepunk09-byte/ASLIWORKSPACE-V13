@@ -12,6 +12,8 @@ import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
 import { LabelPicker, inp } from "./tasks/fields";
 import { TaskWorkspace } from "./Tasks";
+import { useDraftPersistence } from "../hooks/useDraft";
+import { readDraft } from "../lib/draftStorage";
 
 const PROJECT_STATUS = { active: "Aktif", planning: "Perencanaan", on_hold: "Ditunda", completed: "Selesai" };
 
@@ -53,25 +55,50 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const isProtected = isProtectedSalesPipelineProject(project);
   const canDelete = Boolean(project?.id && !isProtected && (isAdmin || isManager || project.owner_id === me?.user_id));
+  const projectScopeKey = project?.id ? `project:edit:${project.id}` : "project:create";
+  const projectBaseline = useMemo(
+    () =>
+      project
+        ? {
+            ...empty,
+            ...project,
+            owner_id: project.owner_id || me?.user_id || "",
+            member_ids: Array.isArray(project.member_ids) ? project.member_ids : [],
+            label_ids: Array.isArray(project.label_ids) ? project.label_ids : [],
+          }
+        : {
+            ...empty,
+            owner_id: me?.user_id || "",
+            member_ids: me?.user_id ? [me.user_id] : [],
+          },
+    [project, me?.user_id] // eslint-disable-line
+  );
+
+  const { clearDraft: clearProjectDraft } = useDraftPersistence({
+    scopeKey: open ? projectScopeKey : null,
+    userId: me?.user_id,
+    value: f,
+    enabled: Boolean(open && me?.user_id),
+    baselineValue: project?.id ? projectBaseline : undefined,
+    isDirty: (v) => {
+      if (!v || typeof v !== "object") return false;
+      if (project?.id) {
+        return JSON.stringify(v) !== JSON.stringify(projectBaseline);
+      }
+      return Boolean(String(v.name || "").trim() || String(v.description || "").trim() || String(v.location || "").trim() || String(v.department || "").trim());
+    },
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setF((prev) => ({ ...prev, ...saved.value }));
+      }
+    },
+  });
 
   useEffect(() => {
     if (open) {
       setConfirmDelete(false);
-      setF(
-        project
-          ? {
-              ...empty,
-              ...project,
-              owner_id: project.owner_id || me?.user_id || "",
-              member_ids: Array.isArray(project.member_ids) ? project.member_ids : [],
-              label_ids: Array.isArray(project.label_ids) ? project.label_ids : [],
-            }
-          : {
-              ...empty,
-              owner_id: me?.user_id || "",
-              member_ids: me?.user_id ? [me.user_id] : [],
-            }
-      );
+      const saved = readDraft(projectScopeKey, { userId: me?.user_id });
+      setF(saved?.value && typeof saved.value === "object" ? { ...projectBaseline, ...saved.value } : projectBaseline);
     }
   }, [open, project, me?.user_id]); // eslint-disable-line
 
@@ -88,6 +115,7 @@ function ProjectDialog({ open, onOpenChange, project, onSaved, onDeleted }) {
         owner_id: f.owner_id || project?.owner_id || me?.user_id || undefined,
       };
       const { data } = project ? await api.patch(`/projects/${project.id}`, payload) : await api.post("/projects", payload);
+      clearProjectDraft();
       toast.success("Proyek berhasil disimpan");
       onOpenChange(false);
       onSaved(data);

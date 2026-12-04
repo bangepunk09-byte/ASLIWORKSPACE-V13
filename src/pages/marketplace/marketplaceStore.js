@@ -611,9 +611,10 @@ export async function prefetchMarketplaceState(uid, force = false) {
   return inFlightPrefetch;
 }
 
-export function evaluateVoucherInstant(code, subtotal, vouchers = []) {
+export function evaluateVoucherInstant(code, subtotal, vouchers = [], t) {
+  const tr = typeof t === "function" ? t : (_, fb) => fb;
   const clean = String(code || "").trim().toUpperCase();
-  if (!clean) return { error: "Masukkan kode voucher." };
+  if (!clean) return { error: tr("mkt_voucher_empty_err", "Masukkan kode voucher.") };
   const list = Array.isArray(vouchers) && vouchers.length > 0
     ? vouchers
     : (isDefaultRoom() ? INSTANT_SEED_VOUCHERS : []);
@@ -621,11 +622,11 @@ export function evaluateVoucherInstant(code, subtotal, vouchers = []) {
     (v) => v.active !== false && String(v.code || "").toUpperCase() === clean
   );
   if (!voucher) {
-    return { error: "Kode voucher tidak ditemukan atau sudah tidak berlaku." };
+    return { error: tr("mkt_voucher_invalid_err", "Kode voucher tidak ditemukan atau sudah tidak berlaku.") };
   }
   if (subtotal < Number(voucher.min_spend || 0)) {
     return {
-      error: `Minimal belanja Rp ${Number(voucher.min_spend).toLocaleString("id-ID")} untuk voucher ${voucher.code}.`,
+      error: `${tr("mkt_voucher_min_spend_prefix", "Minimal belanja")} Rp ${Number(voucher.min_spend).toLocaleString("id-ID")} ${tr("mkt_voucher_min_spend_suffix", "untuk voucher")} ${voucher.code}.`,
     };
   }
   const discount =

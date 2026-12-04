@@ -61,3 +61,39 @@ export const SALES_DASHBOARD_WIDGET_META = {
     icon: RefreshCw,
   },
 };
+
+export function getLocalizedSalesWidgetMeta(t) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return {
+    kpi: {
+      ...SALES_DASHBOARD_WIDGET_META.kpi,
+      title: tr("sales_widget_kpi_title", SALES_DASHBOARD_WIDGET_META.kpi.title),
+      desc: tr("sales_widget_kpi_desc", SALES_DASHBOARD_WIDGET_META.kpi.desc),
+    },
+    funnel: {
+      ...SALES_DASHBOARD_WIDGET_META.funnel,
+      title: tr("sales_widget_funnel_title", SALES_DASHBOARD_WIDGET_META.funnel.title),
+      desc: tr("sales_widget_funnel_desc", SALES_DASHBOARD_WIDGET_META.funnel.desc),
+    },
+    followups: {
+      ...SALES_DASHBOARD_WIDGET_META.followups,
+      title: tr("sales_widget_followups_title", SALES_DASHBOARD_WIDGET_META.followups.title),
+      desc: tr("sales_widget_followups_desc", SALES_DASHBOARD_WIDGET_META.followups.desc),
+    },
+    legal_invoice: {
+      ...SALES_DASHBOARD_WIDGET_META.legal_invoice,
+      title: tr("sales_widget_legal_invoice_title", SALES_DASHBOARD_WIDGET_META.legal_invoice.title),
+      desc: tr("sales_widget_legal_invoice_desc", SALES_DASHBOARD_WIDGET_META.legal_invoice.desc),
+    },
+    pic_performance: {
+      ...SALES_DASHBOARD_WIDGET_META.pic_performance,
+      title: tr("sales_widget_pic_performance_title", SALES_DASHBOARD_WIDGET_META.pic_performance.title),
+      desc: tr("sales_widget_pic_performance_desc", SALES_DASHBOARD_WIDGET_META.pic_performance.desc),
+    },
+    client_lifecycle: {
+      ...SALES_DASHBOARD_WIDGET_META.client_lifecycle,
+      title: tr("sales_widget_client_lifecycle_title", SALES_DASHBOARD_WIDGET_META.client_lifecycle.title),
+      desc: tr("sales_widget_client_lifecycle_desc", SALES_DASHBOARD_WIDGET_META.client_lifecycle.desc),
+    },
+  };
+}

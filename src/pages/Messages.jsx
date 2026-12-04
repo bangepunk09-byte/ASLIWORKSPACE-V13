@@ -10,8 +10,10 @@ import { Avatar, Empty, fmtTime, GroupIcon } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import ChatView, { CHAT_CACHE, hydrateConversationsCache, upsertConversationInCache, appendMessageToCache, updateMessageInCache, prefetchConversation } from "./chat/ChatView";
 import { removeConversationFromCache, clearConversationMessagesCache, removeGroupFromCache, saveConversationListCache, getCachedConversationList, getLastConvsHydratedAt } from "../lib/workspaceCaches";
+import { useChatDraftMap } from "../hooks/useDraft";
+import { clearDraft } from "../lib/draftStorage";
 
-const ConversationRow = memo(function ConversationRow({ c, active, onSelect, onContextMenu, emptyLabel }) {
+const ConversationRow = memo(function ConversationRow({ c, active, onSelect, onContextMenu, emptyLabel, draft, draftPrefix }) {
   return (
     <button
       onClick={() => onSelect(c)}
@@ -32,7 +34,14 @@ const ConversationRow = memo(function ConversationRow({ c, active, onSelect, onC
           <span className="shrink-0 text-[10px] text-sub">{fmtTime(c.last_message_at)}</span>
         </span>
         <span className="flex items-center justify-between gap-2">
-          <span className="truncate text-xs text-sub leading-snug">{c.last_message_preview || emptyLabel}</span>
+          {draft?.previewText ? (
+            <span className="truncate text-xs leading-snug" data-testid={`conversation-draft-${c.id}`}>
+              <span className="font-semibold text-rose-600 dark:text-rose-400">{draftPrefix}: </span>
+              <span className="text-ink/85">{draft.previewText}</span>
+            </span>
+          ) : (
+            <span className="truncate text-xs text-sub leading-snug">{c.last_message_preview || emptyLabel}</span>
+          )}
           {c.unread > 0 && <span className="rounded-full bg-brand px-1.5 text-[10px] font-bold text-white" data-testid="conversation-unread">{c.unread}</span>}
         </span>
       </span>
@@ -131,6 +140,7 @@ export default function Messages() {
   const [deletingChat, setDeletingChat] = useState(false);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const chatDrafts = useChatDraftMap(me?.user_id);
 
   const load = useCallback(() => {
     if (!me?.user_id) return Promise.resolve();
@@ -283,6 +293,7 @@ export default function Messages() {
         return next;
       });
     } else if (e.type === "conversation:deleted" && e.id) {
+      clearDraft(`chat:${e.id}`, { userId: me?.user_id });
       if (e.is_circle_clear) {
         clearConversationMessagesCache(e.id, me?.user_id);
         setConvs((prev) =>
@@ -469,6 +480,7 @@ export default function Messages() {
     try {
       const { data } = await api.delete(`/conversations/${target.id}`);
       playSound("trash");
+      clearDraft(`chat:${target.id}`, { userId: me?.user_id });
       if (isCircle || data?.is_circle_clear) {
         clearConversationMessagesCache(target.id, me?.user_id);
         setConvs((prev) =>
@@ -537,6 +549,8 @@ export default function Messages() {
               onSelect={handleSelectConv}
               onContextMenu={openContextMenu}
               emptyLabel={emptyMsgLabel}
+              draft={chatDrafts.get(c.id)}
+              draftPrefix={t("messages_draft_prefix", "Draf")}
             />
           ))}
           {!list.length && <Empty icon={MessageCircle} title={t("messages_empty_list_title", "Belum ada obrolan")} text={t("messages_empty_list_desc", "Mulai pesan langsung atau gabung ke grup.")} />}

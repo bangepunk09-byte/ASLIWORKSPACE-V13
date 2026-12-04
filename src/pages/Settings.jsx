@@ -35,18 +35,65 @@ import {
 } from "../lib/systemNotifications";
 import { BellRing, Smartphone, ExternalLink, ShieldAlert, CheckCircle2 } from "lucide-react";
 
-const CATS = [["messages", "Pesan langsung & grup"], ["mentions", "Mention & tag"], ["calls", "Panggilan & panggilan tak terjawab"], ["tasks", "Penugasan, review & penyelesaian tugas"], ["deadlines", "Deadline mendekati & overdue"], ["polls", "Polling baru"], ["groups", "Undangan grup"], ["org", "Perubahan struktur organisasi"], ["beranda", "Beranda: balasan, suka & mention"]];
+const CATS = [
+  ["messages", "notif_cat_messages", "Pesan langsung & grup"],
+  ["mentions", "notif_cat_mentions", "Mention & tag"],
+  ["calls", "notif_cat_calls", "Panggilan & panggilan tak terjawab"],
+  ["tasks", "notif_cat_tasks", "Penugasan, review & penyelesaian tugas"],
+  ["deadlines", "notif_cat_deadlines", "Deadline mendekati & overdue"],
+  ["polls", "notif_cat_polls", "Polling baru"],
+  ["groups", "notif_cat_groups", "Undangan grup"],
+  ["org", "notif_cat_org", "Perubahan struktur organisasi"],
+  ["beranda", "notif_cat_beranda", "Beranda: balasan, suka & mention"],
+];
 
 function Appearance() {
-  const { prefs, savePrefs, isAdmin } = useApp();
+  const { prefs, savePrefs, isAdmin, t } = useApp();
   const [scope, setScope] = useState("personal");
   return (
     <div className="space-y-5">
-      <Card title="Mode Tampilan" testid="theme-mode-card">
-        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">{[["light", "Terang", Sun], ["dark", "Gelap", Moon], ["system", "Sistem", Monitor]].map(([k, l, I]) => <button type="button" key={k} onClick={() => { savePrefs({ theme_mode: k }); toast.success(`Mode tampilan diubah ke ${l}`); }} className={`flex h-16 sm:h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-xs sm:text-sm font-semibold ${(prefs.theme_mode || "light") === k ? "border-[var(--c-accent)] bg-soft-red" : ""}`} data-testid={`theme-mode-${k}`}><I size={18} />{l}</button>)}</div>
+      <Card title={t("settings_theme_mode_card", "Mode Tampilan")} testid="theme-mode-card">
+        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+          {[
+            ["light", t("theme_mode_light", "Terang"), Sun],
+            ["dark", t("theme_mode_dark", "Gelap"), Moon],
+            ["system", t("theme_mode_system", "Sistem"), Monitor],
+          ].map(([k, l, I]) => (
+            <button
+              type="button"
+              key={k}
+              onClick={() => {
+                savePrefs({ theme_mode: k });
+                toast.success(`${t("settings_theme_mode_changed", "Mode tampilan diubah ke")} ${l}`);
+              }}
+              className={`flex h-16 sm:h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-xs sm:text-sm font-semibold ${(prefs.theme_mode || "light") === k ? "border-[var(--c-accent)] bg-soft-red" : ""}`}
+              data-testid={`theme-mode-${k}`}
+            >
+              <I size={18} />
+              {l}
+            </button>
+          ))}
+        </div>
       </Card>
-      <Card title="Editor Tema" testid="theme-editor-card">
-        {isAdmin && <div className="mb-4 flex rounded-full border p-1 text-sm font-semibold w-fit">{[["personal", "Tema Pribadi"], ["workspace", "Tema Workspace"]].map(([k, l]) => <button type="button" key={k} onClick={() => setScope(k)} className={`rounded-full px-4 py-1.5 transition-colors cursor-pointer ${scope === k ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"}`} data-testid={`theme-scope-${k}`}>{l}</button>)}</div>}
+      <Card title={t("settings_theme_editor_card", "Editor Tema")} testid="theme-editor-card">
+        {isAdmin && (
+          <div className="mb-4 flex rounded-full border p-1 text-sm font-semibold w-fit">
+            {[
+              ["personal", t("settings_theme_scope_personal", "Tema Pribadi")],
+              ["workspace", t("settings_theme_scope_workspace", "Tema Workspace")],
+            ].map(([k, l]) => (
+              <button
+                type="button"
+                key={k}
+                onClick={() => setScope(k)}
+                className={`rounded-full px-4 py-1.5 transition-colors cursor-pointer ${scope === k ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"}`}
+                data-testid={`theme-scope-${k}`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        )}
         <ThemeEditor key={scope} scope={scope} />
       </Card>
     </div>
@@ -54,7 +101,7 @@ function Appearance() {
 }
 
 function SuperAdminNotificationSoundCard() {
-  const { me, ws, setSession, reloadWs } = useApp();
+  const { me, ws, setSession, reloadWs, t } = useApp();
   const [cfg, setCfg] = useState(() => ({
     ...DEFAULT_WS_SOUND_CONFIG,
     ...getWorkspaceSoundConfig(),
@@ -109,9 +156,9 @@ function SuperAdminNotificationSoundCard() {
         });
         playSoundPreview("custom", { customFileId: uploaded.id, volume: cfg.volume });
       }
-      toast.success(`Audio kustom "${file.name}" berhasil diunggah. Klik Simpan Suara Notifikasi.`);
+      toast.success(t("notif_sound_upload_success", `Audio kustom "${file.name}" berhasil diunggah. Klik Simpan Suara Notifikasi.`));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah file audio"));
+      toast.error(errMsg(err, t("notif_sound_upload_err", "Gagal mengunggah file audio")));
     } finally {
       setUploadingChannel(null);
       e.target.value = "";
@@ -130,9 +177,9 @@ function SuperAdminNotificationSoundCard() {
       } else {
         await reloadWs();
       }
-      toast.success("Pengaturan custom suara notifikasi berhasil disimpan untuk workspace!");
+      toast.success(t("notif_sound_save_success", "Pengaturan custom suara notifikasi berhasil disimpan untuk workspace!"));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan suara notifikasi"));
+      toast.error(errMsg(err, t("notif_sound_save_err", "Gagal menyimpan suara notifikasi")));
     } finally {
       setSaving(false);
     }
@@ -150,21 +197,21 @@ function SuperAdminNotificationSoundCard() {
       if (data && typeof data === "object") {
         setSession((s) => (s ? { ...s, workspace: data } : s));
       }
-      toast.success("Suara notifikasi dikembalikan ke default!");
+      toast.success(t("notif_sound_reset_success", "Suara notifikasi dikembalikan ke default!"));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mereset suara notifikasi"));
+      toast.error(errMsg(err, t("notif_sound_reset_err", "Gagal mereset suara notifikasi")));
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <Card title="Custom Suara Notifikasi (Khusus Super Admin)" testid="super-admin-notif-sound-card">
+    <Card title={t("notif_sound_card_title", "Custom Suara Notifikasi (Khusus Super Admin)")} testid="super-admin-notif-sound-card">
       <div className="space-y-4">
         <div className="flex items-center justify-between gap-2 rounded-xl bg-brand/10 border border-brand/20 px-3 py-2 text-xs font-medium text-brand">
           <span className="flex items-center gap-2">
             <Volume2 size={15} className="shrink-0" />
-            <span>Hanya Super Admin yang dapat mengatur nada atau mengunggah suara notifikasi kustom untuk seluruh workspace.</span>
+            <span>{t("notif_sound_super_admin_note", "Hanya Super Admin yang dapat mengatur nada atau mengunggah suara notifikasi kustom untuk seluruh workspace.")}</span>
           </span>
           <span className="shrink-0 rounded-full bg-brand px-2.5 py-0.5 text-[10px] font-bold text-white uppercase tracking-wider">
             Super Admin
@@ -177,10 +224,10 @@ function SuperAdminNotificationSoundCard() {
             <div className="min-w-0">
               <p className="text-xs font-bold text-ink flex items-center gap-1.5">
                 <Music size={14} className="text-brand shrink-0" />
-                <span>Suara Notifikasi Pesan Masuk (Chat Pribadi & Grup)</span>
+                <span>{t("notif_sound_msg_title", "Suara Notifikasi Pesan Masuk (Chat Pribadi & Grup)")}</span>
               </p>
               <p className="text-[11px] text-sub">
-                Diputar saat ada pesan baru atau mention di obrolan.
+                {t("notif_sound_msg_desc", "Diputar saat ada pesan baru atau mention di obrolan.")}
               </p>
             </div>
             <button
@@ -194,7 +241,7 @@ function SuperAdminNotificationSoundCard() {
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 px-3 text-xs font-bold text-rose-600 dark:text-rose-300 transition-colors cursor-pointer"
               data-testid="preview-msg-sound-btn"
             >
-              <Play size={12} className="fill-current" /> Uji Suara Pesan
+              <Play size={12} className="fill-current" /> {t("notif_sound_msg_test_btn", "Uji Suara Pesan")}
             </button>
           </div>
 
@@ -220,7 +267,7 @@ function SuperAdminNotificationSoundCard() {
                 ))}
                 {cfg.message_custom_file_id && (
                   <option value="custom">
-                    🎵 Audio Kustom: {cfg.message_custom_name || "File Audio"}
+                    🎵 {t("notif_sound_custom_prefix", "Audio Kustom:")} {cfg.message_custom_name || t("notif_sound_custom_file_fallback", "File Audio")}
                   </option>
                 )}
               </AppSelect>
@@ -228,7 +275,7 @@ function SuperAdminNotificationSoundCard() {
 
             <label className="inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink cursor-pointer transition-colors shadow-2xs">
               <Upload size={14} className="text-brand shrink-0" />
-              <span>{uploadingChannel === "message" ? "Mengunggah..." : "Unggah Audio"}</span>
+              <span>{uploadingChannel === "message" ? t("common_uploading", "Mengunggah...") : t("notif_sound_upload_btn", "Unggah Audio")}</span>
               <input
                 type="file"
                 accept="audio/*,.mp3,.wav,.ogg,.m4a"
@@ -243,7 +290,7 @@ function SuperAdminNotificationSoundCard() {
           {cfg.message_custom_file_id && (
             <div className="flex items-center justify-between gap-2 rounded-xl border bg-surface px-3 py-2 text-xs">
               <span className="truncate font-semibold text-ink">
-                🎵 File Audio Kustom: <b className="text-brand">{cfg.message_custom_name || cfg.message_custom_file_id}</b>
+                🎵 {t("notif_sound_custom_file_label", "File Audio Kustom:")} <b className="text-brand">{cfg.message_custom_name || cfg.message_custom_file_id}</b>
               </span>
               <button
                 type="button"
@@ -257,7 +304,7 @@ function SuperAdminNotificationSoundCard() {
                 className="inline-flex items-center gap-1 text-rose-600 hover:underline font-semibold shrink-0 cursor-pointer"
                 data-testid="remove-msg-custom-sound-btn"
               >
-                <Trash2 size={12} /> Hapus File
+                <Trash2 size={12} /> {t("notif_sound_remove_file", "Hapus File")}
               </button>
             </div>
           )}
@@ -269,10 +316,10 @@ function SuperAdminNotificationSoundCard() {
             <div className="min-w-0">
               <p className="text-xs font-bold text-ink flex items-center gap-1.5">
                 <BellRing size={14} className="text-emerald-600 shrink-0" />
-                <span>Suara Notifikasi Tugas, Approval & Sistem</span>
+                <span>{t("notif_sound_sys_title", "Suara Notifikasi Tugas, Approval & Sistem")}</span>
               </p>
               <p className="text-[11px] text-sub">
-                Diputar saat ada penugasan baru, Form Approval masuk, atau pengumuman workspace.
+                {t("notif_sound_sys_desc", "Diputar saat ada penugasan baru, Form Approval masuk, atau pengumuman workspace.")}
               </p>
             </div>
             <button
@@ -286,7 +333,7 @@ function SuperAdminNotificationSoundCard() {
               className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
               data-testid="preview-sys-sound-btn"
             >
-              <Play size={12} className="fill-current" /> Uji Suara Notifikasi
+              <Play size={12} className="fill-current" /> {t("notif_sound_sys_test_btn", "Uji Suara Notifikasi")}
             </button>
           </div>
 
@@ -312,7 +359,7 @@ function SuperAdminNotificationSoundCard() {
                 ))}
                 {cfg.notif_custom_file_id && (
                   <option value="custom">
-                    🎵 Audio Kustom: {cfg.notif_custom_name || "File Audio"}
+                    🎵 {t("notif_sound_custom_prefix", "Audio Kustom:")} {cfg.notif_custom_name || t("notif_sound_custom_file_fallback", "File Audio")}
                   </option>
                 )}
               </AppSelect>
@@ -320,7 +367,7 @@ function SuperAdminNotificationSoundCard() {
 
             <label className="inline-flex h-10 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-xl border bg-surface hover:bg-surface2 px-3.5 text-xs font-bold text-ink cursor-pointer transition-colors shadow-2xs">
               <Upload size={14} className="text-emerald-600 shrink-0" />
-              <span>{uploadingChannel === "notif" ? "Mengunggah..." : "Unggah Audio"}</span>
+              <span>{uploadingChannel === "notif" ? t("common_uploading", "Mengunggah...") : t("notif_sound_upload_btn", "Unggah Audio")}</span>
               <input
                 type="file"
                 accept="audio/*,.mp3,.wav,.ogg,.m4a"
@@ -335,7 +382,7 @@ function SuperAdminNotificationSoundCard() {
           {cfg.notif_custom_file_id && (
             <div className="flex items-center justify-between gap-2 rounded-xl border bg-surface px-3 py-2 text-xs">
               <span className="truncate font-semibold text-ink">
-                🎵 File Audio Kustom: <b className="text-emerald-600">{cfg.notif_custom_name || cfg.notif_custom_file_id}</b>
+                🎵 {t("notif_sound_custom_file_label", "File Audio Kustom:")} <b className="text-emerald-600">{cfg.notif_custom_name || cfg.notif_custom_file_id}</b>
               </span>
               <button
                 type="button"
@@ -349,7 +396,7 @@ function SuperAdminNotificationSoundCard() {
                 className="inline-flex items-center gap-1 text-rose-600 hover:underline font-semibold shrink-0 cursor-pointer"
                 data-testid="remove-sys-custom-sound-btn"
               >
-                <Trash2 size={12} /> Hapus File
+                <Trash2 size={12} /> {t("notif_sound_remove_file", "Hapus File")}
               </button>
             </div>
           )}
@@ -358,7 +405,7 @@ function SuperAdminNotificationSoundCard() {
         {/* 3. Volume Slider */}
         <div className="rounded-2xl border bg-surface2/60 p-3.5">
           <div className="mb-2 flex items-center justify-between text-xs font-bold text-ink">
-            <span>Volume Suara Notifikasi</span>
+            <span>{t("notif_sound_volume_label", "Volume Suara Notifikasi")}</span>
             <span className="text-brand">{cfg.volume ?? 100}%</span>
           </div>
           <Slider
@@ -379,7 +426,7 @@ function SuperAdminNotificationSoundCard() {
             className="btn-ghost h-9 rounded-xl border px-3.5 text-xs font-semibold cursor-pointer"
             data-testid="reset-notif-sound-btn"
           >
-            Reset Default
+            {t("common_reset_default", "Reset Default")}
           </button>
           <button
             type="button"
@@ -388,7 +435,7 @@ function SuperAdminNotificationSoundCard() {
             className="btn-accent h-9 rounded-xl px-4 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
             data-testid="save-notif-sound-btn"
           >
-            {saving ? "Menyimpan..." : "Simpan Suara Notifikasi"}
+            {saving ? t("common_saving", "Menyimpan...") : t("notif_sound_save_btn", "Simpan Suara Notifikasi")}
           </button>
         </div>
       </div>
@@ -397,7 +444,7 @@ function SuperAdminNotificationSoundCard() {
 }
 
 function NotificationPrefs() {
-  const { me, prefs, savePrefs, showTopNotif } = useApp();
+  const { me, prefs, savePrefs, showTopNotif, t } = useApp();
   const n = prefs.notifications || {};
   const [testing, setTesting] = useState(false);
   const [perm, setPerm] = useState(() => getNotificationPermission());
@@ -502,7 +549,7 @@ function NotificationPrefs() {
   return (
     <div className="space-y-5">
       <PWAInstallButton variant="card" />
-      <Card title="Notifikasi Sistem & Mode PWA" testid="pwa-system-notif-card">
+      <Card title={t("notif_pwa_card_title", "Notifikasi Sistem & Mode PWA")} testid="pwa-system-notif-card">
         <div className="space-y-3.5">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-surface2/60 p-3.5">
             <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -517,7 +564,7 @@ function NotificationPrefs() {
               </div>
               <div className="min-w-0 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-xs font-bold text-ink">Status Notifikasi Perangkat</p>
+                  <p className="text-xs font-bold text-ink">{t("notif_device_status_title", "Status Notifikasi Perangkat")}</p>
                   <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
                     perm === "granted"
                       ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
@@ -525,19 +572,25 @@ function NotificationPrefs() {
                       ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
                       : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                   }`} data-testid="system-notif-perm-badge">
-                    {perm === "granted" ? "Aktif" : perm === "denied" ? "Diblokir Browser" : perm === "unsupported" ? "Tidak Didukung" : "Belum Diaktifkan"}
+                    {perm === "granted"
+                      ? t("notif_perm_granted", "Aktif")
+                      : perm === "denied"
+                      ? t("notif_perm_denied", "Diblokir Browser")
+                      : perm === "unsupported"
+                      ? t("notif_perm_unsupported", "Tidak Didukung")
+                      : t("notif_perm_default", "Belum Diaktifkan")}
                   </span>
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-full border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub whitespace-nowrap">
                     <Smartphone size={10} />
-                    {standalone ? "Mode PWA" : "Mode Browser"}
+                    {standalone ? t("notif_mode_pwa", "Mode PWA") : t("notif_mode_browser", "Mode Browser")}
                   </span>
                 </div>
                 <p className="text-[11px] text-sub leading-relaxed">
                   {perm === "granted"
-                    ? "Notifikasi masuk melalui Service Worker PWA sehingga tetap tampil di bar notifikasi HP/Desktop saat aplikasi diminimize atau berjalan di latar belakang."
+                    ? t("notif_perm_desc_granted", "Notifikasi masuk melalui Service Worker PWA sehingga tetap tampil di bar notifikasi HP/Desktop saat aplikasi diminimize atau berjalan di latar belakang.")
                     : perm === "denied"
-                    ? "Izin notifikasi sedang diblokir di browser. Klik ikon gembok di sebelah URL lalu ubah Notifikasi menjadi Izinkan."
-                    : "Aktifkan izin agar pesan baru, approval, dan tugas tetap muncul sebagai notifikasi sistem perangkat."}
+                    ? t("notif_perm_desc_denied", "Izin notifikasi sedang diblokir di browser. Klik ikon gembok di sebelah URL lalu ubah Notifikasi menjadi Izinkan.")
+                    : t("notif_perm_desc_default", "Aktifkan izin agar pesan baru, approval, dan tugas tetap muncul sebagai notifikasi sistem perangkat.")}
                 </p>
               </div>
             </div>
@@ -550,12 +603,12 @@ function NotificationPrefs() {
                 className="btn-accent h-9 rounded-xl px-4 text-xs font-bold shadow-xs shrink-0 cursor-pointer disabled:opacity-50"
                 data-testid="enable-system-notif-btn"
               >
-                {enablingSys ? "Meminta Izin..." : "Aktifkan Notifikasi Sistem"}
+                {enablingSys ? t("notif_enabling_btn", "Meminta Izin...") : t("notif_enable_btn", "Aktifkan Notifikasi Sistem")}
               </button>
             )}
             {perm === "granted" && (
               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
-                <CheckCircle2 size={16} /> Terhubung
+                <CheckCircle2 size={16} /> {t("notif_connected_badge", "Terhubung")}
               </span>
             )}
           </div>
@@ -565,7 +618,7 @@ function NotificationPrefs() {
               <div className="flex items-start gap-2 min-w-0 flex-1">
                 <ShieldAlert size={15} className="shrink-0 mt-0.5 text-amber-600" />
                 <span>
-                  Aplikasi sedang dibuka di mode pratinjau. Browser umumnya membatasi popup izin notifikasi dalam pratinjau—buka di tab penuh atau Mode PWA terpasang untuk mengaktifkan izin sistem.
+                  {t("notif_iframe_warn", "Aplikasi sedang dibuka di mode pratinjau. Browser umumnya membatasi popup izin notifikasi dalam pratinjau—buka di tab penuh atau Mode PWA terpasang untuk mengaktifkan izin sistem.")}
                 </span>
               </div>
               <a
@@ -574,21 +627,21 @@ function NotificationPrefs() {
                 rel="noopener noreferrer"
                 className="inline-flex h-8 items-center gap-1 rounded-xl bg-amber-600 hover:bg-amber-700 px-3 text-[11px] font-bold text-white shrink-0"
               >
-                <ExternalLink size={12} /> Buka Tab Penuh
+                <ExternalLink size={12} /> {t("notif_open_full_tab", "Buka Tab Penuh")}
               </a>
             </div>
           )}
 
           <label className="flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-xs sm:text-sm">
             <div>
-              <span className="font-semibold text-ink block">Tampilkan notifikasi sistem meski aplikasi sedang dibuka</span>
-              <span className="text-[11px] text-sub">Jika dimatikan, notifikasi sistem muncul saat jendela PWA/browser berada di latar belakang atau diminimize.</span>
+              <span className="font-semibold text-ink block">{t("notif_system_always_title", "Tampilkan notifikasi sistem meski aplikasi sedang dibuka")}</span>
+              <span className="text-[11px] text-sub">{t("notif_system_always_desc", "Jika dimatikan, notifikasi sistem muncul saat jendela PWA/browser berada di latar belakang atau diminimize.")}</span>
             </div>
             <Switch
               checked={Boolean(n.system_always_in_pwa)}
               onCheckedChange={(v) => {
                 savePrefs({ notifications: { ...n, system_always_in_pwa: v } });
-                toast.success(v ? "Notifikasi sistem akan selalu tampil" : "Notifikasi sistem hanya tampil saat aplikasi di latar belakang");
+                toast.success(v ? t("notif_system_always_on_toast", "Notifikasi sistem akan selalu tampil") : t("notif_system_always_off_toast", "Notifikasi sistem hanya tampil saat aplikasi di latar belakang"));
               }}
               data-testid="notif-pref-system-always"
             />
@@ -598,9 +651,9 @@ function NotificationPrefs() {
 
       {me?.role === "super_admin" && <SuperAdminNotificationSoundCard />}
 
-      <Card title="Uji Coba Popup Notifikasi" testid="test-notification-card">
+      <Card title={t("notif_test_card_title", "Uji Coba Popup Notifikasi")} testid="test-notification-card">
         <p className="text-xs text-sub mb-3.5">
-          Klik tombol di bawah ini untuk menguji popup notifikasi dalam aplikasi sekaligus notifikasi sistem perangkat.
+          {t("notif_test_card_desc", "Klik tombol di bawah ini untuk menguji popup notifikasi dalam aplikasi sekaligus notifikasi sistem perangkat.")}
         </p>
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -610,7 +663,7 @@ function NotificationPrefs() {
             className="flex h-10 items-center gap-1.5 rounded-xl bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors disabled:opacity-50"
             data-testid="test-notif-access-btn"
           >
-            🔔 Uji Akses Masuk
+            🔔 {t("notif_test_access_btn", "Uji Akses Masuk")}
           </button>
           <button
             type="button"
@@ -619,7 +672,7 @@ function NotificationPrefs() {
             className="flex h-10 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:bg-brand/90 transition-colors disabled:opacity-50"
             data-testid="test-notif-msg-btn"
           >
-            💬 Uji Pesan Baru
+            💬 {t("notif_test_msg_btn", "Uji Pesan Baru")}
           </button>
           <button
             type="button"
@@ -628,22 +681,39 @@ function NotificationPrefs() {
             className="flex h-10 items-center gap-1.5 rounded-xl border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface transition-colors shadow-2xs disabled:opacity-50"
             data-testid="test-notif-task-btn"
           >
-            📋 Uji Penugasan Tugas
+            📋 {t("notif_test_task_btn", "Uji Penugasan Tugas")}
           </button>
         </div>
       </Card>
 
-      <Card title="Preferensi Notifikasi" testid="notification-prefs">
-        <div className="divide-y">{CATS.map(([k, l]) => <label key={k} className="flex items-center justify-between py-3 text-sm">{l}<Switch checked={n[k] !== false} onCheckedChange={(v) => { savePrefs({ notifications: { ...n, [k]: v } }); toast.success("Preferensi notifikasi diperbarui"); }} data-testid={`notif-pref-${k}`} /></label>)}</div>
+      <Card title={t("notif_prefs_card_title", "Preferensi Notifikasi")} testid="notification-prefs">
+        <div className="divide-y">
+          {CATS.map(([k, catKey, catDef]) => (
+            <label key={k} className="flex items-center justify-between py-3 text-sm">
+              {t(catKey, catDef)}
+              <Switch
+                checked={n[k] !== false}
+                onCheckedChange={(v) => {
+                  savePrefs({ notifications: { ...n, [k]: v } });
+                  toast.success(t("notif_prefs_updated_toast", "Preferensi notifikasi diperbarui"));
+                }}
+                data-testid={`notif-pref-${k}`}
+              />
+            </label>
+          ))}
+        </div>
         <div className="mt-4 flex flex-wrap items-center justify-between gap-2.5 border-t pt-3">
-          <p className="text-xs text-sub">Senyapkan notifikasi grup tertentu langsung dari panel detail obrolan.</p>
+          <p className="text-xs text-sub">{t("notif_prefs_mute_hint", "Senyapkan notifikasi grup tertentu langsung dari panel detail obrolan.")}</p>
           <button
             type="button"
-            onClick={() => { savePrefs({ notifications: n }); toast.success("Preferensi notifikasi berhasil disimpan!"); }}
+            onClick={() => {
+              savePrefs({ notifications: n });
+              toast.success(t("notif_prefs_saved_toast", "Preferensi notifikasi berhasil disimpan!"));
+            }}
             className="btn-accent h-9 px-4 text-xs font-semibold ml-auto"
             data-testid="save-notif-prefs-btn"
           >
-            Simpan Preferensi
+            {t("notif_prefs_save_btn", "Simpan Preferensi")}
           </button>
         </div>
       </Card>
@@ -651,7 +721,7 @@ function NotificationPrefs() {
   );
 }
 
-const CopywritingRow = memo(function CopywritingRow({ itemKey, currentVal, onUpdate, onReset }) {
+const CopywritingRow = memo(function CopywritingRow({ itemKey, currentVal, groupLabel, onUpdate, onReset }) {
   const hasDefault = itemKey in DEFAULT_COPYWRITING;
   const defVal = DEFAULT_COPYWRITING[itemKey];
   const isCustomized = Boolean(String(currentVal || "").trim());
@@ -659,7 +729,14 @@ const CopywritingRow = memo(function CopywritingRow({ itemKey, currentVal, onUpd
   return (
     <div className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-surface2/50 transition-colors">
       <div className="sm:w-1/3 min-w-0">
-        <span className="font-mono text-[10px] text-brand block truncate">{itemKey}</span>
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="font-mono text-[10px] text-brand truncate">{itemKey}</span>
+          {groupLabel && (
+            <span className="shrink-0 rounded bg-surface2 px-1.5 py-0.5 text-[9.5px] font-semibold text-sub">
+              {groupLabel}
+            </span>
+          )}
+        </div>
         {hasDefault ? (
           <span className="text-sub text-[11px] block mt-0.5 truncate" title={defVal}>Default: &ldquo;{defVal}&rdquo;</span>
         ) : (
@@ -698,7 +775,8 @@ function CopywritingSettings() {
   const custom = getEffectiveCopywriting(ws?.custom_copywriting, prefs?.custom_copywriting);
   const [searchTerm, setSearchTerm] = useState("");
   const [category, setCategory] = useState("all");
-  const [visibleLimit, setVisibleLimit] = useState(60);
+  const [onlyModified, setOnlyModified] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(120);
   const [draft, setDraft] = useState({ ...custom });
   const [saving, setSaving] = useState(false);
   const [newKey, setNewKey] = useState("");
@@ -712,8 +790,8 @@ function CopywritingSettings() {
   }, [ws?.custom_copywriting, prefs?.custom_copywriting]);
 
   useEffect(() => {
-    setVisibleLimit(60);
-  }, [category, searchTerm]);
+    setVisibleLimit(120);
+  }, [category, searchTerm, onlyModified]);
 
   const handleRowUpdate = useCallback((key, val) => {
     setDraft((prev) => ({ ...prev, [key]: val }));
@@ -733,6 +811,16 @@ function CopywritingSettings() {
     [draft]
   );
 
+  const keyGroupMap = useMemo(() => {
+    const map = {};
+    const specificGroups = COPYWRITING_GROUPS.filter((g) => g.id !== "all" && g.match);
+    allKeys.forEach((k) => {
+      const matched = specificGroups.find((g) => g.match(k));
+      if (matched) map[k] = matched.label;
+    });
+    return map;
+  }, [allKeys]);
+
   const groupCounts = useMemo(
     () => COPYWRITING_GROUPS.map((g) => ({
       ...g,
@@ -746,14 +834,16 @@ function CopywritingSettings() {
     const q = searchTerm.trim().toLowerCase();
     return allKeys.filter((k) => {
       if (activeGroup?.match && !activeGroup.match(k)) return false;
+      if (onlyModified && !String(draft[k] || "").trim()) return false;
       if (!q) return true;
       return (
         k.toLowerCase().includes(q) ||
         (DEFAULT_COPYWRITING[k] || "").toLowerCase().includes(q) ||
-        (draft[k] || "").toLowerCase().includes(q)
+        (draft[k] || "").toLowerCase().includes(q) ||
+        (keyGroupMap[k] || "").toLowerCase().includes(q)
       );
     });
-  }, [allKeys, category, searchTerm, draft]);
+  }, [allKeys, category, searchTerm, onlyModified, draft, keyGroupMap]);
 
   const customCount = useMemo(
     () => Object.keys(draft).filter((k) => String(draft[k] || "").trim()).length,
@@ -910,7 +1000,7 @@ function CopywritingSettings() {
         </p>
         <div className="flex items-center gap-2 rounded-xl bg-brand/10 border border-brand/20 px-3 py-2 text-xs font-medium text-brand">
           <span>🛡️</span>
-          <span>Perubahan copywriting yang disimpan di sini otomatis berlaku untuk seluruh halaman dan anggota workspace.</span>
+          <span>{t("settings_copywriting_banner", "Perubahan copywriting yang disimpan di sini otomatis berlaku untuk seluruh halaman dan anggota workspace.")}</span>
         </div>
       </div>
 
@@ -918,7 +1008,7 @@ function CopywritingSettings() {
       <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-2xl bg-surface2/60 border mb-4">
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex h-10 items-center gap-1.5 cursor-pointer rounded-full bg-brand px-4 text-xs sm:text-sm font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
-            <Upload size={14} /> Impor CSV
+            <Upload size={14} /> {t("settings_copy_import_csv", "Impor CSV")}
             <input type="file" accept=".csv,text/csv" hidden onChange={handleUploadCsv} data-testid="upload-copywriting-csv" />
           </label>
           <button
@@ -927,14 +1017,14 @@ function CopywritingSettings() {
             className="inline-flex h-10 items-center gap-1.5 rounded-full border bg-surface px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 transition-colors shadow-xs"
             data-testid="download-copywriting-template"
           >
-            <Download size={14} /> Unduh Template CSV
+            <Download size={14} /> {t("settings_copy_download_csv", "Unduh Template CSV")}
           </button>
           <button
             type="button"
             onClick={() => setShowAddKey((prev) => !prev)}
             className="inline-flex h-10 items-center gap-1.5 rounded-full border bg-surface px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 transition-colors shadow-xs"
           >
-            <Plus size={14} /> Tambah Key Baru
+            <Plus size={14} /> {t("settings_copy_add_key_btn", "Tambah Key Baru")}
           </button>
         </div>
 
@@ -945,14 +1035,14 @@ function CopywritingSettings() {
               onClick={() => setConfirmReset(true)}
               className="inline-flex h-10 items-center gap-1.5 rounded-full border border-rose-200 dark:border-rose-900/50 bg-rose-50/60 dark:bg-rose-950/30 px-3.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-100 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <RotateCcw size={12} /> Reset {customCount}
+              <RotateCcw size={12} /> {t("settings_copy_reset_btn", "Reset")} {customCount}
             </button>
           )}
           {confirmReset && (
             <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 dark:bg-rose-950/50 px-2.5 py-1">
-              <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">Reset semua?</span>
-              <button type="button" onClick={handleReset} className="rounded-full bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer">Ya</button>
-              <button type="button" onClick={() => setConfirmReset(false)} className="rounded-full bg-surface px-2.5 py-1 text-[11px] font-semibold text-sub cursor-pointer">Batal</button>
+              <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">{t("settings_copy_reset_confirm", "Reset semua?")}</span>
+              <button type="button" onClick={handleReset} className="rounded-full bg-rose-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer">{t("common_yes", "Ya")}</button>
+              <button type="button" onClick={() => setConfirmReset(false)} className="rounded-full bg-surface px-2.5 py-1 text-[11px] font-semibold text-sub cursor-pointer">{t("common_cancel", "Batal")}</button>
             </div>
           )}
           <button
@@ -962,7 +1052,7 @@ function CopywritingSettings() {
             className="inline-flex h-10 items-center gap-1.5 rounded-full bg-brand text-white px-4 text-xs sm:text-sm font-semibold shadow-sm hover:opacity-90 transition-opacity cursor-pointer"
             data-testid="save-copywriting-btn"
           >
-            <Check size={14} /> {saving ? "Menyimpan..." : "Simpan Copywriting"}
+            <Check size={14} /> {saving ? t("common_saving", "Menyimpan...") : t("settings_copy_save_btn", "Simpan Copywriting")}
           </button>
         </div>
       </div>
@@ -972,13 +1062,13 @@ function CopywritingSettings() {
           <input
             value={newKey}
             onChange={(e) => setNewKey(e.target.value)}
-            placeholder="Key baru, mis. col_brand"
+            placeholder={t("settings_copy_new_key_ph", "Key baru, mis. col_brand")}
             className="h-9 flex-1 w-full rounded-xl border bg-surface px-3 text-xs font-mono outline-none focus:border-brand"
           />
           <input
             value={newVal}
             onChange={(e) => setNewVal(e.target.value)}
-            placeholder="Teks copywriting baru"
+            placeholder={t("settings_copy_new_val_ph", "Teks copywriting baru")}
             className="h-9 flex-1 w-full rounded-xl border bg-surface px-3 text-xs outline-none focus:border-brand"
           />
           <div className="flex items-center gap-1.5 w-full sm:w-auto justify-end">
@@ -987,21 +1077,21 @@ function CopywritingSettings() {
               onClick={handleAddNewKey}
               className="rounded-full bg-brand px-4 h-9 text-xs font-semibold text-white hover:opacity-90 transition-opacity"
             >
-              Tambah
+              {t("common_add", "Tambah")}
             </button>
             <button
               type="button"
               onClick={() => { setShowAddKey(false); setNewKey(""); setNewVal(""); }}
               className="rounded-full border bg-surface px-3.5 h-9 text-xs font-semibold text-sub hover:bg-surface2"
             >
-              Batal
+              {t("common_cancel", "Batal")}
             </button>
           </div>
         </div>
       )}
 
-      {/* Category Filter Tabs */}
-      <div className="mb-3 flex items-center gap-1.5 overflow-x-auto pb-1 scroll-thin">
+      {/* Category Filter Tabs (wrapped so all modules including Sales Pipeline & HR are immediately visible) */}
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
         {groupCounts.map((g) => {
           if (g.id === "custom" && g.count === 0) return null;
           const active = category === g.id;
@@ -1022,21 +1112,39 @@ function CopywritingSettings() {
         })}
       </div>
 
-      {/* Search Filter */}
-      <div className="relative mb-3">
-        <Search size={14} className="absolute left-3 top-3 text-sub" />
-        <input
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          placeholder={`Cari dari ${allKeys.length} teks/copywriting (mis. Sales Pipeline, Dashboard, Tugas, HR, Beranda)...`}
-          className="h-9 w-full rounded-xl border bg-surface2 pl-9 pr-3 text-xs outline-none focus:border-brand"
-        />
+      {/* Search & Modified Filter */}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[220px]">
+          <Search size={14} className="absolute left-3 top-2.5 text-sub" />
+          <input
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder={t("settings_copy_search_placeholder", `Cari dari ${allKeys.length} teks/copywriting (mis. Sales Pipeline, HR, Offering, Dashboard, Tugas, Beranda)...`)}
+            className="h-9 w-full rounded-xl border bg-surface2 pl-9 pr-3 text-xs outline-none focus:border-brand"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setOnlyModified((v) => !v)}
+          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+            onlyModified
+              ? "border-brand bg-brand/10 text-brand"
+              : "bg-surface text-sub hover:bg-surface2 hover:text-ink"
+          }`}
+          data-testid="copywriting-only-modified-btn"
+        >
+          <span>{t("settings_copy_only_modified", "Hanya yang diubah")}</span>
+          <span className="rounded bg-surface2 px-1.5 py-0.5 text-[10px] font-bold">{customCount}</span>
+        </button>
+        <span className="text-[11px] font-medium text-sub whitespace-nowrap">
+          {filteredKeys.length} {t("settings_copy_items_matched", "teks ditemukan")}
+        </span>
       </div>
 
       {/* Keys Table / Editor */}
-      <div className="max-h-[420px] overflow-y-auto rounded-2xl border divide-y bg-surface text-xs">
+      <div className="max-h-[480px] overflow-y-auto rounded-2xl border divide-y bg-surface text-xs">
         {filteredKeys.length === 0 ? (
-          <div className="p-6 text-center text-sub">Tidak ditemukan kata kunci yang cocok</div>
+          <div className="p-6 text-center text-sub">{t("settings_copy_empty", "Tidak ditemukan kata kunci yang cocok")}</div>
         ) : (
           <>
             {filteredKeys.slice(0, visibleLimit).map((key) => (
@@ -1044,18 +1152,26 @@ function CopywritingSettings() {
                 key={key}
                 itemKey={key}
                 currentVal={draft[key] || ""}
+                groupLabel={category === "all" ? keyGroupMap[key] : ""}
                 onUpdate={handleRowUpdate}
                 onReset={handleRowReset}
               />
             ))}
             {filteredKeys.length > visibleLimit && (
-              <div className="p-3 text-center">
+              <div className="p-3 flex flex-wrap items-center justify-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setVisibleLimit((n) => n + 60)}
+                  onClick={() => setVisibleLimit((n) => n + 120)}
                   className="rounded-full border bg-surface2 px-4 py-1.5 text-xs font-semibold text-ink hover:bg-surface cursor-pointer"
                 >
-                  Tampilkan 60 lagi ({filteredKeys.length - visibleLimit} tersisa)
+                  Tampilkan 120 lagi ({filteredKeys.length - visibleLimit} tersisa)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit(filteredKeys.length)}
+                  className="rounded-full border border-brand/30 bg-brand/5 px-4 py-1.5 text-xs font-semibold text-brand hover:bg-brand/10 cursor-pointer"
+                >
+                  Tampilkan semua ({filteredKeys.length})
                 </button>
               </div>
             )}
@@ -1154,7 +1270,7 @@ export default function Settings() {
           {tab === "statuses" && <StatusesAdmin />}
           {tab === "admin" && <AdminOverview />}
           {tab === "access" && <PeopleAccess />}
-          {tab === "workspace" && <div className="space-y-5"><WorkspaceBranding />{isSuperAdmin && <Card title="Urutan Menu Sidebar" testid="sidebar-order-settings-card"><SidebarOrderListEditor /></Card>}<AssistantBranding /><WeeklyReportCard /><DivisionsAdmin /><BoardsNameAdmin /><ItemTypesAdmin /></div>}
+          {tab === "workspace" && <div className="space-y-5"><WorkspaceBranding />{isSuperAdmin && <Card title={t("settings_sidebar_order_card", "Urutan Menu Sidebar")} testid="sidebar-order-settings-card"><SidebarOrderListEditor /></Card>}<AssistantBranding /><WeeklyReportCard /><DivisionsAdmin /><BoardsNameAdmin /><ItemTypesAdmin /></div>}
           {tab === "marketplace" && isSuperAdmin && <MarketplaceSettingsCard />}
           {tab === "backup" && <BackupRestorePanel />}
           {tab === "fields" && <ProfileFieldsAdmin />}

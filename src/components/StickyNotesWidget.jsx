@@ -12,13 +12,18 @@ import {
   Trash2,
   X,
   Users,
+  User,
+  Search,
   Pin,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
+import { getRecentBootstrapDashboard, isBootstrapInFlight } from "../lib/bootstrapCaches";
 import { roomStorageKey } from "../lib/roomContext";
 import { playSound } from "../lib/sound";
+import { Avatar } from "./common";
+import { useDraftPersistence, useDraftText } from "../hooks/useDraft";
 import {
   getLocalDeletedEntityIds,
   hasCompletedInitialHydrate,
@@ -115,11 +120,18 @@ function computeProgress(items = [], completedFallback = false) {
 }
 
 export default function StickyNotesWidget({ densityStyles }) {
-  const { me, subscribe, t } = useApp();
+  const { me, users = [], subscribe, t } = useApp();
   const navigate = useNavigate();
   const uid = me?.user_id;
 
-  const [notes, setNotes] = useState(() => readCachedNotes(uid));
+  const [notes, setNotes] = useState(() => {
+    const recentNotes = getRecentBootstrapDashboard(uid)?.notes;
+    if (Array.isArray(recentNotes)) {
+      const delSet = new Set(getLocalDeletedEntityIds());
+      return recentNotes.filter((n) => n && n.id && !delSet.has(String(n.id)));
+    }
+    return readCachedNotes(uid);
+  });
   const [viewMode, setViewMode] = useState("active"); // 'active' | 'archived'
   const [expandedIds, setExpandedIds] = useState(() => new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -134,12 +146,96 @@ export default function StickyNotesWidget({ densityStyles }) {
   const [newPointInput, setNewPointInput] = useState("");
   const [savingNote, setSavingNote] = useState(false);
 
-  // Send to Group dialog state
+  const editorBaseline = useMemo(() => {
+    if (!editorOpen) return undefined;
+    if (editingNote) {
+      return {
+        title: editingNote.title || "",
+        color: NOTE_THEMES[editingNote.color] ? editingNote.color : "amber",
+        pinned: Boolean(editingNote.pinned),
+        items: Array.isArray(editingNote.items) ? editingNote.items : [],
+        newPointInput: "",
+      };
+    }
+    return { title: "", color: "amber", pinned: false, items: [], newPointInput: "" };
+  }, [editorOpen, editingNote]);
+
+  const editorDraftValue = useMemo(
+    () => ({
+      title: draftTitle,
+      color: draftColor,
+      pinned: draftPinned,
+      items: draftItems,
+      newPointInput,
+    }),
+    [draftTitle, draftColor, draftPinned, draftItems, newPointInput]
+  );
+
+  const { clearDraft: clearEditorDraft } = useDraftPersistence({
+    scopeKey: editorOpen ? (editingNote ? `note:edit:${editingNote.id}` : "note:new") : null,
+    userId: uid,
+    enabled: Boolean(editorOpen && uid),
+    value: editorDraftValue,
+    baselineValue: editorBaseline,
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        const v = saved.value;
+        if (typeof v.title === "string") setDraftTitle(v.title);
+        if (typeof v.color === "string" && NOTE_THEMES[v.color]) setDraftColor(v.color);
+        if (typeof v.pinned === "boolean") setDraftPinned(v.pinned);
+        if (Array.isArray(v.items)) setDraftItems(v.items);
+        if (typeof v.newPointInput === "string") setNewPointInput(v.newPointInput);
+      }
+    },
+  });
+
+  // Send to Group / Personal dialog state
   const [sendNote, setSendNote] = useState(null);
+  const [sendTargetType, setSendTargetType] = useState("group"); // 'group' | 'personal'
   const [groupsList, setGroupsList] = useState([]);
   const [selectedGroupId, setSelectedGroupId] = useState("");
-  const [extraNoteText, setExtraNoteText] = useState("");
+  const [selectedUserId, setSelectedUserId] = useState("");
+  const [recipientSearch, setRecipientSearch] = useState("");
+  const [extraNoteText, setExtraNoteText, clearExtraNoteDraft] = useDraftText(
+    sendNote ? `note:send:${sendNote.id}` : null,
+    "",
+    { userId: uid, enabled: Boolean(sendNote && uid) }
+  );
   const [sendingGroup, setSendingGroup] = useState(false);
+
+  const personalUsers = useMemo(
+    () =>
+      (Array.isArray(users) ? users : [])
+        .filter(
+          (u) =>
+            u &&
+            u.user_id &&
+            u.user_id !== uid &&
+            !u.is_bot &&
+            u.role !== "assistant" &&
+            u.user_id !== "user_circle_assistant" &&
+            u.status !== "deleted"
+        )
+        .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" })),
+    [users, uid]
+  );
+
+  const filteredGroups = useMemo(() => {
+    const q = recipientSearch.trim().toLowerCase();
+    if (!q) return groupsList;
+    return groupsList.filter((g) => String(g.name || "").toLowerCase().includes(q));
+  }, [groupsList, recipientSearch]);
+
+  const filteredPersonalUsers = useMemo(() => {
+    const q = recipientSearch.trim().toLowerCase();
+    if (!q) return personalUsers;
+    return personalUsers.filter(
+      (u) =>
+        String(u.name || "").toLowerCase().includes(q) ||
+        String(u.department || "").toLowerCase().includes(q) ||
+        String(u.job_title || "").toLowerCase().includes(q)
+    );
+  }, [personalUsers, recipientSearch]);
 
   const commitNotes = useCallback(
     (updater) => {
@@ -169,16 +265,35 @@ export default function StickyNotesWidget({ densityStyles }) {
     } catch {}
   }, [uid, commitNotes]);
 
-  const lastBootstrapNotesAtRef = useRef(0);
+  const lastBootstrapNotesAtRef = useRef(getRecentBootstrapDashboard(uid)?.at || 0);
 
   useEffect(() => {
-    setNotes(readCachedNotes(uid));
+    const recentBoot = getRecentBootstrapDashboard(uid);
+    if (Array.isArray(recentBoot?.notes)) {
+      lastBootstrapNotesAtRef.current = recentBoot.at;
+      const delSet = new Set(getLocalDeletedEntityIds());
+      commitNotes(recentBoot.notes.filter((n) => n && n.id && !delSet.has(String(n.id))));
+      return undefined;
+    }
+    const cached = readCachedNotes(uid);
+    setNotes(cached);
+    if (!isBootstrapInFlight()) {
+      if (cached.length === 0) {
+        loadNotes();
+        return undefined;
+      }
+      const timer = setTimeout(() => {
+        if (Date.now() - lastBootstrapNotesAtRef.current < 8000) return;
+        loadNotes();
+      }, 350);
+      return () => clearTimeout(timer);
+    }
     const timer = setTimeout(() => {
       if (Date.now() - lastBootstrapNotesAtRef.current < 8000) return;
       loadNotes();
-    }, 1500);
+    }, 900);
     return () => clearTimeout(timer);
-  }, [uid, loadNotes]);
+  }, [uid, loadNotes, commitNotes]);
 
   useEffect(() => {
     return subscribe((evt) => {
@@ -313,6 +428,7 @@ export default function StickyNotesWidget({ densityStyles }) {
           updated_at: nowIso,
         };
         commitNotes((prev) => prev.map((n) => (n.id === editingNote.id ? optimistic : n)));
+        clearEditorDraft();
         setEditorOpen(false);
         const { data } = await api.patch(`/notes/${editingNote.id}`, {
           title: cleanTitle,
@@ -345,6 +461,7 @@ export default function StickyNotesWidget({ densityStyles }) {
         };
         commitNotes((prev) => [optimistic, ...prev]);
         setViewMode("active");
+        clearEditorDraft();
         setEditorOpen(false);
         const { data } = await api.post("/notes", {
           title: cleanTitle,
@@ -445,8 +562,10 @@ export default function StickyNotesWidget({ densityStyles }) {
   const openSendToGroupModal = async (note) => {
     playSound("pop");
     setSendNote(note);
-    setExtraNoteText("");
+    setSendTargetType("group");
+    setRecipientSearch("");
     setSelectedGroupId("");
+    setSelectedUserId(personalUsers[0]?.user_id || "");
     try {
       const [convRes, browseRes] = await Promise.all([
         api.get("/conversations").catch(() => ({ data: [] })),
@@ -483,28 +602,47 @@ export default function StickyNotesWidget({ densityStyles }) {
 
   const handleConfirmSendToGroup = async (e) => {
     e.preventDefault();
-    if (!sendNote || !selectedGroupId) return;
+    if (!sendNote) return;
+    if (sendTargetType === "group" && !selectedGroupId) return;
+    if (sendTargetType === "personal" && !selectedUserId) return;
+
     setSendingGroup(true);
     try {
-      const { data } = await api.post(`/notes/${sendNote.id}/send-to-group`, {
-        conversation_id: selectedGroupId,
-        extra_note: extraNoteText.trim(),
-      });
+      const payload =
+        sendTargetType === "personal"
+          ? { recipient_user_id: selectedUserId, extra_note: extraNoteText.trim() }
+          : { conversation_id: selectedGroupId, extra_note: extraNoteText.trim() };
+
+      const { data } = await api.post(`/notes/${sendNote.id}/send-to-group`, payload);
       if (data?.note?.id) {
         commitNotes((prev) => prev.map((n) => (n.id === data.note.id ? data.note : n)));
       }
-      const targetName = data?.group_name || "Grup";
-      const targetId = selectedGroupId;
+      const isPersonal = sendTargetType === "personal" || data?.target_type === "dm";
+      const targetName =
+        data?.group_name ||
+        (isPersonal
+          ? personalUsers.find((u) => u.user_id === selectedUserId)?.name || "Personal"
+          : "Grup");
+      const targetConvId = data?.message?.conversation_id || (isPersonal ? "" : selectedGroupId);
+      clearExtraNoteDraft();
+      setExtraNoteText("");
       setSendNote(null);
       playSound("message");
-      toast.success(`Sticky note dikirim ke grup ${targetName}`, {
-        action: {
-          label: "Buka Grup",
-          onClick: () => navigate(`/messages/${targetId}`),
-        },
-      });
+      toast.success(
+        isPersonal
+          ? `Sticky note dikirim ke ${targetName}`
+          : `Sticky note dikirim ke grup ${targetName}`,
+        targetConvId
+          ? {
+              action: {
+                label: isPersonal ? "Buka Chat" : "Buka Grup",
+                onClick: () => navigate(`/messages/${targetConvId}`),
+              },
+            }
+          : undefined
+      );
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengirim sticky note ke grup"));
+      toast.error(errMsg(err, "Gagal mengirim sticky note"));
     } finally {
       setSendingGroup(false);
     }
@@ -707,10 +845,14 @@ export default function StickyNotesWidget({ densityStyles }) {
                     </button>
                   )}
 
-                  {/* Sent Groups Meta */}
+                  {/* Sent Target Meta */}
                   {Array.isArray(note.sent_groups) && note.sent_groups.length > 0 && (
                     <p className="mt-2 text-[10.5px] font-semibold text-sub break-words">
-                      {t("notes_sent_to_prefix", "Terkirim ke")} #{note.sent_groups[0].group_name} ({note.sent_groups[0].pct}%)
+                      {t("notes_sent_to_prefix", "Terkirim ke")}{" "}
+                      {note.sent_groups[0].target_type === "dm"
+                        ? note.sent_groups[0].group_name
+                        : `#${note.sent_groups[0].group_name}`}{" "}
+                      ({note.sent_groups[0].pct}%)
                     </p>
                   )}
 
@@ -719,11 +861,12 @@ export default function StickyNotesWidget({ densityStyles }) {
                     <button
                       type="button"
                       onClick={() => openSendToGroupModal(note)}
+                      title="Kirim ke Grup atau Personal"
                       className="inline-flex h-7 items-center gap-1 rounded-lg bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700 px-2.5 text-[11px] font-bold text-ink hover:border-brand hover:text-brand transition-colors cursor-pointer"
                       data-testid={`sticky-note-send-${note.id}`}
                     >
                       <Send size={11} />
-                      <span>{t("notes_send_group_btn", "Kirim ke Grup")}</span>
+                      <span>{t("notes_send_btn", "Kirim")}</span>
                     </button>
 
                     <div className="flex items-center gap-1">
@@ -971,15 +1114,15 @@ export default function StickyNotesWidget({ densityStyles }) {
         </DialogContent>
       </Dialog>
 
-      {/* Send Sticky Note to Group Dialog */}
+      {/* Send Sticky Note to Group or Personal Dialog */}
       <Dialog open={Boolean(sendNote)} onOpenChange={(v) => !v && setSendNote(null)}>
         <DialogContent className="max-w-md p-0 bg-surface rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden">
           <DialogHeader className="px-5 pt-5 pb-3 border-b text-left pr-10">
             <DialogTitle className="text-base font-extrabold text-ink">
-              {t("notes_send_modal_title", "Kirim Sticky Note ke Grup")}
+              {t("notes_send_modal_title", "Kirim Sticky Note")}
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              {t("notes_send_desc_prefix", "Bagikan poin checklist dan persentase progres")} ({sendNote ? computeProgress(sendNote.items, sendNote.completed).progress : 0}%) {t("notes_send_desc_suffix", "langsung ke obrolan grup.")}
+              {t("notes_send_desc_prefix", "Bagikan poin checklist dan persentase progres")} ({sendNote ? computeProgress(sendNote.items, sendNote.completed).progress : 0}%) {t("notes_send_desc_any_suffix", "langsung ke obrolan grup atau chat personal.")}
             </DialogDescription>
           </DialogHeader>
 
@@ -998,21 +1141,107 @@ export default function StickyNotesWidget({ densityStyles }) {
                 </p>
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-bold text-ink">{t("notes_send_choose_group", "Pilih Grup Tujuan *")}</label>
-                {groupsList.length === 0 ? (
+              {/* Target Type Switcher: Grup vs Personal */}
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-2 gap-1 rounded-xl border bg-surface2 p-1 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("tab");
+                      setSendTargetType("group");
+                      setRecipientSearch("");
+                    }}
+                    className={`flex h-8 items-center justify-center gap-1.5 rounded-lg transition-colors cursor-pointer ${
+                      sendTargetType === "group"
+                        ? "bg-surface text-ink shadow-xs"
+                        : "text-sub hover:text-ink"
+                    }`}
+                    data-testid="notes-send-tab-group"
+                  >
+                    <Users size={13} />
+                    <span>Grup ({groupsList.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound("tab");
+                      setSendTargetType("personal");
+                      setRecipientSearch("");
+                      if (!selectedUserId && personalUsers[0]?.user_id) {
+                        setSelectedUserId(personalUsers[0].user_id);
+                      }
+                    }}
+                    className={`flex h-8 items-center justify-center gap-1.5 rounded-lg transition-colors cursor-pointer ${
+                      sendTargetType === "personal"
+                        ? "bg-surface text-ink shadow-xs"
+                        : "text-sub hover:text-ink"
+                    }`}
+                    data-testid="notes-send-tab-personal"
+                  >
+                    <User size={13} />
+                    <span>Personal ({personalUsers.length})</span>
+                  </button>
+                </div>
+
+                <div className="relative">
+                  <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+                  <input
+                    value={recipientSearch}
+                    onChange={(e) => setRecipientSearch(e.target.value)}
+                    placeholder={sendTargetType === "group" ? "Cari nama grup..." : "Cari nama rekan atau divisi..."}
+                    className="h-9 w-full rounded-xl border bg-surface2 pl-8 pr-3 text-xs outline-none focus:border-brand"
+                  />
+                </div>
+
+                {sendTargetType === "group" ? (
+                  filteredGroups.length === 0 ? (
+                    <p className="rounded-xl border border-dashed p-3 text-xs text-sub text-center">
+                      {groupsList.length === 0
+                        ? t("notes_send_no_groups", "Anda belum tergabung di grup mana pun.")
+                        : "Tidak ada grup yang cocok dengan pencarian."}
+                    </p>
+                  ) : (
+                    <div className="max-h-44 overflow-y-auto scroll-thin space-y-1.5">
+                      {filteredGroups.map((grp) => {
+                        const active = selectedGroupId === grp.id;
+                        return (
+                          <button
+                            key={grp.id}
+                            type="button"
+                            onClick={() => setSelectedGroupId(grp.id)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors cursor-pointer ${
+                              active
+                                ? "border-brand bg-brand/8 text-ink"
+                                : "bg-surface2/40 text-sub hover:text-ink"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2 min-w-0">
+                              <Users size={13} className="shrink-0 text-brand" />
+                              <span className="truncate">#{grp.name}</span>
+                            </span>
+                            <span className="text-[10.5px] font-semibold text-sub shrink-0">
+                              {grp.group_type === "department" ? t("notes_send_group_type_div", "Divisi") : t("notes_send_group_type_grp", "Grup")}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : filteredPersonalUsers.length === 0 ? (
                   <p className="rounded-xl border border-dashed p-3 text-xs text-sub text-center">
-                    {t("notes_send_no_groups", "Anda belum tergabung di grup mana pun.")}
+                    {personalUsers.length === 0
+                      ? "Belum ada rekan kerja aktif."
+                      : "Tidak ada rekan yang cocok dengan pencarian."}
                   </p>
                 ) : (
                   <div className="max-h-44 overflow-y-auto scroll-thin space-y-1.5">
-                    {groupsList.map((grp) => {
-                      const active = selectedGroupId === grp.id;
+                    {filteredPersonalUsers.map((u) => {
+                      const active = selectedUserId === u.user_id;
                       return (
                         <button
-                          key={grp.id}
+                          key={u.user_id}
                           type="button"
-                          onClick={() => setSelectedGroupId(grp.id)}
+                          onClick={() => setSelectedUserId(u.user_id)}
                           className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs font-bold transition-colors cursor-pointer ${
                             active
                               ? "border-brand bg-brand/8 text-ink"
@@ -1020,12 +1249,14 @@ export default function StickyNotesWidget({ densityStyles }) {
                           }`}
                         >
                           <span className="flex items-center gap-2 min-w-0">
-                            <Users size={13} className="shrink-0 text-brand" />
-                            <span className="truncate">#{grp.name}</span>
+                            <Avatar user={u} size={22} showStatus={false} />
+                            <span className="truncate">{u.name}</span>
                           </span>
-                          <span className="text-[10.5px] font-semibold text-sub shrink-0">
-                            {grp.group_type === "department" ? t("notes_send_group_type_div", "Divisi") : t("notes_send_group_type_grp", "Grup")}
-                          </span>
+                          {(u.department || u.job_title) && (
+                            <span className="text-[10.5px] font-semibold text-sub truncate max-w-[120px] shrink-0">
+                              {u.department || u.job_title}
+                            </span>
+                          )}
                         </button>
                       );
                     })}
@@ -1040,7 +1271,7 @@ export default function StickyNotesWidget({ densityStyles }) {
                 <input
                   value={extraNoteText}
                   onChange={(e) => setExtraNoteText(e.target.value)}
-                  placeholder={t("notes_send_extra_ph", "Mis. Mohon dicek progres hari ini ya tim")}
+                  placeholder={t("notes_send_extra_ph", "Mis. Mohon dicek progres hari ini ya")}
                   className="h-9 w-full rounded-xl border bg-surface2 px-3 text-xs outline-none focus:border-brand"
                 />
               </div>
@@ -1055,12 +1286,21 @@ export default function StickyNotesWidget({ densityStyles }) {
                 </button>
                 <button
                   type="submit"
-                  disabled={sendingGroup || !selectedGroupId}
+                  disabled={
+                    sendingGroup ||
+                    (sendTargetType === "group" ? !selectedGroupId : !selectedUserId)
+                  }
                   className="btn-accent inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                   data-testid="confirm-send-note-group-btn"
                 >
                   <Send size={13} />
-                  <span>{sendingGroup ? t("notes_sending", "Mengirim...") : t("notes_send_group_btn", "Kirim ke Grup")}</span>
+                  <span>
+                    {sendingGroup
+                      ? t("notes_sending", "Mengirim...")
+                      : sendTargetType === "personal"
+                      ? "Kirim ke Personal"
+                      : t("notes_send_group_btn", "Kirim ke Grup")}
+                  </span>
                 </button>
               </DialogFooter>
             </form>

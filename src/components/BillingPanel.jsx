@@ -75,9 +75,9 @@ export async function prefetchBillingOverview(force = false) {
   return req;
 }
 
-const formatRupiah = (amount) => {
+const formatRupiah = (amount, tr = (k, fb) => fb) => {
   const num = Number(amount || 0);
-  if (num <= 0) return "Gratis";
+  if (num <= 0) return tr("admin_billing_free", "Gratis");
   return `Rp ${num.toLocaleString("id-ID")}`;
 };
 
@@ -100,18 +100,18 @@ const getPlanDescription = (plan) => {
 const normalizeCycle = (val) => (val === "annual" || val === "yearly" ? "annual" : "monthly");
 
 const CHANNEL_OPTIONS = [
-  { id: "qris", label: "QRIS Instan", desc: "Scan QRIS semua bank & e-wallet", group: "QRIS", icon: QrCode },
-  { id: "va_bca", label: "Virtual Account BCA", desc: "Transfer otomatis BCA", group: "VA", icon: Building2 },
-  { id: "va_mandiri", label: "Virtual Account Mandiri", desc: "Mandiri Bill Payment", group: "VA", icon: Building2 },
-  { id: "va_bni", label: "Virtual Account BNI", desc: "Transfer otomatis BNI", group: "VA", icon: Building2 },
-  { id: "va_bri", label: "Virtual Account BRI", desc: "Transfer BRIVA", group: "VA", icon: Building2 },
-  { id: "gopay", label: "GoPay", desc: "Pembayaran e-wallet GoPay", group: "E-Wallet", icon: Wallet },
-  { id: "ovo", label: "OVO", desc: "Pembayaran e-wallet OVO", group: "E-Wallet", icon: Wallet },
-  { id: "dana", label: "DANA", desc: "Pembayaran e-wallet DANA", group: "E-Wallet", icon: Wallet },
+  { id: "qris", labelKey: "admin_billing_ch_qris", label: "QRIS Instan", descKey: "admin_billing_ch_qris_desc", desc: "Scan QRIS semua bank & e-wallet", group: "QRIS", icon: QrCode },
+  { id: "va_bca", labelKey: "admin_billing_ch_va_bca", label: "Virtual Account BCA", descKey: "admin_billing_ch_va_bca_desc", desc: "Transfer otomatis BCA", group: "VA", icon: Building2 },
+  { id: "va_mandiri", labelKey: "admin_billing_ch_va_mandiri", label: "Virtual Account Mandiri", descKey: "admin_billing_ch_va_mandiri_desc", desc: "Mandiri Bill Payment", group: "VA", icon: Building2 },
+  { id: "va_bni", labelKey: "admin_billing_ch_va_bni", label: "Virtual Account BNI", descKey: "admin_billing_ch_va_bni_desc", desc: "Transfer otomatis BNI", group: "VA", icon: Building2 },
+  { id: "va_bri", labelKey: "admin_billing_ch_va_bri", label: "Virtual Account BRI", descKey: "admin_billing_ch_va_bri_desc", desc: "Transfer BRIVA", group: "VA", icon: Building2 },
+  { id: "gopay", labelKey: "admin_billing_ch_gopay", label: "GoPay", descKey: "admin_billing_ch_gopay_desc", desc: "Pembayaran e-wallet GoPay", group: "E-Wallet", icon: Wallet },
+  { id: "ovo", labelKey: "admin_billing_ch_ovo", label: "OVO", descKey: "admin_billing_ch_ovo_desc", desc: "Pembayaran e-wallet OVO", group: "E-Wallet", icon: Wallet },
+  { id: "dana", labelKey: "admin_billing_ch_dana", label: "DANA", descKey: "admin_billing_ch_dana_desc", desc: "Pembayaran e-wallet DANA", group: "E-Wallet", icon: Wallet },
 ];
 
 export default function BillingPanel() {
-  const { reloadWs, isAdmin, currentRoomSlug } = useApp();
+  const { reloadWs, isAdmin, currentRoomSlug, t: tr } = useApp();
   const roomSlug = currentRoomSlug || getActiveRoomSlug();
 
   const [data, setData] = useState(() => readBillingCache(roomSlug));
@@ -146,14 +146,14 @@ export default function BillingPanel() {
         }
       } catch (err) {
         if (manual || !readBillingCache(roomSlug)) {
-          toast.error(errMsg(err, "Gagal memuat informasi langganan"));
+          toast.error(errMsg(err, tr("admin_billing_err_load", "Gagal memuat informasi langganan")));
         }
       } finally {
         setInitialLoading(false);
         if (manual) setRefreshing(false);
       }
     },
-    [roomSlug]
+    [roomSlug, tr]
   );
 
   useEffect(() => {
@@ -186,17 +186,17 @@ export default function BillingPanel() {
       });
       const payload = res.data || {};
       if (payload.instant_activated) {
-        toast.success(`Paket ${checkoutPlan.name} berhasil diaktifkan!`);
+        toast.success(`${tr("admin_billing_toast_activated_prefix", "Paket")} ${checkoutPlan.name} ${tr("admin_billing_toast_activated_suffix", "berhasil diaktifkan!")}`);
         setCheckoutPlan(null);
         await loadBilling({ force: true });
         await reloadWs?.();
         return;
       }
       setActiveInvoice(payload);
-      toast.success("Tagihan pembayaran lokal berhasil dibuat.");
+      toast.success(tr("admin_billing_toast_invoice_created", "Tagihan pembayaran lokal berhasil dibuat."));
       await loadBilling({ force: true });
     } catch (err) {
-      toast.error(errMsg(err, "Gagal membuat checkout pembayaran"));
+      toast.error(errMsg(err, tr("admin_billing_err_checkout", "Gagal membuat checkout pembayaran")));
     } finally {
       setBusyCheckout(false);
     }
@@ -207,13 +207,13 @@ export default function BillingPanel() {
     setBusyConfirm(true);
     try {
       await api.post("/billing/confirm", { transaction_id: txId });
-      toast.success("Pembayaran terverifikasi! Paket workspace Anda telah di-upgrade.");
+      toast.success(tr("admin_billing_toast_paid_upgraded", "Pembayaran terverifikasi! Paket workspace Anda telah di-upgrade."));
       setCheckoutPlan(null);
       setActiveInvoice(null);
       await loadBilling({ force: true });
       await reloadWs?.();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengkonfirmasi pembayaran"));
+      toast.error(errMsg(err, tr("admin_billing_err_confirm", "Gagal mengkonfirmasi pembayaran")));
     } finally {
       setBusyConfirm(false);
     }
@@ -225,16 +225,16 @@ export default function BillingPanel() {
     try {
       const { data: resData } = await api.post("/billing/check-status", { transaction_id: txId });
       if (resData?.paid) {
-        toast.success("Pembayaran terkonfirmasi lunas! Paket workspace Anda sudah aktif.");
+        toast.success(tr("admin_billing_toast_live_paid", "Pembayaran terkonfirmasi lunas! Paket workspace Anda sudah aktif."));
         setCheckoutPlan(null);
         setActiveInvoice(null);
         await loadBilling({ force: true });
         await reloadWs?.();
       } else {
-        toast.info(resData?.detail || "Pembayaran masih menunggu penyelesaian di gateway.");
+        toast.info(resData?.detail || tr("admin_billing_toast_live_pending", "Pembayaran masih menunggu penyelesaian di gateway."));
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal memeriksa status pembayaran"));
+      toast.error(errMsg(err, tr("admin_billing_err_check_status", "Gagal memeriksa status pembayaran")));
     } finally {
       setBusyCheckStatus(false);
     }
@@ -246,7 +246,7 @@ export default function BillingPanel() {
       await navigator.clipboard.writeText(data.invite_code);
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 1800);
-      toast.success("Kode undangan room disalin!");
+      toast.success(tr("admin_billing_toast_code_copied", "Kode undangan room disalin!"));
     } catch {}
   };
 
@@ -262,10 +262,10 @@ export default function BillingPanel() {
           return next;
         });
         setEditingCode(false);
-        toast.success(`Kode undangan baru: ${resData.invite_code}`);
+        toast.success(`${tr("admin_billing_toast_code_new", "Kode undangan baru:")} ${resData.invite_code}`);
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal memperbarui kode undangan room"));
+      toast.error(errMsg(err, tr("admin_billing_err_regen_code", "Gagal memperbarui kode undangan room")));
     } finally {
       setRegeneratingCode(false);
     }
@@ -285,10 +285,10 @@ export default function BillingPanel() {
           return next;
         });
         setEditingCode(false);
-        toast.success(`Kode undangan custom disimpan: ${resData.invite_code}`);
+        toast.success(`${tr("admin_billing_toast_custom_code_saved", "Kode undangan custom disimpan:")} ${resData.invite_code}`);
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan kode undangan custom"));
+      toast.error(errMsg(err, tr("admin_billing_err_save_custom_code", "Gagal menyimpan kode undangan custom")));
     } finally {
       setSavingCustomCode(false);
     }
@@ -347,8 +347,8 @@ export default function BillingPanel() {
       : getPlanMonthlyPrice(activePlan);
   const activePriceLabel =
     activePrice <= 0
-      ? "Gratis"
-      : `${formatRupiah(activePrice)} / ${activeBillingCycle === "annual" ? "tahun" : "bulan"}`;
+      ? tr("admin_billing_free", "Gratis")
+      : `${formatRupiah(activePrice, tr)} / ${activeBillingCycle === "annual" ? tr("admin_billing_unit_year", "tahun") : tr("admin_billing_unit_month", "bulan")}`;
 
   const quota = data?.quota || {
     current_members: 0,
@@ -363,7 +363,7 @@ export default function BillingPanel() {
   const plans = Array.isArray(data?.plans) ? data.plans : [];
   const gateway = data?.gateway || {
     mode: "sandbox",
-    display_label: "Gateway Pembayaran Lokal",
+    display_label: tr("admin_billing_gateway_default_label", "Gateway Pembayaran Lokal"),
     enabled_channels: CHANNEL_OPTIONS.map((c) => c.id),
   };
   const transactions = Array.isArray(data?.transactions) ? data.transactions : [];
@@ -403,17 +403,17 @@ export default function BillingPanel() {
             </div>
             <div className="min-w-0">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-sub">
-                Langganan Aktif
+                {tr("admin_billing_active_sub", "Langganan Aktif")}
               </p>
               <h3 className="mt-0.5 text-lg sm:text-xl font-extrabold text-ink tracking-tight leading-snug">
-                Paket {activePlan.name}
+                {tr("admin_billing_plan_prefix", "Paket")} {activePlan.name}
               </h3>
               <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-medium text-sub">
                 <span className="font-semibold text-ink">{activePriceLabel}</span>
                 <span aria-hidden="true" className="text-border">•</span>
-                <span>Maks. {quota.max_members} anggota</span>
+                <span>{tr("admin_billing_max_prefix", "Maks.")} {quota.max_members} {tr("admin_billing_members_unit", "anggota")}</span>
                 <span aria-hidden="true" className="text-border">•</span>
-                <span>Penyimpanan {formatStorageLimit(storage.limit_mb)}</span>
+                <span>{tr("admin_billing_storage_prefix", "Penyimpanan")} {formatStorageLimit(storage.limit_mb)}</span>
               </p>
             </div>
           </div>
@@ -425,7 +425,7 @@ export default function BillingPanel() {
             className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
           >
             <RefreshCw size={13} className={refreshing ? "animate-spin" : ""} />
-            <span>Segarkan</span>
+            <span>{tr("admin_billing_refresh_btn", "Segarkan")}</span>
           </button>
         </div>
 
@@ -436,10 +436,10 @@ export default function BillingPanel() {
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-sub">
                 <Users size={14} className="text-brand shrink-0" />
-                <span>Kuota Anggota Aktif</span>
+                <span>{tr("admin_billing_member_quota_title", "Kuota Anggota Aktif")}</span>
               </span>
               <span className="whitespace-nowrap text-xs font-semibold text-sub">
-                {memberPct}% terpakai
+                {memberPct}% {tr("admin_billing_used_suffix", "terpakai")}
               </span>
             </div>
 
@@ -448,7 +448,7 @@ export default function BillingPanel() {
                 {quota.current_members}
               </span>
               <span className="text-xs sm:text-sm font-semibold text-sub">
-                / {quota.max_members} anggota
+                / {quota.max_members} {tr("admin_billing_members_unit", "anggota")}
               </span>
             </div>
 
@@ -465,10 +465,10 @@ export default function BillingPanel() {
               {quota.exceeded || quota.remaining <= 0 ? (
                 <span className="inline-flex items-center gap-1 font-semibold text-rose-600 dark:text-rose-400">
                   <AlertTriangle size={12} className="shrink-0" />
-                  <span>Kuota penuh. Upgrade paket untuk menambah anggota baru.</span>
+                  <span>{tr("admin_billing_quota_full", "Kuota penuh. Upgrade paket untuk menambah anggota baru.")}</span>
                 </span>
               ) : (
-                `Tersisa ${quota.remaining} slot anggota yang masih dapat diundang.`
+                `${tr("admin_billing_quota_remaining_prefix", "Tersisa")} ${quota.remaining} ${tr("admin_billing_quota_remaining_suffix", "slot anggota yang masih dapat diundang.")}`
               )}
             </p>
           </div>
@@ -478,10 +478,10 @@ export default function BillingPanel() {
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-sub">
                 <HardDrive size={14} className="text-sky-600 dark:text-sky-400 shrink-0" />
-                <span>Penyimpanan Workspace</span>
+                <span>{tr("admin_billing_storage_title", "Penyimpanan Workspace")}</span>
               </span>
               <span className="whitespace-nowrap text-xs font-semibold text-sub">
-                {storagePctLabel} terpakai
+                {storagePctLabel} {tr("admin_billing_used_suffix", "terpakai")}
               </span>
             </div>
 
@@ -502,7 +502,7 @@ export default function BillingPanel() {
             </div>
 
             <p className="mt-2.5 text-xs text-sub leading-relaxed">
-              Lampiran file, media obrolan, aset portal, dan snapshot lokal.
+              {tr("admin_billing_storage_desc", "Lampiran file, media obrolan, aset portal, dan snapshot lokal.")}
             </p>
           </div>
         </div>
@@ -514,7 +514,7 @@ export default function BillingPanel() {
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 min-w-0">
                 <span className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold text-sub">
                   <KeyRound size={13} className="text-sub shrink-0" />
-                  <span>Kode Undangan Room</span>
+                  <span>{tr("admin_billing_invite_code_label", "Kode Undangan Room")}</span>
                 </span>
                 <span className="text-sm font-extrabold tracking-wide text-ink select-all">
                   {data.invite_code}
@@ -526,10 +526,10 @@ export default function BillingPanel() {
                   type="button"
                   onClick={copyInviteCode}
                   className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-brand hover:bg-surface2 transition-colors cursor-pointer"
-                  title="Salin kode undangan"
+                  title={tr("admin_billing_copy_code_title", "Salin kode undangan")}
                 >
                   {copiedCode ? <Check size={12} /> : <Copy size={12} />}
-                  <span>{copiedCode ? "Disalin" : "Salin"}</span>
+                  <span>{copiedCode ? tr("admin_billing_copied", "Disalin") : tr("admin_billing_copy", "Salin")}</span>
                 </button>
                 <button
                   type="button"
@@ -542,21 +542,21 @@ export default function BillingPanel() {
                       ? "border-brand bg-brand/10 text-brand"
                       : "border-border bg-surface text-ink hover:bg-surface2"
                   }`}
-                  title="Atur kode undangan custom"
+                  title={tr("admin_billing_custom_code_title", "Atur kode undangan custom")}
                   data-testid="billing-custom-invite-code-btn"
                 >
                   <Pencil size={12} />
-                  <span>Custom</span>
+                  <span>{tr("admin_billing_custom_btn", "Custom")}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleRegenerateInviteCode}
                   disabled={regeneratingCode}
                   className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
-                  title="Buat kode undangan unik baru"
+                  title={tr("admin_billing_regen_code_title", "Buat kode undangan unik baru")}
                 >
                   <RefreshCw size={12} className={regeneratingCode ? "animate-spin" : ""} />
-                  <span>Acak</span>
+                  <span>{tr("admin_billing_regen_btn", "Acak")}</span>
                 </button>
               </div>
             </div>
@@ -578,7 +578,7 @@ export default function BillingPanel() {
                         type="text"
                         value={customCodeInput}
                         onChange={(e) => setCustomCodeInput(e.target.value.replace(/\s+/g, "").toUpperCase())}
-                        placeholder="Contoh: ASLI-TIM#2026"
+                        placeholder={tr("admin_billing_custom_code_ph", "Contoh: ASLI-TIM#2026")}
                         maxLength={32}
                         className="h-9 flex-1 min-w-[180px] rounded-xl border border-border bg-surface2/50 px-3 font-sans text-xs font-bold uppercase tracking-wide text-ink placeholder:normal-case placeholder:font-normal placeholder:tracking-normal placeholder:text-sub/70 outline-none focus:border-brand tabular-nums"
                         data-testid="billing-custom-invite-input"
@@ -590,26 +590,26 @@ export default function BillingPanel() {
                           className="h-9 whitespace-nowrap rounded-xl bg-brand px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
                           data-testid="billing-save-custom-invite-btn"
                         >
-                          {savingCustomCode ? "Menyimpan..." : "Simpan"}
+                          {savingCustomCode ? tr("common_saving", "Menyimpan...") : tr("common_save", "Simpan")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setEditingCode(false)}
                           className="h-9 whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
                         >
-                          Batal
+                          {tr("common_cancel", "Batal")}
                         </button>
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-x-3.5 gap-y-1 text-[11px] font-medium">
                       <span className={hasLen ? "text-emerald-600 dark:text-emerald-400 font-semibold" : "text-sub"}>
-                        {hasLen ? "✓" : "•"} Min. 9 karakter
+                        {hasLen ? "✓" : "•"} {tr("admin_billing_rule_min_len", "Min. 9 karakter")}
                       </span>
                       <span className={hasNum ? "text-emerald-600 dark:text-emerald-400 font-semibold" : "text-sub"}>
-                        {hasNum ? "✓" : "•"} Angka (0–9)
+                        {hasNum ? "✓" : "•"} {tr("admin_billing_rule_num", "Angka (0–9)")}
                       </span>
                       <span className={hasSym ? "text-emerald-600 dark:text-emerald-400 font-semibold" : "text-sub"}>
-                        {hasSym ? "✓" : "•"} Simbol (-, #, @, !)
+                        {hasSym ? "✓" : "•"} {tr("admin_billing_rule_sym", "Simbol (-, #, @, !)")}
                       </span>
                     </div>
                   </form>
@@ -624,10 +624,10 @@ export default function BillingPanel() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base sm:text-lg font-extrabold text-ink tracking-tight">
-              Pilihan Paket ASLIWORKSPACE
+              {tr("admin_billing_plans_title", "Pilihan Paket ASLIWORKSPACE")}
             </h3>
             <p className="text-xs sm:text-sm text-sub mt-0.5">
-              Pembayaran lokal cepat melalui QRIS, Virtual Account Bank (BCA, Mandiri, BNI, BRI), &amp; E-Wallet.
+              {tr("admin_billing_plans_desc", "Pembayaran lokal cepat melalui QRIS, Virtual Account Bank (BCA, Mandiri, BNI, BRI), & E-Wallet.")}
             </p>
           </div>
 
@@ -640,7 +640,7 @@ export default function BillingPanel() {
                 cycle === "monthly" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
-              Bulanan
+              {tr("admin_billing_cycle_monthly", "Bulanan")}
             </button>
             <button
               type="button"
@@ -649,7 +649,7 @@ export default function BillingPanel() {
                 cycle === "annual" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
-              Tahunan (Hemat 2 Bln)
+              {tr("admin_billing_cycle_annual", "Tahunan (Hemat 2 Bln)")}
             </button>
           </div>
         </div>
@@ -683,19 +683,19 @@ export default function BillingPanel() {
                     </div>
                     {isPopular && (
                       <span className="shrink-0 whitespace-nowrap rounded-lg bg-brand/10 px-2.5 py-0.5 text-[11px] font-bold text-brand">
-                        Populer
+                        {tr("admin_billing_popular_badge", "Populer")}
                       </span>
                     )}
                   </div>
 
                   <div className="pt-0.5">
                     {isFree ? (
-                      <p className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">Gratis</p>
+                      <p className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight">{tr("admin_billing_free", "Gratis")}</p>
                     ) : (
                       <p className="text-2xl sm:text-3xl font-extrabold text-ink tracking-tight whitespace-nowrap">
-                        {formatRupiah(displayPrice)}{" "}
+                        {formatRupiah(displayPrice, tr)}{" "}
                         <span className="text-xs sm:text-sm font-medium text-sub">
-                          /{cycle === "annual" ? "tahun" : "bulan"}
+                          /{cycle === "annual" ? tr("admin_billing_unit_year", "tahun") : tr("admin_billing_unit_month", "bulan")}
                         </span>
                       </p>
                     )}
@@ -704,7 +704,7 @@ export default function BillingPanel() {
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-y border-border/70 py-2.5 text-xs font-semibold text-ink">
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <Users size={14} className="text-brand shrink-0" />
-                      <span>Maks. {p.max_members} anggota</span>
+                      <span>{tr("admin_billing_max_prefix", "Maks.")} {p.max_members} {tr("admin_billing_members_unit", "anggota")}</span>
                     </span>
                     <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
                       <HardDrive size={14} className="text-sky-600 dark:text-sky-400 shrink-0" />
@@ -730,7 +730,7 @@ export default function BillingPanel() {
                       className="h-10 w-full rounded-xl border border-border bg-surface2/70 text-xs font-bold text-sub flex items-center justify-center gap-1.5 cursor-default"
                     >
                       <Check size={14} />
-                      <span>Paket Aktif Saat Ini</span>
+                      <span>{tr("admin_billing_current_plan_btn", "Paket Aktif Saat Ini")}</span>
                     </button>
                   ) : (
                     <button
@@ -744,7 +744,7 @@ export default function BillingPanel() {
                       }`}
                       data-testid={`upgrade-plan-btn-${p.id}`}
                     >
-                      <span>{isFree ? `Pilih ${p.name}` : `Upgrade ke ${p.name}`}</span>
+                      <span>{isFree ? `${tr("admin_billing_choose_prefix", "Pilih")} ${p.name}` : `${tr("admin_billing_upgrade_prefix", "Upgrade ke")} ${p.name}`}</span>
                       <ArrowUpRight size={14} />
                     </button>
                   )}
@@ -760,16 +760,16 @@ export default function BillingPanel() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm sm:text-base font-extrabold text-ink">
             <CreditCard size={17} className="text-brand shrink-0" />
-            <span>Riwayat Transaksi &amp; Tagihan Lokal</span>
+            <span>{tr("admin_billing_tx_title", "Riwayat Transaksi & Tagihan Lokal")}</span>
           </div>
           <span className="text-xs font-medium text-sub">
-            Gateway: <span className="font-semibold text-ink">{gateway.display_label}</span> ({gateway.mode})
+            {tr("admin_billing_gateway_prefix", "Gateway:")} <span className="font-semibold text-ink">{gateway.display_label}</span> ({gateway.mode})
           </span>
         </div>
 
         {transactions.length === 0 ? (
           <div className="rounded-xl border border-dashed border-border bg-surface2/30 p-6 text-center text-xs text-sub">
-            Belum ada riwayat transaksi langganan di room ini.
+            {tr("admin_billing_tx_empty", "Belum ada riwayat transaksi langganan di room ini.")}
           </div>
         ) : (
           <div className="divide-y divide-border/70 rounded-xl border border-border overflow-hidden">
@@ -795,7 +795,7 @@ export default function BillingPanel() {
                             : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                         }`}
                       >
-                        {isPaid ? "Lunas" : "Menunggu Pembayaran"}
+                        {isPaid ? tr("admin_billing_status_paid", "Lunas") : tr("admin_billing_status_pending", "Menunggu Pembayaran")}
                       </span>
                     </div>
                     <p className="text-[11px] text-sub">
@@ -805,7 +805,7 @@ export default function BillingPanel() {
 
                   <div className="flex items-center gap-3 shrink-0">
                     <span className="text-sm font-extrabold text-ink whitespace-nowrap">
-                      {formatRupiah(tx.amount)}
+                      {formatRupiah(tx.amount, tr)}
                     </span>
                     {!isPaid && txMode === "sandbox" && isAdmin && (
                       <button
@@ -814,7 +814,7 @@ export default function BillingPanel() {
                         onClick={() => handleConfirmSandboxPaid(tx.id)}
                         className="whitespace-nowrap rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-[11px] font-bold text-white cursor-pointer"
                       >
-                        Konfirmasi Lunas
+                        {tr("admin_billing_mark_paid_btn", "Konfirmasi Lunas")}
                       </button>
                     )}
                     {!isPaid && tx.snap_url && /^https:\/\//i.test(String(tx.snap_url)) && (
@@ -824,7 +824,7 @@ export default function BillingPanel() {
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 whitespace-nowrap rounded-lg bg-brand px-3 py-1.5 text-[11px] font-bold text-white"
                       >
-                        <span>Bayar</span>
+                        <span>{tr("admin_billing_pay_btn", "Bayar")}</span>
                         <ExternalLink size={11} />
                       </a>
                     )}
@@ -844,10 +844,12 @@ export default function BillingPanel() {
         <DialogContent className="max-w-lg rounded-2xl p-5 sm:p-6 bg-surface border border-border shadow-2xl font-sans tabular-nums">
           <DialogHeader className="text-left pb-3 border-b border-border/70">
             <DialogTitle className="text-base sm:text-lg font-extrabold text-ink">
-              {activeInvoice ? "Selesaikan Pembayaran Paket" : `Upgrade ke ${checkoutPlan?.name}`}
+              {activeInvoice
+                ? tr("admin_billing_dialog_pay_title", "Selesaikan Pembayaran Paket")
+                : `${tr("admin_billing_upgrade_prefix", "Upgrade ke")} ${checkoutPlan?.name}`}
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              Mode Gateway Aktif: <b className="text-ink">{gateway.display_label} ({gateway.mode})</b>
+              {tr("admin_billing_dialog_gw_mode", "Mode Gateway Aktif:")} <b className="text-ink">{gateway.display_label} ({gateway.mode})</b>
             </DialogDescription>
           </DialogHeader>
 
@@ -856,19 +858,19 @@ export default function BillingPanel() {
               <div className="rounded-xl border border-border bg-surface2/50 p-3.5 flex items-center justify-between gap-3">
                 <div>
                   <p className="text-xs font-semibold text-sub">
-                    Total Tagihan ({cycle === "annual" ? "Tahunan" : "Bulanan"})
+                    {tr("admin_billing_total_bill", "Total Tagihan")} ({cycle === "annual" ? tr("admin_billing_cycle_annual_short", "Tahunan") : tr("admin_billing_cycle_monthly", "Bulanan")})
                   </p>
                   <p className="text-xl font-extrabold text-ink mt-0.5">
-                    {formatRupiah(checkoutPrice)}
+                    {formatRupiah(checkoutPrice, tr)}
                   </p>
                 </div>
                 <span className="whitespace-nowrap text-xs font-bold text-brand">
-                  Maks. {checkoutPlan?.max_members} anggota
+                  {tr("admin_billing_max_prefix", "Maks.")} {checkoutPlan?.max_members} {tr("admin_billing_members_unit", "anggota")}
                 </span>
               </div>
 
               <div className="space-y-2">
-                <p className="text-xs font-bold text-sub">Pilih Metode Pembayaran Lokal</p>
+                <p className="text-xs font-bold text-sub">{tr("admin_billing_choose_channel", "Pilih Metode Pembayaran Lokal")}</p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-60 overflow-y-auto pr-1">
                   {enabledChannels.map((ch) => {
                     const Icon = ch.icon;
@@ -892,8 +894,8 @@ export default function BillingPanel() {
                           <Icon size={16} />
                         </div>
                         <div className="min-w-0">
-                          <p className="text-xs font-bold text-ink truncate">{ch.label}</p>
-                          <p className="text-[11px] text-sub truncate">{ch.desc}</p>
+                          <p className="text-xs font-bold text-ink truncate">{tr(ch.labelKey, ch.label)}</p>
+                          <p className="text-[11px] text-sub truncate">{tr(ch.descKey, ch.desc)}</p>
                         </div>
                       </button>
                     );
@@ -908,7 +910,7 @@ export default function BillingPanel() {
                   onClick={() => setCheckoutPlan(null)}
                   className="h-10 rounded-xl border border-border bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
                 >
-                  Batal
+                  {tr("common_cancel", "Batal")}
                 </button>
                 <button
                   type="button"
@@ -916,7 +918,7 @@ export default function BillingPanel() {
                   onClick={handleStartCheckout}
                   className="btn-accent h-10 rounded-xl px-5 text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  {busyCheckout ? "Memproses Tagihan..." : "Buat Tagihan Pembayaran"}
+                  {busyCheckout ? tr("admin_billing_creating_invoice", "Memproses Tagihan...") : tr("admin_billing_create_invoice_btn", "Buat Tagihan Pembayaran")}
                 </button>
               </div>
             </div>
@@ -924,18 +926,18 @@ export default function BillingPanel() {
             <div className="space-y-4 pt-2">
               <div className="rounded-xl border border-border bg-surface2/50 p-4 space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sub">ID Transaksi</span>
+                  <span className="text-sub">{tr("admin_billing_tx_id_label", "ID Transaksi")}</span>
                   <span className="font-bold text-ink">{activeInvoice.transaction?.id}</span>
                 </div>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sub">Nominal</span>
+                  <span className="text-sub">{tr("admin_billing_amount_label", "Nominal")}</span>
                   <span className="text-base font-extrabold text-ink">
-                    {formatRupiah(activeInvoice.transaction?.amount)}
+                    {formatRupiah(activeInvoice.transaction?.amount, tr)}
                   </span>
                 </div>
                 {activeInvoice.va_number && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
-                    <span className="text-sub">Nomor Virtual Account</span>
+                    <span className="text-sub">{tr("admin_billing_va_number_label", "Nomor Virtual Account")}</span>
                     <span className="text-sm font-extrabold text-brand tracking-wide">
                       {activeInvoice.va_number}
                     </span>
@@ -943,7 +945,7 @@ export default function BillingPanel() {
                 )}
                 {activeInvoice.qris_code && (
                   <div className="pt-2 border-t border-border/60">
-                    <p className="text-sub mb-1">Payload QRIS Dinamis</p>
+                    <p className="text-sub mb-1">{tr("admin_billing_qris_payload_label", "Payload QRIS Dinamis")}</p>
                     <div className="rounded-lg bg-surface p-2.5 border border-border text-[11px] font-semibold text-ink break-all">
                       {activeInvoice.qris_code}
                     </div>
@@ -959,7 +961,7 @@ export default function BillingPanel() {
                     rel="noopener noreferrer"
                     className="btn-accent h-10 w-full rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2"
                   >
-                    <span>Lanjutkan ke Halaman Pembayaran {activeInvoice.provider || "Gateway"}</span>
+                    <span>{tr("admin_billing_goto_gw", "Lanjutkan ke Halaman Pembayaran")} {activeInvoice.provider || "Gateway"}</span>
                     <ExternalLink size={15} />
                   </a>
                   <button
@@ -969,10 +971,10 @@ export default function BillingPanel() {
                     className="h-9 w-full rounded-xl border border-border bg-surface hover:bg-surface2 text-xs font-bold text-ink flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
                   >
                     <RefreshCw size={13} className={busyCheckStatus ? "animate-spin" : ""} />
-                    <span>{busyCheckStatus ? "Memeriksa Status..." : "Cek Status Pembayaran"}</span>
+                    <span>{busyCheckStatus ? tr("admin_billing_checking_status", "Memeriksa Status...") : tr("admin_billing_check_status_btn", "Cek Status Pembayaran")}</span>
                   </button>
                   <p className="text-[11px] text-sub text-center">
-                    Status paket akan otomatis aktif setelah webhook pembayaran diterima atau setelah dicek di atas.
+                    {tr("admin_billing_live_note", "Status paket akan otomatis aktif setelah webhook pembayaran diterima atau setelah dicek di atas.")}
                   </p>
                 </div>
               ) : (
@@ -986,11 +988,11 @@ export default function BillingPanel() {
                   >
                     <CheckCircle2 size={16} />
                     <span>
-                      {busyConfirm ? "Mengaktifkan Paket..." : "Konfirmasi Pembayaran Lunas (Sandbox)"}
+                      {busyConfirm ? tr("admin_billing_activating_pkg", "Mengaktifkan Paket...") : tr("admin_billing_confirm_sandbox_btn", "Konfirmasi Pembayaran Lunas (Sandbox)")}
                     </span>
                   </button>
                   <p className="text-[11px] text-sub text-center">
-                    Simulasi pembayaran lokal instan. Untuk pembayaran real production, aktifkan Live Gateway di Platform Owner Console.
+                    {tr("admin_billing_sandbox_note", "Simulasi pembayaran lokal instan. Untuk pembayaran real production, aktifkan Live Gateway di Platform Owner Console.")}
                   </p>
                 </div>
               )}

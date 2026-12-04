@@ -25,7 +25,8 @@ export function getBoardAssigneeScope({
   boardId = "",
   projectId = "",
   department = "",
-  users = []
+  users = [],
+  tr = (_k, fb) => fb,
 } = {}) {
   const humanUsers = getHumanUsers(users);
   const humanSet = new Set(humanUsers.map((u) => u.user_id));
@@ -54,11 +55,11 @@ export function getBoardAssigneeScope({
         ids,
         isCollaborative: boardCollab,
         activeBoard,
-        divisionName: hasSpecificDept ? cleanDept : (activeBoard.name || "Kolaborasi"),
+        divisionName: hasSpecificDept ? cleanDept : (activeBoard.name || tr("board_scope_collab_word", "Kolaborasi")),
         scopeLabel: boardCollab
-          ? `Khusus anggota grup ${groupName || "board"} & yang di-invite ke board ini`
-          : `Khusus anggota grup/divisi ${cleanDept} & yang di-invite ke board ini`,
-        emptyMessage: "Belum ada anggota grup atau orang yang di-invite ke board ini."
+          ? `${tr("board_scope_group_only_prefix", "Khusus anggota grup")} ${groupName || tr("board_scope_board_word", "board")} ${tr("board_scope_invited_suffix", "& yang di-invite ke board ini")}`
+          : `${tr("board_scope_dept_only_prefix", "Khusus anggota grup/divisi")} ${cleanDept} ${tr("board_scope_invited_suffix", "& yang di-invite ke board ini")}`,
+        emptyMessage: tr("board_scope_empty_members", "Belum ada anggota grup atau orang yang di-invite ke board ini.")
       };
     }
 
@@ -93,11 +94,11 @@ export function getBoardAssigneeScope({
       ids,
       isCollaborative: boardCollab,
       activeBoard,
-      divisionName: hasSpecificDept ? cleanDept : (activeBoard.name || "Kolaborasi"),
+      divisionName: hasSpecificDept ? cleanDept : (activeBoard.name || tr("board_scope_collab_word", "Kolaborasi")),
       scopeLabel: boardCollab
-        ? `Khusus anggota grup ${groupName || "board"} & yang di-invite ke board ini`
-        : `Khusus anggota grup/divisi ${cleanDept} & yang di-invite ke board ini`,
-      emptyMessage: "Belum ada anggota grup atau orang yang di-invite ke board ini."
+        ? `${tr("board_scope_group_only_prefix", "Khusus anggota grup")} ${groupName || tr("board_scope_board_word", "board")} ${tr("board_scope_invited_suffix", "& yang di-invite ke board ini")}`
+        : `${tr("board_scope_dept_only_prefix", "Khusus anggota grup/divisi")} ${cleanDept} ${tr("board_scope_invited_suffix", "& yang di-invite ke board ini")}`,
+      emptyMessage: tr("board_scope_empty_members", "Belum ada anggota grup atau orang yang di-invite ke board ini.")
     };
   }
 
@@ -111,8 +112,8 @@ export function getBoardAssigneeScope({
       isCollaborative: false,
       activeBoard: null,
       divisionName: cleanDept,
-      scopeLabel: `Khusus anggota grup/divisi ${cleanDept} & yang di-invite ke board ini`,
-      emptyMessage: `Belum ada anggota di grup/divisi ${cleanDept}.`
+      scopeLabel: `${tr("board_scope_dept_only_prefix", "Khusus anggota grup/divisi")} ${cleanDept} ${tr("board_scope_invited_suffix", "& yang di-invite ke board ini")}`,
+      emptyMessage: `${tr("board_scope_empty_dept_prefix", "Belum ada anggota di grup/divisi")} ${cleanDept}.`
     };
   }
 
@@ -121,7 +122,7 @@ export function getBoardAssigneeScope({
     isCollaborative: false,
     activeBoard: null,
     divisionName: "",
-    scopeLabel: "Pilih board terlebih dahulu untuk menampilkan anggota grup & yang di-invite",
-    emptyMessage: "Pilih board terlebih dahulu atau invite anggota ke board ini."
+    scopeLabel: tr("board_scope_pick_board_first", "Pilih board terlebih dahulu untuk menampilkan anggota grup & yang di-invite"),
+    emptyMessage: tr("board_scope_pick_or_invite", "Pilih board terlebih dahulu atau invite anggota ke board ini.")
   };
 }

@@ -99,7 +99,7 @@ export default function PollCard({ pollId, poll: initial, compact }) {
     POLL_CACHE[p.id] = optimistic;
     setP(optimistic);
     playSound("success");
-    toast.success("Suara Anda tersimpan");
+    toast.success(tr("poll_vote_saved", "Suara Anda tersimpan"));
 
     try {
       const { data } = await api.post(`/polls/${p.id}/vote`, { option_ids: sel });

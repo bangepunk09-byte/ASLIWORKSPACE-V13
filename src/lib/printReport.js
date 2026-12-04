@@ -150,7 +150,7 @@ export function buildTaskReportRows(tasks, { userMap = {}, labelMap = {}, report
 
 export async function downloadTaskReportPDF({
   tasks = [],
-  boardName = "Semua Board",
+  boardName = "Board Tugas",
   view = "list",
   reportMode = "checkpoint",
   userMap = {},
@@ -255,14 +255,14 @@ export async function downloadTaskReportPDF({
     }
   });
 
-  const slug = String(boardName || "semua-board").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const slug = String(boardName || "board-tugas").toLowerCase().replace(/[^a-z0-9]+/g, "-");
   const datePart = periodSlug || new Date().toISOString().slice(0, 10);
   doc.save(`asli-tasks-${slug}-${datePart}.pdf`);
 }
 
 export function downloadTaskReportHTML({
   tasks = [],
-  boardName = "Semua Board",
+  boardName = "Board Tugas",
   reportMode = "checkpoint",
   userMap = {},
   labelMap = {},

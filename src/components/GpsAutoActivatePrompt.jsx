@@ -3,7 +3,7 @@ import { Loader2, MapPin, Navigation, X } from "lucide-react";
 import { useApp } from "../context/AppContext";
 
 export default function GpsAutoActivatePrompt() {
-  const { me, gpsStatus, gpsActivating, activateLiveGpsNow } = useApp();
+  const { me, gpsStatus, gpsActivating, activateLiveGpsNow, t: tr } = useApp();
   const dismissKey = me?.user_id ? `circle_gps_prompt_dismissed_${me.user_id}` : "";
   const [dismissed, setDismissed] = useState(false);
 
@@ -54,12 +54,14 @@ export default function GpsAutoActivatePrompt() {
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-2">
               <p className="text-xs sm:text-[13px] font-bold text-ink leading-snug">
-                {isDenied ? "Izin Lokasi GPS Diblokir" : "Aktifkan Lokasi GPS"}
+                {isDenied
+                  ? tr("common_gps_title_denied", "Izin Lokasi GPS Diblokir")
+                  : tr("common_gps_title_enable", "Aktifkan Lokasi GPS")}
               </p>
               <button
                 type="button"
                 onClick={handleDismiss}
-                aria-label="Tutup"
+                aria-label={tr("common_close", "Tutup")}
                 className="rounded-lg p-1 text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer -mt-1 -mr-1"
                 data-testid="gps-prompt-close-btn"
               >
@@ -68,8 +70,8 @@ export default function GpsAutoActivatePrompt() {
             </div>
             <p className="mt-1 text-[11.5px] text-sub leading-relaxed">
               {isDenied
-                ? "Browser memblokir akses lokasi. Izinkan Lokasi melalui ikon gembok di bilah alamat browser, lalu klik Coba Lagi."
-                : "Izinkan akses GPS sekali saja agar lokasi kerja Anda langsung aktif otomatis setiap kali membuka aplikasi."}
+                ? tr("common_gps_desc_denied", "Browser memblokir akses lokasi. Izinkan Lokasi melalui ikon gembok di bilah alamat browser, lalu klik Coba Lagi.")
+                : tr("common_gps_desc_enable", "Izinkan akses GPS sekali saja agar lokasi kerja Anda langsung aktif otomatis setiap kali membuka aplikasi.")}
             </p>
             <div className="mt-3 flex items-center gap-2">
               <button
@@ -86,10 +88,10 @@ export default function GpsAutoActivatePrompt() {
                 )}
                 <span>
                   {gpsActivating
-                    ? "Mendeteksi GPS..."
+                    ? tr("common_gps_detecting", "Mendeteksi GPS...")
                     : isDenied
-                    ? "Coba Lagi"
-                    : "Aktifkan GPS Sekarang"}
+                    ? tr("common_gps_retry", "Coba Lagi")
+                    : tr("common_gps_activate_now", "Aktifkan GPS Sekarang")}
                 </span>
               </button>
               <button
@@ -98,7 +100,7 @@ export default function GpsAutoActivatePrompt() {
                 className="inline-flex h-8 items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-surface px-3 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
                 data-testid="gps-prompt-later-btn"
               >
-                Nanti
+                {tr("common_gps_later", "Nanti")}
               </button>
             </div>
           </div>

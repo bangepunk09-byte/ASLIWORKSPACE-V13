@@ -226,6 +226,8 @@ export const SEASONAL_THEMES = [
     paletteLight: ["#7CB3E8", "#9CC5F0", "#FFFFFF"],
     paletteDark: ["#E2F0FF", "#BFDBFE", "#FFFFFF"],
     getDateForYear: (year) => [year, 12, 25],
+    windowDaysBefore: 18, // Mulai 7 Desember
+    windowDaysAfter: 0,   // Aktif hingga selesai Hari Natal (25 Desember)
     priority: 3,
   },
 ];
@@ -276,13 +278,15 @@ export function getActiveSeasonalTheme(
   const candidates = [];
 
   for (const theme of SEASONAL_THEMES) {
+    const beforeDays = Number.isFinite(theme.windowDaysBefore) ? theme.windowDaysBefore : WINDOW_DAYS_BEFORE;
+    const afterDays = Number.isFinite(theme.windowDaysAfter) ? theme.windowDaysAfter : WINDOW_DAYS_AFTER;
     for (const checkYear of [currentYear - 1, currentYear, currentYear + 1]) {
       const tuple = theme.getDateForYear(checkYear);
       if (!tuple) continue;
       const [y, m, d] = tuple;
       const targetStamp = toUtcDayStamp(y, m, d);
       const diffDays = Math.round((todayStamp - targetStamp) / MS_PER_DAY);
-      if (diffDays >= -WINDOW_DAYS_BEFORE && diffDays <= WINDOW_DAYS_AFTER) {
+      if (diffDays >= -beforeDays && diffDays <= afterDays) {
         candidates.push({
           ...theme,
           diffDays,

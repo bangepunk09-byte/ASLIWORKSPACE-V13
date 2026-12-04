@@ -163,7 +163,7 @@ export function preloadAllRoutes() {
     "/people",
     "/platform-owner",
   ];
-  const BATCH_SIZE = 6;
+  const BATCH_SIZE = 4;
   const runBatch = (idx) => {
     if (idx >= allTargets.length) return;
     const end = Math.min(allTargets.length, idx + BATCH_SIZE);
@@ -171,10 +171,15 @@ export function preloadAllRoutes() {
       preloadRoute(allTargets[i]);
     }
     if (end < allTargets.length) {
-      setTimeout(() => runBatch(end), 45);
+      setTimeout(() => runBatch(end), 75);
     }
   };
-  setTimeout(() => {
-    runBatch(0);
-  }, 80);
+  const scheduleIdleStart = () => {
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(() => runBatch(0), { timeout: 1100 });
+    } else {
+      setTimeout(() => runBatch(0), 650);
+    }
+  };
+  setTimeout(scheduleIdleStart, 450);
 }

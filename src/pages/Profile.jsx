@@ -33,6 +33,7 @@ import {
   validateContractDatesClient,
   formatShortDateId,
 } from "../lib/hrUtils";
+import { useDraftPersistence, mergeRestoredForm } from "../hooks/useDraft";
 
 const MODES = ["Office", "Remote", "Hybrid", "On-site", "Kustom"];
 
@@ -70,21 +71,32 @@ function CustomInput({ f, value, onChange }) {
 }
 
 function EditProfile({ open, onOpenChange, p, onSaved }) {
-  const { ws, isAdmin, users, t: tr } = useApp();
+  const { ws, isAdmin, users, me, t: tr } = useApp();
   const orgLevels = DEFAULT_ORG_LEVELS;
-  const [f, setF] = useState(p);
-  const wasOpenRef = useRef(false);
-  useEffect(() => {
-    if (open && !wasOpenRef.current) {
-      setF({
-        ...p,
-        org_level: inferUserOrgLevel(p, orgLevels),
-        custom: { ...(p?.custom_fields || {}), ...(p?.custom || {}) },
-        skillsText: (p.skills || []).join(", "),
-      });
-    }
-    wasOpenRef.current = open;
-  }, [open, p]);
+  const profileEditBaseline = useMemo(
+    () => ({
+      ...p,
+      org_level: inferUserOrgLevel(p, orgLevels),
+      custom: { ...(p?.custom_fields || {}), ...(p?.custom || {}) },
+      skillsText: (p?.skills || []).join(", "),
+    }),
+    [p]
+  );
+  const [f, setF] = useState(profileEditBaseline);
+  const { clearDraft: clearProfileEditDraft } = useDraftPersistence({
+    scopeKey: open && p?.user_id ? `profile:edit:${p.user_id}` : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && p?.user_id && me?.user_id),
+    value: f,
+    baselineValue: profileEditBaseline,
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setF(mergeRestoredForm(profileEditBaseline, saved.value));
+      } else {
+        setF(profileEditBaseline);
+      }
+    },
+  });
   const set = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
   const liveCompletion = useMemo(() => getProfileCompletion(f), [f]);
 
@@ -136,6 +148,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       } else {
         toast.success("Profil berhasil disimpan");
       }
+      clearProfileEditDraft();
       onSaved(data);
       onOpenChange(false);
     } catch (e) { toast.error(errMsg(e)); } finally {
@@ -1594,17 +1607,51 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
   const [autoGcal, setAutoGcal] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
-  useEffect(() => {
-    if (open) {
-      setTitle(defaultTitle);
-      setDate(todayStr);
-      setStart("10:00");
-      setEnd("11:00");
-      setLocation("Google Meet");
-      setNotes("");
-      setAutoGcal(true);
-    }
-  }, [open, defaultTitle, todayStr]);
+  const meetingBaseline = useMemo(
+    () => ({
+      title: defaultTitle,
+      date: todayStr,
+      start: "10:00",
+      end: "11:00",
+      location: "Google Meet",
+      notes: "",
+      autoGcal: true,
+    }),
+    [defaultTitle, todayStr]
+  );
+
+  const meetingDraftValue = useMemo(
+    () => ({ title, date, start, end, location, notes, autoGcal }),
+    [title, date, start, end, location, notes, autoGcal]
+  );
+
+  const { clearDraft: clearProfileMeetingDraft } = useDraftPersistence({
+    scopeKey: open && profileUser?.user_id ? `profile:meeting:${profileUser.user_id}` : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && profileUser?.user_id && me?.user_id),
+    value: meetingDraftValue,
+    baselineValue: meetingBaseline,
+    onRestore: (saved) => {
+      const v = saved?.value;
+      if (v && typeof v === "object") {
+        setTitle(typeof v.title === "string" ? v.title : meetingBaseline.title);
+        setDate(typeof v.date === "string" ? v.date : meetingBaseline.date);
+        setStart(typeof v.start === "string" ? v.start : meetingBaseline.start);
+        setEnd(typeof v.end === "string" ? v.end : meetingBaseline.end);
+        setLocation(typeof v.location === "string" ? v.location : meetingBaseline.location);
+        setNotes(typeof v.notes === "string" ? v.notes : meetingBaseline.notes);
+        setAutoGcal(typeof v.autoGcal === "boolean" ? v.autoGcal : meetingBaseline.autoGcal);
+      } else {
+        setTitle(meetingBaseline.title);
+        setDate(meetingBaseline.date);
+        setStart(meetingBaseline.start);
+        setEnd(meetingBaseline.end);
+        setLocation(meetingBaseline.location);
+        setNotes(meetingBaseline.notes);
+        setAutoGcal(meetingBaseline.autoGcal);
+      }
+    },
+  });
 
   const durationLabel = useMemo(() => {
     const [sh, sm] = String(start || "10:00").split(":").map(Number);
@@ -1723,6 +1770,7 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
         toast.success(`Meeting dengan ${profileUser?.name} berhasil dijadwalkan!`);
       }
 
+      clearProfileMeetingDraft();
       onCreated?.();
       onOpenChange(false);
     } catch (err) {

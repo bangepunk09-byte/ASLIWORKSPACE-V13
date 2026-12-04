@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Archive, Share2, Paperclip, CheckCircle2, RotateCcw, Send, MessageSquare, History, Link2, X, Printer } from "lucide-react";
+import { Archive, Share2, Paperclip, CheckCircle2, RotateCcw, Send, MessageSquare, History, Link2, X, Printer, Users, User, Search } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, uploadFile } from "../../lib/api";
 import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../../lib/roomContext";
@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/u
 import { DatePicker, DateTimePicker } from "../../components/ui/date-picker";
 import { Avatar, Spinner, fmtDate, rel, dueInfo, getTaskCompliance, getTaskComplianceDetail } from "../../components/common";
 import RichEditor, { RichView } from "../../components/RichEditor";
-import { inp, UserSelect, MultiUserSelect, PrioritySelect, LabelPicker, ItemPicker, ColorPicker, AttachmentList, useUploader, ListEditor } from "./fields";
+import { inp, UserSelect, MultiUserSelect, PrioritySelect, LabelPicker, ItemPicker, ColorPicker, AttachmentList, useUploader, ListEditor, getPendingAssigneeIdSet } from "./fields";
 import { getBoardAssigneeScope } from "./boardScope";
 import { AppSelect, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "../../components/ui/select";
 import { toDeadline } from "./TaskCreate";
@@ -21,6 +21,7 @@ import { tryNativePrint } from "../../lib/printReport";
 import { humanizeLogAction, resolveActorName, resolveRawUserTokens } from "../../lib/logHumanizer";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { formatSmartLinkMarkdown, normalizeExplicitLinkInput, parseLinkEntry, resolveSmartLinkMeta } from "../../lib/smartLinks";
+import { useDraftPersistence, useDraftText } from "../../hooks/useDraft";
 
 function Row({ label, children }) {
   return <div className="grid w-full min-w-0 items-center gap-1 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-3"><span className="text-xs font-semibold text-sub">{label}</span><div className="min-w-0 w-full max-w-full">{children}</div></div>;
@@ -33,6 +34,37 @@ function Comments({ t, reload }) {
   const [attachments, setAttachments] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  const commentMeta = useMemo(() => {
+    const cleanAtts = (attachments || []).filter((a) => a && (a.id || a.url));
+    if (mentionIds.length === 0 && cleanAtts.length === 0) return null;
+    return {
+      ...(mentionIds.length > 0 ? { mentionIds } : {}),
+      ...(cleanAtts.length > 0 ? { files: cleanAtts } : {}),
+    };
+  }, [mentionIds, attachments]);
+
+  const handleRestoreComment = useCallback((saved) => {
+    if (!saved) {
+      setText("");
+      setMentionIds([]);
+      setAttachments([]);
+      return;
+    }
+    setText(typeof saved.value === "string" ? saved.value : "");
+    setMentionIds(Array.isArray(saved.meta?.mentionIds) ? saved.meta.mentionIds : []);
+    setAttachments(Array.isArray(saved.meta?.files) ? saved.meta.files : []);
+  }, []);
+
+  const { clearDraft: clearCommentDraft } = useDraftPersistence({
+    scopeKey: t?.id ? `task:comment:${t.id}` : null,
+    userId: me?.user_id,
+    value: text,
+    meta: commentMeta,
+    enabled: Boolean(t?.id && me?.user_id),
+    isDirty: (v) => Boolean(String(v || "").trim() || attachments.length > 0),
+    onRestore: handleRestoreComment,
+  });
 
   const handleAddFiles = async (files) => {
     const remaining = Math.max(0, 10 - attachments.length);
@@ -77,6 +109,7 @@ function Comments({ t, reload }) {
       if (notifiedNames.length > 0) {
         toast.success(`${tr("task_comment_sent_notif_prefix", "Komentar terkirim · Notifikasi dikirim ke")} ${notifiedNames.join(", ")}`);
       }
+      clearCommentDraft();
       setText("");
       setMentionIds([]);
       setAttachments([]);
@@ -226,10 +259,19 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   const [boards, setBoards] = useState(() => getInitialBoards(propBoards));
   const [tab, setTab] = useState("comments");
   const [groups, setGroups] = useState(null);
+  const [shareTargetType, setShareTargetType] = useState("group");
+  const [shareSearch, setShareSearch] = useState("");
   const [approving, setApproving] = useState(false);
   const [printPreviewOpen, setPrintPreviewOpen] = useState(false);
-  const [refLinkDraft, setRefLinkDraft] = useState("");
-  const [previewUrlDraft, setPreviewUrlDraft] = useState("");
+  const [refLinkDraft, setRefLinkDraft, clearRefLinkDraft] = useDraftText(id ? `task:reflink:${id}` : null, "", {
+    userId: me?.user_id,
+    enabled: Boolean(id),
+  });
+  const [previewUrlDraft, setPreviewUrlDraft, clearPreviewUrlDraft] = useDraftText(id ? `task:previewurl:${id}` : null, syncResolvedTask?.link_url || "", {
+    userId: me?.user_id,
+    enabled: Boolean(id),
+    baselineValue: syncResolvedTask?.link_url || "",
+  });
   const navigate = useNavigate();
 
   // Always prefer up-to-date matching state for `id`, or immediate in-memory task on first render frame
@@ -307,9 +349,24 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
     }
   }, [id]); // eslint-disable-line
 
+  const ro = t ? t.can_edit === false : false;
+  const [titleDraft, setTitleDraft, clearTitleDraft] = useDraftText(id ? `task:title:${id}` : null, t?.title || "", {
+    userId: me?.user_id,
+    enabled: Boolean(id && !ro),
+    baselineValue: t?.title || "",
+  });
+  const [descDraft, setDescDraft, clearDescDraft] = useDraftText(id ? `task:desc:${id}` : null, t?.description || "", {
+    userId: me?.user_id,
+    enabled: Boolean(id && !ro),
+    baselineValue: t?.description || "",
+  });
+
   useEffect(() => {
-    setPreviewUrlDraft(t?.link_url || "");
-  }, [t?.id, t?.link_url]);
+    setPreviewUrlDraft((prev) => {
+      if (prev && prev !== (t?.link_url || "")) return prev;
+      return t?.link_url || "";
+    });
+  }, [t?.id, t?.link_url]); // eslint-disable-line
 
   useEffect(() => {
     if (!id || !subscribe) return;
@@ -321,11 +378,47 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   }, [id, subscribe]);
 
   const patch = async (body, msg) => {
-    const involvesAssigneeChange =
-      body.assignee_ids !== undefined || body.assignee_id !== undefined || body.checkpoints !== undefined;
-    if (!involvesAssigneeChange) {
-      setT((prev) => (prev ? { ...prev, ...body, updated_at: new Date().toISOString() } : prev));
-    }
+    setT((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...body, updated_at: new Date().toISOString() };
+      if (body.assignee_ids !== undefined || body.assignee_id !== undefined || body.checkpoints !== undefined) {
+        const prevAssignees = Array.isArray(prev.assignee_ids) && prev.assignee_ids.length
+          ? prev.assignee_ids
+          : (prev.assignee_id ? [prev.assignee_id] : []);
+        const prevCpPics = (Array.isArray(prev.checkpoints) ? prev.checkpoints : [])
+          .map((c) => c?.assignee_id)
+          .filter(Boolean);
+        const prevAssignedSet = new Set([...prevAssignees, ...prevCpPics].map(String));
+
+        const nextAssignees = body.assignee_ids !== undefined
+          ? (Array.isArray(body.assignee_ids) ? body.assignee_ids.filter(Boolean) : [])
+          : body.assignee_id !== undefined
+          ? (body.assignee_id ? [body.assignee_id] : [])
+          : prevAssignees;
+        const nextCps = Array.isArray(body.checkpoints) ? body.checkpoints : (prev.checkpoints || []);
+        const nextCpPics = nextCps.map((c) => c?.assignee_id).filter(Boolean);
+        const nextAllAssignedSet = new Set([...nextAssignees, ...nextCpPics].map(String));
+
+        const existingPending = Array.isArray(prev.pending_assignees) ? prev.pending_assignees : [];
+        const nextPending = existingPending.filter((p) => {
+          if (!p) return false;
+          if (p.status !== "pending") return true;
+          return nextAllAssignedSet.has(String(p.user_id));
+        });
+        nextAllAssignedSet.forEach((uid) => {
+          if (uid !== me?.user_id && !prevAssignedSet.has(uid) && !nextPending.some((p) => p && p.user_id === uid && p.status === "pending")) {
+            nextPending.push({
+              id: `opt_${uid}`,
+              user_id: uid,
+              name: userMap?.[uid]?.name || "Anggota",
+              status: "pending",
+            });
+          }
+        });
+        next.pending_assignees = nextPending;
+      }
+      return next;
+    });
     try {
       const { data } = await api.patch(`/tasks/${id}`, body);
       setT(data);
@@ -338,7 +431,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
       const invited = Array.isArray(data?.newly_invited_assignees) ? data.newly_invited_assignees : [];
       if (invited.length > 0) {
         const names = invited.map((x) => x.name).filter(Boolean).join(", ");
-        toast.info(`Konfirmasi penugasan telah dikirim melalui pesan langsung ke ${names}. Nama PIC akan aktif setelah disetujui.`);
+        toast.info(`PIC ditambahkan (${names}). Konfirmasi penugasan telah dikirim via pesan langsung.`);
       } else if (msg) {
         toast.success(msg);
       }
@@ -362,27 +455,68 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   };
   const setAtt = (fn) => patch({ attachments: fn(t.attachments) });
   const { pick, input } = useUploader(setAtt);
-  const share = async (cid) => {
+  const share = async (cid, recipientUserId = null) => {
     try {
-      const { data } = await api.post(`/tasks/${id}/share`, { conversation_id: cid });
+      const payload = recipientUserId
+        ? { recipient_user_id: recipientUserId }
+        : { conversation_id: cid };
+      const { data } = await api.post(`/tasks/${id}/share`, payload);
       const updatedTask = data?.task;
       if (updatedTask?.id) {
         setT((prev) => ({ ...(prev || {}), ...updatedTask }));
         onChanged?.(updatedTask);
       }
-      toast.success(
-        updatedTask?.status === "done"
-          ? tr("task_share_sent_done_toast", "Preview tugas (Done) dikirim ke grup")
-          : tr("task_share_sent_toast", "Preview dikirim ke grup dan status diubah ke In Review")
-      );
+      if (recipientUserId) {
+        toast.success(
+          updatedTask?.status === "done"
+            ? tr("task_share_sent_dm_done_toast", "Preview tugas (Done) dikirim ke chat personal")
+            : tr("task_share_sent_dm_toast", "Preview dikirim ke chat personal dan status diubah ke In Review")
+        );
+      } else {
+        toast.success(
+          updatedTask?.status === "done"
+            ? tr("task_share_sent_done_toast", "Preview tugas (Done) dikirim ke grup")
+            : tr("task_share_sent_toast", "Preview dikirim ke grup dan status diubah ke In Review")
+        );
+      }
       setGroups(null);
       load();
     } catch (e) {
       toast.error(errMsg(e));
     }
   };
+
+  const sharePersonalUsers = useMemo(() => {
+    const q = shareSearch.trim().toLowerCase();
+    return Object.values(userMap || {})
+      .filter(
+        (u) =>
+          u &&
+          u.user_id &&
+          u.user_id !== me?.user_id &&
+          !u.is_bot &&
+          u.role !== "assistant" &&
+          u.user_id !== "user_circle_assistant" &&
+          u.status !== "deleted"
+      )
+      .filter((u) => {
+        if (!q) return true;
+        return (
+          String(u.name || "").toLowerCase().includes(q) ||
+          String(u.department || "").toLowerCase().includes(q) ||
+          String(u.job_title || "").toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" }));
+  }, [userMap, me?.user_id, shareSearch]);
+
+  const filteredShareGroups = useMemo(() => {
+    if (!Array.isArray(groups)) return [];
+    const q = shareSearch.trim().toLowerCase();
+    if (!q) return groups;
+    return groups.filter((g) => String(g.name || "").toLowerCase().includes(q));
+  }, [groups, shareSearch]);
   const done = statuses.find((s) => s.key === t?.status)?.is_done;
-  const ro = t ? t.can_edit === false : false;
   const d = t && dueInfo(t.deadline, done);
   const reqIds = t?.requestor_ids && t.requestor_ids.length ? t.requestor_ids : (t?.requestor_id ? [t.requestor_id] : (t?.created_by ? [t.created_by] : []));
   const revIds = t?.reviewer_ids && t.reviewer_ids.length ? t.reviewer_ids : reqIds;
@@ -409,7 +543,8 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
     boardId: t?.board_id || "",
     projectId: t?.project_id || "",
     department: t?.department || "",
-    users: Object.values(userMap || {})
+    users: Object.values(userMap || {}),
+    tr
   });
   const members = assigneeScope.ids;
 
@@ -515,17 +650,32 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
             <div className="w-full max-w-full min-w-0 space-y-4 sm:space-y-5 p-4 sm:p-6 overflow-x-hidden">
               <div>
                 <p className="text-xs font-semibold text-sub" data-testid="task-detail-id">{t.number_str}{t.archived && ` · ${tr("task_detail_archived_tag", "Diarsipkan")}`}{done && t.completed_at && <span className="text-emerald-600"> · {tr("task_detail_done_prefix", "Selesai")} {fmtDate(t.completed_at, "d MMM yyyy HH:mm")} {tr("task_detail_by_prefix", "oleh")} {userMap[t.completed_by]?.name}</span>}</p>
-                <input defaultValue={t.title} key={t.updated_at} disabled={ro} onBlur={(e) => e.target.value.trim() && e.target.value !== t.title && patch({ title: e.target.value })} className="mt-1 w-full bg-transparent text-xl sm:text-2xl font-bold outline-none" data-testid="task-detail-title" />
+                <input
+                  value={ro ? (t.title || "") : titleDraft}
+                  disabled={ro}
+                  onChange={(e) => setTitleDraft(e.target.value)}
+                  onBlur={() => {
+                    const nextTitle = titleDraft.trim();
+                    if (nextTitle && nextTitle !== t.title) {
+                      patch({ title: nextTitle });
+                      clearTitleDraft();
+                    }
+                  }}
+                  className="mt-1 w-full bg-transparent text-xl sm:text-2xl font-bold outline-none"
+                  data-testid="task-detail-title"
+                />
               </div>
               {ro ? (
                 t.description ? <RichView html={t.description} className="rounded-2xl bg-surface2 p-4" /> : null
               ) : (
                 <RichEditor
                   key={`desc-${t.id}`}
-                  value={t.description || ""}
+                  value={descDraft}
+                  onChange={setDescDraft}
                   onBlur={(html) => {
                     if (html !== (t.description || "")) {
                       patch({ description: html });
+                      clearDescDraft();
                     }
                   }}
                   testid="task-detail-editor"
@@ -758,66 +908,64 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                 </Row>
 
                 <Row label={tr("task_field_assignee", "Assignee")}>
-                  <div className="space-y-1.5">
-                    <MultiUserSelect
-                      value={t.assignee_ids && t.assignee_ids.length ? t.assignee_ids : (t.assignee_id ? [t.assignee_id] : [])}
-                      ids={members}
-                      scopeLabel={assigneeScope.scopeLabel}
-                      emptyMessage={assigneeScope.emptyMessage}
-                      onChange={(ids) => {
-                        const nextIds = Array.isArray(ids) ? ids : [];
-                        const nextPrimary = nextIds[0] || null;
-                        const prevPrimary = t.assignee_ids?.[0] || t.assignee_id || null;
-                        const patchBody = {
-                          assignee_ids: nextIds,
-                          assignee_id: nextPrimary
-                        };
-                        if (Array.isArray(t.checkpoints) && t.checkpoints.length > 0 && nextPrimary) {
-                          patchBody.checkpoints = t.checkpoints.map((c) => {
-                            if (!c || c.unassigned) return c;
-                            if (!c.assignee_id || (prevPrimary && c.assignee_id === prevPrimary && !nextIds.includes(prevPrimary))) {
-                              return { ...c, assignee_id: nextPrimary };
+                  {(() => {
+                    const pendingInvites = (Array.isArray(t.pending_assignees) ? t.pending_assignees : []).filter(
+                      (p) => p && p.status === "pending"
+                    );
+                    const pendingIds = Array.from(getPendingAssigneeIdSet(pendingInvites));
+                    return (
+                      <div className="space-y-1.5">
+                        <MultiUserSelect
+                          value={t.assignee_ids && t.assignee_ids.length ? t.assignee_ids : (t.assignee_id ? [t.assignee_id] : [])}
+                          ids={members}
+                          pendingIds={pendingIds}
+                          scopeLabel={assigneeScope.scopeLabel}
+                          emptyMessage={assigneeScope.emptyMessage}
+                          onChange={(ids) => {
+                            const nextIds = Array.isArray(ids) ? ids : [];
+                            const nextPrimary = nextIds[0] || null;
+                            const prevPrimary = t.assignee_ids?.[0] || t.assignee_id || null;
+                            const patchBody = {
+                              assignee_ids: nextIds,
+                              assignee_id: nextPrimary
+                            };
+                            if (Array.isArray(t.checkpoints) && t.checkpoints.length > 0 && nextPrimary) {
+                              patchBody.checkpoints = t.checkpoints.map((c) => {
+                                if (!c || c.unassigned) return c;
+                                if (!c.assignee_id || (prevPrimary && c.assignee_id === prevPrimary && !nextIds.includes(prevPrimary))) {
+                                  return { ...c, assignee_id: nextPrimary };
+                                }
+                                return c;
+                              });
                             }
-                            return c;
-                          });
-                        }
-                        patch(patchBody);
-                      }}
-                      testid="task-detail-assignee"
-                    />
-                    {(() => {
-                      const pendingInvites = (Array.isArray(t.pending_assignees) ? t.pending_assignees : []).filter(
-                        (p) => p && p.status === "pending"
-                      );
-                      if (pendingInvites.length === 0) return null;
-                      return (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-[11px] text-amber-700 dark:text-amber-300" data-testid="task-detail-pending-assignees">
-                          <span className="font-semibold">Menunggu konfirmasi penugasan:</span>
-                          {pendingInvites.map((inv) => {
-                            const nm = userMap?.[inv.user_id]?.name || inv.name || "Anggota";
-                            return (
-                              <span
-                                key={inv.id || inv.user_id}
-                                className="inline-flex items-center gap-1 rounded-full border border-amber-200 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/35 px-2 py-0.5 font-medium"
-                              >
-                                <span className="max-w-[140px] truncate">{nm}</span>
-                                {!ro && (
-                                  <button
-                                    type="button"
-                                    onClick={() => cancelPendingInvite(inv.user_id, nm)}
-                                    title="Batalkan undangan penugasan"
-                                    className="rounded-full p-0.5 text-amber-700/70 hover:bg-amber-200/60 hover:text-amber-900 dark:text-amber-300/80 dark:hover:bg-amber-900/50 cursor-pointer"
-                                  >
-                                    <X size={10} />
-                                  </button>
-                                )}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
-                  </div>
+                            patch(patchBody);
+                          }}
+                          testid="task-detail-assignee"
+                        />
+                        {pendingInvites.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-[11px] text-amber-600 dark:text-amber-400" data-testid="task-detail-pending-assignees">
+                            <span className="font-medium">
+                              Nama berwarna oranye menunggu konfirmasi DM
+                            </span>
+                            {!ro && pendingInvites.map((inv) => {
+                              const nm = userMap?.[inv.user_id]?.name || inv.name || "Anggota";
+                              return (
+                                <button
+                                  key={inv.id || inv.user_id}
+                                  type="button"
+                                  onClick={() => cancelPendingInvite(inv.user_id, nm)}
+                                  title={`Batalkan konfirmasi ${nm}`}
+                                  className="inline-flex items-center gap-0.5 font-semibold underline decoration-amber-400/70 underline-offset-2 hover:text-amber-800 dark:hover:text-amber-200 cursor-pointer"
+                                >
+                                  <span>Batal ({nm.split(" ")[0]})</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </Row>
                 <Row label={tr("task_field_priority", "Prioritas")}><PrioritySelect value={t.priority} onChange={(v) => patch({ priority: v })} testid="task-detail-priority" /></Row>
                 <Row label={tr("task_field_start_date", "Tanggal Mulai")}><DatePicker disabled={ro} value={t.start_date || (t.created_at ? fmtDate(t.created_at, "yyyy-MM-dd") : "")} onChange={(val) => { const nextVal = val || (t.created_at ? fmtDate(t.created_at, "yyyy-MM-dd") : null); if (nextVal !== (t.start_date || null)) patch({ start_date: nextVal }); }} placeholder={tr("task_start_date_ph_detail", "Pilih tanggal mulai")} className={inp} data-testid="task-detail-start-date" /></Row>
@@ -839,6 +987,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                                 const resolved = await resolveSmartLinkMeta(trimmed);
                                 const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
                                 patch({ links: [...(t.links || []), entry] });
+                                clearRefLinkDraft();
                                 setRefLinkDraft("");
                               }
                             }}
@@ -857,6 +1006,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                               const resolved = await resolveSmartLinkMeta(trimmed);
                               const entry = formatSmartLinkMarkdown(resolved.displayTitle, trimmed);
                               patch({ links: [...(t.links || []), entry] });
+                              clearRefLinkDraft();
                               setRefLinkDraft("");
                             }}
                             className="rounded-xl border px-3 text-xs font-semibold hover:bg-surface2 cursor-pointer shrink-0"
@@ -906,6 +1056,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                       if (normalized !== (t.link_url || "")) {
                         patch({ link_url: normalized });
                       }
+                      clearPreviewUrlDraft();
                       setPreviewUrlDraft(normalized);
                     };
                     return (
@@ -949,13 +1100,13 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                 </Row>
                 <Row label={tr("task_field_board", "Board")}>
                   <Select
-                    value={t.board_id || "none"}
+                    value={t.board_id || ""}
                     disabled={ro}
                     onValueChange={(val) => {
-                      const nextBoardId = val === "none" ? "" : val;
-                      const b = boards.find((x) => x.id === nextBoardId);
+                      if (!val) return;
+                      const b = boards.find((x) => x.id === val);
                       patch({
-                        board_id: nextBoardId,
+                        board_id: val,
                         ...(b?.department ? { department: b.department } : {}),
                       }, tr("task_board_updated", "Board tugas diperbarui"));
                     }}
@@ -964,7 +1115,6 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                       <SelectValue placeholder={tr("task_board_ph", "Pilih board...")} />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="none">{tr("task_board_all_opt", "Semua Board")}</SelectItem>
                       {boards.map((b) => (
                         <SelectItem key={b.id} value={b.id}>{b.name}</SelectItem>
                       ))}
@@ -978,26 +1128,110 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
               <section><div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold">{tr("task_field_attachments", "Lampiran")} · {(t.attachments || []).length}</h4>{!ro && <button onClick={pick} className="flex items-center gap-1 text-xs font-semibold text-brand" data-testid="task-detail-add-attachment"><Paperclip size={12} />{tr("task_add_att_short", "Tambah")}</button>}{input}</div><AttachmentList items={t.attachments || []} onRemove={ro ? null : (a) => setAtt((x) => x.filter((y) => y.id !== a.id))} /></section>
 
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
-                <button onClick={() => (groups ? setGroups(null) : api.get("/conversations").then((r) => setGroups((Array.isArray(r.data) ? r.data : []).filter((c) => c.type === "group"))).catch((e) => toast.error(errMsg(e, tr("task_share_load_groups_err", "Gagal memuat daftar grup")))))} className="btn-accent col-span-2 sm:col-span-1 flex h-10 items-center justify-center gap-1.5 px-4 text-xs sm:text-sm font-semibold shadow-sm" data-testid="task-share-btn"><Share2 size={15} />{tr("task_share_preview_btn", "Kirim Preview ke Grup")}</button>
+                <button
+                  onClick={() => {
+                    if (groups) {
+                      setGroups(null);
+                    } else {
+                      setShareTargetType("group");
+                      setShareSearch("");
+                      api
+                        .get("/conversations")
+                        .then((r) => setGroups((Array.isArray(r.data) ? r.data : []).filter((c) => c.type === "group")))
+                        .catch((e) => toast.error(errMsg(e, tr("task_share_load_groups_err", "Gagal memuat daftar grup"))));
+                    }
+                  }}
+                  className="btn-accent col-span-2 sm:col-span-1 flex h-10 items-center justify-center gap-1.5 px-4 text-xs sm:text-sm font-semibold shadow-sm"
+                  data-testid="task-share-btn"
+                >
+                  <Share2 size={15} />
+                  {tr("task_share_preview_btn", "Kirim Preview")}
+                </button>
                 {t.conversation_id && <button onClick={() => navigate(`/messages/${t.conversation_id}`)} className="btn-ghost flex h-10 items-center justify-center gap-1.5 border px-3 sm:px-4 text-xs sm:text-sm font-semibold" data-testid="task-open-conversation"><MessageSquare size={14} />{tr("task_open_chat_btn", "Buka Obrolan")}</button>}
                 {(isManager || (me?.user_id && reqIds.includes(me.user_id))) && <button onClick={() => patch({ archived: !t.archived }, t.archived ? tr("task_restored_toast", "Dipulihkan") : tr("task_archived_toast", "Diarsipkan"))} className="btn-ghost flex h-10 items-center justify-center gap-1.5 border px-3 sm:px-4 text-xs sm:text-sm font-semibold" data-testid="task-archive-btn"><Archive size={14} />{t.archived ? tr("task_restore_btn", "Pulihkan") : tr("task_archive_btn", "Arsipkan")}</button>}
               </div>
               {groups && (
-                <div className="rounded-2xl border bg-surface2/60 p-3 space-y-2">
-                  <p className="text-xs font-bold text-sub">{tr("task_share_pick_title", "Pilih grup tujuan pengiriman preview & approval:")}</p>
-                  {groups.length === 0 ? (
-                    <p className="text-xs text-sub py-2">{tr("task_share_no_groups", "Anda belum bergabung ke grup mana pun.")}</p>
+                <div className="rounded-2xl border bg-surface2/60 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-sub">{tr("task_share_pick_title", "Pilih tujuan pengiriman preview & approval:")}</p>
+                    <div className="inline-flex rounded-xl border bg-surface p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShareTargetType("group");
+                          setShareSearch("");
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition-colors cursor-pointer ${
+                          shareTargetType === "group" ? "bg-surface2 text-ink shadow-2xs" : "text-sub hover:text-ink"
+                        }`}
+                      >
+                        <Users size={12} />
+                        <span>Grup ({groups.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShareTargetType("personal");
+                          setShareSearch("");
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 transition-colors cursor-pointer ${
+                          shareTargetType === "personal" ? "bg-surface2 text-ink shadow-2xs" : "text-sub hover:text-ink"
+                        }`}
+                      >
+                        <User size={12} />
+                        <span>Personal ({sharePersonalUsers.length})</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div className="relative">
+                    <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+                    <input
+                      value={shareSearch}
+                      onChange={(e) => setShareSearch(e.target.value)}
+                      placeholder={shareTargetType === "group" ? "Cari grup..." : "Cari rekan kerja atau divisi..."}
+                      className="h-8 w-full rounded-xl border bg-surface pl-8 pr-3 text-xs outline-none focus:border-brand"
+                    />
+                  </div>
+                  {shareTargetType === "group" ? (
+                    filteredShareGroups.length === 0 ? (
+                      <p className="text-xs text-sub py-2">
+                        {groups.length === 0
+                          ? tr("task_share_no_groups", "Anda belum bergabung ke grup mana pun.")
+                          : "Tidak ada grup yang cocok."}
+                      </p>
+                    ) : (
+                      <div className="grid gap-1 sm:grid-cols-2 max-h-48 overflow-y-auto scroll-thin">
+                        {filteredShareGroups.map((g) => (
+                          <button
+                            key={g.id}
+                            onClick={() => share(g.id)}
+                            className="flex items-center gap-2 rounded-xl border bg-surface p-2.5 text-left text-sm font-medium hover:border-brand transition-colors cursor-pointer"
+                            data-testid={`share-to-${g.id}`}
+                          >
+                            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-soft-purple text-xs font-bold shrink-0">#</span>
+                            <span className="truncate">{g.name}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )
+                  ) : sharePersonalUsers.length === 0 ? (
+                    <p className="text-xs text-sub py-2">Tidak ada rekan yang cocok.</p>
                   ) : (
-                    <div className="grid gap-1 sm:grid-cols-2">
-                      {groups.map((g) => (
+                    <div className="grid gap-1 sm:grid-cols-2 max-h-48 overflow-y-auto scroll-thin">
+                      {sharePersonalUsers.map((u) => (
                         <button
-                          key={g.id}
-                          onClick={() => share(g.id)}
-                          className="flex items-center gap-2 rounded-xl border bg-surface p-2.5 text-left text-sm font-medium hover:border-brand transition-colors"
-                          data-testid={`share-to-${g.id}`}
+                          key={u.user_id}
+                          onClick={() => share(null, u.user_id)}
+                          className="flex items-center gap-2 rounded-xl border bg-surface p-2 text-left text-xs font-semibold hover:border-brand transition-colors cursor-pointer"
+                          data-testid={`share-to-user-${u.user_id}`}
                         >
-                          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-soft-purple text-xs font-bold">#</span>
-                          <span className="truncate">{g.name}</span>
+                          <Avatar user={u} size={24} showStatus={false} />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-ink">{u.name}</p>
+                            {(u.department || u.job_title) && (
+                              <p className="truncate text-[10.5px] font-normal text-sub">{u.department || u.job_title}</p>
+                            )}
+                          </div>
                         </button>
                       ))}
                     </div>

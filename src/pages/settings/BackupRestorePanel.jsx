@@ -326,7 +326,9 @@ function FolderTreeExplorer({
   renderItem,
   emptyText,
   testIdPrefix,
+  t,
 }) {
+  const tr = t || ((_k, fb) => fb);
   const tree = useMemo(() => buildFolderTree(items), [items]);
   const [expanded, setExpanded] = useState({});
 
@@ -372,10 +374,10 @@ function FolderTreeExplorer({
               <span className="flex items-center gap-2 text-xs font-bold text-ink">
                 {yOpen ? <ChevronDown size={14} className="text-sub" /> : <ChevronRight size={14} className="text-sub" />}
                 {yOpen ? <FolderOpen size={15} className="text-amber-500" /> : <Folder size={15} className="text-amber-500" />}
-                <span>Tahun {yNode.year}</span>
+                <span>{tr("backup_folder_year", "Tahun")} {yNode.year}</span>
               </span>
               <span className="rounded-full bg-surface px-2.5 py-0.5 text-[11px] font-semibold text-sub border">
-                {yNode.count} snapshot
+                {yNode.count} {tr("backup_unit_snapshot", "snapshot")}
               </span>
             </button>
 
@@ -398,7 +400,7 @@ function FolderTreeExplorer({
                           <span>{mNode.label}</span>
                         </span>
                         <span className="text-[11px] font-medium text-sub">
-                          {mNode.days.length} hari · {mNode.count} file
+                          {mNode.days.length} {tr("backup_unit_days", "hari")} · {mNode.count} {tr("backup_unit_files", "file")}
                         </span>
                       </button>
 
@@ -421,7 +423,7 @@ function FolderTreeExplorer({
                                     <span className="text-xs font-bold text-ink truncate">{dNode.displayLabel}</span>
                                   </span>
                                   <span className="shrink-0 rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-bold text-brand">
-                                    {dNode.items.length} file
+                                    {dNode.items.length} {tr("backup_unit_files", "file")}
                                   </span>
                                 </button>
 
@@ -448,7 +450,7 @@ function FolderTreeExplorer({
 }
 
 export default function BackupRestorePanel() {
-  const { checkAuth, reloadAll, reloadWs, reloadUsers, reloadTasks, reloadLabels, subscribe, cloudSyncStatus, syncCloudNow, connectCloudGoogle } = useApp();
+  const { checkAuth, reloadAll, reloadWs, reloadUsers, reloadTasks, reloadLabels, subscribe, cloudSyncStatus, syncCloudNow, connectCloudGoogle, t } = useApp();
   const [summary, setSummary] = useState(() => BACKUP_SUMMARY_CACHE);
   const [loadingSummary, setLoadingSummary] = useState(() => !BACKUP_SUMMARY_CACHE);
   const [downloading, setDownloading] = useState(false);
@@ -840,20 +842,20 @@ export default function BackupRestorePanel() {
     try {
       await deleteFirestoreBackup(record.id);
       setCloudBackups((prev) => prev.filter((x) => x.id !== record.id));
-      toast.success("Snapshot cloud dihapus.");
+      toast.success(t("backup_cloud_deleted", "Snapshot cloud dihapus."));
     } catch {
-      toast.error("Gagal menghapus snapshot cloud.");
+      toast.error(t("backup_cloud_delete_err", "Gagal menghapus snapshot cloud."));
     }
   };
 
   const metrics = summary
     ? [
-        { label: "Pesan & Ruang Obrolan", value: `${summary.conversations || 0} ruang · ${summary.messages || 0} pesan`, icon: MessageCircle, tone: "bg-soft-blue text-blue-700 dark:text-blue-300" },
-        { label: "Tugas & Proyek", value: `${summary.tasks || 0} tugas · ${summary.projects || 0} proyek`, icon: CheckSquare, tone: "bg-soft-red text-rose-700 dark:text-rose-300" },
-        { label: "Employee & Divisi", value: `${summary.users || 0} employee · ${summary.org_units || 0} unit`, icon: Users, tone: "bg-soft-green text-emerald-700 dark:text-emerald-300" },
-        { label: "Beranda & Polling", value: `${summary.posts || 0} postingan · ${summary.polls || 0} polling`, icon: Newspaper, tone: "bg-soft-purple text-violet-700 dark:text-violet-300" },
-        { label: "Board & Label", value: `${summary.boards || 0} board · ${summary.labels || 0} label`, icon: FolderKanban, tone: "bg-soft-yellow text-amber-700 dark:text-amber-300" },
-        { label: "File & Stiker", value: `${summary.upload_files || 0} file unggahan · ${summary.stickers || 0} stiker`, icon: FileArchive, tone: "bg-surface2 text-ink" },
+        { label: t("backup_metric_chat", "Pesan & Ruang Obrolan"), value: `${summary.conversations || 0} ${t("backup_unit_rooms", "ruang")} · ${summary.messages || 0} ${t("backup_unit_messages", "pesan")}`, icon: MessageCircle, tone: "bg-soft-blue text-blue-700 dark:text-blue-300" },
+        { label: t("backup_metric_tasks", "Tugas & Proyek"), value: `${summary.tasks || 0} ${t("backup_unit_tasks", "tugas")} · ${summary.projects || 0} ${t("backup_unit_projects", "proyek")}`, icon: CheckSquare, tone: "bg-soft-red text-rose-700 dark:text-rose-300" },
+        { label: t("backup_metric_users", "Employee & Divisi"), value: `${summary.users || 0} ${t("backup_unit_employees", "employee")} · ${summary.org_units || 0} ${t("backup_unit_units", "unit")}`, icon: Users, tone: "bg-soft-green text-emerald-700 dark:text-emerald-300" },
+        { label: t("backup_metric_feed", "Beranda & Polling"), value: `${summary.posts || 0} ${t("backup_unit_posts", "postingan")} · ${summary.polls || 0} ${t("backup_unit_polls", "polling")}`, icon: Newspaper, tone: "bg-soft-purple text-violet-700 dark:text-violet-300" },
+        { label: t("backup_metric_boards", "Board & Label"), value: `${summary.boards || 0} ${t("backup_unit_boards", "board")} · ${summary.labels || 0} ${t("backup_unit_labels", "label")}`, icon: FolderKanban, tone: "bg-soft-yellow text-amber-700 dark:text-amber-300" },
+        { label: t("backup_metric_files", "File & Stiker"), value: `${summary.upload_files || 0} ${t("backup_unit_uploads", "file unggahan")} · ${summary.stickers || 0} ${t("backup_unit_stickers", "stiker")}`, icon: FileArchive, tone: "bg-surface2 text-ink" },
       ]
     : [];
 
@@ -862,10 +864,10 @@ export default function BackupRestorePanel() {
   return (
     <div className="space-y-5 animate-crossfade" data-testid="backup-restore-panel">
       {/* Live Inventory */}
-      <Card title="Data Workspace Saat Ini" testid="backup-summary-card">
+      <Card title={t("backup_summary_card_title", "Data Workspace Saat Ini")} testid="backup-summary-card">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">
           <p className="text-xs text-sub">
-            Seluruh data pesan, tugas, proyek, anggota, feed Beranda, struktur divisi, pengaturan branding, dan file terunggah ikut dicadangkan.
+            {t("backup_summary_card_desc", "Seluruh data pesan, tugas, proyek, anggota, feed Beranda, struktur divisi, pengaturan branding, dan file terunggah ikut dicadangkan.")}
           </p>
           <button
             type="button"
@@ -875,7 +877,7 @@ export default function BackupRestorePanel() {
             data-testid="refresh-backup-summary-btn"
           >
             <RefreshCw size={13} className={loadingSummary ? "animate-spin" : ""} />
-            <span>Refresh</span>
+            <span>{t("common_refresh", "Refresh")}</span>
           </button>
         </div>
 
@@ -909,16 +911,16 @@ export default function BackupRestorePanel() {
       </Card>
 
       {/* Sinkronisasi Cloud & Pemulihan Darurat */}
-      <Card title="Sinkronisasi Cloud & Pemulihan Darurat" testid="emergency-recovery-card">
+      <Card title={t("backup_emergency_card_title", "Sinkronisasi Cloud & Pemulihan Darurat")} testid="emergency-recovery-card">
         <div className="space-y-3.5">
           {!fbUser ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 p-3.5">
               <div className="flex items-start gap-2.5 min-w-0 flex-1">
                 <AlertTriangle size={17} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                 <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-bold text-ink">Auto Live Sync Cloud Firestore Belum Aktif di Browser Ini</p>
+                  <p className="text-xs font-bold text-ink">{t("backup_live_sync_inactive_title", "Auto Live Sync Cloud Firestore Belum Aktif di Browser Ini")}</p>
                   <p className="text-[11px] text-sub leading-relaxed">
-                    Login dengan Email/Password hanya menyimpan data di disk sementara server &amp; cache browser ini. Hubungkan Google (<strong>be.creativestudio21@gmail.com</strong>) agar semua task, chat, dan board otomatis dicadangkan tiap perubahan ke Cloud Firestore dan aman saat Republish atau server restart.
+                    {t("backup_live_sync_inactive_desc", "Hubungkan akun Google agar semua task, chat, dan board otomatis dicadangkan tiap perubahan ke Cloud Firestore dan aman saat server restart.")}
                   </p>
                 </div>
               </div>
@@ -929,7 +931,7 @@ export default function BackupRestorePanel() {
                 className="inline-flex h-9 items-center gap-2 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-50 shrink-0 cursor-pointer"
               >
                 <ShieldCheck size={14} />
-                <span>{connectingGoogle ? "Menghubungkan..." : "Hubungkan Google Sekarang"}</span>
+                <span>{connectingGoogle ? t("backup_connecting_google", "Menghubungkan...") : t("backup_connect_google_now", "Hubungkan Google Sekarang")}</span>
               </button>
             </div>
           ) : (
@@ -943,12 +945,12 @@ export default function BackupRestorePanel() {
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-ink truncate">
                     {cloudSyncStatus?.lastErrorIsQuota
-                      ? `Firestore Dijeda Sementara (${fbUser.email}) — kuota tulis harian gratis tercapai, reset besok (00:05 UTC).`
-                      : `Auto Live Sync Firestore Aktif (${fbUser.email}) — sinkronisasi real-time tim aktif.`}
+                      ? `${t("backup_firestore_paused", "Firestore Dijeda Sementara")} (${fbUser.email}) — ${t("backup_firestore_quota_note", "kuota tulis harian gratis tercapai, reset besok (00:05 UTC).")}`
+                      : `${t("backup_firestore_active", "Auto Live Sync Firestore Aktif")} (${fbUser.email}) — ${t("backup_firestore_active_note", "sinkronisasi real-time tim aktif.")}`}
                   </p>
                   {cloudSyncStatus?.lastSyncedAt && (
                     <p className="text-[11px] text-sub">
-                      Sinkron terakhir: {getWibDateParts(cloudSyncStatus.lastSyncedAt).ddMmYyyy} · {getWibDateParts(cloudSyncStatus.lastSyncedAt).hhmm} WIB
+                      {t("backup_last_sync", "Sinkron terakhir:")} {getWibDateParts(cloudSyncStatus.lastSyncedAt).ddMmYyyy} · {getWibDateParts(cloudSyncStatus.lastSyncedAt).hhmm} WIB
                     </p>
                   )}
                   {cloudSyncStatus?.lastError && (
@@ -963,7 +965,7 @@ export default function BackupRestorePanel() {
                             rel="noreferrer"
                             className="underline font-bold"
                           >
-                            Lihat Database Firestore
+                            {t("backup_view_firestore_db", "Lihat Database Firestore")}
                           </a>
                           {" · "}
                           <a
@@ -972,7 +974,7 @@ export default function BackupRestorePanel() {
                             rel="noreferrer"
                             className="underline font-bold"
                           >
-                            Info Kuota Spark
+                            {t("backup_spark_quota_info", "Info Kuota Spark")}
                           </a>
                         </>
                       )}
@@ -994,10 +996,10 @@ export default function BackupRestorePanel() {
                 <RefreshCw size={12} className={cloudSyncStatus?.syncing ? "animate-spin" : ""} />
                 <span>
                   {cloudSyncStatus?.syncing
-                    ? "Menyimpan..."
+                    ? t("common_saving", "Menyimpan...")
                     : cloudSyncStatus?.lastErrorIsQuota
-                    ? "Kuota Reset Besok"
-                    : "Sync Cloud Sekarang"}
+                    ? t("backup_quota_reset_tomorrow", "Kuota Reset Besok")
+                    : t("backup_sync_now_btn", "Sync Cloud Sekarang")}
                 </span>
               </button>
             </div>
@@ -1006,11 +1008,11 @@ export default function BackupRestorePanel() {
           <div className="rounded-2xl border bg-surface2/50 p-3.5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <p className="text-xs font-bold text-ink">Deteksi Cadangan Lokal (IndexedDB + Cache Browser Ini)</p>
+                <p className="text-xs font-bold text-ink">{t("backup_local_cache_title", "Deteksi Cadangan Lokal (IndexedDB + Cache Browser Ini)")}</p>
                 <p className="text-[11px] text-sub mt-0.5">
                   {diagSources
-                    ? `${diagSources.counts.tasks} tugas · ${diagSources.counts.messages} pesan · ${diagSources.counts.boards} board · ${diagSources.counts.users} akun · ${diagSources.counts.notes} catatan · ${diagSources.counts.templates} template`
-                    : "Memindai penyimpanan lokal..."}
+                    ? `${diagSources.counts.tasks} ${t("backup_unit_tasks", "tugas")} · ${diagSources.counts.messages} ${t("backup_unit_messages", "pesan")} · ${diagSources.counts.boards} ${t("backup_unit_boards", "board")} · ${diagSources.counts.users} ${t("backup_unit_accounts", "akun")} · ${diagSources.counts.notes} ${t("backup_unit_notes", "catatan")} · ${diagSources.counts.templates} ${t("backup_unit_templates", "template")}`
+                    : t("backup_scanning_local", "Memindai penyimpanan lokal...")}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1021,7 +1023,7 @@ export default function BackupRestorePanel() {
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw size={13} className={scanningDiag ? "animate-spin" : ""} />
-                  <span>Scan Ulang</span>
+                  <span>{t("backup_rescan_btn", "Scan Ulang")}</span>
                 </button>
                 <button
                   type="button"
@@ -1031,7 +1033,7 @@ export default function BackupRestorePanel() {
                   data-testid="force-recover-all-btn"
                 >
                   <Database size={13} />
-                  <span>{recoveringDiag ? "Memulihkan..." : "Pulihkan & Gabungkan ke Server"}</span>
+                  <span>{recoveringDiag ? t("backup_recovering_btn", "Memulihkan...") : t("backup_recover_merge_btn", "Pulihkan & Gabungkan ke Server")}</span>
                 </button>
               </div>
             </div>
@@ -1040,7 +1042,7 @@ export default function BackupRestorePanel() {
       </Card>
 
       {/* Auto Backup Harian (23:59 WIB) & Foldering Hari-Bulan-Tahun */}
-      <Card title="Auto Backup Harian · 23:59 WIB" testid="auto-backup-daily-card">
+      <Card title={t("backup_auto_card_title", "Auto Backup Harian · 23:59 WIB")} testid="auto-backup-daily-card">
         <div className="space-y-4">
           {/* Clean Two-Row Control Box */}
           <div className="rounded-2xl border bg-surface2/45 p-3 sm:p-4 space-y-3.5">
@@ -1057,7 +1059,7 @@ export default function BackupRestorePanel() {
                 </div>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <p className="text-xs font-bold text-ink">Jadwal Otomatis · 23:59 WIB</p>
+                    <p className="text-xs font-bold text-ink">{t("backup_auto_schedule_title", "Jadwal Otomatis · 23:59 WIB")}</p>
                     <span
                       className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                         autoConfig.enabled
@@ -1065,11 +1067,11 @@ export default function BackupRestorePanel() {
                           : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
                       }`}
                     >
-                      {autoConfig.enabled ? "Aktif" : "Nonaktif"}
+                      {autoConfig.enabled ? t("common_active", "Aktif") : t("common_inactive", "Nonaktif")}
                     </span>
                   </div>
                   <p className="text-[11px] text-sub mt-0.5">
-                    Tersimpan otomatis tiap malam ke folder <span className="font-semibold text-ink">Tahun / Bulan / DD-MM-YYYY</span>.
+                    {t("backup_auto_schedule_desc", "Tersimpan otomatis tiap malam ke folder")} <span className="font-semibold text-ink">{t("backup_folder_pattern", "Tahun / Bulan / DD-MM-YYYY")}</span>.
                   </p>
                 </div>
               </div>
@@ -1078,8 +1080,8 @@ export default function BackupRestorePanel() {
                 <Clock size={12} className="text-brand shrink-0" />
                 <span>
                   {lastRunWib
-                    ? `Terakhir: ${lastRunWib.ddMmYyyy} · ${lastRunWib.hhmm} WIB`
-                    : "Menunggu jadwal 23:59 WIB"}
+                    ? `${t("backup_last_run", "Terakhir:")} ${lastRunWib.ddMmYyyy} · ${lastRunWib.hhmm} WIB`
+                    : t("backup_waiting_schedule", "Menunggu jadwal 23:59 WIB")}
                 </span>
               </span>
             </div>
@@ -1091,14 +1093,14 @@ export default function BackupRestorePanel() {
                   disabled={savingAutoCfg}
                   onChange={(e) => handleUpdateAutoConfig({ retention_days: Number(e.target.value) })}
                   className="h-9 text-xs"
-                  title="Batas simpan folder harian"
+                  title={t("backup_retention_title", "Batas simpan folder harian")}
                   data-testid="auto-backup-retention-select"
                 >
-                  <option value="14">Simpan 14 Hari</option>
-                  <option value="30">Simpan 30 Hari</option>
-                  <option value="60">Simpan 60 Hari</option>
-                  <option value="90">Simpan 90 Hari</option>
-                  <option value="0">Simpan Selamanya</option>
+                  <option value="14">{t("backup_retain_14", "Simpan 14 Hari")}</option>
+                  <option value="30">{t("backup_retain_30", "Simpan 30 Hari")}</option>
+                  <option value="60">{t("backup_retain_60", "Simpan 60 Hari")}</option>
+                  <option value="90">{t("backup_retain_90", "Simpan 90 Hari")}</option>
+                  <option value="0">{t("backup_retain_forever", "Simpan Selamanya")}</option>
                 </AppSelect>
 
                 <button
@@ -1112,7 +1114,7 @@ export default function BackupRestorePanel() {
                   }`}
                   data-testid="auto-backup-toggle-btn"
                 >
-                  <span>{autoConfig.enabled ? "Matikan Jadwal" : "Aktifkan 23:59 WIB"}</span>
+                  <span>{autoConfig.enabled ? t("backup_turn_off_schedule", "Matikan Jadwal") : t("backup_turn_on_schedule", "Aktifkan 23:59 WIB")}</span>
                 </button>
               </div>
 
@@ -1124,7 +1126,7 @@ export default function BackupRestorePanel() {
                 data-testid="auto-backup-run-now-btn"
               >
                 <Play size={13} />
-                <span>{runningAutoNow ? "Menyimpan..." : "Backup Hari Ini Sekarang"}</span>
+                <span>{runningAutoNow ? t("common_saving", "Menyimpan...") : t("backup_run_now_btn", "Backup Hari Ini Sekarang")}</span>
               </button>
             </div>
           </div>
@@ -1134,15 +1136,16 @@ export default function BackupRestorePanel() {
             <div className="flex items-center justify-between gap-2 px-0.5">
               <p className="flex items-center gap-1.5 text-xs font-bold text-ink">
                 <HardDrive size={14} className="text-brand" />
-                <span>Arsip Folder Harian</span>
+                <span>{t("backup_daily_archive_title", "Arsip Folder Harian")}</span>
               </p>
-              <span className="text-[11px] font-semibold text-sub">{autoSnapshots.length} snapshot</span>
+              <span className="text-[11px] font-semibold text-sub">{autoSnapshots.length} {t("backup_unit_snapshot", "snapshot")}</span>
             </div>
 
             <FolderTreeExplorer
+              t={t}
               items={autoSnapshots}
               testIdPrefix="auto-backup"
-              emptyText="Belum ada arsip harian. Klik 'Backup Hari Ini Sekarang' untuk membuat snapshot ke folder hari ini, atau tunggu jadwal otomatis pukul 23:59 WIB."
+              emptyText={t("backup_daily_archive_empty", "Belum ada arsip harian. Klik 'Backup Hari Ini Sekarang' untuk membuat snapshot ke folder hari ini, atau tunggu jadwal otomatis pukul 23:59 WIB.")}
               renderItem={(snap) => {
                 const busy = loadingAutoId === snap.id;
                 return (
@@ -1160,15 +1163,15 @@ export default function BackupRestorePanel() {
                               : "bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"
                           }`}
                         >
-                          {snap.triggerType === "auto" ? "Auto 23:59" : "Manual"}
+                          {snap.triggerType === "auto" ? t("backup_trigger_auto", "Auto 23:59") : t("backup_trigger_manual", "Manual")}
                         </span>
                         <p className="text-xs font-bold text-ink truncate">{snap.fileName}</p>
                         <span className="text-[11px] font-medium text-sub">{formatBytes(snap.sizeBytes)}</span>
                       </div>
                       <p className="text-[11px] text-sub mt-0.5">
                         {snap.timeLabel || getWibDateParts(snap.createdAtIso).hhmm + " WIB"} ·{" "}
-                        {snap.summary?.messages || 0} pesan · {snap.summary?.tasks || 0} tugas ·{" "}
-                        {snap.summary?.users || 0} anggota · {snap.summary?.posts || 0} postingan
+                        {snap.summary?.messages || 0} {t("backup_unit_messages", "pesan")} · {snap.summary?.tasks || 0} {t("backup_unit_tasks", "tugas")} ·{" "}
+                        {snap.summary?.users || 0} {t("backup_unit_members", "anggota")} · {snap.summary?.posts || 0} {t("backup_unit_posts", "postingan")}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-auto">
@@ -1180,14 +1183,14 @@ export default function BackupRestorePanel() {
                         data-testid={`auto-restore-${snap.id}`}
                       >
                         <RefreshCw size={12} className={busy ? "animate-spin" : ""} />
-                        <span>Pulihkan</span>
+                        <span>{t("backup_restore_btn", "Pulihkan")}</span>
                       </button>
                       <button
                         type="button"
                         disabled={busy}
                         onClick={() => handleDownloadAutoSnapshot(snap)}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl border bg-surface2 text-ink hover:bg-surface transition-colors disabled:opacity-50"
-                        title="Unduh file JSON"
+                        title={t("backup_download_json_title", "Unduh file JSON")}
                       >
                         <Download size={13} />
                       </button>
@@ -1196,7 +1199,7 @@ export default function BackupRestorePanel() {
                         disabled={busy}
                         onClick={() => handleDeleteAutoSnapshot(snap)}
                         className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-sub hover:bg-rose-500/10 hover:text-rose-600 transition-colors disabled:opacity-50"
-                        title="Hapus snapshot"
+                        title={t("backup_delete_snapshot_title", "Hapus snapshot")}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -1210,16 +1213,16 @@ export default function BackupRestorePanel() {
       </Card>
 
       {/* File JSON Backup & Restore */}
-      <Card title="Backup & Restore File (.json) — Siap Sebelum & Sesudah Republish" testid="backup-file-card">
+      <Card title={t("backup_file_card_title", "Backup & Restore File (.json) — Siap Sebelum & Sesudah Republish")} testid="backup-file-card">
         <div className="space-y-4">
           <div className="rounded-2xl border border-brand/20 bg-brand/5 p-3.5 text-xs text-ink leading-relaxed">
             <p className="font-bold flex items-center gap-1.5 text-brand mb-1">
               <Database size={14} />
-              <span>Cara menjaga data tetap utuh saat Republish aplikasi:</span>
+              <span>{t("backup_file_guide_title", "Cara menjaga data tetap utuh saat Republish aplikasi:")}</span>
             </p>
             <ol className="list-decimal pl-4 space-y-1 text-sub">
-              <li>Sebelum melakukan <strong>Republish</strong>, klik <strong>Unduh Full Backup (.json)</strong> untuk menyimpan semua pesan, tugas, employee, beranda, board, dan file ke perangkat Anda.</li>
-              <li>Setelah aplikasi selesai di-republish, buka menu <strong>Pengaturan → Backup &amp; Restore</strong> lalu unggah file <code>.json</code> tersebut melalui tombol <strong>Pulihkan dari File (.json)</strong>.</li>
+              <li>{t("backup_file_guide_step1", "Sebelum melakukan Republish, klik Unduh Full Backup (.json) untuk menyimpan semua pesan, tugas, employee, beranda, board, dan file ke perangkat Anda.")}</li>
+              <li>{t("backup_file_guide_step2", "Setelah aplikasi selesai di-republish, buka menu Pengaturan → Backup & Restore lalu unggah file .json tersebut melalui tombol Pulihkan dari File (.json).")}</li>
             </ol>
           </div>
 
@@ -1232,7 +1235,7 @@ export default function BackupRestorePanel() {
               data-testid="backup-download-json-btn"
             >
               <Download size={15} />
-              <span>{downloading ? "Menyiapkan Backup..." : "Unduh Full Backup (.json)"}</span>
+              <span>{downloading ? t("backup_preparing_btn", "Menyiapkan Backup...") : t("backup_download_full_btn", "Unduh Full Backup (.json)")}</span>
             </button>
 
             <label
@@ -1240,7 +1243,7 @@ export default function BackupRestorePanel() {
               data-testid="backup-restore-file-label"
             >
               <Upload size={15} className="text-brand" />
-              <span>Pulihkan dari File (.json)</span>
+              <span>{t("backup_restore_file_btn", "Pulihkan dari File (.json)")}</span>
               <input
                 type="file"
                 accept=".json,application/json"
@@ -1254,10 +1257,10 @@ export default function BackupRestorePanel() {
       </Card>
 
       {/* Cloud Backup (Firebase Firestore) */}
-      <Card title="Cloud Backup (Firebase Firestore)" testid="backup-cloud-card">
+      <Card title={t("backup_cloud_card_title", "Cloud Backup (Firebase Firestore)")} testid="backup-cloud-card">
         <div className="space-y-4">
           <p className="text-xs text-sub">
-            Simpan snapshot workspace langsung ke database cloud Firestore agar dapat dipulihkan dari perangkat mana saja setelah republish, dikelompokkan rapi per folder Tahun / Bulan / Hari-Bulan-Tahun.
+            {t("backup_cloud_card_desc", "Simpan snapshot workspace langsung ke database cloud Firestore agar dapat dipulihkan dari perangkat mana saja setelah republish, dikelompokkan rapi per folder Tahun / Bulan / Hari-Bulan-Tahun.")}
           </p>
 
           {!fbUser ? (
@@ -1267,8 +1270,8 @@ export default function BackupRestorePanel() {
                   <Cloud size={20} />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-xs font-bold text-ink">Hubungkan Akun Google untuk Cloud Backup</p>
-                  <p className="text-[11px] text-sub">Autentikasi Firebase diperlukan agar snapshot Anda tersimpan aman di Firestore.</p>
+                  <p className="text-xs font-bold text-ink">{t("backup_cloud_connect_title", "Hubungkan Akun Google untuk Cloud Backup")}</p>
+                  <p className="text-[11px] text-sub">{t("backup_cloud_connect_desc", "Autentikasi Firebase diperlukan agar snapshot Anda tersimpan aman di Firestore.")}</p>
                 </div>
               </div>
               <button
@@ -1279,7 +1282,7 @@ export default function BackupRestorePanel() {
                 data-testid="backup-connect-google-btn"
               >
                 <ShieldCheck size={14} />
-                <span>{connectingGoogle ? "Menghubungkan..." : "Hubungkan Google"}</span>
+                <span>{connectingGoogle ? t("backup_connecting_google", "Menghubungkan...") : t("backup_connect_google_btn", "Hubungkan Google")}</span>
               </button>
             </div>
           ) : (
@@ -1288,7 +1291,7 @@ export default function BackupRestorePanel() {
                 <div className="flex items-center gap-2 min-w-0">
                   <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
                   <span className="text-xs font-semibold text-ink truncate">
-                    Terhubung ke Firestore sebagai <strong>{fbUser.email || fbUser.displayName}</strong>
+                    {t("backup_cloud_connected_as", "Terhubung ke Firestore sebagai")} <strong>{fbUser.email || fbUser.displayName}</strong>
                   </span>
                 </div>
                 <button
@@ -1297,7 +1300,7 @@ export default function BackupRestorePanel() {
                   disabled={loadingCloud}
                   className="text-[11px] font-bold text-brand hover:underline"
                 >
-                  {loadingCloud ? "Memuat..." : "Muat Ulang Daftar"}
+                  {loadingCloud ? t("common_loading", "Memuat...") : t("backup_reload_list", "Muat Ulang Daftar")}
                 </button>
               </div>
 
@@ -1305,7 +1308,7 @@ export default function BackupRestorePanel() {
                 <input
                   value={cloudLabel}
                   onChange={(e) => setCloudLabel(e.target.value)}
-                  placeholder="Label snapshot (contoh: Sebelum Republish v2)"
+                  placeholder={t("backup_cloud_label_ph", "Label snapshot (contoh: Sebelum Republish v2)")}
                   maxLength={100}
                   className="h-10 flex-1 rounded-xl border bg-surface2 px-3 text-xs text-ink outline-none"
                   data-testid="cloud-backup-label-input"
@@ -1318,7 +1321,7 @@ export default function BackupRestorePanel() {
                   data-testid="cloud-backup-save-btn"
                 >
                   <CloudUpload size={15} />
-                  <span>{savingCloud ? "Menyimpan ke Cloud..." : "Backup ke Cloud"}</span>
+                  <span>{savingCloud ? t("backup_cloud_saving", "Menyimpan ke Cloud...") : t("backup_cloud_save_btn", "Backup ke Cloud")}</span>
                 </button>
               </div>
 
@@ -1331,12 +1334,13 @@ export default function BackupRestorePanel() {
 
               {!cloudError && (
                 <FolderTreeExplorer
+                  t={t}
                   items={cloudBackups}
                   testIdPrefix="cloud-backup"
                   emptyText={
                     loadingCloud
-                      ? "Memuat snapshot cloud..."
-                      : "Belum ada snapshot cloud tersimpan. Klik 'Backup ke Cloud' untuk membuat snapshot pertama."
+                      ? t("backup_cloud_loading", "Memuat snapshot cloud...")
+                      : t("backup_cloud_empty", "Belum ada snapshot cloud tersimpan. Klik 'Backup ke Cloud' untuk membuat snapshot pertama.")
                   }
                   renderItem={(bk) => {
                     const parts = getWibDateParts(bk.createdAtIso);
@@ -1347,17 +1351,17 @@ export default function BackupRestorePanel() {
                             <p className="text-xs font-bold text-ink truncate">{bk.label}</p>
                             {bk.isLiveSync && (
                               <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                                Live Cloud Sync
+                                {t("backup_live_cloud_badge", "Live Cloud Sync")}
                               </span>
                             )}
                             {bk.isSharedTeam && (
                               <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                                Tim Bersama
+                                {t("backup_shared_team_badge", "Tim Bersama")}
                               </span>
                             )}
                           </div>
                           <p className="text-[11px] text-sub mt-0.5">
-                            {parts.ddMmYyyy} · {parts.hhmm} WIB · {bk.summary?.messages || 0} pesan · {bk.summary?.tasks || 0} tugas · {bk.summary?.users || 0} anggota · {bk.summary?.posts || 0} postingan
+                            {parts.ddMmYyyy} · {parts.hhmm} WIB · {bk.summary?.messages || 0} {t("backup_unit_messages", "pesan")} · {bk.summary?.tasks || 0} {t("backup_unit_tasks", "tugas")} · {bk.summary?.users || 0} {t("backup_unit_members", "anggota")} · {bk.summary?.posts || 0} {t("backup_unit_posts", "postingan")}
                           </p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
@@ -1368,14 +1372,14 @@ export default function BackupRestorePanel() {
                             data-testid={`cloud-restore-${bk.id}`}
                           >
                             <RefreshCw size={12} />
-                            <span>Pulihkan</span>
+                            <span>{t("backup_restore_btn", "Pulihkan")}</span>
                           </button>
                           {bk.id !== "shared_workspace_live" && (
                             <button
                               type="button"
                               onClick={() => handleDeleteCloudSnapshot(bk)}
                               className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-sub hover:bg-rose-500/10 hover:text-rose-600 transition-colors"
-                              title="Hapus snapshot"
+                              title={t("backup_delete_snapshot_title", "Hapus snapshot")}
                             >
                               <Trash2 size={14} />
                             </button>
@@ -1397,21 +1401,21 @@ export default function BackupRestorePanel() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-ink">
               <AlertTriangle size={18} className="text-amber-500" />
-              <span>Konfirmasi Pemulihan Data</span>
+              <span>{t("backup_restore_dialog_title", "Konfirmasi Pemulihan Data")}</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-sub pt-1">
-              Data workspace saat ini akan digantikan oleh isi backup <strong>{pendingRestore?.label}</strong>. Pastikan Anda sudah membuat cadangan jika masih ada data baru yang ingin disimpan.
+              {t("backup_restore_dialog_desc_prefix", "Data workspace saat ini akan digantikan oleh isi backup")} <strong>{pendingRestore?.label}</strong>. {t("backup_restore_dialog_desc_suffix", "Pastikan Anda sudah membuat cadangan jika masih ada data baru yang ingin disimpan.")}
             </DialogDescription>
           </DialogHeader>
 
           {pendingRestore?.summary && (
             <div className="grid grid-cols-2 gap-2 rounded-2xl border bg-surface2/60 p-3 text-xs">
-              <div><span className="text-sub">Employee:</span> <strong className="text-ink">{pendingRestore.summary.users || 0}</strong></div>
-              <div><span className="text-sub">Tugas:</span> <strong className="text-ink">{pendingRestore.summary.tasks || 0}</strong></div>
-              <div><span className="text-sub">Ruang Obrolan:</span> <strong className="text-ink">{pendingRestore.summary.conversations || 0}</strong></div>
-              <div><span className="text-sub">Pesan:</span> <strong className="text-ink">{pendingRestore.summary.messages || 0}</strong></div>
-              <div><span className="text-sub">Postingan Beranda:</span> <strong className="text-ink">{pendingRestore.summary.posts || 0}</strong></div>
-              <div><span className="text-sub">Proyek / Board:</span> <strong className="text-ink">{pendingRestore.summary.projects || 0} / {pendingRestore.summary.boards || 0}</strong></div>
+              <div><span className="text-sub">{t("backup_dialog_employee", "Employee:")}</span> <strong className="text-ink">{pendingRestore.summary.users || 0}</strong></div>
+              <div><span className="text-sub">{t("backup_dialog_tasks", "Tugas:")}</span> <strong className="text-ink">{pendingRestore.summary.tasks || 0}</strong></div>
+              <div><span className="text-sub">{t("backup_dialog_rooms", "Ruang Obrolan:")}</span> <strong className="text-ink">{pendingRestore.summary.conversations || 0}</strong></div>
+              <div><span className="text-sub">{t("backup_dialog_messages", "Pesan:")}</span> <strong className="text-ink">{pendingRestore.summary.messages || 0}</strong></div>
+              <div><span className="text-sub">{t("backup_dialog_posts", "Postingan Beranda:")}</span> <strong className="text-ink">{pendingRestore.summary.posts || 0}</strong></div>
+              <div><span className="text-sub">{t("backup_dialog_proj_board", "Proyek / Board:")}</span> <strong className="text-ink">{pendingRestore.summary.projects || 0} / {pendingRestore.summary.boards || 0}</strong></div>
             </div>
           )}
 
@@ -1422,7 +1426,7 @@ export default function BackupRestorePanel() {
               onClick={() => setPendingRestore(null)}
               className="h-10 rounded-xl border bg-surface2 px-4 text-xs font-semibold text-ink hover:bg-surface"
             >
-              Batal
+              {t("common_cancel", "Batal")}
             </button>
             <button
               type="button"
@@ -1431,7 +1435,7 @@ export default function BackupRestorePanel() {
               className="h-10 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-50"
               data-testid="confirm-backup-restore-btn"
             >
-              {restoring ? "Memulihkan Data..." : "Ya, Pulihkan Semua Data"}
+              {restoring ? t("backup_restoring_btn", "Memulihkan Data...") : t("backup_restore_confirm_btn", "Ya, Pulihkan Semua Data")}
             </button>
           </DialogFooter>
         </DialogContent>

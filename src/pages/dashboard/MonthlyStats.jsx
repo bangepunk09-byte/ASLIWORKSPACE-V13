@@ -971,7 +971,7 @@ function BottleneckSummary({ tasks = [], projectsMap = {}, scope, scopeLabel, av
     });
 
     const analyzed = active
-      .map((t) => analyzeTaskFlow(t, userMap, todayDay))
+      .map((t) => analyzeTaskFlow(t, userMap, todayDay, tr))
       .filter((r) => r.hasBottleneck);
 
     analyzed.sort((a, b) => {
@@ -986,7 +986,7 @@ function BottleneckSummary({ tasks = [], projectsMap = {}, scope, scopeLabel, av
     });
 
     return analyzed;
-  }, [sourceTasks, userMap, todayDay, scope, me?.department, me?.role]);
+  }, [sourceTasks, userMap, todayDay, scope, me?.department, me?.role, tr]);
 
   const timelineHref = scope?.mode === "board" && scope?.board_id
     ? `/tasks?timeline=1&bottleneck=1&board=${encodeURIComponent(scope.board_id)}`
@@ -1203,13 +1203,19 @@ function BottleneckSummary({ tasks = [], projectsMap = {}, scope, scopeLabel, av
 }
 
 export default function MonthlyStats({ showPerformance = true, showBottleneck = true, showPersonnel = true, tasks = [], onOpenTask }) {
-  const { subscribe, me, users, isAdmin } = useApp();
+  const { subscribe, me, users, isAdmin, boards: ctxBoards } = useApp();
   const [anchor, setAnchor] = useState(null);
   const [range, setRange] = useState("7d");
   const [selectedBoardId, setSelectedBoardId] = useState("");
-  const [boards, setBoards] = useState(() => readCachedBoardsList());
+  const [boards, setBoards] = useState(() =>
+    Array.isArray(ctxBoards) && ctxBoards.length > 0 ? ctxBoards : readCachedBoardsList()
+  );
   const [data, setData] = useState(() => getCachedStats(me?.user_id, "default", "7d", tasks, users, me, boards, []));
   const [projectsMap, setProjectsMap] = useState(() => {
+    const recentProjects = getRecentBootstrapDashboard(me?.user_id)?.projects;
+    if (Array.isArray(recentProjects) && recentProjects.length > 0) {
+      return Object.fromEntries(recentProjects.map((p) => [p.id, p]));
+    }
     try {
       const saved =
         localStorage.getItem(roomStorageKey("circle_projects_cache")) ||
@@ -1240,8 +1246,25 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
   }
 
   useEffect(() => {
-    if (boards.length > 0) return undefined;
+    if (Array.isArray(ctxBoards) && ctxBoards.length > 0) {
+      setBoards((prev) => (prev === ctxBoards || (prev.length === ctxBoards.length && prev[0]?.id === ctxBoards[0]?.id) ? prev : ctxBoards));
+    }
+  }, [ctxBoards]);
+
+  useEffect(() => {
+    if (boards.length > 0 || (Array.isArray(ctxBoards) && ctxBoards.length > 0)) return undefined;
     if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return undefined;
+    if (!isBootstrapInFlight()) {
+      api.get("/boards")
+        .then((res) => {
+          if (Array.isArray(res.data) && res.data.length > 0) {
+            setBoards(res.data);
+            scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), res.data);
+          }
+        })
+        .catch(() => {});
+      return undefined;
+    }
     const timer = setTimeout(() => {
       if (boardsRef.current.length > 0) return;
       if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return;
@@ -1253,9 +1276,9 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
           }
         })
         .catch(() => {});
-    }, 1400);
+    }, 900);
     return () => clearTimeout(timer);
-  }, [me?.user_id, boards.length]);
+  }, [me?.user_id, boards.length, ctxBoards]);
 
   const prevUserIdRef = useRef(me?.user_id);
   useEffect(() => {
@@ -1345,14 +1368,13 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
     if (!selectedBoardId && range === "7d" && Date.now() - lastBootstrapStatsAtRef.current < 4000) {
       return undefined;
     }
-    if (isInitialDefault) {
-      const delayMs = isBootstrapInFlight() ? 900 : 80;
+    if (isInitialDefault && isBootstrapInFlight()) {
       const timer = setTimeout(() => {
         if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return;
         const latestBoot = getRecentBootstrapDashboard(me?.user_id);
         if (latestBoot && isValidStats(latestBoot.stats_team)) return;
         load(range, selectedBoardId);
-      }, delayMs);
+      }, 900);
       return () => {
         clearTimeout(timer);
         if (abortRef.current) {
@@ -1388,12 +1410,18 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
   const projectsFetchedRef = useRef(false);
   useEffect(() => {
     if (!showBottleneck || projectsFetchedRef.current) return undefined;
+    const recentProjects = getRecentBootstrapDashboard(me?.user_id)?.projects;
+    if (Array.isArray(recentProjects) && recentProjects.length > 0) {
+      projectsFetchedRef.current = true;
+      setProjectsMap(Object.fromEntries(recentProjects.map((p) => [p.id, p])));
+      return undefined;
+    }
     if (Object.keys(projectsMap).length > 0) {
       projectsFetchedRef.current = true;
       return undefined;
     }
     if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return undefined;
-    const timer = setTimeout(() => {
+    const fetchProjects = () => {
       if (projectsFetchedRef.current) return;
       if (Date.now() - lastBootstrapStatsAtRef.current < 4000) return;
       projectsFetchedRef.current = true;
@@ -1407,36 +1435,19 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
         .catch(() => {
           projectsFetchedRef.current = false;
         });
-    }, 1500);
+    };
+    if (!isBootstrapInFlight()) {
+      fetchProjects();
+      return undefined;
+    }
+    const timer = setTimeout(fetchProjects, 900);
     return () => clearTimeout(timer);
-  }, [showBottleneck]);
+  }, [showBottleneck, me?.user_id]);
 
   useEffect(() => {
     let wsReloadTimer = null;
     const unsub = subscribe((evt) => {
       if (evt.type === "bootstrap:dashboard") {
-        if (isValidStats(evt.stats_team)) {
-          lastBootstrapStatsAtRef.current = Date.now();
-          if (Array.isArray(evt.stats_team.available_scopes) && evt.stats_team.available_scopes.length > 0) {
-            availableScopesRef.current = evt.stats_team.available_scopes;
-          }
-          hydrateTeamStatsCache(meRef.current?.user_id, evt.stats_team, "default", "7d");
-          if (range === "7d") {
-            const targetStats = getCachedStats(
-              meRef.current?.user_id,
-              selectedBoardId || "default",
-              "7d",
-              tasksRef.current,
-              usersRef.current,
-              meRef.current,
-              boardsRef.current,
-              availableScopesRef.current
-            );
-            if (targetStats) {
-              setData((prev) => (statsSignature(prev) === statsSignature(targetStats) ? prev : targetStats));
-            }
-          }
-        }
         if (Array.isArray(evt.boards) && evt.boards.length > 0) {
           setBoards(evt.boards);
           scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache"), evt.boards);
@@ -1444,6 +1455,32 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
         if (Array.isArray(evt.projects)) {
           setProjectsMap(Object.fromEntries(evt.projects.map((p) => [p.id, p])));
           scheduleJsonStorageWrite(roomStorageKey("circle_projects_cache"), evt.projects);
+        }
+        if (isValidStats(evt.stats_team)) {
+          lastBootstrapStatsAtRef.current = Date.now();
+          if (Array.isArray(evt.stats_team.available_scopes) && evt.stats_team.available_scopes.length > 0) {
+            availableScopesRef.current = evt.stats_team.available_scopes;
+          }
+          hydrateTeamStatsCache(meRef.current?.user_id, evt.stats_team, "default", "7d");
+          if (range === "7d" && !selectedBoardId) {
+            const { scopes_stats: _p, ...cleanBoot } = evt.stats_team;
+            const authoritativeBoot = { ...cleanBoot, __serverAuthoritative: true };
+            setData((prev) => (statsSignature(prev) === statsSignature(authoritativeBoot) ? prev : authoritativeBoot));
+          } else if (range === "7d") {
+            const targetStats = getCachedStats(
+              meRef.current?.user_id,
+              selectedBoardId || "default",
+              "7d",
+              tasksRef.current,
+              usersRef.current,
+              meRef.current,
+              Array.isArray(evt.boards) && evt.boards.length > 0 ? evt.boards : boardsRef.current,
+              availableScopesRef.current
+            );
+            if (targetStats) {
+              setData((prev) => (statsSignature(prev) === statsSignature(targetStats) ? prev : targetStats));
+            }
+          }
         }
         return;
       }

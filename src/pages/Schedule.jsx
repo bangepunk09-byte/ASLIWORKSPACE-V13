@@ -21,6 +21,8 @@ import {
   areMeetingsDuplicate,
   dedupeMeetingsList,
 } from "../lib/meetingDedupe";
+import { useDraftPersistence, mergeRestoredForm } from "../hooks/useDraft";
+import { readDraft } from "../lib/draftStorage";
 
 let DELETED_MEETING_ROOM = null;
 const DELETED_MEETING_IDS = new Set();
@@ -389,17 +391,40 @@ export default function Schedule() {
   }, [meetings, users, userMap, usersById]);
 
   // Form state
-  const [form, setForm] = useState({
-    title: "",
-    description: "",
-    date: format(new Date(), "yyyy-MM-dd"),
-    start_time: "10:00",
-    end_time: "11:00",
-    location_type: "online", // "online" or "offline"
-    location: "Google Meet",
-    meet_link: "",
-    attendee_ids: [],
-    sync_gcal: true,
+  const defaultScheduleForm = useMemo(
+    () => ({
+      title: "",
+      description: "",
+      date: format(new Date(), "yyyy-MM-dd"),
+      start_time: "10:00",
+      end_time: "11:00",
+      location_type: "online", // "online" or "offline"
+      location: "Google Meet",
+      meet_link: "",
+      attendee_ids: [],
+      sync_gcal: true,
+    }),
+    []
+  );
+  const [form, setForm] = useState(() => defaultScheduleForm);
+
+  const { clearDraft: clearScheduleDraft } = useDraftPersistence({
+    scopeKey: "schedule:create",
+    userId: uid,
+    enabled: Boolean(uid),
+    value: form,
+    baselineValue: defaultScheduleForm,
+    isDirty: (v) =>
+      Boolean(
+        String(v?.title || "").trim() ||
+          String(v?.description || "").trim() ||
+          String(v?.meet_link || "").trim()
+      ),
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setForm(mergeRestoredForm(defaultScheduleForm, saved.value));
+      }
+    },
   });
 
   const updateMeetingsList = useCallback((nextList) => {
@@ -788,18 +813,14 @@ export default function Schedule() {
 
   const openCreateDialog = (prefillDate) => {
     const d = prefillDate || format(new Date(), "yyyy-MM-dd");
-    setForm({
-      title: "",
-      description: "",
-      date: d,
-      start_time: "10:00",
-      end_time: "11:00",
-      location_type: "online",
-      location: "Google Meet",
-      meet_link: "",
-      attendee_ids: [me?.user_id].filter(Boolean),
-      sync_gcal: true,
-    });
+    const existing = readDraft("schedule:create", { userId: uid });
+    if (!existing?.value) {
+      setForm({
+        ...defaultScheduleForm,
+        date: d,
+        attendee_ids: [me?.user_id].filter(Boolean),
+      });
+    }
     setCreateOpen(true);
   };
 
@@ -856,6 +877,7 @@ export default function Schedule() {
 
     playSound("meeting");
     toast.success("Jadwal meeting berhasil disimpan!");
+    clearScheduleDraft();
     setCreateOpen(false);
 
     // Background sync with API and GCal without blocking UI

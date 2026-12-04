@@ -58,17 +58,17 @@ function writeCachedAccounts(list) {
   } catch {}
 }
 
-function formatRelativeTimeId(isoStr) {
-  if (!isoStr) return "Baru saja";
+function formatRelativeTimeId(isoStr, tr = (k, fb) => fb) {
+  if (!isoStr) return tr("dash_ig_time_just_now", "Baru saja");
   const ts = new Date(isoStr).getTime();
-  if (!Number.isFinite(ts)) return "Baru saja";
+  if (!Number.isFinite(ts)) return tr("dash_ig_time_just_now", "Baru saja");
   const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60000));
-  if (diffMin < 1) return "Baru saja";
-  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  if (diffMin < 1) return tr("dash_ig_time_just_now", "Baru saja");
+  if (diffMin < 60) return `${diffMin} ${tr("dash_ig_time_min_ago", "mnt lalu")}`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} jam lalu`;
+  if (diffHr < 24) return `${diffHr} ${tr("dash_ig_time_hr_ago", "jam lalu")}`;
   const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay} hari lalu`;
+  return `${diffDay} ${tr("dash_ig_time_day_ago", "hari lalu")}`;
 }
 
 function extractShortcodeFromUrl(url = "") {
@@ -128,7 +128,7 @@ function IgAccountAvatar({ account }) {
   );
 }
 
-function IgLatestPostPreview({ account, shortcode, targetUrl, isRefreshing }) {
+function IgLatestPostPreview({ account, shortcode, targetUrl, isRefreshing, tr }) {
   const primarySrc = buildProxyMediaUrl(account?.latest_thumb || "", shortcode);
   const fallbackSrc = shortcode ? buildProxyMediaUrl("", shortcode) : "";
   const [imgSrc, setImgSrc] = useState(primarySrc);
@@ -164,16 +164,18 @@ function IgLatestPostPreview({ account, shortcode, targetUrl, isRefreshing }) {
         </div>
         <div>
           <p className="text-xs font-semibold text-ink">
-            {isRefreshing ? "Mengambil postingan terbaru..." : "Belum ada postingan publik"}
+            {isRefreshing
+              ? tr("dash_ig_fetching_latest", "Mengambil postingan terbaru...")
+              : tr("dash_ig_no_public_posts", "Belum ada postingan publik")}
           </p>
           <p className="mt-0.5 text-[11px] text-sub">
             {isRefreshing
-              ? `Memeriksa @${account.username}`
-              : `Akun @${account.username} belum memiliki unggahan publik yang terbaca`}
+              ? `${tr("dash_ig_checking_prefix", "Memeriksa")} @${account.username}`
+              : `${tr("dash_ig_account_prefix", "Akun")} @${account.username} ${tr("dash_ig_no_public_desc", "belum memiliki unggahan publik yang terbaca")}`}
           </p>
         </div>
         <span className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-brand group-hover:underline">
-          <span>Buka @{account.username}</span>
+          <span>{tr("dash_ig_open_user_prefix", "Buka")} @{account.username}</span>
           <ExternalLink size={11} />
         </span>
       </a>
@@ -190,7 +192,7 @@ function IgLatestPostPreview({ account, shortcode, targetUrl, isRefreshing }) {
       {!failedAll && imgSrc ? (
         <img
           src={imgSrc}
-          alt={account?.latest_caption || `Postingan terakhir @${account.username}`}
+          alt={account?.latest_caption || `${tr("dash_ig_latest_post_alt", "Postingan terakhir")} @${account.username}`}
           onError={handleImageError}
           referrerPolicy="no-referrer"
           loading="lazy"
@@ -199,9 +201,9 @@ function IgLatestPostPreview({ account, shortcode, targetUrl, isRefreshing }) {
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center">
           <ImageOff size={24} className="text-sub" />
-          <p className="text-xs font-semibold text-ink">Pratinjau gambar tidak tersedia</p>
+          <p className="text-xs font-semibold text-ink">{tr("dash_ig_preview_unavailable", "Pratinjau gambar tidak tersedia")}</p>
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand group-hover:underline">
-            <span>Lihat di Instagram</span>
+            <span>{tr("dash_ig_view_on_ig", "Lihat di Instagram")}</span>
             <ExternalLink size={11} />
           </span>
         </div>
@@ -213,7 +215,7 @@ function IgLatestPostPreview({ account, shortcode, targetUrl, isRefreshing }) {
           {account?.latest_is_video ? (
             <>
               <Play size={11} className="fill-white" />
-              <span>Reel / Video</span>
+              <span>{tr("dash_ig_reel_video", "Reel / Video")}</span>
             </>
           ) : (
             <>
@@ -228,7 +230,7 @@ function IgLatestPostPreview({ account, shortcode, targetUrl, isRefreshing }) {
 }
 
 export default function InstagramTrackerWidget() {
-  const { subscribe } = useApp();
+  const { subscribe, t: tr } = useApp();
   const [accounts, setAccounts] = useState(() => readCachedAccounts());
   const [refreshingId, setRefreshingId] = useState(null);
   const [refreshingAll, setRefreshingAll] = useState(false);
@@ -270,7 +272,7 @@ export default function InstagramTrackerWidget() {
     }
     const timer = setTimeout(() => {
       loadAccounts();
-    }, 900);
+    }, 300);
     return () => clearTimeout(timer);
   }, [loadAccounts]);
 
@@ -301,9 +303,9 @@ export default function InstagramTrackerWidget() {
         commitAccounts(data.accounts);
       }
       void syncWorkspaceMirror(api, true);
-      toast.success(`Postingan terakhir @${acc.username} diperbarui`);
+      toast.success(`${tr("dash_ig_toast_refreshed_prefix", "Postingan terakhir")} @${acc.username} ${tr("dash_ig_toast_updated_word", "diperbarui")}`);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengecek akun Instagram"));
+      toast.error(errMsg(err, tr("dash_ig_err_check", "Gagal mengecek akun Instagram")));
     } finally {
       setRefreshingId(null);
     }
@@ -320,9 +322,9 @@ export default function InstagramTrackerWidget() {
         await loadAccounts();
       }
       void syncWorkspaceMirror(api, true);
-      toast.success("Semua akun Instagram berhasil diperbarui");
+      toast.success(tr("dash_ig_toast_refresh_all", "Semua akun Instagram berhasil diperbarui"));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal memperbarui akun Instagram"));
+      toast.error(errMsg(err, tr("dash_ig_err_refresh_all", "Gagal memperbarui akun Instagram")));
     } finally {
       setRefreshingAll(false);
     }
@@ -352,7 +354,7 @@ export default function InstagramTrackerWidget() {
     e.preventDefault();
     const raw = quickInput.trim();
     if (!raw) {
-      toast.error("Tempel link profil Instagram (contoh: https://www.instagram.com/bank.abdi/)");
+      toast.error(tr("dash_ig_err_paste_link", "Tempel link profil Instagram (contoh: https://www.instagram.com/bank.abdi/)"));
       return;
     }
     setSubmittingAdd(true);
@@ -368,17 +370,17 @@ export default function InstagramTrackerWidget() {
       if (addedAcc?.latest_shortcode) {
         toast.success(
           data?.updated
-            ? `Postingan terakhir @${addedAcc.username} diperbarui`
-            : `Postingan terakhir @${addedAcc.username} berhasil ditampilkan`
+            ? `${tr("dash_ig_toast_refreshed_prefix", "Postingan terakhir")} @${addedAcc.username} ${tr("dash_ig_toast_updated_word", "diperbarui")}`
+            : `${tr("dash_ig_toast_refreshed_prefix", "Postingan terakhir")} @${addedAcc.username} ${tr("dash_ig_toast_shown_suffix", "berhasil ditampilkan")}`
         );
       } else {
-        toast.info(`@${addedAcc?.username || "Akun"} ditambahkan (belum ada postingan publik yang terbaca)`);
+        toast.info(`@${addedAcc?.username || tr("dash_ig_account_word", "Akun")} ${tr("dash_ig_toast_added_no_posts", "ditambahkan (belum ada postingan publik yang terbaca)")}`);
       }
       setQuickInput("");
       setAddOpen(false);
       void syncWorkspaceMirror(api, true);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menambahkan akun Instagram"));
+      toast.error(errMsg(err, tr("dash_ig_err_add", "Gagal menambahkan akun Instagram")));
     } finally {
       setSubmittingAdd(false);
     }
@@ -398,7 +400,7 @@ export default function InstagramTrackerWidget() {
     e.preventDefault();
     if (!editingAccount) return;
     if (!editUsername.trim() && !editPostUrl.trim()) {
-      toast.error("Masukkan link profil atau username Instagram yang valid");
+      toast.error(tr("dash_ig_err_invalid_input", "Masukkan link profil atau username Instagram yang valid"));
       return;
     }
     setSavingEdit(true);
@@ -412,10 +414,10 @@ export default function InstagramTrackerWidget() {
       }
       setEditingAccount(null);
       playSound("success");
-      toast.success("Akun Instagram diperbarui");
+      toast.success(tr("dash_ig_toast_edit_saved", "Akun Instagram diperbarui"));
       void syncWorkspaceMirror(api, true);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan perubahan"));
+      toast.error(errMsg(err, tr("dash_ig_err_save_edit", "Gagal menyimpan perubahan")));
     } finally {
       setSavingEdit(false);
     }
@@ -424,12 +426,12 @@ export default function InstagramTrackerWidget() {
   const handleDeleteAccount = async (acc) => {
     recordDeletedEntityIds([acc.id]);
     commitAccounts(accounts.filter((a) => a.id !== acc.id));
-    toast.success(`@${acc.username} dihapus`);
+    toast.success(`@${acc.username} ${tr("dash_ig_toast_deleted_word", "dihapus")}`);
     try {
       await api.delete(`/instagram-tracker/${acc.id}`);
       void syncWorkspaceMirror(api, true);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menghapus akun Instagram"));
+      toast.error(errMsg(err, tr("dash_ig_err_delete", "Gagal menghapus akun Instagram")));
       loadAccounts();
     }
   };
@@ -444,10 +446,10 @@ export default function InstagramTrackerWidget() {
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           <h3 className="flex items-center gap-2 text-lg sm:text-xl font-bold leading-snug text-ink">
             <Instagram size={19} className="text-rose-500 shrink-0" />
-            <span className="truncate py-0.5">Postingan Terakhir Instagram</span>
+            <span className="truncate py-0.5">{tr("dash_ig_widget_title", "Postingan Terakhir Instagram")}</span>
           </h3>
           <span className="text-xs sm:text-sm font-medium text-sub tabular-nums">
-            · {accounts.length} akun
+            · {accounts.length} {tr("dash_ig_account_count_unit", "akun")}
           </span>
         </div>
 
@@ -459,7 +461,7 @@ export default function InstagramTrackerWidget() {
             className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 cursor-pointer shrink-0"
           >
             <Plus size={14} />
-            <span>Tambah Akun</span>
+            <span>{tr("dash_ig_add_btn", "Tambah Akun")}</span>
           </button>
           {accounts.length > 0 && (
             <button
@@ -470,7 +472,7 @@ export default function InstagramTrackerWidget() {
               className="inline-flex h-9 items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 cursor-pointer disabled:opacity-50 shrink-0"
             >
               <RefreshCw size={14} className={refreshingAll ? "animate-spin" : ""} />
-              <span>{refreshingAll ? "Menyegarkan..." : "Refresh Semua"}</span>
+              <span>{refreshingAll ? tr("dash_ig_refreshing", "Menyegarkan...") : tr("dash_ig_refresh_all_btn", "Refresh Semua")}</span>
             </button>
           )}
         </div>
@@ -480,9 +482,9 @@ export default function InstagramTrackerWidget() {
       {accounts.length === 0 ? (
         <div className="mt-4 flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface2/30 px-6 py-10 text-center">
           <Instagram size={28} className="text-sub mb-2.5" />
-          <p className="text-sm font-bold text-ink">Belum ada akun Instagram ditampilkan</p>
+          <p className="text-sm font-bold text-ink">{tr("dash_ig_empty_title", "Belum ada akun Instagram ditampilkan")}</p>
           <p className="mt-1 max-w-md text-xs text-sub">
-            Tambahkan profil Instagram untuk menampilkan postingan terakhirnya di sini.
+            {tr("dash_ig_empty_desc", "Tambahkan profil Instagram untuk menampilkan postingan terakhirnya di sini.")}
           </p>
           <button
             type="button"
@@ -490,7 +492,7 @@ export default function InstagramTrackerWidget() {
             className="btn-accent mt-4 inline-flex h-9 items-center gap-1.5 rounded-xl px-4 text-xs sm:text-sm font-semibold text-white shadow-xs cursor-pointer"
           >
             <Plus size={14} />
-            <span>Tambah Akun Instagram</span>
+            <span>{tr("dash_ig_empty_cta", "Tambah Akun Instagram")}</span>
           </button>
         </div>
       ) : (
@@ -545,8 +547,8 @@ export default function InstagramTrackerWidget() {
                           type="button"
                           onClick={() => handleMoveCard(idx, -1)}
                           disabled={idx === 0}
-                          title="Geser ke kiri"
-                          aria-label={`Geser @${acc.username} ke kiri`}
+                          title={tr("dash_ig_move_left", "Geser ke kiri")}
+                          aria-label={`${tr("dash_ig_move_left", "Geser ke kiri")} @${acc.username}`}
                           className="flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
                         >
                           <ChevronLeft size={14} />
@@ -555,8 +557,8 @@ export default function InstagramTrackerWidget() {
                           type="button"
                           onClick={() => handleMoveCard(idx, 1)}
                           disabled={idx === accounts.length - 1}
-                          title="Geser ke kanan"
-                          aria-label={`Geser @${acc.username} ke kanan`}
+                          title={tr("dash_ig_move_right", "Geser ke kanan")}
+                          aria-label={`${tr("dash_ig_move_right", "Geser ke kanan")} @${acc.username}`}
                           className="flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
                         >
                           <ChevronRight size={14} />
@@ -566,8 +568,8 @@ export default function InstagramTrackerWidget() {
                     <button
                       type="button"
                       onClick={() => openEditModal(acc)}
-                      title="Ubah link profil atau postingan"
-                      aria-label={`Ubah @${acc.username}`}
+                      title={tr("dash_ig_edit_title", "Ubah link profil atau postingan")}
+                      aria-label={`${tr("common_edit", "Ubah")} @${acc.username}`}
                       className="flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink cursor-pointer transition-colors"
                     >
                       <Pencil size={13} />
@@ -576,8 +578,8 @@ export default function InstagramTrackerWidget() {
                       type="button"
                       onClick={() => handleRefreshSingle(acc)}
                       disabled={refreshingId === acc.id}
-                      title="Muat ulang postingan terakhir"
-                      aria-label={`Refresh @${acc.username}`}
+                      title={tr("dash_ig_refresh_single_title", "Muat ulang postingan terakhir")}
+                      aria-label={`${tr("dash_ig_refresh_word", "Refresh")} @${acc.username}`}
                       className="flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer transition-colors"
                     >
                       <RefreshCw
@@ -588,8 +590,8 @@ export default function InstagramTrackerWidget() {
                     <button
                       type="button"
                       onClick={() => handleDeleteAccount(acc)}
-                      title="Hapus akun ini"
-                      aria-label={`Hapus @${acc.username}`}
+                      title={tr("dash_ig_delete_title", "Hapus akun ini")}
+                      aria-label={`${tr("common_delete", "Hapus")} @${acc.username}`}
                       className="flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 cursor-pointer transition-colors"
                     >
                       <Trash2 size={13} />
@@ -603,6 +605,7 @@ export default function InstagramTrackerWidget() {
                   shortcode={shortcode}
                   targetUrl={targetUrl}
                   isRefreshing={refreshingId === acc.id}
+                  tr={tr}
                 />
 
                 {/* Fixed-Height Caption Summary (Zero Scroll) */}
@@ -614,8 +617,8 @@ export default function InstagramTrackerWidget() {
                   ) : (
                     <p className="text-xs italic text-sub">
                       {shortcode
-                        ? "Postingan tanpa keterangan teks."
-                        : "Klik refresh atau buka profil Instagram untuk cek langsung."}
+                        ? tr("dash_ig_no_caption", "Postingan tanpa keterangan teks.")
+                        : tr("dash_ig_click_refresh_hint", "Klik refresh atau buka profil Instagram untuk cek langsung.")}
                     </p>
                   )}
                 </div>
@@ -624,10 +627,10 @@ export default function InstagramTrackerWidget() {
                 <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2.5 text-xs min-w-0">
                   <span className="truncate text-[11px] text-sub tabular-nums">
                     {acc.latest_posted_at
-                      ? `Diunggah ${formatRelativeTimeId(acc.latest_posted_at)}`
+                      ? `${tr("dash_ig_uploaded_prefix", "Diunggah")} ${formatRelativeTimeId(acc.latest_posted_at, tr)}`
                       : acc.last_checked_at
-                      ? `Dicek ${formatRelativeTimeId(acc.last_checked_at)}`
-                      : "Siap dicek"}
+                      ? `${tr("dash_ig_checked_prefix", "Dicek")} ${formatRelativeTimeId(acc.last_checked_at, tr)}`
+                      : tr("dash_ig_ready_check", "Siap dicek")}
                   </span>
                   <a
                     href={targetUrl}
@@ -635,7 +638,7 @@ export default function InstagramTrackerWidget() {
                     rel="noreferrer"
                     className="inline-flex shrink-0 items-center gap-1 font-semibold text-brand hover:underline whitespace-nowrap"
                   >
-                    <span>{shortcode ? "Buka Postingan" : "Buka Instagram"}</span>
+                    <span>{shortcode ? tr("dash_ig_open_post", "Buka Postingan") : tr("dash_ig_open_ig", "Buka Instagram")}</span>
                     <ExternalLink size={12} />
                   </a>
                 </div>
@@ -649,15 +652,15 @@ export default function InstagramTrackerWidget() {
       <Dialog open={addOpen} onOpenChange={(v) => !submittingAdd && setAddOpen(v)}>
         <DialogContent className="bg-surface rounded-2xl sm:rounded-3xl sm:max-w-md p-5 sm:p-6">
           <DialogHeader>
-            <DialogTitle>Tambah Akun Instagram</DialogTitle>
+            <DialogTitle>{tr("dash_ig_add_modal_title", "Tambah Akun Instagram")}</DialogTitle>
             <DialogDescription>
-              Tempel link profil atau username Instagram untuk menampilkan postingan terakhirnya.
+              {tr("dash_ig_add_modal_desc", "Tempel link profil atau username Instagram untuk menampilkan postingan terakhirnya.")}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleQuickAddAccount} className="space-y-3.5">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-sub">
-                Link Profil atau Username Instagram *
+                {tr("dash_ig_input_label", "Link Profil atau Username Instagram *")}
               </label>
               <input
                 type="text"
@@ -677,7 +680,7 @@ export default function InstagramTrackerWidget() {
                 onClick={() => setAddOpen(false)}
                 className="h-10 rounded-xl border border-border bg-surface2/75 px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 cursor-pointer"
               >
-                Batal
+                {tr("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
@@ -686,7 +689,7 @@ export default function InstagramTrackerWidget() {
                 className="btn-accent inline-flex h-10 items-center justify-center gap-1.5 rounded-xl px-4 text-xs sm:text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
               >
                 {submittingAdd ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                <span>{submittingAdd ? "Mengambil Postingan..." : "Tampilkan Postingan"}</span>
+                <span>{submittingAdd ? tr("dash_ig_fetching_btn", "Mengambil Postingan...") : tr("dash_ig_show_post_btn", "Tampilkan Postingan")}</span>
               </button>
             </DialogFooter>
           </form>
@@ -697,15 +700,15 @@ export default function InstagramTrackerWidget() {
       <Dialog open={Boolean(editingAccount)} onOpenChange={(v) => !v && setEditingAccount(null)}>
         <DialogContent className="bg-surface rounded-2xl sm:rounded-3xl sm:max-w-md p-5 sm:p-6">
           <DialogHeader>
-            <DialogTitle>Ubah Akun Instagram</DialogTitle>
+            <DialogTitle>{tr("dash_ig_edit_modal_title", "Ubah Akun Instagram")}</DialogTitle>
             <DialogDescription>
-              Ganti link profil Instagram atau biarkan sistem mengambil postingan terakhir secara otomatis.
+              {tr("dash_ig_edit_modal_desc", "Ganti link profil Instagram atau biarkan sistem mengambil postingan terakhir secara otomatis.")}
             </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSaveEdit} className="space-y-3.5">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-sub">
-                Link Profil atau Username Instagram *
+                {tr("dash_ig_input_label", "Link Profil atau Username Instagram *")}
               </label>
               <input
                 type="text"
@@ -719,7 +722,7 @@ export default function InstagramTrackerWidget() {
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-sub">
-                  Override Link Postingan (Opsional)
+                  {tr("dash_ig_override_label", "Override Link Postingan (Opsional)")}
                 </label>
                 {editPostUrl && (
                   <button
@@ -727,7 +730,7 @@ export default function InstagramTrackerWidget() {
                     onClick={() => setEditPostUrl("")}
                     className="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
                   >
-                    Ambil Otomatis
+                    {tr("dash_ig_auto_fetch_btn", "Ambil Otomatis")}
                   </button>
                 )}
               </div>
@@ -735,7 +738,7 @@ export default function InstagramTrackerWidget() {
                 type="text"
                 value={editPostUrl}
                 onChange={(e) => setEditPostUrl(e.target.value)}
-                placeholder="Kosongkan untuk ambil postingan terakhir otomatis"
+                placeholder={tr("dash_ig_override_ph", "Kosongkan untuk ambil postingan terakhir otomatis")}
                 className="h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm text-ink outline-none focus:border-brand"
               />
             </div>
@@ -746,14 +749,14 @@ export default function InstagramTrackerWidget() {
                 onClick={() => setEditingAccount(null)}
                 className="h-10 rounded-xl border border-border bg-surface2/75 px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 cursor-pointer"
               >
-                Batal
+                {tr("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
                 disabled={savingEdit}
                 className="btn-accent h-10 rounded-xl px-4 text-xs sm:text-sm font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer"
               >
-                {savingEdit ? "Menyimpan..." : "Simpan"}
+                {savingEdit ? tr("common_saving", "Menyimpan...") : tr("common_save", "Simpan")}
               </button>
             </DialogFooter>
           </form>

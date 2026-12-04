@@ -31,18 +31,19 @@ import { preloadRoute } from "../lib/routePreload";
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
 const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
 
-function formatRelativeIndo(isoStr) {
-  if (!isoStr) return "baru saja";
+function formatRelativeIndo(isoStr, t) {
+  const tr = t || ((_k, fb) => fb);
+  if (!isoStr) return tr("auth_rel_just_now", "baru saja");
   const ts = new Date(isoStr).getTime();
-  if (!Number.isFinite(ts)) return "baru saja";
+  if (!Number.isFinite(ts)) return tr("auth_rel_just_now", "baru saja");
   const diffSec = Math.max(1, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return "baru saja";
+  if (diffSec < 60) return tr("auth_rel_just_now", "baru saja");
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} menit lalu`;
+  if (diffMin < 60) return `${diffMin} ${tr("auth_rel_minutes_ago", "menit lalu")}`;
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr} jam lalu`;
+  if (diffHr < 24) return `${diffHr} ${tr("auth_rel_hours_ago", "jam lalu")}`;
   const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay} hari lalu`;
+  return `${diffDay} ${tr("auth_rel_days_ago", "hari lalu")}`;
 }
 
 function resolveRoomLogo(logoId) {
@@ -257,7 +258,7 @@ export default function Login({ roomSlugOverride = null }) {
   const runGoogleLookup = async ({ email, name, picture, idToken = "" }) => {
     const cleanEmail = String(email || "").toLowerCase().trim();
     if (!cleanEmail || !cleanEmail.includes("@")) {
-      toast.error("Masukkan alamat Email Google yang valid.");
+      toast.error(t("auth_err_invalid_google_email", "Masukkan alamat Email Google yang valid."));
       return;
     }
     setLoginAlert(null);
@@ -302,7 +303,7 @@ export default function Login({ roomSlugOverride = null }) {
     if (data?.entered_session?.token && data?.entered_session?.slug) {
       const entered = data.entered_session;
       enterRoomSession(entered.slug, entered);
-      toast.success(`Selamat datang di ${entered.workspace?.name || entered.slug}!`);
+      toast.success(`${t("auth_welcome_to_prefix", "Selamat datang di")} ${entered.workspace?.name || entered.slug}!`);
       const needsSetup =
         (entered?.user?.role === "super_admin" && entered?.workspace?.onboarding_setup_completed === false) ||
         (entered?.user?.personal_setup_pending === true && entered?.prefs?.personal_setup_completed !== true);
@@ -317,7 +318,7 @@ export default function Login({ roomSlugOverride = null }) {
       if (targetRoomSlug && targetRoomSlug !== boundRoom.slug) {
         setLoginAlert({
           type: "error",
-          message: `Akun ${resolvedAcc.email} sudah terdaftar di workspace "${boundRoom.name}". 1 akun Google hanya dapat masuk ke 1 workspace.`,
+          message: `${t("auth_err_account_bound_prefix", "Akun")} ${resolvedAcc.email} ${t("auth_err_account_bound_mid", "sudah terdaftar di workspace")} "${boundRoom.name}". ${t("auth_err_account_bound_suffix", "1 akun Google hanya dapat masuk ke 1 workspace.")}`,
         });
         setGoogleAccount(resolvedAcc);
         setStep("rooms");
@@ -355,7 +356,7 @@ export default function Login({ roomSlugOverride = null }) {
         idToken: liveToken,
       });
     } catch (err) {
-      const message = errMsg(err, "Gagal memeriksa room akun Google.");
+      const message = errMsg(err, t("auth_err_check_rooms", "Gagal memeriksa room akun Google."));
       setLoginAlert({ type: "error", message });
       toast.error(message);
     } finally {
@@ -374,7 +375,7 @@ export default function Login({ roomSlugOverride = null }) {
       const picture = String(authRes?.picture || fbUser?.photoURL || "").trim();
       const idToken = authRes?.idToken || (await fbUser?.getIdToken?.().catch(() => "")) || "";
       if (!email) {
-        throw new Error("Akun Google tidak mengembalikan alamat email.");
+        throw new Error(t("auth_err_no_email_returned", "Akun Google tidak mengembalikan alamat email."));
       }
       await runGoogleLookup({
         email,
@@ -394,11 +395,11 @@ export default function Login({ roomSlugOverride = null }) {
         msg.includes("popup") ||
         msg.includes("blocked")
       ) {
-        toast.info("Popup Google dibatasi browser. Silakan lanjutkan dengan Email Google Anda.");
+        toast.info(t("auth_info_popup_blocked", "Popup Google dibatasi browser. Silakan lanjutkan dengan Email Google Anda."));
         setFallbackError("");
         setFallbackEmailModalOpen(true);
       } else {
-        const message = errMsg(err, "Autentikasi Google gagal. Gunakan opsi masuk Email Google.");
+        const message = errMsg(err, t("auth_err_google_failed", "Autentikasi Google gagal. Gunakan opsi masuk Email Google."));
         setLoginAlert({ type: "error", message });
         toast.error(message);
       }
@@ -411,8 +412,9 @@ export default function Login({ roomSlugOverride = null }) {
     e.preventDefault();
     const clean = fallbackEmail.trim().toLowerCase();
     if (!clean || !clean.includes("@")) {
-      setFallbackError("Masukkan alamat Email Google yang valid.");
-      toast.error("Masukkan alamat Email Google yang valid.");
+      const errTxt = t("auth_err_invalid_google_email", "Masukkan alamat Email Google yang valid.");
+      setFallbackError(errTxt);
+      toast.error(errTxt);
       return;
     }
     setBusyFallback(true);
@@ -427,7 +429,7 @@ export default function Login({ roomSlugOverride = null }) {
       });
       setFallbackEmailModalOpen(false);
     } catch (err) {
-      const msg = errMsg(err, "Gagal memverifikasi Email Google.");
+      const msg = errMsg(err, t("auth_err_verify_google_email", "Gagal memverifikasi Email Google."));
       setFallbackError(msg);
       toast.error(msg);
     } finally {
@@ -460,8 +462,10 @@ export default function Login({ roomSlugOverride = null }) {
       data?.was_removed
         ? {
             type: "quota",
-            message:
-              "Akun Anda sebelumnya telah dihapus dari workspace ini. Silakan lengkapi kembali data profil Anda untuk melanjutkan.",
+            message: t(
+              "auth_alert_was_removed",
+              "Akun Anda sebelumnya telah dihapus dari workspace ini. Silakan lengkapi kembali data profil Anda untuk melanjutkan."
+            ),
           }
         : null
     );
@@ -472,7 +476,7 @@ export default function Login({ roomSlugOverride = null }) {
   const handleEnterRoom = async (roomSlug, accOverride = null) => {
     const acc = accOverride || googleAccount;
     if (!acc?.email) {
-      toast.error("Pilih akun Google terlebih dahulu.");
+      toast.error(t("auth_err_pick_google", "Pilih akun Google terlebih dahulu."));
       return;
     }
     setEnteringSlug(roomSlug);
@@ -495,7 +499,7 @@ export default function Login({ roomSlugOverride = null }) {
         return;
       }
       enterRoomSession(data.slug, data);
-      toast.success(`Selamat datang di ${data.workspace?.name || roomSlug}!`);
+      toast.success(`${t("auth_welcome_to_prefix", "Selamat datang di")} ${data.workspace?.name || roomSlug}!`);
       const needsSetup =
         (data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false) ||
         (data?.user?.personal_setup_pending === true && data?.prefs?.personal_setup_completed !== true);
@@ -503,7 +507,7 @@ export default function Login({ roomSlugOverride = null }) {
     } catch (err) {
       const status = err?.response?.status;
       const errStatus = err?.response?.data?.status;
-      const detail = errMsg(err, "Gagal masuk ke workspace room.");
+      const detail = errMsg(err, t("auth_err_enter_room", "Gagal masuk ke workspace room."));
       setLoginAlert({
         type: status === 402 || errStatus === "pending" ? "quota" : "error",
         message: detail,
@@ -520,9 +524,9 @@ export default function Login({ roomSlugOverride = null }) {
     e.preventDefault();
     const cleanCode = inviteCode.trim().toUpperCase();
     const cleanEmail = (googleAccount?.email || "").trim().toLowerCase();
-    if (!cleanCode) return toast.error("Masukkan kode undangan room.");
+    if (!cleanCode) return toast.error(t("auth_err_enter_invite_code", "Masukkan kode undangan room."));
     if (!cleanEmail || !cleanEmail.includes("@")) {
-      return toast.error("Masuk dengan akun Google terlebih dahulu.");
+      return toast.error(t("auth_err_signin_google_first", "Masuk dengan akun Google terlebih dahulu."));
     }
     setBusyJoinCode(true);
     setLoginAlert(null);
@@ -544,14 +548,14 @@ export default function Login({ roomSlugOverride = null }) {
         return;
       }
       enterRoomSession(data.slug, data);
-      toast.success(`Berhasil bergabung ke room ${data.workspace?.name || data.slug}!`);
+      toast.success(`${t("auth_joined_room_prefix", "Berhasil bergabung ke room")} ${data.workspace?.name || data.slug}!`);
       const needsSetup =
         (data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false) ||
         (data?.user?.personal_setup_pending === true && data?.prefs?.personal_setup_completed !== true);
       navigate(needsSetup ? `/w/${data.slug}/setup` : `/w/${data.slug}`, { replace: true });
     } catch (err) {
       const errStatus = err?.response?.data?.status;
-      const detail = errMsg(err, "Gagal bergabung dengan kode undangan.");
+      const detail = errMsg(err, t("auth_err_join_invite_code", "Gagal bergabung dengan kode undangan."));
       setLoginAlert({ type: errStatus === "pending" ? "quota" : "error", message: detail });
       toast.error(detail);
     } finally {
@@ -565,8 +569,8 @@ export default function Login({ roomSlugOverride = null }) {
     const requiresDivision = Array.isArray(onboardingCtx.divisions) && onboardingCtx.divisions.length > 0;
     if (!obName.trim() || (requiresDivision && !obDept.trim()) || !obTitle.trim() || !obPhone.trim()) {
       const msg = requiresDivision
-        ? "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp wajib diisi."
-        : "Nama lengkap, jabatan/posisi, dan nomor WhatsApp wajib diisi.";
+        ? t("auth_err_onboarding_req_div", "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp wajib diisi.")
+        : t("auth_err_onboarding_req", "Nama lengkap, jabatan/posisi, dan nomor WhatsApp wajib diisi.");
       setLoginAlert({ type: "error", message: msg });
       toast.error(msg);
       return;
@@ -596,17 +600,17 @@ export default function Login({ roomSlugOverride = null }) {
         setOnboardingCtx(null);
         setLoginAlert({ type: "quota", message: data.detail });
         setStep("rooms");
-        toast.success("Data diri terkirim! Menunggu persetujuan Super Admin room.");
+        toast.success(t("auth_onboarding_pending_toast", "Data diri terkirim! Menunggu persetujuan Super Admin room."));
         return;
       }
       enterRoomSession(data.slug, data);
-      toast.success(`Selamat datang di ${data.workspace?.name || onboardingCtx.roomName}!`);
+      toast.success(`${t("auth_welcome_to_prefix", "Selamat datang di")} ${data.workspace?.name || onboardingCtx.roomName}!`);
       navigate(
         data?.user?.personal_setup_pending ? `/w/${data.slug}/setup` : `/w/${data.slug}`,
         { replace: true }
       );
     } catch (err) {
-      const detail = errMsg(err, "Gagal menyimpan data profil anggota.");
+      const detail = errMsg(err, t("auth_err_save_onboarding", "Gagal menyimpan data profil anggota."));
       setLoginAlert({ type: err?.response?.status === 402 ? "quota" : "error", message: detail });
       toast.error(detail);
     } finally {
@@ -652,7 +656,7 @@ export default function Login({ roomSlugOverride = null }) {
             <div className="space-y-5 pt-2" data-testid="login-signin-step">
               <div className="text-center">
                 <h1 className="text-3xl sm:text-[34px] font-extrabold tracking-tight text-ink leading-tight">
-                  Selamat Datang Kembali
+                  {t("auth_login_title", "Selamat Datang Kembali")}
                 </h1>
               </div>
 
@@ -678,13 +682,17 @@ export default function Login({ roomSlugOverride = null }) {
                 className="flex h-[54px] min-h-[54px] w-full items-center justify-center gap-3 rounded-full border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-surface px-6 py-3.5 text-[15px] font-bold text-ink shadow-[0_2px_10px_rgba(15,23,42,0.06)] transition-all hover:bg-slate-50/90 dark:hover:bg-surface2 hover:shadow-[0_4px_16px_rgba(15,23,42,0.1)] disabled:opacity-60 cursor-pointer"
               >
                 <GoogleLogoIcon size={20} />
-                <span>{busyGoogle ? "Memverifikasi Akun Google..." : "Masuk dengan Akun Google"}</span>
+                <span>
+                  {busyGoogle
+                    ? t("auth_google_verifying_btn", "Memverifikasi Akun Google...")
+                    : t("auth_google_signin_btn", "Masuk dengan Akun Google")}
+                </span>
               </button>
 
               {recentGoogleAccounts.length > 0 && (
                 <div className="space-y-2 pt-1" data-testid="recent-google-accounts">
                   <p className="text-[11px] font-extrabold uppercase tracking-wider text-sub">
-                    Akun Google Pernah Masuk
+                    {t("auth_recent_google_title", "Akun Google Pernah Masuk")}
                   </p>
                   <div className="space-y-2">
                     {recentGoogleAccounts.slice(0, 3).map((acc) => {
@@ -710,7 +718,7 @@ export default function Login({ roomSlugOverride = null }) {
                             </div>
                           </div>
                           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-surface2 px-2.5 py-1 text-[11px] font-bold text-ink group-hover:bg-brand group-hover:text-white transition-colors">
-                            <span>{isBusyAcc ? "Memuat..." : "Masuk"}</span>
+                            <span>{isBusyAcc ? t("auth_loading_short", "Memuat...") : t("auth_enter_short", "Masuk")}</span>
                             <ArrowRight size={12} />
                           </span>
                         </button>
@@ -730,13 +738,13 @@ export default function Login({ roomSlugOverride = null }) {
                   data-testid="google-email-fallback-btn"
                   className="text-xs font-semibold text-brand hover:underline cursor-pointer"
                 >
-                  Muncul Error 403 / popup diblokir? Masuk menggunakan Email Google
+                  {t("auth_fallback_link", "Muncul Error 403 / popup diblokir? Masuk menggunakan Email Google")}
                 </button>
               </div>
 
               <div className="flex items-center justify-center gap-2 pt-1 text-xs text-sub">
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
-                <span>Autentikasi Google terisolasi aman per workspace room.</span>
+                <span>{t("auth_isolated_security_note", "Autentikasi Google terisolasi aman per workspace room.")}</span>
               </div>
 
               <div className="text-center pt-1">
@@ -748,7 +756,7 @@ export default function Login({ roomSlugOverride = null }) {
                   onTouchStart={() => preloadRoute("/platform-owner")}
                   className="text-xs font-semibold text-sub hover:text-ink transition-colors"
                 >
-                  Platform Owner Console
+                  {t("auth_platform_owner_link", "Platform Owner Console")}
                 </Link>
               </div>
             </div>
@@ -777,7 +785,7 @@ export default function Login({ roomSlugOverride = null }) {
                   className="inline-flex shrink-0 items-center gap-1.5 text-xs font-bold text-brand hover:underline cursor-pointer"
                 >
                   <LogOut size={13} />
-                  <span>Ganti akun</span>
+                  <span>{t("auth_switch_account_btn", "Ganti akun")}</span>
                 </button>
               </div>
 
@@ -800,10 +808,10 @@ export default function Login({ roomSlugOverride = null }) {
                 <div className="space-y-4">
                   <div>
                     <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-ink">
-                      Workspace Anda
+                      {t("auth_your_workspace_title", "Workspace Anda")}
                     </h1>
                     <p className="mt-1 text-sm text-sub">
-                      Akun Google ini hanya terhubung ke 1 workspace berikut.
+                      {t("auth_your_workspace_desc", "Akun Google ini hanya terhubung ke 1 workspace berikut.")}
                     </p>
                   </div>
 
@@ -835,7 +843,7 @@ export default function Login({ roomSlugOverride = null }) {
                               </p>
                               <span className="text-xs font-sans text-sub">/w/{room.slug}</span>
                               {room.status === "suspended" && (
-                                <span className="text-xs font-bold text-rose-600">· Suspended</span>
+                                <span className="text-xs font-bold text-rose-600">· {t("auth_room_suspended_badge", "Suspended")}</span>
                               )}
                             </div>
                             <div className="mt-1 flex items-center gap-2 text-xs text-sub font-sans tabular-nums">
@@ -852,7 +860,7 @@ export default function Login({ roomSlugOverride = null }) {
                                 </span>
                               )}
                               <span className="truncate">
-                                {room.member_count} anggota · {formatRelativeIndo(room.last_active_at)}
+                                {room.member_count} {t("auth_room_members_label", "anggota")} · {formatRelativeIndo(room.last_active_at, t)}
                               </span>
                             </div>
                           </div>
@@ -870,10 +878,10 @@ export default function Login({ roomSlugOverride = null }) {
                 <div className="space-y-4">
                   <div>
                     <h1 className="text-2xl sm:text-[28px] font-extrabold tracking-tight text-ink">
-                      Selamat datang!
+                      {t("auth_unbound_welcome_title", "Selamat datang!")}
                     </h1>
                     <p className="mt-1 text-sm text-sub leading-relaxed">
-                      Akun Google ini belum terdaftar di workspace mana pun. Masukkan kode undangan room atau buat workspace baru.
+                      {t("auth_unbound_welcome_desc", "Akun Google ini belum terdaftar di workspace mana pun. Masukkan kode undangan room atau buat workspace baru.")}
                     </p>
                   </div>
 
@@ -888,9 +896,9 @@ export default function Login({ roomSlugOverride = null }) {
                         <Ticket size={18} />
                       </div>
                       <div className="min-w-0">
-                        <h2 className="text-sm font-extrabold text-ink">Masukan Undangan / Invitation</h2>
+                        <h2 className="text-sm font-extrabold text-ink">{t("auth_invite_card_title", "Masukan Undangan / Invitation")}</h2>
                         <p className="text-xs text-sub mt-0.5">
-                          Masukkan kode undangan unik room yang diberikan Admin perusahaan Anda.
+                          {t("auth_invite_card_desc", "Masukkan kode undangan unik room yang diberikan Admin perusahaan Anda.")}
                         </p>
                       </div>
                     </div>
@@ -901,7 +909,7 @@ export default function Login({ roomSlugOverride = null }) {
                         required
                         value={inviteCode}
                         onChange={(e) => setInviteCode(e.target.value.replace(/\s+/g, "").toUpperCase())}
-                        placeholder="Kode undangan (cth: ASLI-9F2A#1)"
+                        placeholder={t("auth_invite_code_placeholder", "Kode undangan (cth: ASLI-9F2A#1)")}
                         className="h-11 flex-1 rounded-full border border-border bg-surface2/60 px-4 font-sans text-sm font-bold uppercase tracking-wide text-ink placeholder:normal-case placeholder:font-normal placeholder:tracking-normal placeholder:text-sub/70 outline-none focus:border-brand tabular-nums"
                         data-testid="join-invite-code-input"
                       />
@@ -911,7 +919,7 @@ export default function Login({ roomSlugOverride = null }) {
                         data-testid="join-code-submit-btn"
                         className="inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer whitespace-nowrap"
                       >
-                        <span>{busyJoinCode ? "Memproses..." : "Gabung Room"}</span>
+                        <span>{busyJoinCode ? t("auth_processing_btn", "Memproses...") : t("auth_join_room_btn", "Gabung Room")}</span>
                         <ArrowRight size={14} />
                       </button>
                     </div>
@@ -919,7 +927,7 @@ export default function Login({ roomSlugOverride = null }) {
 
                   <div className="flex items-center gap-3 py-0.5">
                     <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-sub">atau</span>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-sub">{t("auth_or_divider", "atau")}</span>
                     <div className="h-px flex-1 bg-slate-200 dark:bg-slate-800" />
                   </div>
 
@@ -931,14 +939,14 @@ export default function Login({ roomSlugOverride = null }) {
                     className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-amber-300 bg-amber-50/90 dark:bg-amber-950/30 dark:border-amber-700/60 px-4 text-sm font-bold text-ink hover:bg-amber-100/80 transition-colors cursor-pointer"
                   >
                     <Plus size={16} />
-                    <span>Buat workspace / room baru</span>
+                    <span>{t("auth_create_room_btn", "Buat workspace / room baru")}</span>
                   </button>
                 </div>
               )}
 
               <div className="flex items-center justify-center gap-2 pt-1 text-xs text-sub">
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
-                <span>1 akun Google hanya dapat masuk ke 1 workspace room.</span>
+                <span>{t("auth_single_room_rule", "1 akun Google hanya dapat masuk ke 1 workspace room.")}</span>
               </div>
 
               <div className="text-center">
@@ -949,7 +957,7 @@ export default function Login({ roomSlugOverride = null }) {
                   onTouchStart={() => preloadRoute("/platform-owner")}
                   className="text-xs font-semibold text-sub hover:text-ink transition-colors"
                 >
-                  Platform Owner Console
+                  {t("auth_platform_owner_link", "Platform Owner Console")}
                 </Link>
               </div>
             </div>
@@ -980,19 +988,19 @@ export default function Login({ roomSlugOverride = null }) {
                   className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-sub hover:text-ink cursor-pointer"
                 >
                   <ArrowLeft size={13} />
-                  <span>Kembali</span>
+                  <span>{t("auth_back_btn", "Kembali")}</span>
                 </button>
               </div>
 
               <div>
-                <h1 className="text-2xl font-extrabold tracking-tight text-ink">Lengkapi Data Profil</h1>
+                <h1 className="text-2xl font-extrabold tracking-tight text-ink">{t("auth_onboarding_title", "Lengkapi Data Profil")}</h1>
                 <p className="mt-1 text-xs text-sub leading-relaxed">
                   {onboardingCtx.autoApproveEligible ? (
-                    <>Isi data diri Anda untuk langsung masuk ke <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
+                    <>{t("auth_onboarding_desc_auto", "Isi data diri Anda untuk langsung masuk ke")} <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
                   ) : onboardingCtx.slug === "asli-workspace" ? (
-                    <>Akun di luar <span className="font-semibold text-ink">@asliri.id</span> wajib mengisi data diri dan menunggu approval Super Admin sebelum masuk ke <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
+                    <>{t("auth_onboarding_desc_domain_prefix", "Akun di luar")} <span className="font-semibold text-ink">@asliri.id</span> {t("auth_onboarding_desc_domain_mid", "wajib mengisi data diri dan menunggu approval Super Admin sebelum masuk ke")} <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
                   ) : (
-                    <>Lengkapi data diri Anda dan tunggu approval Super Admin sebelum masuk ke <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
+                    <>{t("auth_onboarding_desc_approval", "Lengkapi data diri Anda dan tunggu approval Super Admin sebelum masuk ke")} <span className="font-bold text-ink">{onboardingCtx.roomName}</span>.</>
                   )}
                 </p>
               </div>
@@ -1012,13 +1020,13 @@ export default function Login({ roomSlugOverride = null }) {
 
               <form onSubmit={handleOnboardingSubmit} className="space-y-3 rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface p-4 sm:p-5 shadow-xs">
                 <label className="block text-xs font-semibold text-sub">
-                  Nama Lengkap *
+                  {t("auth_onboarding_name_label", "Nama Lengkap *")}
                   <input
                     type="text"
                     required
                     value={obName}
                     onChange={(e) => setObName(e.target.value)}
-                    placeholder="Nama lengkap sesuai identitas tim"
+                    placeholder={t("auth_onboarding_name_placeholder", "Nama lengkap sesuai identitas tim")}
                     className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
                     data-testid="onboarding-name-input"
                   />
@@ -1026,14 +1034,18 @@ export default function Login({ roomSlugOverride = null }) {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="text-xs font-semibold text-sub">
-                    <span>{(onboardingCtx.divisions || []).length > 0 ? "Divisi *" : "Divisi / Tim (Opsional)"}</span>
+                    <span>
+                      {(onboardingCtx.divisions || []).length > 0
+                        ? t("auth_onboarding_dept_req_label", "Divisi *")
+                        : t("auth_onboarding_dept_opt_label", "Divisi / Tim (Opsional)")}
+                    </span>
                     <div className="mt-1.5">
                       {(onboardingCtx.divisions || []).length > 0 ? (
                         <AppSelect
                           value={obDept}
                           onValueChange={setObDept}
                           options={(onboardingCtx.divisions || []).map((d) => ({ value: d, label: d }))}
-                          placeholder="Pilih divisi"
+                          placeholder={t("auth_onboarding_dept_select_ph", "Pilih divisi")}
                           data-testid="onboarding-dept-select"
                         />
                       ) : (
@@ -1041,7 +1053,7 @@ export default function Login({ roomSlugOverride = null }) {
                           type="text"
                           value={obDept}
                           onChange={(e) => setObDept(e.target.value)}
-                          placeholder="Opsional (belum ada divisi)"
+                          placeholder={t("auth_onboarding_dept_input_ph", "Opsional (belum ada divisi)")}
                           className="h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
                           data-testid="onboarding-dept-input"
                         />
@@ -1049,17 +1061,17 @@ export default function Login({ roomSlugOverride = null }) {
                     </div>
                   </div>
                   <div className="text-xs font-semibold text-sub">
-                    <span>Mode Kerja *</span>
+                    <span>{t("auth_onboarding_workmode_label", "Mode Kerja *")}</span>
                     <div className="mt-1.5">
                       <AppSelect
                         value={obWorkMode}
                         onValueChange={setObWorkMode}
                         options={[
-                          { value: "On-site", label: "On-site" },
-                          { value: "Hybrid", label: "Hybrid" },
-                          { value: "Remote", label: "Remote" },
+                          { value: "On-site", label: t("auth_workmode_onsite", "On-site") },
+                          { value: "Hybrid", label: t("auth_workmode_hybrid", "Hybrid") },
+                          { value: "Remote", label: t("auth_workmode_remote", "Remote") },
                         ]}
-                        placeholder="Pilih mode kerja"
+                        placeholder={t("auth_onboarding_workmode_ph", "Pilih mode kerja")}
                         data-testid="onboarding-workmode-select"
                       />
                     </div>
@@ -1067,38 +1079,38 @@ export default function Login({ roomSlugOverride = null }) {
                 </div>
 
                 <label className="block text-xs font-semibold text-sub">
-                  Jabatan / Posisi *
+                  {t("auth_onboarding_title_label", "Jabatan / Posisi *")}
                   <input
                     type="text"
                     required
                     value={obTitle}
                     onChange={(e) => setObTitle(e.target.value)}
-                    placeholder="Contoh: Product Manager, Backend Engineer"
+                    placeholder={t("auth_onboarding_title_ph", "Contoh: Product Manager, Backend Engineer")}
                     className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
                     data-testid="onboarding-title-input"
                   />
                 </label>
 
                 <label className="block text-xs font-semibold text-sub">
-                  Nomor WhatsApp / Telepon *
+                  {t("auth_onboarding_phone_label", "Nomor WhatsApp / Telepon *")}
                   <input
                     type="tel"
                     required
                     value={obPhone}
                     onChange={(e) => setObPhone(e.target.value)}
-                    placeholder="Contoh: 081234567890"
+                    placeholder={t("auth_onboarding_phone_ph", "Contoh: 081234567890")}
                     className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand tabular-nums"
                     data-testid="onboarding-phone-input"
                   />
                 </label>
 
                 <label className="block text-xs font-semibold text-sub">
-                  Catatan Singkat (Opsional)
+                  {t("auth_onboarding_note_label", "Catatan Singkat (Opsional)")}
                   <input
                     type="text"
                     value={obNote}
                     onChange={(e) => setObNote(e.target.value)}
-                    placeholder="Peran atau tim yang dituju"
+                    placeholder={t("auth_onboarding_note_ph", "Peran atau tim yang dituju")}
                     className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
                     data-testid="onboarding-note-input"
                   />
@@ -1112,10 +1124,10 @@ export default function Login({ roomSlugOverride = null }) {
                 >
                   <span>
                     {busyOnboarding
-                      ? "Menyimpan Profil..."
+                      ? t("auth_onboarding_saving_btn", "Menyimpan Profil...")
                       : onboardingCtx.autoApproveEligible
-                      ? "Simpan Data & Masuk Workspace"
-                      : "Kirim Data & Ajukan Persetujuan"}
+                      ? t("auth_onboarding_enter_btn", "Simpan Data & Masuk Workspace")
+                      : t("auth_onboarding_submit_btn", "Kirim Data & Ajukan Persetujuan")}
                   </span>
                   <ArrowRight size={15} />
                 </button>
@@ -1143,10 +1155,10 @@ export default function Login({ roomSlugOverride = null }) {
               </div>
               <div className="text-left">
                 <DialogTitle className="text-base font-extrabold text-ink">
-                  Masuk Menggunakan Email Google
+                  {t("auth_fallback_modal_title", "Masuk Menggunakan Email Google")}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-sub">
-                  Alternatif aman apabila popup Google OAuth diblokir atau muncul Error 403 di iframe preview.
+                  {t("auth_fallback_modal_desc", "Alternatif aman apabila popup Google OAuth diblokir atau muncul Error 403 di iframe preview.")}
                 </DialogDescription>
               </div>
             </div>
@@ -1160,26 +1172,26 @@ export default function Login({ roomSlugOverride = null }) {
               </div>
             )}
             <label className="block text-xs font-semibold text-sub">
-              Alamat Email Google *
+              {t("auth_fallback_email_label", "Alamat Email Google *")}
               <input
                 type="email"
                 required
                 autoFocus
                 value={fallbackEmail}
                 onChange={(e) => setFallbackEmail(e.target.value)}
-                placeholder="nama@perusahaan.com atau nama@gmail.com"
+                placeholder={t("auth_fallback_email_ph", "nama@perusahaan.com atau nama@gmail.com")}
                 className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
                 data-testid="fallback-google-email-input"
               />
             </label>
 
             <label className="block text-xs font-semibold text-sub">
-              Nama Lengkap (Opsional)
+              {t("auth_fallback_name_label", "Nama Lengkap (Opsional)")}
               <input
                 type="text"
                 value={fallbackName}
                 onChange={(e) => setFallbackName(e.target.value)}
-                placeholder="Nama tampilan di workspace"
+                placeholder={t("auth_fallback_name_ph", "Nama tampilan di workspace")}
                 className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
                 data-testid="fallback-google-name-input"
               />
@@ -1191,7 +1203,7 @@ export default function Login({ roomSlugOverride = null }) {
                 onClick={() => setFallbackEmailModalOpen(false)}
                 className="h-10 rounded-full border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
               >
-                Batal
+                {t("auth_cancel_btn", "Batal")}
               </button>
               <button
                 type="submit"
@@ -1199,7 +1211,7 @@ export default function Login({ roomSlugOverride = null }) {
                 data-testid="fallback-google-submit-btn"
                 className="inline-flex h-10 items-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
               >
-                <span>{busyFallback ? "Memeriksa Room..." : "Deteksi Room Saya"}</span>
+                <span>{busyFallback ? t("auth_fallback_checking_btn", "Memeriksa Room...") : t("auth_fallback_submit_btn", "Deteksi Room Saya")}</span>
                 <ArrowRight size={14} />
               </button>
             </div>

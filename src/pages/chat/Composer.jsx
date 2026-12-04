@@ -1,4 +1,4 @@
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { Smile, Sticker, Paperclip, Image as ImageIcon, BarChart3, ClipboardCheck, SendHorizonal, X, Search, Upload, FileText, Plus, Sparkles, Trash2, Palette, Users } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile, MAX_UPLOAD_FILE_BYTES, MAX_UPLOAD_FILE_MB } from "../../lib/api";
@@ -8,6 +8,7 @@ import { Avatar } from "../../components/common";
 import { playSound } from "../../lib/sound";
 import { fetchCircleCatalog } from "./CircleFeatureHub";
 import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
+import { useDraftPersistence } from "../../hooks/useDraft";
 
 export const EMOJIS = "😀 😄 😂 🥹 😊 😍 🤩 😎 🤔 😅 😴 😭 😡 👍 👎 👏 🙌 🙏 💪 👀 🔥 ✨ 🎉 💯 ✅ ❌ ❤️ 💙 💜 💚 💛 🧡 ☕ 🍜 🚀 💡 📌 📎 📅 ⏰ 🎨 🎬 📸 📣 🤝 🌿 ⭕".split(" ");
 
@@ -55,7 +56,7 @@ export function StickerMaker({ onCreated, onClose }) {
   const EMOJI_LIST = ["🫡", "🔥", "👀", "✅", "✏️", "🚀", "🏎️", "👍", "🚨", "☕", "💯", "⏰", "🤝", "😭", "🎉", "💡", "⭐", "💪", "🎨", "🚢", "🐛"];
 
   const handleCreateCustom = async () => {
-    if (!name.trim()) return toast.error("Ketik teks untuk stiker");
+    if (!name.trim()) return toast.error(tr("chat_sticker_err_text", "Ketik teks untuk stiker"));
     setBusy(true);
     try {
       const { data } = await api.post("/stickers", {
@@ -66,11 +67,11 @@ export function StickerMaker({ onCreated, onClose }) {
         pack_id: "pk_custom"
       });
       try { localStorage.removeItem(STICKER_DRAFT_KEY); } catch {}
-      toast.success("Stiker kustom berhasil dibuat & tersimpan!");
+      toast.success(tr("chat_sticker_created_ok", "Stiker kustom berhasil dibuat & tersimpan!"));
       onCreated(data);
       onClose();
     } catch (e) {
-      toast.error(errMsg(e, "Gagal membuat stiker"));
+      toast.error(errMsg(e, tr("chat_sticker_create_err", "Gagal membuat stiker")));
     } finally {
       setBusy(false);
     }
@@ -79,7 +80,7 @@ export function StickerMaker({ onCreated, onClose }) {
   const handleImageUpload = async (e) => {
     const f = e.target.files?.[0];
     if (!f) return;
-    if (!f.type.startsWith("image/")) return toast.error("Pilih file gambar");
+    if (!f.type.startsWith("image/")) return toast.error(tr("chat_sticker_err_img", "Pilih file gambar"));
     setBusy(true);
     try {
       const up = await uploadFile(f);
@@ -90,11 +91,11 @@ export function StickerMaker({ onCreated, onClose }) {
         pack_id: "pk_custom"
       });
       try { localStorage.removeItem(STICKER_DRAFT_KEY); } catch {}
-      toast.success("Stiker gambar berhasil ditambahkan!");
+      toast.success(tr("chat_sticker_img_ok", "Stiker gambar berhasil ditambahkan!"));
       onCreated(data);
       onClose();
     } catch (er) {
-      toast.error(errMsg(er, "Gagal mengunggah stiker"));
+      toast.error(errMsg(er, tr("chat_sticker_img_err", "Gagal mengunggah stiker")));
     } finally {
       setBusy(false);
     }
@@ -172,7 +173,7 @@ export function StickerMaker({ onCreated, onClose }) {
                   onClick={() => setBg(c)}
                   className={`h-6 w-6 rounded-full border transition-transform ${bg === c ? "ring-2 ring-brand ring-offset-2 scale-110" : ""}`}
                   style={{ background: c }}
-                  aria-label={`Warna ${c}`}
+                  aria-label={`${tr("chat_sticker_color_aria", "Warna")} ${c}`}
                 />
               ))}
             </div>
@@ -300,7 +301,7 @@ function StickerPicker({ onPick }) {
         try { localStorage.setItem("circle_stickers_cache", JSON.stringify(next)); } catch {}
         return next;
       });
-      toast.success("Stiker dihapus");
+      toast.success(tr("chat_sticker_deleted_ok", "Stiker dihapus"));
       load();
     } catch (err) {
       toast.error(errMsg(err));
@@ -322,7 +323,7 @@ function StickerPicker({ onPick }) {
           type="button"
           onClick={() => setMakerOpen(true)}
           className="flex items-center gap-1 rounded-lg bg-brand/10 px-2 py-1 text-[11px] font-bold text-brand hover:bg-brand/20 transition-colors"
-          title="Bikin stiker kustom baru"
+          title={tr("chat_sticker_create_title", "Bikin stiker kustom baru")}
           data-testid="sticker-create-btn"
         >
           <Plus size={13} />
@@ -365,7 +366,7 @@ function StickerPicker({ onPick }) {
                 type="button"
                 onClick={(e) => handleDeleteSticker(e, s.id)}
                 className="absolute -right-1 -top-1 hidden h-5 w-5 items-center justify-center rounded-full bg-rose-500 text-white shadow-md group-hover:flex"
-                title="Hapus stiker kustom"
+                title={tr("chat_sticker_delete_custom_title", "Hapus stiker kustom")}
               >
                 <X size={11} />
               </button>
@@ -395,7 +396,7 @@ function isImageFile(file) {
   return /\.(png|jpe?g|gif|webp|avif|bmp|svg|heic|heif)$/i.test(file.name || "");
 }
 
-const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSent, onPoll, onApproval, isCircleConv, onOpenFeatureHub }, forwardedRef) {
+const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRestoreReply, onSent, onPoll, onApproval, isCircleConv, onOpenFeatureHub }, forwardedRef) {
   const { me, send, userMap, t: tr } = useApp();
   const [text, setText] = useState("");
   const [files, setFiles] = useState([]);
@@ -413,6 +414,8 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
   const fileRef = useRef(null);
   const imgRef = useRef(null);
   const lastTyping = useRef(0);
+  const onRestoreReplyRef = useRef(onRestoreReply);
+  onRestoreReplyRef.current = onRestoreReply;
   const isTouch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
   const isIOS =
     typeof navigator !== "undefined" &&
@@ -425,6 +428,85 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
     if (useContentEditable && ta.current) {
       ta.current.textContent = nextText;
     }
+  });
+
+  const uploadedDraftFiles = useMemo(
+    () =>
+      files
+        .filter((f) => f && f.id && !f.uploading)
+        .map((f) => ({
+          key: f.key || f.id,
+          id: f.id,
+          name: f.name || "file",
+          content_type: f.content_type || "",
+        })),
+    [files]
+  );
+
+  const draftMeta = useMemo(() => {
+    const cleanReply = reply?.id
+      ? {
+          id: reply.id,
+          sender_id: reply.sender_id || reply.user_id || "",
+          text: String(reply.text || "").slice(0, 140),
+        }
+      : null;
+    if (mentions.length === 0 && !cleanReply && uploadedDraftFiles.length === 0) return null;
+    return {
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(cleanReply ? { reply: cleanReply } : {}),
+      ...(uploadedDraftFiles.length > 0 ? { files: uploadedDraftFiles } : {}),
+    };
+  }, [mentions, reply, uploadedDraftFiles]);
+
+  const handleRestoreDraft = useCallback(
+    (saved) => {
+      if (!saved) {
+        setText("");
+        setFiles([]);
+        setMentions([]);
+        setMq(null);
+        if (useContentEditable && ta.current) ta.current.textContent = "";
+        onRestoreReplyRef.current?.(null);
+        return;
+      }
+      const nextText = typeof saved.value === "string" ? saved.value : "";
+      const nextMentions = Array.isArray(saved.meta?.mentions) ? saved.meta.mentions : [];
+      const nextFiles = Array.isArray(saved.meta?.files)
+        ? saved.meta.files
+            .filter((f) => f && f.id)
+            .map((f) => {
+              const isImg =
+                (f.content_type && f.content_type.startsWith("image/")) ||
+                /\.(png|jpe?g|gif|webp|avif|bmp|svg|heic|heif)$/i.test(f.name || "");
+              return {
+                key: f.key || f.id,
+                id: f.id,
+                name: f.name || "file",
+                content_type: f.content_type || (isImg ? "image/png" : "application/octet-stream"),
+                uploading: false,
+                preview: isImg ? fileUrl(f.id) : null,
+              };
+            })
+        : [];
+      setText(nextText);
+      setMentions(nextMentions);
+      setFiles(nextFiles);
+      setMq(null);
+      if (useContentEditable && ta.current) ta.current.textContent = nextText;
+      onRestoreReplyRef.current?.(saved.meta?.reply || null);
+    },
+    [useContentEditable]
+  );
+
+  const { clearDraft: clearChatDraft } = useDraftPersistence({
+    scopeKey: conv?.id ? `chat:${conv.id}` : null,
+    userId: me?.user_id,
+    value: text,
+    meta: draftMeta,
+    enabled: Boolean(conv?.id && !conv?.archived && conv?.is_member !== false),
+    isDirty: (v, _) => Boolean(String(v || "").trim() || uploadedDraftFiles.length > 0 || reply?.id),
+    onRestore: handleRestoreDraft,
   });
 
   const getElText = (el) => {
@@ -620,7 +702,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
   };
   const submit = async () => {
     if (!text.trim() && !files.length) return;
-    if (files.some((f) => f.uploading)) return toast("Tunggu hingga unggahan selesai");
+    if (files.some((f) => f.uploading)) return toast(tr("chat_composer_wait_upload", "Tunggu hingga unggahan selesai"));
     const msgText = text;
     const msgFiles = files.map((f) => ({ id: f.id, name: f.name, content_type: f.content_type }));
     const msgReply = reply?.id;
@@ -632,9 +714,11 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
         ...(hasAllMention ? ["semua"] : [])
       ])
     );
+    clearChatDraft();
     setText("");
     setFiles([]);
     setMentions([]);
+    if (useContentEditable && ta.current) ta.current.textContent = "";
     onCancelReply?.();
     await post({ text: msgText, attachments: msgFiles, reply_to: msgReply, mention_ids: msgMentions });
   };
@@ -676,7 +760,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
     const picked = [];
     for (const f of rawPicked) {
       if (typeof f.size === "number" && f.size > MAX_UPLOAD_FILE_BYTES) {
-        toast.error(`File "${f.name || "file"}" melebihi batas maksimal ${MAX_UPLOAD_FILE_MB} MB.`);
+        toast.error(`${tr("chat_appr_err_file_size_prefix", "File")} "${f.name || "file"}" ${tr("chat_composer_file_max_err", "melebihi batas maksimal")} ${MAX_UPLOAD_FILE_MB} MB.`);
         continue;
       }
       picked.push(f);
@@ -903,7 +987,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
                     </span>
                     <span className="font-semibold text-brand">@semua</span>
                     <span className="ml-auto text-[11px] text-sub">
-                      {conv?.type === "group" ? `Semua anggota grup (${u.count})` : "Tag semua"}
+                      {conv?.type === "group" ? `${tr("chat_composer_mention_all_group", "Semua anggota grup")} (${u.count})` : tr("chat_composer_mention_all_tag", "Tag semua")}
                     </span>
                   </>
                 ) : (
@@ -969,8 +1053,8 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
               type="button"
               onClick={onOpenFeatureHub}
               className="btn-ghost hidden sm:flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center text-brand hover:bg-brand/10"
-              title="Jelajahi 60+ Fitur ASLI AI"
-              aria-label="Fitur ASLI AI"
+              title={tr("chat_composer_hub_title", "Jelajahi 60+ Fitur ASLI AI")}
+              aria-label={tr("chat_composer_hub_aria", "Fitur ASLI AI")}
               data-testid="composer-circle-hub-btn"
             >
               <Sparkles size={19} />
@@ -983,7 +1067,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
               <button
                 type="button"
                 className="btn-ghost flex h-9 w-9 items-center justify-center text-sub hover:text-ink sm:hidden"
-                aria-label="Lampiran, emoji, & stiker"
+                aria-label={tr("chat_composer_mobile_tools_aria", "Lampiran, emoji, & stiker")}
                 data-testid="mobile-composer-tools-btn"
               >
                 <Plus size={19} />
@@ -1033,7 +1117,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
                     data-testid="mobile-composer-approval-btn"
                   >
                     <ClipboardCheck size={18} className="text-indigo-500" />
-                    <span>Approval</span>
+                    <span>{tr("chat_composer_approval", "Approval")}</span>
                   </button>
                 </div>
               )}
@@ -1059,14 +1143,14 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
 
           {/* Desktop inline toolbar */}
           <div className="hidden sm:flex items-center">
-            <Popover><PopoverTrigger asChild><button className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label="Emoji" data-testid="emoji-picker-btn"><Smile size={19} /></button></PopoverTrigger>
+            <Popover><PopoverTrigger asChild><button className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_mobile_emoji", "Emoji")} data-testid="emoji-picker-btn"><Smile size={19} /></button></PopoverTrigger>
               <PopoverContent className="w-72 max-w-[calc(100vw-2rem)] bg-surface p-2" align="start"><div className="grid grid-cols-8 gap-1" data-testid="emoji-picker">{EMOJIS.map((e) => <button key={e} onClick={() => { playSound("pop"); setText((t) => t + e); }} className="h-8 rounded-lg text-lg hover:bg-surface2">{e}</button>)}</div></PopoverContent></Popover>
-            <Popover><PopoverTrigger asChild><button className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label="Stiker" data-testid="sticker-picker-btn"><Sticker size={19} /></button></PopoverTrigger>
+            <Popover><PopoverTrigger asChild><button className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_mobile_sticker", "Stiker")} data-testid="sticker-picker-btn"><Sticker size={19} /></button></PopoverTrigger>
               <PopoverContent className="w-auto max-w-[calc(100vw-2rem)] bg-surface p-3" align="start"><StickerPicker onPick={(s) => post({ type: "sticker", sticker_id: s.id, sticker: s, reply_to: reply?.id }).then((ok) => ok && onCancelReply?.())} /></PopoverContent></Popover>
-            <button type="button" onClick={() => imgRef.current.click()} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label="Lampirkan gambar" data-testid="attach-image-btn"><ImageIcon size={19} /></button>
-            <button type="button" onClick={() => fileRef.current.click()} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label="Lampirkan file" data-testid="attach-file-btn"><Paperclip size={19} /></button>
-            {conv.type === "group" && <button type="button" onClick={onPoll} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub hover:text-brand" title="Buat Polling" aria-label="Buat polling" data-testid="composer-poll-btn"><BarChart3 size={19} /></button>}
-            {onApproval && <button type="button" onClick={onApproval} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub hover:text-brand" title="Buat Approval Card (Izin Cuti / Request Barang)" aria-label="Buat Approval Card" data-testid="composer-approval-btn"><ClipboardCheck size={19} /></button>}
+            <button type="button" onClick={() => imgRef.current.click()} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_attach_img_aria", "Lampirkan gambar")} data-testid="attach-image-btn"><ImageIcon size={19} /></button>
+            <button type="button" onClick={() => fileRef.current.click()} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub" aria-label={tr("chat_composer_attach_file_aria", "Lampirkan file")} data-testid="attach-file-btn"><Paperclip size={19} /></button>
+            {conv.type === "group" && <button type="button" onClick={onPoll} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub hover:text-brand" title={tr("chat_composer_poll_title", "Buat Polling")} aria-label={tr("chat_composer_poll_aria", "Buat polling")} data-testid="composer-poll-btn"><BarChart3 size={19} /></button>}
+            {onApproval && <button type="button" onClick={onApproval} className="btn-ghost flex h-10 w-10 items-center justify-center text-sub hover:text-brand" title={tr("chat_composer_approval_title", "Buat Approval Card (Izin Cuti / Request Barang)")} aria-label={tr("chat_composer_approval_aria", "Buat Approval Card")} data-testid="composer-approval-btn"><ClipboardCheck size={19} /></button>}
           </div>
 
           <input ref={imgRef} type="file" accept="image/*" multiple hidden tabIndex={-1} aria-hidden="true" onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
@@ -1135,7 +1219,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onSe
             data-testid="message-input"
           />
         )}
-        <button onClick={submit} disabled={busy} className="btn-accent flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center disabled:opacity-50" aria-label="Kirim" data-testid="send-message-btn"><SendHorizonal size={18} /></button>
+        <button onClick={submit} disabled={busy} className="btn-accent flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center disabled:opacity-50" aria-label={tr("common_send", "Kirim")} data-testid="send-message-btn"><SendHorizonal size={18} /></button>
       </div>
     </div>
   );

@@ -23,6 +23,7 @@ import { formatLeaveDatesSummary, formatWeekdayShortChip, normalizeWeekdayLeaveD
 
 const FORM_THEMES = {
   leave: {
+    labelKey: "chat_appr_type_leave",
     label: "Form Izin Cuti",
     icon: CalendarDays,
     topBar: "#0EA5E9",
@@ -30,6 +31,7 @@ const FORM_THEMES = {
     barFill: "bg-sky-500",
   },
   item_request: {
+    labelKey: "chat_appr_type_item",
     label: "Form Request Barang",
     icon: Package,
     topBar: "#6366F1",
@@ -37,6 +39,7 @@ const FORM_THEMES = {
     barFill: "bg-indigo-500",
   },
   reimbursement: {
+    labelKey: "chat_appr_type_reimb",
     label: "Form Reimbursement & Dana",
     icon: RupiahReceiptIcon,
     topBar: "#F59E0B",
@@ -85,7 +88,7 @@ function safeHttpUrl(raw) {
 }
 
 const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
-  const { me, userMap, isAdmin, subscribe } = useApp();
+  const { me, userMap, isAdmin, subscribe, t: tr } = useApp();
   const [appr, setAppr] = useState(() => m.form_approval || {});
   const [busy, setBusy] = useState(false);
   const [showRejectNote, setShowRejectNote] = useState(false);
@@ -158,7 +161,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
 
   const requester = userMap[appr.requester_id] || {
     user_id: appr.requester_id,
-    name: appr.requester_name || "Anggota Tim",
+    name: appr.requester_name || tr("common_team_member", "Anggota Tim"),
     department: appr.requester_department,
     job_title: appr.requester_job_title,
   };
@@ -176,11 +179,11 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
       const cnt = Number(data?.restored_count || 0);
       toast.success(
         cnt > 0
-          ? `${cnt} tugas delegasi berhasil dikembalikan ke ${requester?.name || "pengaju"}.`
-          : "Status delegasi telah ditutup."
+          ? `${cnt} ${tr("chat_appr_del_restored_prefix", "tugas delegasi berhasil dikembalikan ke")} ${requester?.name || tr("chat_appr_requester", "pengaju")}.`
+          : tr("chat_appr_del_closed", "Status delegasi telah ditutup.")
       );
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengembalikan tugas delegasi"));
+      toast.error(errMsg(err, tr("chat_appr_del_err", "Gagal mengembalikan tugas delegasi")));
     } finally {
       setRestoringDel(false);
     }
@@ -262,23 +265,23 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
         if (nextApprovedCount >= totalNeeded) {
           if (delInfo?.status === "active" && delInfo.task_count > 0) {
             toast.success(
-              `Approval selesai (100%)! ${delInfo.task_count} tugas aktif otomatis dialihkan ke ${delInfo.delegate_name}.`
+              `${tr("chat_appr_done_del_prefix", "Approval selesai (100%)!")} ${delInfo.task_count} ${tr("chat_appr_done_del_mid", "tugas aktif otomatis dialihkan ke")} ${delInfo.delegate_name}.`
             );
           } else {
-            toast.success(`Approval selesai ${nextApprovedCount}/${totalNeeded} (100%)!`);
+            toast.success(`${tr("chat_appr_done_ok", "Approval selesai")} ${nextApprovedCount}/${totalNeeded} (100%)!`);
           }
         } else {
-          toast.success(`Approval ${nextApprovedCount}/${totalNeeded} (${nextProgress}%) tercatat.`);
+          toast.success(`${tr("chat_appr_partial_ok", "Approval")} ${nextApprovedCount}/${totalNeeded} (${nextProgress}%) ${tr("chat_appr_recorded", "tercatat.")}`);
         }
       } else if (decision === "unapprove") {
-        toast.info("Approval dibatalkan.");
+        toast.info(tr("chat_appr_cancelled", "Approval dibatalkan."));
       } else {
-        toast.info("Pengajuan ditandai perlu revisi / ditolak.");
+        toast.info(tr("chat_appr_rejected_info", "Pengajuan ditandai perlu revisi / ditolak."));
       }
     } catch (err) {
       setAppr(prevAppr);
       updateMessageInCache({ ...m, form_approval: prevAppr });
-      toast.error(errMsg(err, "Gagal memperbarui status approval"));
+      toast.error(errMsg(err, tr("chat_appr_update_err", "Gagal memperbarui status approval")));
     } finally {
       setBusy(false);
     }
@@ -296,10 +299,10 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <span className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ${theme.badge}`}>
               <Icon size={12} />
-              <span>{appr.form_label || theme.label}</span>
+              <span>{appr.form_label || tr(theme.labelKey, theme.label)}</span>
             </span>
             <h4 className="text-sm font-extrabold text-ink truncate">
-              {appr.title || theme.label}
+              {appr.title || tr(theme.labelKey, theme.label)}
             </h4>
           </div>
 
@@ -318,22 +321,22 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
             {isRejected ? (
               <>
                 <XCircle size={12} />
-                <span>Ditolak</span>
+                <span>{tr("chat_appr_status_rejected", "Ditolak")}</span>
               </>
             ) : isApprovedFull ? (
               <>
                 <CheckCircle2 size={12} />
-                <span>Disetujui</span>
+                <span>{tr("chat_appr_status_approved", "Disetujui")}</span>
               </>
             ) : approvedCount > 0 ? (
               <>
                 <Clock size={12} />
-                <span>Diproses</span>
+                <span>{tr("chat_appr_status_partial", "Diproses")}</span>
               </>
             ) : (
               <>
                 <Clock size={12} />
-                <span>Menunggu</span>
+                <span>{tr("chat_appr_status_pending", "Menunggu")}</span>
               </>
             )}
           </span>
@@ -349,7 +352,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
               <div className="min-w-0 flex-1 flex items-center gap-1.5 text-xs">
                 <span className="font-bold text-ink truncate">{requester?.name || appr.requester_name}</span>
                 <span className="text-[10.5px] text-sub truncate hidden sm:inline">
-                  · {requester?.department || appr.requester_department || "Tim"}
+                  · {requester?.department || appr.requester_department || tr("common_team", "Tim")}
                 </span>
               </div>
             </div>
@@ -359,16 +362,16 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
               {formType === "leave" && (
                 <div className="grid grid-cols-2 gap-1.5">
                   <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                    <span className="block text-[9.5px] uppercase font-bold text-sub">Jenis Cuti</span>
-                    <span className="font-bold text-ink truncate block">{fields.category || "Cuti Tahunan"}</span>
+                    <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("chat_appr_leave_type", "Jenis Cuti")}</span>
+                    <span className="font-bold text-ink truncate block">{fields.category || tr("chat_appr_leave_annual_default", "Cuti Tahunan")}</span>
                   </div>
                   <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                    <span className="block text-[9.5px] uppercase font-bold text-sub">Durasi</span>
-                    <span className="font-bold text-brand">{fields.duration_days || 1} Hari Kerja</span>
+                    <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("chat_appr_duration", "Durasi")}</span>
+                    <span className="font-bold text-brand">{fields.duration_days || 1} {tr("chat_appr_workdays_unit", "Hari Kerja")}</span>
                   </div>
                   <div className={`rounded-xl border bg-surface2/40 px-2.5 py-1.5 ${fields.delegate_name ? "" : "col-span-2"}`}>
                     <span className="block text-[9.5px] uppercase font-bold text-sub">
-                      {Array.isArray(fields.selected_dates) && fields.selected_dates.length > 1 ? "Tanggal Cuti Dipilih" : "Periode"}
+                      {Array.isArray(fields.selected_dates) && fields.selected_dates.length > 1 ? tr("chat_appr_leave_dates_picked", "Tanggal Cuti Dipilih") : tr("chat_appr_period", "Periode")}
                     </span>
                     <span className="font-semibold text-ink block">
                       {formatLeaveDatesSummary(fields.selected_dates, fields.start_date, fields.end_date)}
@@ -385,11 +388,11 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                   </div>
                   {fields.delegate_name && (
                     <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                      <span className="block text-[9.5px] uppercase font-bold text-sub">Delegasi</span>
+                      <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("chat_appr_delegation", "Delegasi")}</span>
                       <span className="font-semibold text-ink truncate block">{fields.delegate_name}</span>
                       {!delegation && !isRejected && (
                         <span className="block text-[10px] text-sky-600 dark:text-sky-400 font-medium mt-0.5">
-                          Tugas aktif otomatis pindah saat disetujui
+                          {tr("chat_appr_delegation_auto_hint", "Tugas aktif otomatis pindah saat disetujui")}
                         </span>
                       )}
                     </div>
@@ -409,12 +412,12 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                             <ArrowRightLeft size={12} className="shrink-0 text-sky-600 dark:text-sky-400" />
                             <span>
                               {delegation.status === "active"
-                                ? `${delegation.task_count} tugas aktif otomatis dialihkan ke ${delegation.delegate_name}`
+                                ? `${delegation.task_count} ${tr("chat_appr_del_active_prefix", "tugas aktif otomatis dialihkan ke")} ${delegation.delegate_name}`
                                 : delegation.status === "no_active_tasks"
-                                ? `Delegasi ke ${delegation.delegate_name} aktif (belum ada tugas aktif)`
+                                ? `${tr("chat_appr_del_none_prefix", "Delegasi ke")} ${delegation.delegate_name} ${tr("chat_appr_del_none_suffix", "aktif (belum ada tugas aktif)")}`
                                 : delegation.status === "restored"
-                                ? `Tugas delegasi sudah dikembalikan ke ${requester?.name || "pengaju"}`
-                                : `Delegasi dibatalkan & dikembalikan ke ${requester?.name || "pengaju"}`}
+                                ? `${tr("chat_appr_del_restored_msg", "Tugas delegasi sudah dikembalikan ke")} ${requester?.name || tr("chat_appr_requester", "pengaju")}`
+                                : `${tr("chat_appr_del_revoked_msg", "Delegasi dibatalkan & dikembalikan ke")} ${requester?.name || tr("chat_appr_requester", "pengaju")}`}
                             </span>
                           </div>
                           {delegation.status === "active" &&
@@ -422,7 +425,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                             delegation.task_titles.length > 0 && (
                               <p className="mt-1 text-[10.5px] opacity-85 truncate">
                                 {delegation.task_titles.slice(0, 3).join(" · ")}
-                                {delegation.task_count > 3 ? ` (+${delegation.task_count - 3} lainnya)` : ""}
+                                {delegation.task_count > 3 ? ` (+${delegation.task_count - 3} ${tr("common_more", "lainnya")})` : ""}
                               </p>
                             )}
                         </div>
@@ -432,11 +435,11 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                             disabled={restoringDel}
                             onClick={handleRestoreDelegation}
                             className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-300 dark:border-sky-700 bg-white/90 dark:bg-sky-950/70 px-2 py-1 text-[10.5px] font-bold text-sky-800 dark:text-sky-200 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition-colors cursor-pointer disabled:opacity-50"
-                            title="Kembalikan tugas yang belum selesai ke pengaju cuti"
+                            title={tr("chat_appr_restore_title", "Kembalikan tugas yang belum selesai ke pengaju cuti")}
                             data-testid={`leave-restore-delegation-btn-${m.id}`}
                           >
                             <RotateCcw size={11} />
-                            <span>{restoringDel ? "Memproses…" : "Kembalikan Tugas"}</span>
+                            <span>{restoringDel ? tr("common_processing", "Memproses…") : tr("chat_appr_restore_btn", "Kembalikan Tugas")}</span>
                           </button>
                         )}
                       </div>
@@ -448,15 +451,15 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
               {formType === "item_request" && (
                 <div className="grid grid-cols-2 gap-1.5">
                   <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                    <span className="block text-[9.5px] uppercase font-bold text-sub">Kategori</span>
-                    <span className="font-semibold text-ink truncate block">{fields.category || "Perangkat"}</span>
+                    <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("common_category", "Kategori")}</span>
+                    <span className="font-semibold text-ink truncate block">{fields.category || tr("chat_appr_item_default_cat", "Perangkat")}</span>
                   </div>
                   <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                    <span className="block text-[9.5px] uppercase font-bold text-sub">Jumlah & Prioritas</span>
+                    <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("chat_appr_qty_priority", "Jumlah & Prioritas")}</span>
                     <span className="font-bold text-ink truncate block">
                       {fields.qty || 1} {fields.unit || "Unit"} ·{" "}
                       <span className={fields.urgency?.includes("Mendesak") ? "text-rose-600" : "text-brand"}>
-                        {fields.urgency || "Penting"}
+                        {fields.urgency || tr("chat_appr_item_default_prio", "Penting")}
                       </span>
                     </span>
                   </div>
@@ -464,7 +467,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                     <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-surface2/40 px-2.5 py-1.5">
                       {fields.estimated_price && (
                         <div>
-                          <span className="block text-[9.5px] uppercase font-bold text-sub">Estimasi Harga</span>
+                          <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("chat_appr_est_price", "Estimasi Harga")}</span>
                           <span className="font-bold text-ink">{fields.estimated_price}</span>
                         </div>
                       )}
@@ -476,7 +479,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                           onClick={(e) => e.stopPropagation()}
                           className="inline-flex items-center gap-1 rounded-lg bg-rose-500/10 px-2 py-1 text-[11px] font-bold text-brand hover:bg-rose-500/20"
                         >
-                          <ExternalLink size={11} /> Link Referensi
+                          <ExternalLink size={11} /> {tr("chat_appr_ref_link", "Link Referensi")}
                         </a>
                       )}
                     </div>
@@ -487,16 +490,16 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
               {formType === "reimbursement" && (
                 <div className="grid grid-cols-2 gap-1.5">
                   <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                    <span className="block text-[9.5px] uppercase font-bold text-sub">Nominal Klaim</span>
+                    <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("chat_appr_reimb_amount", "Nominal Klaim")}</span>
                     <span className="font-extrabold text-brand">{fields.amount || "-"}</span>
                   </div>
                   <div className="rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                    <span className="block text-[9.5px] uppercase font-bold text-sub">Tanggal</span>
+                    <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("common_date", "Tanggal")}</span>
                     <span className="font-semibold text-ink">{formatShortDate(fields.transaction_date)}</span>
                   </div>
                   {fields.category && (
                     <div className="col-span-2 rounded-xl border bg-surface2/40 px-2.5 py-1.5">
-                      <span className="block text-[9.5px] uppercase font-bold text-sub">Kategori</span>
+                      <span className="block text-[9.5px] uppercase font-bold text-sub">{tr("common_category", "Kategori")}</span>
                       <span className="font-semibold text-ink truncate block">{fields.category}</span>
                     </div>
                   )}
@@ -505,7 +508,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
 
               {fields.reason && (
                 <div className="rounded-xl border bg-surface2/30 px-2.5 py-1.5">
-                  <span className="block text-[9.5px] uppercase font-bold text-sub mb-0.5">Keterangan</span>
+                  <span className="block text-[9.5px] uppercase font-bold text-sub mb-0.5">{tr("common_notes", "Keterangan")}</span>
                   <p className="text-[11.5px] text-ink/90 leading-relaxed whitespace-pre-wrap break-words line-clamp-3">
                     {fields.reason}
                   </p>
@@ -517,7 +520,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                 <div className="rounded-xl border bg-surface2/30 p-2 space-y-1.5" data-testid={`approval-attachments-${m.id}`}>
                   <span className="flex items-center gap-1 text-[9.5px] uppercase font-bold text-sub">
                     <Paperclip size={10} className="text-amber-600" />
-                    Lampiran Invoice ({cardAttachments.length})
+                    {tr("chat_appr_invoice_attach", "Lampiran Invoice")} ({cardAttachments.length})
                   </span>
                   {attachedImages.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
@@ -530,11 +533,11 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                             setLightboxImg(img);
                           }}
                           className="group/img relative overflow-hidden rounded-lg border bg-surface cursor-zoom-in focus:outline-none"
-                          title={img.name || "Lihat gambar"}
+                          title={img.name || tr("common_view_image", "Lihat gambar")}
                         >
                           <img
                             src={fileUrl(img.id)}
-                            alt={img.name || "Invoice"}
+                            alt={img.name || tr("chat_appr_invoice_alt", "Invoice")}
                             loading="lazy"
                             className="h-12 w-12 object-cover transition-transform duration-150 group-hover/img:scale-105"
                           />
@@ -574,7 +577,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
               {/* Progress Header & Bar */}
               <div>
                 <div className="flex items-center justify-between gap-2 text-[11px] font-semibold mb-1">
-                  <span className="text-sub">Progres</span>
+                  <span className="text-sub">{tr("chat_appr_progress", "Progres")}</span>
                   <span
                     className={`font-extrabold tabular-nums ${
                       isRejected
@@ -633,21 +636,21 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                             <span className="font-semibold text-ink truncate">{u.name}</span>
                             {isExtraAdmin && (
                               <span className="rounded px-1 py-0.5 text-[9px] font-bold uppercase bg-slate-200/80 dark:bg-slate-700/80 text-sub shrink-0">
-                                Admin
+                                {tr("common_admin", "Admin")}
                               </span>
                             )}
                           </div>
                           {hasApproved ? (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 dark:text-emerald-300 shrink-0">
-                              <Check size={9} strokeWidth={3} /> OK
+                              <Check size={9} strokeWidth={3} /> {tr("chat_appr_badge_ok", "OK")}
                             </span>
                           ) : hasRejected ? (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 dark:bg-rose-950/60 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-700 dark:text-rose-300 shrink-0">
-                              <XCircle size={9} /> Tolak
+                              <XCircle size={9} /> {tr("chat_appr_badge_reject", "Tolak")}
                             </span>
                           ) : (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100/80 dark:bg-amber-950/40 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-800 dark:text-amber-300 shrink-0">
-                              <Clock size={9} /> Tunggu
+                              <Clock size={9} /> {tr("chat_appr_badge_wait", "Tunggu")}
                             </span>
                           )}
                         </div>
@@ -673,7 +676,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <CheckCircle2 size={14} className="shrink-0" />
-                    <span>Persetujuan Selesai</span>
+                    <span>{tr("chat_appr_completed_banner", "Persetujuan Selesai")}</span>
                   </span>
                   {iAlreadyApproved && (
                     <button
@@ -681,10 +684,10 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                       disabled={busy}
                       onClick={() => handleDecision("unapprove")}
                       className="rounded-lg border border-emerald-300/80 dark:border-emerald-700 bg-white/85 dark:bg-emerald-950/70 px-2 py-0.5 text-[10.5px] font-bold text-emerald-800 dark:text-emerald-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 dark:hover:bg-rose-950/50 dark:hover:text-rose-300 transition-colors cursor-pointer disabled:opacity-50"
-                      title="Klik untuk membatalkan approval Anda"
+                      title={tr("chat_appr_unapprove_title", "Klik untuk membatalkan approval Anda")}
                       data-testid={`form-approval-unapprove-btn-${m.id}`}
                     >
-                      Batalkan
+                      {tr("common_cancel", "Batalkan")}
                     </button>
                   )}
                 </div>
@@ -695,7 +698,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                       type="button"
                       disabled={busy}
                       onClick={() => handleDecision(iAlreadyApproved ? "unapprove" : "approve")}
-                      title={iAlreadyApproved ? "Klik untuk membatalkan approval Anda" : "Setujui pengajuan"}
+                      title={iAlreadyApproved ? tr("chat_appr_unapprove_title", "Klik untuk membatalkan approval Anda") : tr("chat_appr_approve_title", "Setujui pengajuan")}
                       className={`flex h-8 items-center justify-center gap-1 rounded-xl text-[11px] font-bold shadow-xs disabled:opacity-50 transition-colors cursor-pointer ${
                         iAlreadyApproved
                           ? "border border-emerald-400/80 dark:border-emerald-700 bg-emerald-100/90 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
@@ -704,7 +707,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                       data-testid={`form-approval-approve-btn-${m.id}`}
                     >
                       <Check size={13} strokeWidth={2.5} />
-                      <span>{iAlreadyApproved ? "Approved" : "Approve"}</span>
+                      <span>{iAlreadyApproved ? tr("chat_appr_btn_approved", "Approved") : tr("chat_appr_btn_approve", "Approve")}</span>
                     </button>
                     <button
                       type="button"
@@ -713,7 +716,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                       className="flex h-8 items-center justify-center gap-1 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/30 hover:bg-rose-100 text-[11px] font-bold text-rose-700 dark:text-rose-300 disabled:opacity-50 transition-colors cursor-pointer"
                       data-testid={`form-approval-reject-btn-${m.id}`}
                     >
-                      <span>{iAlreadyRejected ? "Ubah Tolak" : "Tolak"}</span>
+                      <span>{iAlreadyRejected ? tr("chat_appr_btn_change_reject", "Ubah Tolak") : tr("chat_appr_btn_reject", "Tolak")}</span>
                     </button>
                   </div>
 
@@ -722,7 +725,7 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                       <input
                         value={rejectNote}
                         onChange={(e) => setRejectNote(e.target.value)}
-                        placeholder="Catatan revisi..."
+                        placeholder={tr("chat_appr_reject_note_ph", "Catatan revisi...")}
                         className="h-8 min-w-0 flex-1 rounded-xl border bg-surface2 px-2 text-[11px] outline-none"
                         data-testid={`form-approval-reject-note-${m.id}`}
                       />
@@ -733,14 +736,14 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                         className="h-8 rounded-xl bg-rose-600 hover:bg-rose-700 px-2.5 text-[11px] font-bold text-white shrink-0 cursor-pointer"
                         data-testid={`form-approval-confirm-reject-${m.id}`}
                       >
-                        Kirim
+                        {tr("common_send", "Kirim")}
                       </button>
                     </div>
                   )}
                 </div>
               ) : (
                 <p className="text-center text-[11px] text-sub italic">
-                  Menunggu persetujuan approver.
+                  {tr("chat_appr_waiting_approver", "Menunggu persetujuan approver.")}
                 </p>
               )}
             </div>

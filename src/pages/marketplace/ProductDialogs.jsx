@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Star,
@@ -15,10 +15,12 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, uploadFile } from "../../lib/api";
+import { useApp } from "../../context/AppContext";
 import { playSound } from "../../lib/sound";
 import { upsertConversationInCache } from "../../lib/workspaceCaches";
 import { Avatar } from "../../components/common";
 import { markMarketplaceListingDeleted } from "./marketplaceStore";
+import { useDraftPersistence } from "../../hooks/useDraft";
 import {
   Dialog,
   DialogContent,
@@ -40,6 +42,8 @@ import {
   DELIVERY_OPTIONS,
   STUDIO_PRODUCT_PRESETS,
   resolveProductImage,
+  getMarketplaceCategoryLabel,
+  getProductConditionLabel,
   formatIDR,
 } from "./catalogAssets";
 import { IdrCurrencyInput, parseIdrDigits } from "../../components/ui/idr-currency-input";
@@ -56,6 +60,7 @@ export function ProductDetailDialog({
   onEdit,
   onRequestDelete,
 }) {
+  const { t } = useApp();
   const navigate = useNavigate();
   const [variant, setVariant] = useState("");
   const [qty, setQty] = useState(1);
@@ -63,7 +68,7 @@ export function ProductDetailDialog({
 
   useEffect(() => {
     if (item) {
-      setVariant(item.variants?.[0] || "Standar");
+      setVariant(item.variants?.[0] || t("mkt_variant_standard", "Standar"));
       setQty(1);
     }
   }, [item]);
@@ -100,7 +105,7 @@ export function ProductDetailDialog({
       onClose();
       navigate(`/messages/${data.id}`);
     } catch (e) {
-      toast.error(errMsg(e, "Gagal membuka chat dengan penjual"));
+      toast.error(errMsg(e, t("mkt_pdp_chat_err", "Gagal membuka chat dengan penjual")));
     } finally {
       setChatBusy(false);
     }
@@ -123,7 +128,7 @@ export function ProductDetailDialog({
                 type="button"
                 onClick={() => onToggleWishlist(item.id)}
                 className="absolute right-3 top-3 flex h-10 w-10 items-center justify-center rounded-full bg-white/90 dark:bg-slate-900/90 text-ink shadow-sm hover:scale-105 transition-transform cursor-pointer"
-                aria-label="Simpan ke Favorit"
+                aria-label={t("mkt_pdp_wishlist_aria", "Simpan ke Favorit")}
                 data-testid="pdp-wishlist-btn"
               >
                 <Heart size={18} className={liked ? "fill-rose-500 text-rose-500" : "text-sub"} />
@@ -139,7 +144,7 @@ export function ProductDetailDialog({
                     {item.seller?.name || item.seller_name}
                   </p>
                   <p className="text-[11px] text-sub truncate leading-snug">
-                    {item.seller?.department || item.seller_department || "Workspace"} · {item.pickup_location || "Kantor Pusat"}
+                    {item.seller?.department || item.seller_department || "Workspace"} · {item.pickup_location || t("mkt_hq_default", "Kantor Pusat")}
                   </p>
                 </div>
               </div>
@@ -152,7 +157,7 @@ export function ProductDetailDialog({
                   data-testid="pdp-chat-seller-btn"
                 >
                   <MessageCircle size={14} className="text-brand" />
-                  <span>{chatBusy ? "Membuka..." : "Chat Penjual"}</span>
+                  <span>{chatBusy ? t("mkt_opening", "Membuka...") : t("mkt_pdp_chat_seller_btn", "Chat Penjual")}</span>
                 </button>
               )}
             </div>
@@ -160,19 +165,22 @@ export function ProductDetailDialog({
             {/* Delivery & Payment Summary */}
             <div className="rounded-2xl border bg-surface p-3.5 space-y-2 text-xs">
               <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-ink">Opsi Serah Terima</span>
-                <span className="text-[11px] text-sub">{item.pickup_location || "Kantor Pusat"}</span>
+                <span className="font-bold text-ink">{t("mkt_pdp_handover_title", "Opsi Serah Terima")}</span>
+                <span className="text-[11px] text-sub">{item.pickup_location || t("mkt_hq_default", "Kantor Pusat")}</span>
               </div>
               <p className="text-[11px] text-sub leading-relaxed">
                 {(Array.isArray(item.delivery_options) && item.delivery_options.length > 0
                   ? item.delivery_options
                   : ["pickup_office", "desk_delivery"]
                 )
-                  .map((id) => DELIVERY_OPTIONS.find((d) => d.id === id)?.label || id)
+                  .map((id) => {
+                    const found = DELIVERY_OPTIONS.find((d) => d.id === id);
+                    return found ? (found.labelKey ? t(found.labelKey, found.label) : found.label) : id;
+                  })
                   .join(" · ")}
               </p>
               <p className="text-[11px] text-sub border-t pt-2">
-                Mendukung: <span className="font-semibold text-ink">QRIS · Transfer Bank / VA · E-Wallet · Potong Gaji · COD</span>
+                {t("mkt_pdp_supports_prefix", "Mendukung:")} <span className="font-semibold text-ink">{t("mkt_pdp_supports_list", "QRIS · Transfer Bank / VA · E-Wallet · Potong Gaji · COD")}</span>
               </p>
             </div>
           </div>
@@ -182,13 +190,13 @@ export function ProductDetailDialog({
             <div className="space-y-4">
               <DialogHeader className="text-left space-y-1.5 pr-9">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                  {item.category} · {item.condition} · Terjual {item.sold_count || 0}
+                  {getMarketplaceCategoryLabel(item.category, t)} · {getProductConditionLabel(item.condition, t)} · {t("mkt_pdp_sold_prefix", "Terjual")} {item.sold_count || 0}
                 </p>
                 <DialogTitle className="text-xl sm:text-2xl font-extrabold text-ink leading-snug">
                   {item.title}
                 </DialogTitle>
                 <DialogDescription className="sr-only">
-                  Detail produk marketplace employee dan opsi pembelian.
+                  {t("mkt_pdp_sr_desc", "Detail produk marketplace employee dan opsi pembelian.")}
                 </DialogDescription>
               </DialogHeader>
 
@@ -206,21 +214,21 @@ export function ProductDetailDialog({
                 </div>
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                   <Star size={14} className="fill-amber-400 text-amber-400" />
-                  <span className="tabular-nums">{Number(item.rating_avg || 0) > 0 ? item.rating_avg : "Baru"}</span>
+                  <span className="tabular-nums">{Number(item.rating_avg || 0) > 0 ? item.rating_avg : t("mkt_cond_new", "Baru")}</span>
                   {item.rating_count > 0 && (
-                    <span className="text-sub">({item.rating_count} ulasan)</span>
+                    <span className="text-sub">({item.rating_count} {t("mkt_pdp_review_unit", "ulasan")})</span>
                   )}
                 </div>
               </div>
 
               <p className="text-sm text-sub leading-relaxed whitespace-pre-line">
-                {item.description || "Tidak ada deskripsi tambahan."}
+                {item.description || t("mkt_pdp_no_desc", "Tidak ada deskripsi tambahan.")}
               </p>
 
               {/* Variants Selector */}
               {Array.isArray(item.variants) && item.variants.length > 0 && (
                 <div>
-                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-sub">Pilih Varian</p>
+                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-sub">{t("mkt_pdp_choose_variant", "Pilih Varian")}</p>
                   <div className="flex flex-wrap gap-2">
                     {item.variants.map((v) => (
                       <button
@@ -243,14 +251,14 @@ export function ProductDetailDialog({
               {/* Quantity & Stock */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div>
-                  <p className="text-xs font-bold uppercase tracking-wider text-sub mb-1.5">Jumlah</p>
+                  <p className="text-xs font-bold uppercase tracking-wider text-sub mb-1.5">{t("mkt_pdp_qty_label", "Jumlah")}</p>
                   <div className="inline-flex items-center rounded-xl border bg-surface2 p-0.5">
                     <button
                       type="button"
                       disabled={qty <= 1}
                       onClick={() => setQty((q) => Math.max(1, q - 1))}
                       className="flex h-9 w-9 items-center justify-center rounded-lg text-ink hover:bg-surface disabled:opacity-40 cursor-pointer"
-                      aria-label="Kurangi jumlah"
+                      aria-label={t("mkt_pdp_dec_qty_aria", "Kurangi jumlah")}
                     >
                       <Minus size={14} />
                     </button>
@@ -260,7 +268,7 @@ export function ProductDetailDialog({
                       disabled={qty >= Number(item.stock || 1)}
                       onClick={() => setQty((q) => Math.min(Number(item.stock || 1), q + 1))}
                       className="flex h-9 w-9 items-center justify-center rounded-lg text-ink hover:bg-surface disabled:opacity-40 cursor-pointer"
-                      aria-label="Tambah jumlah"
+                      aria-label={t("mkt_pdp_inc_qty_aria", "Tambah jumlah")}
                     >
                       <Plus size={14} />
                     </button>
@@ -271,13 +279,13 @@ export function ProductDetailDialog({
                   <p className="text-xs text-sub flex items-center justify-end gap-1">
                     <PackageCheck size={14} className="text-emerald-600" />
                     <span>
-                      Stok tersedia:{" "}
+                      {t("mkt_pdp_stock_avail", "Stok tersedia:")}{" "}
                       <strong className="text-ink tabular-nums">{item.stock}</strong>
                     </span>
                   </p>
                   <p className="text-[11px] text-sub mt-0.5 flex items-center justify-end gap-1">
                     <MapPin size={12} />
-                    <span>{item.pickup_location || "Kantor Pusat"}</span>
+                    <span>{item.pickup_location || t("mkt_hq_default", "Kantor Pusat")}</span>
                   </p>
                 </div>
               </div>
@@ -285,7 +293,7 @@ export function ProductDetailDialog({
               {/* Reviews Preview */}
               {itemReviews.length > 0 && (
                 <div className="rounded-2xl border bg-surface2/40 p-3.5 space-y-2.5">
-                  <p className="text-xs font-bold text-ink">Ulasan Pembeli ({itemReviews.length})</p>
+                  <p className="text-xs font-bold text-ink">{t("mkt_pdp_buyer_reviews", "Ulasan Pembeli")} ({itemReviews.length})</p>
                   <div className="space-y-2 max-h-36 overflow-y-auto scroll-thin pr-1">
                     {itemReviews.map((rev) => (
                       <div key={rev.id} className="text-xs border-b border-slate-200/60 dark:border-slate-800 pb-2 last:border-0 last:pb-0">
@@ -316,7 +324,7 @@ export function ProductDetailDialog({
                     className="h-11 rounded-xl border bg-surface2 px-4 text-xs font-bold text-ink hover:bg-surface transition-colors cursor-pointer"
                     data-testid="pdp-edit-product-btn"
                   >
-                    Edit Produk
+                    {t("mkt_pdp_edit_btn", "Edit Produk")}
                   </button>
                   {onRequestDelete && (
                     <button
@@ -329,7 +337,7 @@ export function ProductDetailDialog({
                       data-testid="pdp-delete-product-btn"
                     >
                       <Trash2 size={15} />
-                      <span>Hapus</span>
+                      <span>{t("mkt_delete_short", "Hapus")}</span>
                     </button>
                   )}
                 </>
@@ -338,23 +346,23 @@ export function ProductDetailDialog({
                 type="button"
                 disabled={outOfStock}
                 onClick={() => {
-                  onAddToCart(item, variant || item.variants?.[0] || "Standar", qty);
+                  onAddToCart(item, variant || item.variants?.[0] || t("mkt_variant_standard", "Standar"), qty);
                   onClose();
                 }}
                 className="flex-1 min-w-[140px] h-11 rounded-xl border border-brand/30 bg-brand/5 text-brand text-xs sm:text-sm font-bold hover:bg-brand/10 transition-colors flex items-center justify-center gap-2 disabled:opacity-40 cursor-pointer"
                 data-testid="pdp-add-cart-btn"
               >
                 <ShoppingCart size={16} />
-                <span>+ Keranjang</span>
+                <span>{t("mkt_add_to_cart_label", "+ Keranjang")}</span>
               </button>
               <button
                 type="button"
                 disabled={outOfStock}
-                onClick={() => onBuyNow(item, variant || item.variants?.[0] || "Standar", qty)}
+                onClick={() => onBuyNow(item, variant || item.variants?.[0] || t("mkt_variant_standard", "Standar"), qty)}
                 className="flex-1 min-w-[140px] h-11 rounded-xl bg-brand text-white text-xs sm:text-sm font-bold shadow-sm hover:opacity-95 transition-opacity disabled:opacity-40 cursor-pointer"
                 data-testid="pdp-buy-now-btn"
               >
-                {outOfStock ? "Stok Habis" : "Beli Sekarang"}
+                {outOfStock ? t("mkt_sold_out_label", "Stok Habis") : t("mkt_pdp_buy_now_btn", "Beli Sekarang")}
               </button>
             </div>
           </div>
@@ -365,6 +373,7 @@ export function ProductDetailDialog({
 }
 
 export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onDeleted }) {
+  const { t } = useApp();
   const [title, setTitle] = useState("");
   const [price, setPrice] = useState("");
   const [comparePrice, setComparePrice] = useState("");
@@ -382,43 +391,101 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
   const [deleting, setDeleting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
-  useEffect(() => {
-    if (!open) {
-      setConfirmDeleteOpen(false);
-      return;
-    }
+  const listingBaseline = useMemo(() => {
     if (editingItem) {
-      setTitle(editingItem.title || "");
-      setPrice(parseIdrDigits(editingItem.price ?? ""));
-      setComparePrice(editingItem.compare_price ? parseIdrDigits(editingItem.compare_price) : "");
-      setCategory(editingItem.category || "Barang");
-      setCondition(editingItem.condition || "Baru");
-      setStock(String(editingItem.stock ?? 1));
-      setVariantsText(Array.isArray(editingItem.variants) ? editingItem.variants.join(", ") : "");
-      setPickupLocation(editingItem.pickup_location || "");
-      setDescription(editingItem.description || "");
-      setDeliveryOpts(
-        Array.isArray(editingItem.delivery_options) && editingItem.delivery_options.length > 0
-          ? editingItem.delivery_options
-          : ["pickup_office", "desk_delivery"]
-      );
-      setImageFileId(editingItem.image_file_id || null);
-      setImageKey(editingItem.image_key || "seed_charger");
-    } else {
-      setTitle("");
-      setPrice("");
-      setComparePrice("");
-      setCategory("Barang");
-      setCondition("Baru");
-      setStock("1");
-      setVariantsText("");
-      setPickupLocation("");
-      setDescription("");
-      setDeliveryOpts(["pickup_office", "desk_delivery"]);
-      setImageFileId(null);
-      setImageKey("seed_charger");
+      return {
+        title: editingItem.title || "",
+        price: parseIdrDigits(editingItem.price ?? ""),
+        comparePrice: editingItem.compare_price ? parseIdrDigits(editingItem.compare_price) : "",
+        category: editingItem.category || "Barang",
+        condition: editingItem.condition || "Baru",
+        stock: String(editingItem.stock ?? 1),
+        variantsText: Array.isArray(editingItem.variants) ? editingItem.variants.join(", ") : "",
+        pickupLocation: editingItem.pickup_location || "",
+        description: editingItem.description || "",
+        deliveryOpts:
+          Array.isArray(editingItem.delivery_options) && editingItem.delivery_options.length > 0
+            ? editingItem.delivery_options
+            : ["pickup_office", "desk_delivery"],
+        imageFileId: editingItem.image_file_id || null,
+        imageKey: editingItem.image_key || "seed_charger",
+      };
     }
-  }, [open, editingItem]);
+    return {
+      title: "",
+      price: "",
+      comparePrice: "",
+      category: "Barang",
+      condition: "Baru",
+      stock: "1",
+      variantsText: "",
+      pickupLocation: "",
+      description: "",
+      deliveryOpts: ["pickup_office", "desk_delivery"],
+      imageFileId: null,
+      imageKey: "seed_charger",
+    };
+  }, [editingItem]);
+
+  const listingDraftValue = useMemo(
+    () => ({
+      title,
+      price,
+      comparePrice,
+      category,
+      condition,
+      stock,
+      variantsText,
+      pickupLocation,
+      description,
+      deliveryOpts,
+      imageFileId,
+      imageKey,
+    }),
+    [title, price, comparePrice, category, condition, stock, variantsText, pickupLocation, description, deliveryOpts, imageFileId, imageKey]
+  );
+
+  const { clearDraft: clearListingDraft } = useDraftPersistence({
+    scopeKey: open ? `marketplace:product:${editingItem?.id || "new"}` : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && me?.user_id),
+    value: listingDraftValue,
+    baselineValue: listingBaseline,
+    onRestore: (saved) => {
+      const v = saved?.value;
+      if (v && typeof v === "object") {
+        setTitle(typeof v.title === "string" ? v.title : listingBaseline.title);
+        setPrice(typeof v.price === "string" ? v.price : listingBaseline.price);
+        setComparePrice(typeof v.comparePrice === "string" ? v.comparePrice : listingBaseline.comparePrice);
+        setCategory(v.category || listingBaseline.category);
+        setCondition(v.condition || listingBaseline.condition);
+        setStock(typeof v.stock === "string" ? v.stock : listingBaseline.stock);
+        setVariantsText(typeof v.variantsText === "string" ? v.variantsText : listingBaseline.variantsText);
+        setPickupLocation(typeof v.pickupLocation === "string" ? v.pickupLocation : listingBaseline.pickupLocation);
+        setDescription(typeof v.description === "string" ? v.description : listingBaseline.description);
+        setDeliveryOpts(Array.isArray(v.deliveryOpts) ? v.deliveryOpts : listingBaseline.deliveryOpts);
+        setImageFileId(v.imageFileId ?? listingBaseline.imageFileId);
+        setImageKey(v.imageKey || listingBaseline.imageKey);
+      } else {
+        setTitle(listingBaseline.title);
+        setPrice(listingBaseline.price);
+        setComparePrice(listingBaseline.comparePrice);
+        setCategory(listingBaseline.category);
+        setCondition(listingBaseline.condition);
+        setStock(listingBaseline.stock);
+        setVariantsText(listingBaseline.variantsText);
+        setPickupLocation(listingBaseline.pickupLocation);
+        setDescription(listingBaseline.description);
+        setDeliveryOpts(listingBaseline.deliveryOpts);
+        setImageFileId(listingBaseline.imageFileId);
+        setImageKey(listingBaseline.imageKey);
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (!open) setConfirmDeleteOpen(false);
+  }, [open]);
 
   const handleUploadPhoto = async (e) => {
     const file = e.target.files?.[0];
@@ -427,11 +494,11 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
     try {
       const up = await uploadFile(file);
       const id = up?.id || up?.file_id || up?.data?.id;
-      if (!id) throw new Error("Gagal mendapatkan ID foto");
+      if (!id) throw new Error(t("mkt_listing_photo_id_err", "Gagal mendapatkan ID foto"));
       setImageFileId(id);
-      toast.success("Foto produk berhasil diunggah!");
+      toast.success(t("mkt_listing_photo_uploaded", "Foto produk berhasil diunggah!"));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah foto produk"));
+      toast.error(errMsg(err, t("mkt_listing_photo_upload_err", "Gagal mengunggah foto produk")));
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -446,8 +513,8 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim()) return toast.error("Judul produk atau jasa wajib diisi.");
-    if (Number(price) < 1000) return toast.error("Harga minimal Rp 1.000.");
+    if (!title.trim()) return toast.error(t("mkt_listing_title_req", "Judul produk atau jasa wajib diisi."));
+    if (Number(price) < 1000) return toast.error(t("mkt_listing_price_min", "Harga minimal Rp 1.000."));
 
     const payload = {
       title: title.trim(),
@@ -477,11 +544,11 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
           rating_avg: 0,
           rating_count: 0,
           seller_id: me?.user_id,
-          seller_name: me?.name || "Saya",
+          seller_name: me?.name || t("mkt_actor_self", "Saya"),
           seller_department: me?.department || "Workspace",
           seller: {
             user_id: me?.user_id,
-            name: me?.name || "Saya",
+            name: me?.name || t("mkt_actor_self", "Saya"),
             avatar: me?.avatar || me?.picture || "",
             department: me?.department || "Workspace",
           },
@@ -491,9 +558,14 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
         };
 
     // 0ms optimistic update + close dialog immediately
+    clearListingDraft();
     onSaved?.(optimisticListing);
     onClose();
-    toast.success(editingItem ? "Produk berhasil diperbarui!" : "Produk berhasil ditayangkan ke Marketplace!");
+    toast.success(
+      editingItem
+        ? t("mkt_listing_updated_toast", "Produk berhasil diperbarui!")
+        : t("mkt_listing_published_toast", "Produk berhasil ditayangkan ke Marketplace!")
+    );
 
     setSaving(true);
     try {
@@ -505,7 +577,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
         onSaved?.(data, optimisticListing.id);
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan produk"));
+      toast.error(errMsg(err, t("mkt_listing_save_err", "Gagal menyimpan produk")));
       onSaved?.();
     } finally {
       setSaving(false);
@@ -520,12 +592,12 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
     markMarketplaceListingDeleted(targetId, me?.user_id);
     onDeleted?.(targetId);
     onClose();
-    toast.success("Produk berhasil dihapus dari Marketplace.");
+    toast.success(t("mkt_toast_deleted_listing", "Produk berhasil dihapus dari Marketplace."));
     setDeleting(true);
     try {
       await api.delete(`/marketplace/listings/${targetId}`);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menghapus produk"));
+      toast.error(errMsg(err, t("mkt_err_delete_listing", "Gagal menghapus produk")));
     } finally {
       setDeleting(false);
     }
@@ -538,10 +610,10 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
       <DialogContent className="max-w-2xl p-0 bg-surface rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 max-h-[90dvh] flex flex-col gap-0 overflow-hidden">
         <DialogHeader className="px-5 pt-5 pb-3 border-b text-left pr-10">
           <DialogTitle className="text-lg font-extrabold text-ink">
-            {editingItem ? "Edit Produk / Jasa" : "Jual Barang atau Jasa"}
+            {editingItem ? t("mkt_listing_edit_title", "Edit Produk / Jasa") : t("mkt_listing_create_title", "Jual Barang atau Jasa")}
           </DialogTitle>
           <DialogDescription className="text-xs text-sub">
-            Tawarkan produk preloved, makanan, elektronik, atau keahlian ke sesama rekan kantor.
+            {t("mkt_listing_form_subtitle", "Tawarkan produk preloved, makanan, elektronik, atau keahlian ke sesama rekan kantor.")}
           </DialogDescription>
         </DialogHeader>
 
@@ -557,7 +629,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
               <div className="flex flex-wrap items-center gap-2">
                 <label className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white cursor-pointer hover:opacity-90">
                   <Upload size={14} />
-                  <span>{uploading ? "Mengunggah..." : "Unggah Foto Produk"}</span>
+                  <span>{uploading ? t("mkt_uploading", "Mengunggah...") : t("mkt_listing_upload_photo_btn", "Unggah Foto Produk")}</span>
                   <input type="file" accept="image/*" hidden onChange={handleUploadPhoto} />
                 </label>
                 {imageFileId && (
@@ -566,11 +638,11 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                     onClick={() => setImageFileId(null)}
                     className="h-9 rounded-xl border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
                   >
-                    Pakai Template
+                    {t("mkt_listing_use_template_btn", "Pakai Template")}
                   </button>
                 )}
               </div>
-              <p className="text-[11px] font-semibold text-sub">Atau pilih ilustrasi cepat:</p>
+              <p className="text-[11px] font-semibold text-sub">{t("mkt_listing_quick_preset_hint", "Atau pilih ilustrasi cepat:")}</p>
               <div className="flex flex-wrap gap-1.5">
                 {STUDIO_PRODUCT_PRESETS.map((p) => (
                   <button
@@ -586,7 +658,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                         : "bg-surface text-sub hover:text-ink"
                     }`}
                   >
-                    {p.label}
+                    {p.labelKey ? t(p.labelKey, p.label) : p.label}
                   </button>
                 ))}
               </div>
@@ -594,12 +666,12 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-bold text-sub">Nama Produk / Jasa *</label>
+            <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_name_label", "Nama Produk / Jasa *")}</label>
             <input
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="Contoh: Tumbler Corkcicle 16oz Matte Black"
+              placeholder={t("mkt_listing_name_placeholder", "Contoh: Tumbler Corkcicle 16oz Matte Black")}
               className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none focus:border-brand"
               data-testid="listing-title-input"
             />
@@ -607,7 +679,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="col-span-1 sm:col-span-2">
-              <label className="mb-1 block text-xs font-bold text-sub">Harga Jual (Rp) *</label>
+              <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_price_label", "Harga Jual (Rp) *")}</label>
               <IdrCurrencyInput
                 required
                 value={price}
@@ -618,7 +690,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-sub">Harga Coret</label>
+              <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_compare_price_label", "Harga Coret")}</label>
               <IdrCurrencyInput
                 value={comparePrice}
                 onValueChange={setComparePrice}
@@ -627,7 +699,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-sub">Stok *</label>
+              <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_stock_label", "Stok *")}</label>
               <input
                 type="number"
                 required
@@ -643,7 +715,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-bold text-sub">Kategori</label>
+              <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_category_label", "Kategori")}</label>
               <Select value={category} onValueChange={setCategory}>
                 <SelectTrigger className="h-10 w-full rounded-xl bg-surface2 text-sm">
                   <SelectValue />
@@ -651,14 +723,14 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                 <SelectContent>
                   {MARKETPLACE_CATEGORIES.filter((c) => c !== "Semua").map((c) => (
                     <SelectItem key={c} value={c}>
-                      {c}
+                      {getMarketplaceCategoryLabel(c, t)}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-sub">Kondisi / Tipe</label>
+              <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_condition_label", "Kondisi / Tipe")}</label>
               <Select value={condition} onValueChange={setCondition}>
                 <SelectTrigger className="h-10 w-full rounded-xl bg-surface2 text-sm">
                   <SelectValue />
@@ -666,7 +738,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                 <SelectContent>
                   {PRODUCT_CONDITIONS.map((c) => (
                     <SelectItem key={c} value={c}>
-                      {c}
+                      {getProductConditionLabel(c, t)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -676,27 +748,27 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="mb-1 block text-xs font-bold text-sub">Varian (pisahkan dengan koma)</label>
+              <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_variants_label", "Varian (pisahkan dengan koma)")}</label>
               <input
                 value={variantsText}
                 onChange={(e) => setVariantsText(e.target.value)}
-                placeholder="Mis. Hitam, Putih, Ukuran M"
+                placeholder={t("mkt_listing_variants_placeholder", "Mis. Hitam, Putih, Ukuran M")}
                 className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none focus:border-brand"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-bold text-sub">Lokasi Pengambilan / Meja</label>
+              <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_pickup_label", "Lokasi Pengambilan / Meja")}</label>
               <input
                 value={pickupLocation}
                 onChange={(e) => setPickupLocation(e.target.value)}
-                placeholder="Mis. Meja Engineering Lt. 4"
+                placeholder={t("mkt_listing_pickup_placeholder", "Mis. Meja Engineering Lt. 4")}
                 className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none focus:border-brand"
               />
             </div>
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold text-sub">Opsi Pengiriman / Serah Terima</label>
+            <label className="mb-1.5 block text-xs font-bold text-sub">{t("mkt_listing_delivery_label", "Opsi Pengiriman / Serah Terima")}</label>
             <div className="flex flex-wrap gap-2">
               {DELIVERY_OPTIONS.map((opt) => {
                 const active = deliveryOpts.includes(opt.id);
@@ -709,7 +781,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                       active ? "border-brand bg-brand/10 text-brand" : "bg-surface2 text-sub hover:text-ink"
                     }`}
                   >
-                    {opt.label}
+                    {opt.labelKey ? t(opt.labelKey, opt.label) : opt.label}
                   </button>
                 );
               })}
@@ -717,12 +789,12 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-bold text-sub">Deskripsi Lengkap</label>
+            <label className="mb-1 block text-xs font-bold text-sub">{t("mkt_listing_desc_label", "Deskripsi Lengkap")}</label>
             <textarea
               rows={3}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Jelaskan detail kondisi, kelengkapan, atau jadwal ketersediaan..."
+              placeholder={t("mkt_listing_desc_placeholder", "Jelaskan detail kondisi, kelengkapan, atau jadwal ketersediaan...")}
               className="w-full rounded-xl border bg-surface2 p-3 text-sm outline-none focus:border-brand resize-none"
             />
           </div>
@@ -737,7 +809,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                 data-testid="listing-delete-btn"
               >
                 <Trash2 size={14} />
-                <span>{deleting ? "Menghapus..." : "Hapus Produk"}</span>
+                <span>{deleting ? t("mkt_deleting", "Menghapus...") : t("mkt_delete_product_btn", "Hapus Produk")}</span>
               </button>
             ) : (
               <span />
@@ -748,7 +820,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                 onClick={onClose}
                 className="h-10 rounded-xl border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
               >
-                Batal
+                {t("mkt_cancel_btn", "Batal")}
               </button>
               <button
                 type="submit"
@@ -756,7 +828,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
                 className="h-10 rounded-xl bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
                 data-testid="listing-submit-btn"
               >
-                {saving ? "Menyimpan..." : editingItem ? "Simpan Perubahan" : "Terbitkan Sekarang"}
+                {saving ? t("mkt_saving", "Menyimpan...") : editingItem ? t("mkt_listing_save_changes_btn", "Simpan Perubahan") : t("mkt_listing_publish_btn", "Terbitkan Sekarang")}
               </button>
             </div>
           </DialogFooter>
@@ -774,6 +846,7 @@ export function ListingFormDialog({ open, editingItem, me, onClose, onSaved, onD
 }
 
 export function DeleteProductConfirmDialog({ item, busy = false, onClose, onConfirm }) {
+  const { t } = useApp();
   if (!item) return null;
   const imgSrc = resolveProductImage(item);
 
@@ -790,10 +863,10 @@ export function DeleteProductConfirmDialog({ item, busy = false, onClose, onConf
             </div>
             <div className="space-y-1 pr-4">
               <DialogTitle className="text-base sm:text-lg font-extrabold text-ink leading-snug">
-                Apakah Anda yakin ingin menghapus produk Anda?
+                {t("mkt_delete_confirm_title", "Apakah Anda yakin ingin menghapus produk Anda?")}
               </DialogTitle>
               <DialogDescription className="text-xs text-sub leading-relaxed">
-                Produk yang dihapus akan hilang secara permanen dari katalog Marketplace dan tidak dapat dikembalikan.
+                {t("mkt_delete_confirm_desc", "Produk yang dihapus akan hilang secara permanen dari katalog Marketplace dan tidak dapat dikembalikan.")}
               </DialogDescription>
             </div>
           </div>
@@ -812,7 +885,7 @@ export function DeleteProductConfirmDialog({ item, busy = false, onClose, onConf
                 {formatIDR(item.price)}
               </p>
               <p className="text-[11px] text-sub truncate">
-                {item.category || "Barang"} · Stok: {item.stock ?? 0}
+                {getMarketplaceCategoryLabel(item.category || "Barang", t)} · {t("mkt_stock_prefix", "Stok:")} {item.stock ?? 0}
               </p>
             </div>
           </div>
@@ -825,7 +898,7 @@ export function DeleteProductConfirmDialog({ item, busy = false, onClose, onConf
               className="h-10 rounded-xl border bg-surface px-4 text-xs font-bold text-sub hover:text-ink hover:bg-surface2 transition-colors cursor-pointer"
               data-testid="cancel-delete-product-btn"
             >
-              Batal
+              {t("mkt_cancel_btn", "Batal")}
             </button>
             <button
               type="button"
@@ -835,7 +908,7 @@ export function DeleteProductConfirmDialog({ item, busy = false, onClose, onConf
               data-testid="confirm-delete-product-btn"
             >
               <Trash2 size={14} />
-              <span>{busy ? "Menghapus..." : "Ya, Hapus Produk"}</span>
+              <span>{busy ? t("mkt_deleting", "Menghapus...") : t("mkt_delete_confirm_yes_btn", "Ya, Hapus Produk")}</span>
             </button>
           </DialogFooter>
         </div>

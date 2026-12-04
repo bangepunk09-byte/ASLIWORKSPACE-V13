@@ -14,6 +14,8 @@ import { CheckpointPresetBar } from "./Checkpoints";
 import { playSound } from "../../lib/sound";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { formatSmartLinkMarkdown, normalizeExplicitLinkInput, parseLinkEntry, resolveSmartLinkMeta } from "../../lib/smartLinks";
+import { useDraftPersistence } from "../../hooks/useDraft";
+import { clearDraft, readDraft } from "../../lib/draftStorage";
 
 const todayYmd = () => {
   const d = new Date();
@@ -75,6 +77,7 @@ function CheckpointCreator({
   checkpoints = [],
   onChange,
   members,
+  pendingIds = [],
   emptyMessage,
   defaultPic = null,
   department = "",
@@ -183,6 +186,7 @@ function CheckpointCreator({
                     <UserSelect
                       value={c.assignee_id || (!c.unassigned ? defaultPic : null)}
                       ids={members}
+                      pendingIds={pendingIds}
                       emptyMessage={emptyMessage}
                       onChange={(v) =>
                         onChange(
@@ -239,6 +243,7 @@ function CheckpointCreator({
           <UserSelect
             value={pic}
             ids={members}
+            pendingIds={pendingIds}
             emptyMessage={emptyMessage}
             onChange={setPic}
             placeholder={tr("cp_pic_ph", "PIC")}
@@ -278,8 +283,39 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
   const [link, setLink] = useState("");
   const [more, setMore] = useState(false);
   const [busy, setBusy] = useState(false);
+  const taskDraftScope = preset?.conversation_id
+    ? `task:create:conv:${preset.conversation_id}`
+    : preset?.project_id
+    ? `task:create:proj:${preset.project_id}`
+    : "task:create";
   const setAtt = (fn) => setF((x) => ({ ...x, attachments: fn(x.attachments) }));
   const { pick, input } = useUploader(setAtt);
+
+  const hasTaskDraftContent = (val) => {
+    if (!val || typeof val !== "object") return false;
+    return Boolean(
+      String(val.title || "").trim() ||
+      String(val.description || "").replace(/<[^>]*>/g, "").trim() ||
+      (Array.isArray(val.checkpoints) && val.checkpoints.length > 0) ||
+      (Array.isArray(val.links) && val.links.length > 0) ||
+      (Array.isArray(val.attachments) && val.attachments.length > 0) ||
+      String(val.link_url || "").trim() ||
+      String(val.estimate || "").trim()
+    );
+  };
+
+  const { clearDraft: clearTaskCreateDraft } = useDraftPersistence({
+    scopeKey: open ? taskDraftScope : null,
+    userId: me?.user_id,
+    value: f,
+    enabled: Boolean(open && me?.user_id),
+    isDirty: hasTaskDraftContent,
+    onRestore: (saved) => {
+      if (saved && saved.value && typeof saved.value === "object") {
+        setF((prev) => ({ ...prev, ...saved.value }));
+      }
+    },
+  });
 
   const humanUsers = useMemo(() => getHumanUsers(users), [users]);
 
@@ -307,7 +343,8 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
       boardId: resolvedBoardId,
       projectId: initialObj.project_id,
       department: resolvedDept,
-      users
+      users,
+      tr
     });
     const allowedSet = new Set(scope.ids);
     let nextAssignees = (initialObj.assignee_ids || []).filter((uid) => allowedSet.has(uid));
@@ -352,7 +389,11 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
       next.status = requestedStatus && divStatuses.some((s) => s.key === requestedStatus)
         ? requestedStatus
         : (divStatuses?.[0]?.key || "todo");
-      setF(next);
+      const savedDraft = !preset ? readDraft(taskDraftScope, { userId: me?.user_id }) : null;
+      const mergedDraft = savedDraft?.value && typeof savedDraft.value === "object"
+        ? { ...next, ...savedDraft.value }
+        : next;
+      setF(mergedDraft);
       setMore(false);
       api.get("/boards").then((r) => {
         const list = Array.isArray(r.data) ? r.data : [];
@@ -377,9 +418,10 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
         boardId: f.board_id,
         projectId: f.project_id,
         department: f.department,
-        users
+        users,
+        tr
       }),
-    [boards, f.board_id, f.project_id, f.department, users]
+    [boards, f.board_id, f.project_id, f.department, users, tr]
   );
   const members = assigneeScope.ids;
 
@@ -435,11 +477,13 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
       const invited = Array.isArray(data?.newly_invited_assignees) ? data.newly_invited_assignees : [];
       if (invited.length > 0) {
         const names = invited.map((x) => x.name).filter(Boolean).join(", ");
-        toast.success(`Tugas ${data.number_str || ""} dibuat. Konfirmasi penugasan telah dikirim melalui pesan langsung ke ${names}.`);
+        toast.success(`Tugas ${data.number_str || ""} dibuat & PIC ditambahkan (${names}). Konfirmasi dikirim via pesan langsung.`);
       } else {
         toast.success(`Tugas ${data.number_str || ""} berhasil dibuat!`);
       }
       playSound("task_create");
+      clearTaskCreateDraft();
+      clearDraft(taskDraftScope, { userId: me?.user_id });
       onOpenChange(false);
       onCreated?.(data);
     } catch (er) { toast.error(errMsg(er)); }
@@ -449,7 +493,22 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent className="w-full max-w-full overflow-y-auto overflow-x-hidden bg-surface p-0 sm:max-w-3xl" data-testid="task-create-panel">
         <form onSubmit={submit} className="flex min-h-full w-full max-w-full min-w-0 flex-col overflow-x-hidden">
-          <SheetHeader className="border-b px-4 py-3.5 sm:p-5"><SheetTitle>{tr("task_create_title", "Buat Tugas Baru")}</SheetTitle></SheetHeader>
+          <SheetHeader className="flex flex-row items-center justify-between border-b px-4 py-3.5 sm:p-5">
+            <SheetTitle>{tr("task_create_title", "Buat Tugas Baru")}</SheetTitle>
+            {hasTaskDraftContent(f) && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearTaskCreateDraft();
+                  setF(applyBoardDefaults(blank(me, defaults), boards));
+                }}
+                className="text-xs font-semibold text-sub hover:text-rose-600 transition-colors cursor-pointer"
+                data-testid="task-create-clear-draft-btn"
+              >
+                {tr("draft_reset_form", "Reset draf")}
+              </button>
+            )}
+          </SheetHeader>
           <div className="flex-1 w-full max-w-full min-w-0 space-y-4 p-4 sm:p-5 overflow-x-hidden">
             <input autoFocus value={f.title} onChange={set("title")} placeholder={tr("task_create_title_ph", "Judul tugas...")} className="w-full bg-transparent text-xl sm:text-2xl font-bold outline-none placeholder:text-sub" data-testid="task-title-input" />
             <RichEditor value={f.description} onChange={set("description")} testid="task-description-editor" />
@@ -495,7 +554,8 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                     boardId: bid,
                     projectId: nextProjectId || f.project_id,
                     department: nextDept,
-                    users
+                    users,
+                    tr
                   });
                   const allowedSet = new Set(nextScope.ids);
                   setF((prev) => {
@@ -560,27 +620,41 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
             </Row>
 
             <Row label={tr("task_field_assignee", "Assignee")}>
-              <MultiUserSelect
-                value={f.assignee_ids || (f.assignee_id ? [f.assignee_id] : [])}
-                onChange={(ids) =>
-                  setF((prev) => {
-                    const prevPrimary = prev.assignee_ids?.[0] || prev.assignee_id || null;
-                    const nextPrimary = ids[0] || null;
-                    const updatedCps = (prev.checkpoints || []).map((c) => {
-                      if (!c || c.unassigned) return c;
-                      if (!c.assignee_id || (prevPrimary && c.assignee_id === prevPrimary && nextPrimary && !ids.includes(c.assignee_id))) {
-                        return { ...c, assignee_id: nextPrimary };
+              {(() => {
+                const selectedAssignees = f.assignee_ids || (f.assignee_id ? [f.assignee_id] : []);
+                const pendingOtherIds = selectedAssignees.filter((uid) => uid && me?.user_id && uid !== me.user_id);
+                return (
+                  <div className="space-y-1">
+                    <MultiUserSelect
+                      value={selectedAssignees}
+                      onChange={(ids) =>
+                        setF((prev) => {
+                          const prevPrimary = prev.assignee_ids?.[0] || prev.assignee_id || null;
+                          const nextPrimary = ids[0] || null;
+                          const updatedCps = (prev.checkpoints || []).map((c) => {
+                            if (!c || c.unassigned) return c;
+                            if (!c.assignee_id || (prevPrimary && c.assignee_id === prevPrimary && nextPrimary && !ids.includes(c.assignee_id))) {
+                              return { ...c, assignee_id: nextPrimary };
+                            }
+                            return c;
+                          });
+                          return { ...prev, assignee_ids: ids, assignee_id: nextPrimary, checkpoints: updatedCps };
+                        })
                       }
-                      return c;
-                    });
-                    return { ...prev, assignee_ids: ids, assignee_id: nextPrimary, checkpoints: updatedCps };
-                  })
-                }
-                ids={members}
-                scopeLabel={assigneeScope.scopeLabel}
-                emptyMessage={assigneeScope.emptyMessage}
-                testid="task-assignee-select"
-              />
+                      ids={members}
+                      pendingIds={pendingOtherIds}
+                      scopeLabel={assigneeScope.scopeLabel}
+                      emptyMessage={assigneeScope.emptyMessage}
+                      testid="task-assignee-select"
+                    />
+                    {pendingOtherIds.length > 0 && (
+                      <p className="px-0.5 text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                        Nama berwarna oranye akan menunggu konfirmasi DM dari rekan terkait.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </Row>
             <Row label={tr("task_field_priority", "Prioritas")}><PrioritySelect value={f.priority} onChange={set("priority")} testid="task-priority-select" /></Row>
             <Row label={tr("task_field_start_date", "Tanggal Mulai")} hint={tr("task_field_start_date_hint", "Otomatis tgl dibuat")}><DatePicker value={f.start_date} onChange={(val) => set("start_date")(val || todayYmd())} placeholder={tr("task_start_date_ph", "Otomatis hari ini")} className={inp} data-testid="task-start-date-input" /></Row>
@@ -592,6 +666,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                 checkpoints={f.checkpoints}
                 onChange={set("checkpoints")}
                 members={members}
+                pendingIds={(f.checkpoints || []).map((c) => c?.assignee_id).concat(f.assignee_ids || []).filter((uid) => uid && me?.user_id && uid !== me.user_id)}
                 emptyMessage={assigneeScope.emptyMessage}
                 defaultPic={f.assignee_ids?.[0] || f.assignee_id || null}
                 department={f.department || activeTargetBoard?.department || ""}

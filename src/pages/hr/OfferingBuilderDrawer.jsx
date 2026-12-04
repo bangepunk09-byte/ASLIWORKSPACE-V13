@@ -26,8 +26,8 @@ import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
 import {
-  EMPLOYMENT_OPTIONS,
-  EMPLOYMENT_LABELS,
+  getLocalizedEmploymentOptions,
+  getLocalizedEmploymentLabel,
   formatRupiah,
   parseCurrencyInput,
   formatShortDateId,
@@ -38,6 +38,7 @@ import {
   buildOfferingWhatsAppUrl,
   buildOfferingDocumentHtml,
 } from "../../lib/hrUtils";
+import { useDraftPersistence, mergeRestoredForm } from "../../hooks/useDraft";
 
 function pctDiff(target, base) {
   if (!base || base <= 0) return null;
@@ -64,8 +65,9 @@ export default function OfferingBuilderDrawer({
   existingOfferings = [],
   onOfferingUpdated,
 }) {
-  const { ws } = useApp();
+  const { ws, me, t } = useApp();
   const workspaceName = String(ws?.name || "ASLI Workspace").trim();
+  const employmentOptions = useMemo(() => getLocalizedEmploymentOptions(t), [t]);
 
   const latestOffer = useMemo(() => {
     if (!Array.isArray(existingOfferings) || !existingOfferings.length) return null;
@@ -100,8 +102,8 @@ export default function OfferingBuilderDrawer({
   const [customSubject, setCustomSubject] = useState("");
   const [customMessage, setCustomMessage] = useState("");
 
-  useEffect(() => {
-    if (!open || !candidate) return;
+  const offeringBaseline = useMemo(() => {
+    if (!candidate) return null;
     const baseOffer = latestOffer;
     const defaultExpiry = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10);
     const defaultStatus = baseOffer?.employment_status || "Probation";
@@ -123,30 +125,65 @@ export default function OfferingBuilderDrawer({
       allowances: Array.isArray(baseOffer?.allowances)
         ? baseOffer.allowances.map((a) => ({ label: a.label || "", amount: Number(a.amount) || 0 }))
         : [
-            { label: "Tunjangan Transport", amount: 0 },
-            { label: "Tunjangan Makan", amount: 0 },
+            { label: t("hr_offering_default_transport", "Tunjangan Transport"), amount: 0 },
+            { label: t("hr_offering_default_meal", "Tunjangan Makan"), amount: 0 },
           ],
       start_date: defaultStart,
       expires_at: baseOffer?.valid_until || baseOffer?.expires_at || defaultExpiry,
       notes: baseOffer?.benefits_note ?? baseOffer?.notes ?? "",
     };
-    setActiveOffering(baseOffer || null);
-    setForm(initialForm);
-    setCustomSubject(
-      `Penawaran Kerja (Offering Letter) — ${initialForm.position || "Posisi Baru"} di ${workspaceName}`
-    );
-    setCustomMessage(
-      baseOffer?.message_to_candidate ||
-        buildOfferingShareMessage({ candidate, form: initialForm, workspaceName })
-    );
-  }, [open, candidate, latestOffer, divisions, workspaceName]);
+    const posLabel = initialForm.position || t("hr_default_new_position", "Posisi Baru");
+    return {
+      form: initialForm,
+      customSubject: t("hr_offering_email_subject", "Penawaran Kerja (Offering Letter) — {position} di {workspace}")
+        .replace(/\{position\}/g, posLabel)
+        .replace(/\{workspace\}/g, workspaceName),
+      customMessage:
+        baseOffer?.message_to_candidate ||
+        buildOfferingShareMessage({ candidate, form: initialForm, workspaceName, t }),
+    };
+  }, [candidate, latestOffer, divisions, workspaceName, t]);
+
+  const offeringDraftValue = useMemo(
+    () => ({ form, customSubject, customMessage }),
+    [form, customSubject, customMessage]
+  );
+
+  const { clearDraft: clearOfferingDraft } = useDraftPersistence({
+    scopeKey: open && candidate?.id ? `hr:offering:${candidate.id}` : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && candidate?.id && me?.user_id && offeringBaseline),
+    value: offeringDraftValue,
+    baselineValue: offeringBaseline || undefined,
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object" && offeringBaseline) {
+        setForm(mergeRestoredForm(offeringBaseline.form, saved.value.form));
+        setCustomSubject(
+          typeof saved.value.customSubject === "string"
+            ? saved.value.customSubject
+            : offeringBaseline.customSubject
+        );
+        setCustomMessage(
+          typeof saved.value.customMessage === "string"
+            ? saved.value.customMessage
+            : offeringBaseline.customMessage
+        );
+      } else if (offeringBaseline) {
+        setForm(offeringBaseline.form);
+        setCustomSubject(offeringBaseline.customSubject);
+        setCustomMessage(offeringBaseline.customMessage);
+      }
+      setActiveOffering(latestOffer || null);
+    },
+  });
 
   const needsContractPeriod = isContractOrProbation(form.employment_status);
-  const periodLabel = getContractPeriodLabel(form.employment_status);
+  const periodLabel = getContractPeriodLabel(form.employment_status, t);
   const contractErr = validateContractDatesClient(
     form.employment_status,
     form.contract_start,
-    form.contract_end
+    form.contract_end,
+    t
   );
 
   const prevSalary = Number(form.previous_salary) || 0;
@@ -183,8 +220,8 @@ export default function OfferingBuilderDrawer({
   );
 
   const autoShareMessage = useMemo(
-    () => buildOfferingShareMessage({ candidate, form, workspaceName }),
-    [candidate, form, workspaceName]
+    () => buildOfferingShareMessage({ candidate, form, workspaceName, t }),
+    [candidate, form, workspaceName, t]
   );
 
   const waOfferUrl = useMemo(
@@ -237,7 +274,7 @@ export default function OfferingBuilderDrawer({
 
   const validateOfferingForm = () => {
     if (baseSalary <= 0) {
-      toast.error("Masukkan nominal gaji pokok yang ditawarkan terlebih dahulu.");
+      toast.error(t("hr_offering_err_base_salary", "Masukkan nominal gaji pokok yang ditawarkan terlebih dahulu."));
       return false;
     }
     if (contractErr) {
@@ -276,16 +313,17 @@ export default function OfferingBuilderDrawer({
       const { data } = await api.post(`/hr/candidates/${candidate.id}/offerings`, payload);
       const created = data?.offering || (data?.id ? data : null);
       if (created) {
+        clearOfferingDraft();
         setActiveOffering(created);
         onOfferingUpdated?.();
         if (!silent) {
-          toast.success("Draft Offering Letter disimpan.");
+          toast.success(t("hr_offering_toast_draft_saved", "Draft Offering Letter disimpan."));
         }
         return created;
       }
       return null;
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan dokumen offering"));
+      toast.error(errMsg(err, t("hr_offering_err_save", "Gagal menyimpan dokumen offering")));
       return null;
     } finally {
       setSaving(false);
@@ -306,8 +344,9 @@ export default function OfferingBuilderDrawer({
       form,
       workspaceName,
       docRef: docRefNo,
+      t,
     });
-    const safeSlug = String(candidate?.name || "Kandidat")
+    const safeSlug = String(candidate?.name || t("hr_default_candidate_name", "Kandidat"))
       .trim()
       .replace(/[^a-zA-Z0-9_-]+/g, "_")
       .replace(/^_+|_+$/g, "");
@@ -320,7 +359,7 @@ export default function OfferingBuilderDrawer({
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    toast.success("Dokumen Offering Letter interaktif berhasil diunduh.");
+    toast.success(t("hr_offering_toast_downloaded", "Dokumen Offering Letter interaktif berhasil diunduh."));
     await saveOfferingSnapshot({ silent: true });
   };
 
@@ -343,7 +382,7 @@ export default function OfferingBuilderDrawer({
       e.preventDefault();
       return;
     }
-    toast.success("Membuka WhatsApp dengan pesan penawaran otomatis.");
+    toast.success(t("hr_offering_toast_wa_opening", "Membuka WhatsApp dengan pesan penawaran otomatis."));
     saveOfferingSnapshot({ silent: true }).then((saved) => {
       if (saved?.id) {
         api
@@ -359,13 +398,16 @@ export default function OfferingBuilderDrawer({
 
   const handleOpenSendConfirmation = async () => {
     if (!candidate?.email || !String(candidate.email).includes("@")) {
-      toast.error("Kandidat belum memiliki alamat email yang valid. Lengkapi email kandidat terlebih dahulu.");
+      toast.error(t("hr_offering_err_no_email", "Kandidat belum memiliki alamat email yang valid. Lengkapi email kandidat terlebih dahulu."));
       return;
     }
     const saved = await saveOfferingSnapshot({ silent: true });
     if (!saved) return;
+    const posLabel = saved.position || form.position || candidate.position;
     setCustomSubject(
-      `Penawaran Kerja (Offering Letter) — ${saved.position || form.position || candidate.position} di ${workspaceName}`
+      t("hr_offering_email_subject", "Penawaran Kerja (Offering Letter) — {position} di {workspace}")
+        .replace(/\{position\}/g, posLabel)
+        .replace(/\{workspace\}/g, workspaceName)
     );
     setCustomMessage(autoShareMessage);
     setPreviewOpen(false);
@@ -378,12 +420,12 @@ export default function OfferingBuilderDrawer({
     try {
       let gmailToken = getGmailAccessToken();
       if (!gmailToken) {
-        toast.info("Menghubungkan akun Gmail Anda untuk mengirim dokumen offering...");
+        toast.info(t("hr_offering_toast_gmail_connecting", "Menghubungkan akun Gmail Anda untuk mengirim dokumen offering..."));
         const authRes = await googleGmailOAuthSignIn();
         gmailToken = authRes?.accessToken || getGmailAccessToken();
       }
       if (!gmailToken) {
-        toast.error("Izin Gmail diperlukan untuk mengirim email offering.");
+        toast.error(t("hr_offering_err_gmail_perm", "Izin Gmail diperlukan untuk mengirim email offering."));
         setSendingEmail(false);
         return;
       }
@@ -399,20 +441,26 @@ export default function OfferingBuilderDrawer({
       try {
         const { data } = await sendWithToken(gmailToken);
         if (data?.offering) setActiveOffering(data.offering);
-        toast.success(`Dokumen Offering berhasil dikirim via Gmail ke ${candidate.email}`);
+        toast.success(
+          t("hr_offering_toast_gmail_sent", "Dokumen Offering berhasil dikirim via Gmail ke {email}")
+            .replace(/\{email\}/g, candidate.email)
+        );
         setConfirmSendOpen(false);
         onOfferingUpdated?.();
       } catch (firstErr) {
         const status = firstErr?.response?.status;
         if (status === 401 || status === 403 || firstErr?.response?.data?.gmail_auth_expired) {
           clearGmailAuth();
-          toast.info("Sesi Gmail berakhir, silakan autentikasi ulang...");
+          toast.info(t("hr_offering_toast_gmail_reauth", "Sesi Gmail berakhir, silakan autentikasi ulang..."));
           const reAuth = await googleGmailOAuthSignIn();
           const freshToken = reAuth?.accessToken || getGmailAccessToken();
           if (!freshToken) throw firstErr;
           const { data } = await sendWithToken(freshToken);
           if (data?.offering) setActiveOffering(data.offering);
-          toast.success(`Dokumen Offering berhasil dikirim via Gmail ke ${candidate.email}`);
+          toast.success(
+            t("hr_offering_toast_gmail_sent", "Dokumen Offering berhasil dikirim via Gmail ke {email}")
+              .replace(/\{email\}/g, candidate.email)
+          );
           setConfirmSendOpen(false);
           onOfferingUpdated?.();
         } else {
@@ -420,7 +468,7 @@ export default function OfferingBuilderDrawer({
         }
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengirim email offering melalui Gmail."));
+      toast.error(errMsg(err, t("hr_offering_err_gmail_send", "Gagal mengirim email offering melalui Gmail.")));
     } finally {
       setSendingEmail(false);
     }
@@ -441,23 +489,23 @@ export default function OfferingBuilderDrawer({
               <div className="min-w-0">
                 <SheetTitle className="text-base font-bold text-ink flex items-center gap-2">
                   <Calculator size={17} className="text-brand shrink-0" />
-                  <span>Offering Letter &amp; Paket Kompensasi</span>
+                  <span>{t("hr_offering_drawer_title", "Offering Letter & Paket Kompensasi")}</span>
                 </SheetTitle>
                 <SheetDescription className="text-xs text-sub mt-0.5 truncate">
-                  {candidate.name} · {candidate.email || "Email belum diisi"} · {candidate.position}
+                  {candidate.name} · {candidate.email || t("hr_email_unset", "Email belum diisi")} · {candidate.position}
                 </SheetDescription>
               </div>
               {activeOffering?.status && (
                 <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-sub border border-border rounded-md px-2 py-0.5 tabular-nums">
                   {activeOffering.status === "sent"
-                    ? "Terkirim"
+                    ? t("hr_offer_status_sent", "Terkirim")
                     : activeOffering.status === "accepted"
-                    ? "Diterima"
+                    ? t("hr_offer_status_accepted", "Diterima")
                     : activeOffering.status === "negotiating"
-                    ? "Negosiasi"
+                    ? t("hr_offer_status_negotiating", "Negosiasi")
                     : activeOffering.status === "declined"
-                    ? "Ditolak"
-                    : "Draft"}
+                    ? t("hr_offer_status_declined", "Ditolak")
+                    : t("hr_offer_status_draft", "Draft")}
                 </span>
               )}
             </div>
@@ -484,14 +532,14 @@ export default function OfferingBuilderDrawer({
                     <XCircle size={14} />
                   )}
                   <span>
-                    Respon Kandidat Terakhir:{" "}
+                    {t("hr_offering_last_resp_label", "Respon Kandidat Terakhir:")}{" "}
                     {latestOffer.status === "accepted"
-                      ? "Offering Diterima"
+                      ? t("hr_offering_resp_accepted", "Offering Diterima")
                       : latestOffer.status === "negotiating"
-                      ? `Mengajukan Counter-Offer ${formatRupiah(
+                      ? `${t("hr_offering_resp_counter", "Mengajukan Counter-Offer")} ${formatRupiah(
                           latestOffer.counter_offer_salary || latestOffer.counter_offer_amount
                         )}`
-                      : "Offering Ditolak"}
+                      : t("hr_offering_resp_declined", "Offering Ditolak")}
                   </span>
                 </div>
                 {(latestOffer.candidate_response_note || latestOffer.candidate_feedback) && (
@@ -507,10 +555,10 @@ export default function OfferingBuilderDrawer({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                    Preview Box Komparasi Gaji
+                    {t("hr_offering_comp_box_title", "Preview Box Komparasi Gaji")}
                   </p>
                   <p className="text-xs text-sub mt-0.5">
-                    Perhitungan otomatis gaji sebelumnya vs ekspektasi vs penawaran
+                    {t("hr_offering_comp_box_sub", "Perhitungan otomatis gaji sebelumnya vs ekspektasi vs penawaran")}
                   </p>
                 </div>
                 <div className="inline-flex rounded-lg border border-border bg-surface p-0.5 text-[11px] font-semibold">
@@ -521,7 +569,7 @@ export default function OfferingBuilderDrawer({
                       periodMode === "monthly" ? "bg-brand text-white" : "text-sub hover:text-ink"
                     }`}
                   >
-                    Bulanan
+                    {t("hr_offering_period_monthly", "Bulanan")}
                   </button>
                   <button
                     type="button"
@@ -530,14 +578,14 @@ export default function OfferingBuilderDrawer({
                       periodMode === "annual" ? "bg-brand text-white" : "text-sub hover:text-ink"
                     }`}
                   >
-                    Tahunan (13x)
+                    {t("hr_offering_period_annual_13x", "Tahunan (13x)")}
                   </button>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="rounded-lg border border-border bg-surface p-3">
-                  <p className="text-[11px] font-medium text-sub">Gaji Sebelumnya</p>
+                  <p className="text-[11px] font-medium text-sub">{t("hr_offering_field_prev_salary", "Gaji Sebelumnya")}</p>
                   <p className="mt-1 text-base font-extrabold text-ink tabular-nums">
                     {formatRupiah(dispPrev)}
                   </p>
@@ -550,7 +598,7 @@ export default function OfferingBuilderDrawer({
                 </div>
 
                 <div className="rounded-lg border border-border bg-surface p-3">
-                  <p className="text-[11px] font-medium text-sub">Ekspektasi Kandidat</p>
+                  <p className="text-[11px] font-medium text-sub">{t("hr_offering_field_expected_salary", "Ekspektasi Kandidat")}</p>
                   <p className="mt-1 text-base font-extrabold text-ink tabular-nums">
                     {formatRupiah(dispExpected)}
                   </p>
@@ -563,7 +611,7 @@ export default function OfferingBuilderDrawer({
                 </div>
 
                 <div className="rounded-lg border border-brand/40 bg-brand/[0.04] p-3">
-                  <p className="text-[11px] font-semibold text-brand">Penawaran Perusahaan</p>
+                  <p className="text-[11px] font-semibold text-brand">{t("hr_offering_company_offer", "Penawaran Perusahaan")}</p>
                   <p className="mt-1 text-base font-extrabold text-brand tabular-nums">
                     {formatRupiah(dispOffered)}
                   </p>
@@ -578,7 +626,7 @@ export default function OfferingBuilderDrawer({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1 text-xs">
                 <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3 py-2">
-                  <span className="text-sub">vs Gaji Sebelumnya</span>
+                  <span className="text-sub">{t("hr_offering_vs_prev_salary", "vs Gaji Sebelumnya")}</span>
                   <span
                     className={`font-bold tabular-nums ${
                       diffVsPrev >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-rose-600 dark:text-rose-400"
@@ -588,7 +636,7 @@ export default function OfferingBuilderDrawer({
                   </span>
                 </div>
                 <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-3 py-2">
-                  <span className="text-sub">vs Ekspektasi</span>
+                  <span className="text-sub">{t("hr_offering_vs_expected", "vs Ekspektasi")}</span>
                   <span
                     className={`font-bold tabular-nums ${
                       diffVsExp >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"
@@ -603,16 +651,16 @@ export default function OfferingBuilderDrawer({
             {/* Position & Contract Details */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Posisi Ditawarkan</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_label_position", "Posisi Ditawarkan")}</label>
                 <input
                   value={form.position}
                   onChange={(e) => setForm((p) => ({ ...p, position: e.target.value }))}
-                  placeholder="mis. Senior Product Designer"
+                  placeholder={t("hr_offering_ph_position", "mis. Senior Product Designer")}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm text-ink outline-none focus:border-brand"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Divisi</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_field_division", "Divisi")}</label>
                 <AppSelect
                   value={form.department}
                   onChange={(e) => setForm((p) => ({ ...p, department: e.target.value }))}
@@ -624,25 +672,25 @@ export default function OfferingBuilderDrawer({
                 </AppSelect>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Status Kepegawaian</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_field_emp_status", "Status Kepegawaian")}</label>
                 <AppSelect
                   value={form.employment_status}
                   onChange={(e) => handleEmploymentStatusChange(e.target.value)}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm text-ink"
                   data-testid="offering-employment-status-select"
                 >
-                  {EMPLOYMENT_OPTIONS.map(([v, l]) => (
+                  {employmentOptions.map(([v, l]) => (
                     <option key={v} value={v}>{l}</option>
                   ))}
                 </AppSelect>
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Rencana Mulai Kerja</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_field_start_date", "Rencana Mulai Kerja")}</label>
                 <DatePicker
                   showQuickPresets={false}
                   value={form.start_date}
                   onChange={(val) => setForm((p) => ({ ...p, start_date: val }))}
-                  placeholder="Pilih tanggal mulai"
+                  placeholder={t("hr_offering_ph_start_date", "Pilih tanggal mulai")}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
                 />
               </div>
@@ -651,26 +699,26 @@ export default function OfferingBuilderDrawer({
                 <>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tanggal Mulai {periodLabel} <span className="text-rose-500">*</span>
+                      {t("hr_offering_label_contract_start", "Tanggal Mulai")} {periodLabel} <span className="text-rose-500">*</span>
                     </label>
                     <DatePicker
                       showQuickPresets={false}
                       value={form.contract_start}
                       onChange={(val) => setForm((p) => ({ ...p, contract_start: val }))}
-                      placeholder={`Mulai ${periodLabel.toLowerCase()}`}
+                      placeholder={`${t("hr_offering_ph_contract_start", "Mulai")} ${periodLabel.toLowerCase()}`}
                       className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
                       data-testid="offering-contract-start-input"
                     />
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tanggal Akhir {periodLabel} <span className="text-rose-500">*</span>
+                      {t("hr_offering_label_contract_end", "Tanggal Akhir")} {periodLabel} <span className="text-rose-500">*</span>
                     </label>
                     <DatePicker
                       showQuickPresets={false}
                       value={form.contract_end}
                       onChange={(val) => setForm((p) => ({ ...p, contract_end: val }))}
-                      placeholder={`Akhir ${periodLabel.toLowerCase()}`}
+                      placeholder={`${t("hr_offering_ph_contract_end", "Akhir")} ${periodLabel.toLowerCase()}`}
                       className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
                       data-testid="offering-contract-end-input"
                     />
@@ -687,10 +735,12 @@ export default function OfferingBuilderDrawer({
 
             {/* Salary Inputs */}
             <div className="space-y-3 border-t border-border pt-4">
-              <p className="text-xs font-bold uppercase tracking-wider text-sub">Komponen Kompensasi (Bulanan)</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-sub">
+                {t("hr_offering_section_salary_comp", "Komponen Kompensasi (Bulanan)")}
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Gaji Sebelumnya</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_field_prev_salary", "Gaji Sebelumnya")}</label>
                   <IdrCurrencyInput
                     value={prevSalary || ""}
                     onValueChange={(val) => setForm((p) => ({ ...p, previous_salary: Number(val || 0) }))}
@@ -699,7 +749,7 @@ export default function OfferingBuilderDrawer({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Ekspektasi Kandidat</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_field_expected_salary", "Ekspektasi Kandidat")}</label>
                   <IdrCurrencyInput
                     value={expectedSalary || ""}
                     onValueChange={(val) => setForm((p) => ({ ...p, expected_salary: Number(val || 0) }))}
@@ -708,7 +758,7 @@ export default function OfferingBuilderDrawer({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-brand">Gaji Pokok Ditawarkan *</label>
+                  <label className="mb-1 block text-xs font-semibold text-brand">{t("hr_offering_label_offered_base", "Gaji Pokok Ditawarkan *")}</label>
                   <IdrCurrencyInput
                     value={baseSalary || ""}
                     onValueChange={(val) =>
@@ -724,14 +774,14 @@ export default function OfferingBuilderDrawer({
               {/* Allowances */}
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
-                  <label className="text-xs font-semibold text-sub">Tunjangan Tetap (Opsional)</label>
+                  <label className="text-xs font-semibold text-sub">{t("hr_offering_label_allowances", "Tunjangan Tetap (Opsional)")}</label>
                   <button
                     type="button"
                     onClick={addAllowance}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline cursor-pointer whitespace-nowrap"
                   >
                     <Plus size={13} />
-                    <span>Tambah Tunjangan</span>
+                    <span>{t("hr_offering_btn_add_allowance", "Tambah Tunjangan")}</span>
                   </button>
                 </div>
                 {(form.allowances || []).map((a, idx) => (
@@ -739,20 +789,20 @@ export default function OfferingBuilderDrawer({
                     <input
                       value={a.label}
                       onChange={(e) => updateAllowance(idx, "label", e.target.value)}
-                      placeholder="Nama tunjangan (mis. BPJS / Transport)"
+                      placeholder={t("hr_offering_ph_allowance_name", "Nama tunjangan (mis. BPJS / Transport)")}
                       className="h-9 flex-1 rounded-lg border border-border bg-surface2/70 px-3 text-xs text-ink outline-none focus:border-brand"
                     />
                     <IdrCurrencyInput
                       value={a.amount || ""}
                       onValueChange={(val) => updateAllowance(idx, "amount", val)}
-                      placeholder="Nominal Rp"
+                      placeholder={t("hr_offering_ph_allowance_amount", "Nominal Rp")}
                       className="h-9 w-36 rounded-lg border border-border bg-surface2/70 px-3 text-xs font-semibold tabular-nums text-ink outline-none focus:border-brand"
                     />
                     <button
                       type="button"
                       onClick={() => removeAllowance(idx)}
                       className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border text-sub hover:text-rose-600 hover:border-rose-300 cursor-pointer"
-                      aria-label="Hapus tunjangan"
+                      aria-label={t("hr_offering_aria_delete_allowance", "Hapus tunjangan")}
                     >
                       <Trash2 size={14} />
                     </button>
@@ -764,22 +814,22 @@ export default function OfferingBuilderDrawer({
             {/* Expiry & Total Package (matched box height & alignment) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 border-t border-border pt-4">
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Batas Waktu Respon</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_field_expires_at", "Batas Waktu Respon")}</label>
                 <DatePicker
                   showQuickPresets={false}
                   value={form.expires_at}
                   onChange={(val) => setForm((p) => ({ ...p, expires_at: val }))}
-                  placeholder="Pilih batas berlaku"
+                  placeholder={t("hr_offering_ph_expires_at", "Pilih batas berlaku")}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm"
                 />
               </div>
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Total Paket Bulanan</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_msg_total_monthly", "Total Paket Bulanan")}</label>
                 <div
                   className="flex h-10 w-full items-center justify-between rounded-xl border border-border bg-surface2/70 px-3 text-sm"
                   data-testid="offering-total-monthly-box"
                 >
-                  <span className="text-xs text-sub">Take-Home / bln</span>
+                  <span className="text-xs text-sub">{t("hr_offering_takehome_per_mo", "Take-Home / bln")}</span>
                   <strong className="font-bold text-ink tabular-nums">{formatRupiah(offeredTotal)}</strong>
                 </div>
               </div>
@@ -788,13 +838,13 @@ export default function OfferingBuilderDrawer({
             {/* Vertically adjustable Notes / Benefits */}
             <div>
               <label className="mb-1 block text-xs font-semibold text-sub">
-                Catatan / Benefit Tambahan untuk Kandidat
+                {t("hr_offering_label_notes", "Catatan / Benefit Tambahan untuk Kandidat")}
               </label>
               <textarea
                 rows={4}
                 value={form.notes}
                 onChange={(e) => setForm((p) => ({ ...p, notes: e.target.value }))}
-                placeholder="mis. Termasuk BPJS Kesehatan & Ketenagakerjaan, THR 1x gaji, bonus performa tahunan..."
+                placeholder={t("hr_offering_ph_notes", "mis. Termasuk BPJS Kesehatan & Ketenagakerjaan, THR 1x gaji, bonus performa tahunan...")}
                 className="w-full min-h-[104px] rounded-xl border border-border bg-surface2/70 p-3 text-xs leading-relaxed text-ink outline-none focus:border-brand resize-y"
                 data-testid="offering-notes-textarea"
               />
@@ -811,7 +861,7 @@ export default function OfferingBuilderDrawer({
               data-testid="offering-preview-doc-btn"
             >
               <Eye size={14} />
-              <span>Preview</span>
+              <span>{t("hr_offering_btn_preview", "Preview")}</span>
             </button>
 
             <div className="flex items-center gap-2">
@@ -824,7 +874,7 @@ export default function OfferingBuilderDrawer({
                 data-testid="offering-send-wa-btn"
               >
                 <MessageCircle size={14} />
-                <span>WhatsApp</span>
+                <span>{t("hr_offering_btn_whatsapp", "WhatsApp")}</span>
               </a>
 
               <button
@@ -835,7 +885,7 @@ export default function OfferingBuilderDrawer({
                 data-testid="offering-open-send-gmail-btn"
               >
                 {saving ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />}
-                <span>Kirim via Gmail</span>
+                <span>{t("hr_offering_btn_send_gmail", "Kirim via Gmail")}</span>
               </button>
             </div>
           </div>
@@ -850,10 +900,10 @@ export default function OfferingBuilderDrawer({
               <div>
                 <DialogTitle className="flex items-center gap-2 text-base font-bold text-ink">
                   <FileText size={17} className="text-brand" />
-                  <span>Preview Dokumen Offering Letter Interaktif</span>
+                  <span>{t("hr_offering_preview_modal_title", "Preview Dokumen Offering Letter Interaktif")}</span>
                 </DialogTitle>
                 <DialogDescription className="text-xs text-sub">
-                  Tinjau dokumen rapi sebelum mencetak PDF, mengunduh file HTML interaktif, atau mengirim ke kandidat.
+                  {t("hr_offering_preview_modal_desc", "Tinjau dokumen rapi sebelum mencetak PDF, mengunduh file HTML interaktif, atau mengirim ke kandidat.")}
                 </DialogDescription>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -865,7 +915,7 @@ export default function OfferingBuilderDrawer({
                       previewMode === "monthly" ? "bg-brand text-white" : "text-sub hover:text-ink"
                     }`}
                   >
-                    Bulanan (1x)
+                    {t("hr_offering_period_monthly_1x", "Bulanan (1x)")}
                   </button>
                   <button
                     type="button"
@@ -874,7 +924,7 @@ export default function OfferingBuilderDrawer({
                       previewMode === "annual" ? "bg-brand text-white" : "text-sub hover:text-ink"
                     }`}
                   >
-                    Tahunan (13x)
+                    {t("hr_offering_period_annual_13x", "Tahunan (13x)")}
                   </button>
                 </div>
                 <button
@@ -884,7 +934,7 @@ export default function OfferingBuilderDrawer({
                   data-testid="offering-download-html-btn"
                 >
                   <Download size={13} />
-                  <span>Unduh Dokumen (.html)</span>
+                  <span>{t("hr_offering_btn_download_html", "Unduh Dokumen (.html)")}</span>
                 </button>
                 <button
                   type="button"
@@ -893,7 +943,7 @@ export default function OfferingBuilderDrawer({
                   data-testid="offering-print-pdf-btn"
                 >
                   <Printer size={13} />
-                  <span>Export PDF / Cetak</span>
+                  <span>{t("hr_offering_btn_export_pdf", "Export PDF / Cetak")}</span>
                 </button>
               </div>
             </div>
@@ -907,21 +957,21 @@ export default function OfferingBuilderDrawer({
             <header className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 px-6 py-6 sm:px-8">
               <div>
                 <p className="text-[11px] font-extrabold uppercase tracking-[0.08em] text-rose-600">
-                  Official Offering Letter
+                  {t("hr_offering_doc_eyebrow", "Official Offering Letter")}
                 </p>
                 <h2 className="mt-1 text-xl font-extrabold text-slate-900">
-                  Penawaran Kerja — {form.position || candidate.position || "Posisi Baru"}
+                  {t("hr_offering_doc_offer_prefix", "Penawaran Kerja")} — {form.position || candidate.position || t("hr_default_new_position", "Posisi Baru")}
                 </h2>
                 <p className="mt-0.5 text-xs text-slate-600">
-                  {workspaceName} · Divisi {form.department || candidate.department || "Umum"}
+                  {workspaceName} · {t("hr_division_prefix", "Divisi")} {form.department || candidate.department || t("hr_default_general_dept", "Umum")}
                 </p>
               </div>
               <div className="text-left sm:text-right text-xs text-slate-600 space-y-0.5">
                 <p>
-                  <strong className="text-slate-900">No. Ref:</strong> {docRefNo}
+                  <strong className="text-slate-900">{t("hr_offering_doc_ref_no", "No. Ref:")}</strong> {docRefNo}
                 </p>
                 <p>
-                  <strong className="text-slate-900">Tanggal:</strong>{" "}
+                  <strong className="text-slate-900">{t("hr_offering_doc_date", "Tanggal:")}</strong>{" "}
                   {formatShortDateId(new Date().toISOString().slice(0, 10))}
                 </p>
               </div>
@@ -929,33 +979,37 @@ export default function OfferingBuilderDrawer({
 
             <div className="px-6 py-6 sm:px-8 space-y-5 text-[13px] leading-relaxed text-slate-700">
               <p>
-                Kepada Yth. <strong className="text-slate-900">{candidate.name}</strong>
+                {t("hr_offering_doc_dear", "Kepada Yth.")} <strong className="text-slate-900">{candidate.name}</strong>
                 {candidate.email ? ` (${candidate.email})` : ""}
                 {candidate.phone ? ` · ${candidate.phone}` : ""},
               </p>
               <p>
-                Terima kasih telah mengikuti seluruh tahapan seleksi bersama{" "}
-                <strong className="text-slate-900">{workspaceName}</strong>. Dengan senang hati kami mengajukan
-                penawaran resmi untuk bergabung bersama tim kami dengan rincian sebagai berikut:
+                {t("hr_offering_preview_intro_1", "Terima kasih telah mengikuti seluruh tahapan seleksi bersama")}{" "}
+                <strong className="text-slate-900">{workspaceName}</strong>.{" "}
+                {t("hr_offering_preview_intro_2", "Dengan senang hati kami mengajukan penawaran resmi untuk bergabung bersama tim kami dengan rincian sebagai berikut:")}
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Posisi &amp; Divisi</p>
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    {t("hr_offering_preview_pos_div", "Posisi & Divisi")}
+                  </p>
                   <p className="mt-0.5 text-xs font-bold text-slate-900">
-                    {form.position || candidate.position || "Posisi Baru"} · {form.department || "Umum"}
+                    {form.position || candidate.position || t("hr_default_new_position", "Posisi Baru")} · {form.department || t("hr_default_general_dept", "Umum")}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">Status Kepegawaian</p>
+                  <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
+                    {t("hr_offering_field_emp_status", "Status Kepegawaian")}
+                  </p>
                   <p className="mt-0.5 text-xs font-bold text-slate-900">
-                    {EMPLOYMENT_LABELS[form.employment_status] || form.employment_status}
+                    {getLocalizedEmploymentLabel(form.employment_status, t)}
                   </p>
                 </div>
                 {needsContractPeriod && (
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                     <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                      Periode {periodLabel}
+                      {t("hr_offering_field_period_prefix", "Periode")} {periodLabel}
                     </p>
                     <p className="mt-0.5 text-xs font-bold text-slate-900 tabular-nums">
                       {formatShortDateId(form.contract_start)} – {formatShortDateId(form.contract_end)}
@@ -964,37 +1018,42 @@ export default function OfferingBuilderDrawer({
                 )}
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                    Rencana Mulai Kerja
+                    {t("hr_offering_field_start_date", "Rencana Mulai Kerja")}
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-slate-900 tabular-nums">
-                    {form.start_date ? formatShortDateId(form.start_date) : "Disepakati bersama"}
+                    {form.start_date ? formatShortDateId(form.start_date) : t("hr_offering_val_agreed", "Disepakati bersama")}
                   </p>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
                   <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                    Batas Waktu Respon
+                    {t("hr_offering_field_expires_at", "Batas Waktu Respon")}
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-rose-600 tabular-nums">
-                    {form.expires_at ? formatShortDateId(form.expires_at) : "7 hari kerja"}
+                    {form.expires_at ? formatShortDateId(form.expires_at) : t("hr_offering_val_7days", "7 hari kerja")}
                   </p>
                 </div>
               </div>
 
               <div>
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-900 mb-2">
-                  Rincian Paket Kompensasi {previewMode === "annual" ? "(Tahunan 13x)" : "(Bulanan)"}
+                  {t("hr_offering_doc_comp_title", "Rincian Paket Kompensasi")}{" "}
+                  {previewMode === "annual" ? t("hr_offering_paren_annual", "(Tahunan 13x)") : t("hr_offering_paren_monthly", "(Bulanan)")}
                 </h3>
                 <div className="overflow-hidden rounded-xl border border-slate-200">
                   <table className="w-full border-collapse text-xs">
                     <thead>
                       <tr className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                        <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider">Komponen</th>
-                        <th className="px-4 py-2.5 text-right font-bold uppercase tracking-wider">Nominal</th>
+                        <th className="px-4 py-2.5 text-left font-bold uppercase tracking-wider">
+                          {t("hr_offering_preview_col_comp", "Komponen")}
+                        </th>
+                        <th className="px-4 py-2.5 text-right font-bold uppercase tracking-wider">
+                          {t("hr_offering_doc_col_amount", "Nominal")}
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
                       <tr>
-                        <td className="px-4 py-2.5 text-slate-700">Gaji Pokok</td>
+                        <td className="px-4 py-2.5 text-slate-700">{t("hr_offering_field_base_salary", "Gaji Pokok")}</td>
                         <td className="px-4 py-2.5 text-right font-bold text-slate-900 tabular-nums">
                           {formatRupiah(baseSalary * previewMult)}
                         </td>
@@ -1009,7 +1068,8 @@ export default function OfferingBuilderDrawer({
                       ))}
                       <tr className="bg-rose-50/70">
                         <td className="px-4 py-3 font-extrabold text-slate-900">
-                          Total Paket Take-Home {previewMode === "annual" ? "per Tahun (13x)" : "per Bulan"}
+                          {t("hr_offering_doc_total_takehome", "Total Paket Take-Home")}{" "}
+                          {previewMode === "annual" ? t("hr_offering_doc_per_year_13x", "per Tahun (13x)") : t("hr_offering_doc_per_month", "per Bulan")}
                         </td>
                         <td className="px-4 py-3 text-right font-extrabold text-rose-600 tabular-nums text-sm">
                           {formatRupiah(offeredTotal * previewMult)}
@@ -1022,7 +1082,7 @@ export default function OfferingBuilderDrawer({
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-semibold text-slate-500">Gaji Sebelumnya</p>
+                  <p className="text-[11px] font-semibold text-slate-500">{t("hr_offering_field_prev_salary", "Gaji Sebelumnya")}</p>
                   <p className="mt-0.5 text-sm font-extrabold text-slate-900 tabular-nums">
                     {formatRupiah(prevSalary * previewMult)}
                   </p>
@@ -1036,7 +1096,7 @@ export default function OfferingBuilderDrawer({
                   </div>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-[11px] font-semibold text-slate-500">Ekspektasi Kandidat</p>
+                  <p className="text-[11px] font-semibold text-slate-500">{t("hr_offering_field_expected_salary", "Ekspektasi Kandidat")}</p>
                   <p className="mt-0.5 text-sm font-extrabold text-slate-900 tabular-nums">
                     {formatRupiah(expectedSalary * previewMult)}
                   </p>
@@ -1053,7 +1113,7 @@ export default function OfferingBuilderDrawer({
                   </div>
                 </div>
                 <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3">
-                  <p className="text-[11px] font-bold text-rose-600">Penawaran Perusahaan</p>
+                  <p className="text-[11px] font-bold text-rose-600">{t("hr_offering_company_offer", "Penawaran Perusahaan")}</p>
                   <p className="mt-0.5 text-sm font-extrabold text-rose-600 tabular-nums">
                     {formatRupiah(offeredTotal * previewMult)}
                   </p>
@@ -1074,27 +1134,27 @@ export default function OfferingBuilderDrawer({
               {String(form.notes || "").trim() && (
                 <div className="rounded-xl border border-slate-200 bg-slate-50 p-3.5">
                   <p className="text-[10.5px] font-bold uppercase tracking-wider text-slate-500">
-                    Catatan &amp; Benefit Tambahan
+                    {t("hr_pub_offer_notes_title", "Catatan & Benefit Tambahan")}
                   </p>
                   <p className="mt-1 whitespace-pre-wrap text-xs text-slate-800">{form.notes.trim()}</p>
                 </div>
               )}
 
               <p className="text-xs text-slate-600">
-                Mohon meninjau rincian penawaran di atas dan menyampaikan konfirmasi persetujuan atau jadwal diskusi
-                lanjutan kepada tim HR <strong className="text-slate-900">{workspaceName}</strong> sebelum batas waktu
-                respon.
+                {t("hr_offering_preview_closing_1", "Mohon meninjau rincian penawaran di atas dan menyampaikan konfirmasi persetujuan atau jadwal diskusi lanjutan kepada tim HR")}{" "}
+                <strong className="text-slate-900">{workspaceName}</strong>{" "}
+                {t("hr_offering_preview_closing_2", "sebelum batas waktu respon.")}
               </p>
 
               <div className="grid grid-cols-2 gap-6 pt-4 border-t border-dashed border-slate-200 text-xs">
                 <div>
-                  <p className="text-slate-500">Hormat kami,</p>
+                  <p className="text-slate-500">{t("hr_offering_doc_sincerely", "Hormat kami,")}</p>
                   <div className="mt-12 border-t border-slate-400 pt-1.5 font-bold text-slate-900">
-                    Human Resource · {workspaceName}
+                    {t("hr_offering_doc_hr_sign", "Human Resource")} · {workspaceName}
                   </div>
                 </div>
                 <div>
-                  <p className="text-slate-500">Disetujui oleh Kandidat,</p>
+                  <p className="text-slate-500">{t("hr_offering_doc_approved_by", "Disetujui oleh Kandidat,")}</p>
                   <div className="mt-12 border-t border-slate-400 pt-1.5 font-bold text-slate-900">
                     {candidate.name}
                   </div>
@@ -1109,7 +1169,7 @@ export default function OfferingBuilderDrawer({
               onClick={() => setPreviewOpen(false)}
               className="h-9 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
             >
-              Tutup Preview
+              {t("hr_offering_btn_close_preview", "Tutup Preview")}
             </button>
             <div className="flex items-center gap-2">
               <a
@@ -1120,7 +1180,7 @@ export default function OfferingBuilderDrawer({
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors whitespace-nowrap"
               >
                 <MessageCircle size={14} />
-                <span>Kirim via WhatsApp</span>
+                <span>{t("hr_offering_btn_send_wa", "Kirim via WhatsApp")}</span>
               </a>
               <button
                 type="button"
@@ -1128,7 +1188,7 @@ export default function OfferingBuilderDrawer({
                 className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold whitespace-nowrap"
               >
                 <Mail size={14} />
-                <span>Kirim via Gmail</span>
+                <span>{t("hr_offering_btn_send_gmail", "Kirim via Gmail")}</span>
               </button>
             </div>
           </div>
@@ -1141,45 +1201,45 @@ export default function OfferingBuilderDrawer({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-bold text-ink">
               <Mail size={18} className="text-brand" />
-              <span>Kirim Dokumen Offering via Gmail</span>
+              <span>{t("hr_offering_gmail_dialog_title", "Kirim Dokumen Offering via Gmail")}</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              Pesan penawaran otomatis sudah disiapkan bersama rincian lengkap Offering Letter untuk dikirim via Gmail.
+              {t("hr_offering_gmail_dialog_desc", "Pesan penawaran otomatis sudah disiapkan bersama rincian lengkap Offering Letter untuk dikirim via Gmail.")}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 text-xs">
             <div className="rounded-xl border border-border bg-surface2/50 p-3.5 space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sub">Kepada</span>
+                <span className="text-sub">{t("hr_offering_gmail_to", "Kepada")}</span>
                 <span className="font-semibold text-ink">{candidate.name} ({candidate.email})</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sub">Posisi · Status</span>
+                <span className="text-sub">{t("hr_offering_gmail_pos_status", "Posisi · Status")}</span>
                 <span className="font-semibold text-ink">
-                  {form.position || candidate.position} · {EMPLOYMENT_LABELS[form.employment_status] || form.employment_status}
+                  {form.position || candidate.position} · {getLocalizedEmploymentLabel(form.employment_status, t)}
                 </span>
               </div>
               {needsContractPeriod && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-sub">Periode {periodLabel}</span>
+                  <span className="text-sub">{t("hr_offering_field_period_prefix", "Periode")} {periodLabel}</span>
                   <span className="font-medium text-ink tabular-nums">
                     {formatShortDateId(form.contract_start)} – {formatShortDateId(form.contract_end)}
                   </span>
                 </div>
               )}
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sub">Total Penawaran / Bulan</span>
+                <span className="text-sub">{t("hr_offering_gmail_total_offer", "Total Penawaran / Bulan")}</span>
                 <span className="font-extrabold text-brand tabular-nums">{formatRupiah(offeredTotal)}</span>
               </div>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sub">Batas Respon</span>
+                <span className="text-sub">{t("hr_offering_gmail_deadline", "Batas Respon")}</span>
                 <span className="font-medium text-ink tabular-nums">{formatShortDateId(form.expires_at)}</span>
               </div>
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-sub">Subjek Email</label>
+              <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_offering_gmail_subject_label", "Subjek Email")}</label>
               <input
                 value={customSubject}
                 onChange={(e) => setCustomSubject(e.target.value)}
@@ -1190,7 +1250,7 @@ export default function OfferingBuilderDrawer({
 
             <div>
               <label className="mb-1 block text-xs font-semibold text-sub">
-                Pesan Otomatis Email (Dapat Disesuaikan)
+                {t("hr_offering_gmail_message_label", "Pesan Otomatis Email (Dapat Disesuaikan)")}
               </label>
               <textarea
                 rows={6}
@@ -1204,7 +1264,7 @@ export default function OfferingBuilderDrawer({
             <div className="flex items-start gap-2 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-[11px] text-amber-900 dark:text-amber-200">
               <AlertTriangle size={14} className="shrink-0 mt-0.5" />
               <span>
-                Email akan dikirim dari akun Gmail Anda berisi pesan di atas beserta tabel lengkap Offering Letter (gaji pokok, tunjangan, benefit, dan periode kontrak/probation/magang).
+                {t("hr_offering_gmail_notice", "Email akan dikirim dari akun Gmail Anda berisi pesan di atas beserta tabel lengkap Offering Letter (gaji pokok, tunjangan, benefit, dan periode kontrak/probation/magang).")}
               </span>
             </div>
           </div>
@@ -1216,7 +1276,7 @@ export default function OfferingBuilderDrawer({
               onClick={() => setConfirmSendOpen(false)}
               className="h-10 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
             >
-              Batal
+              {t("common_cancel", "Batal")}
             </button>
             <button
               type="button"
@@ -1226,7 +1286,11 @@ export default function OfferingBuilderDrawer({
               data-testid="offering-confirm-send-gmail-btn"
             >
               {sendingEmail ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-              <span>{sendingEmail ? "Mengirim..." : "Konfirmasi & Kirim via Gmail"}</span>
+              <span>
+                {sendingEmail
+                  ? t("hr_offering_gmail_sending", "Mengirim...")
+                  : t("hr_offering_gmail_confirm_btn", "Konfirmasi & Kirim via Gmail")}
+              </span>
             </button>
           </div>
         </DialogContent>

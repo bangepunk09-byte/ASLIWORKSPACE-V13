@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Plus, X, FileText, Check, ChevronDown, Palette, Trash2 } from "lucide-react";
+import { Plus, X, FileText, Check, ChevronDown, Palette, Trash2, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
@@ -10,7 +10,22 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem, AppSelec
 export const CARD_COLORS = ["#FF5364", "#F59E0B", "#EAB308", "#22C55E", "#0EA5A4", "#2F7DE1", "#8B5CF6", "#EC4899", "#64748B"];
 export const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
 
-export function UserSelect({ value, onChange, placeholder, testid, ids, emptyMessage, className }) {
+export function getPendingAssigneeIdSet(taskOrList) {
+  const list = Array.isArray(taskOrList)
+    ? taskOrList
+    : Array.isArray(taskOrList?.pending_assignees)
+    ? taskOrList.pending_assignees
+    : [];
+  const set = new Set();
+  for (const p of list) {
+    if (p && p.status === "pending" && p.user_id) {
+      set.add(String(p.user_id));
+    }
+  }
+  return set;
+}
+
+export function UserSelect({ value, onChange, placeholder, testid, ids, pendingIds = [], emptyMessage, className }) {
   const { users, t: tr } = useApp();
   const resolvedPlaceholder = placeholder ?? tr("table_unassigned", "Belum Ditugaskan");
   const resolvedEmptyMessage = emptyMessage ?? tr("task_field_no_div_members", "Belum ada anggota divisi");
@@ -25,12 +40,15 @@ export function UserSelect({ value, onChange, placeholder, testid, ids, emptyMes
     hasScopedArray && value && !ids.includes(value)
       ? humanUsers.find((u) => u.user_id === value)
       : null;
+  const pendingSet = new Set((Array.isArray(pendingIds) ? pendingIds : []).filter(Boolean).map(String));
+  const isValuePending = Boolean(value && pendingSet.has(String(value)));
 
   return (
     <AppSelect
       value={value || ""}
       onChange={(e) => onChange(e.target.value || null)}
-      className={className || inp}
+      className={`${className || inp} ${isValuePending ? "text-amber-600 dark:text-amber-400 border-amber-300/80 dark:border-amber-700/70" : ""}`}
+      title={isValuePending ? "Menunggu konfirmasi penugasan via DM" : undefined}
       data-testid={testid}
     >
       <option value="">{resolvedPlaceholder}</option>
@@ -46,7 +64,7 @@ export function UserSelect({ value, onChange, placeholder, testid, ids, emptyMes
       ) : (
         list.map((u) => (
           <option key={u.user_id} value={u.user_id}>
-            {u.name}
+            {u.name}{pendingSet.has(String(u.user_id)) ? " (Menunggu)" : ""}
           </option>
         ))
       )}
@@ -59,6 +77,7 @@ export function MultiUserSelect({
   onChange,
   placeholder,
   ids,
+  pendingIds = [],
   scopeLabel,
   emptyMessage,
   testid
@@ -78,6 +97,7 @@ export function MultiUserSelect({
     : humanUsers;
 
   const selectedIds = Array.isArray(value) ? value.filter(Boolean) : (value ? [value] : []);
+  const pendingSet = new Set((Array.isArray(pendingIds) ? pendingIds : []).filter(Boolean).map(String));
 
   const filteredList = safeList.filter((u) => {
     if (!search.trim()) return true;
@@ -113,16 +133,34 @@ export function MultiUserSelect({
           selectedIds.map((uid) => {
             const u = userMap?.[uid] || humanUsers.find((x) => x.user_id === uid);
             if (!u) return null;
+            const isPending = pendingSet.has(String(uid));
             return (
               <span
                 key={uid}
-                className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-brand/10 dark:bg-brand/20 px-2.5 py-1 text-xs font-semibold text-brand transition-all hover:bg-brand/15"
+                title={isPending ? `${u.name} · Menunggu konfirmasi penugasan via DM` : u.name}
+                data-testid={testid ? `${testid}-chip-${uid}` : undefined}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-semibold transition-all ${
+                  isPending
+                    ? "border-amber-300/90 bg-amber-50/85 text-amber-600 hover:bg-amber-100/80 dark:border-amber-700/70 dark:bg-amber-950/35 dark:text-amber-400"
+                    : "border-border bg-surface text-ink shadow-2xs hover:bg-surface2/70"
+                }`}
               >
                 <Avatar user={u} size={18} showStatus={false} />
-                <span className="truncate max-w-[180px] leading-normal">{u.name}</span>
+                <span className={`truncate max-w-[160px] leading-normal ${isPending ? "text-amber-600 dark:text-amber-400" : "text-ink"}`}>
+                  {u.name}
+                </span>
+                {isPending && (
+                  <span className="shrink-0 text-[10px] font-medium text-amber-600/85 dark:text-amber-400/85">
+                    · Menunggu
+                  </span>
+                )}
                 <span
                   onClick={(e) => removeUser(e, uid)}
-                  className="ml-0.5 rounded-full p-0.5 hover:bg-brand/30 text-brand cursor-pointer"
+                  className={`ml-0.5 rounded-full p-0.5 cursor-pointer transition-colors ${
+                    isPending
+                      ? "text-amber-600/75 hover:bg-amber-200/60 hover:text-amber-800 dark:text-amber-400/80 dark:hover:bg-amber-900/60"
+                      : "text-sub hover:bg-surface2 hover:text-ink"
+                  }`}
                   title={`${tr("task_field_remove_prefix", "Hapus")} ${u.name}`}
                 >
                   <X size={12} />
@@ -149,13 +187,17 @@ export function MultiUserSelect({
         <div className="flex flex-wrap items-center gap-1.5">
           {safeList.map((u) => {
             const isSelected = selectedIds.includes(u.user_id);
+            const isPending = isSelected && pendingSet.has(String(u.user_id));
             return (
               <button
                 key={u.user_id}
                 type="button"
                 onClick={() => toggleUser(u.user_id)}
+                title={isPending ? "Menunggu konfirmasi di pesan langsung" : u.name}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all cursor-pointer ${
-                  isSelected
+                  isPending
+                    ? "border-amber-400/90 bg-amber-50 text-amber-600 shadow-2xs hover:bg-amber-100/75 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-400"
+                    : isSelected
                     ? "border-brand bg-brand text-white shadow-xs"
                     : "border-slate-200 dark:border-slate-700 bg-surface hover:border-brand/50 hover:bg-surface2 text-ink"
                 }`}
@@ -163,7 +205,7 @@ export function MultiUserSelect({
               >
                 <Avatar user={u} size={16} showStatus={false} />
                 <span>{u.name?.split(" ")[0] || u.name}</span>
-                {isSelected && <Check size={11} strokeWidth={3} />}
+                {isPending ? <Clock size={11} strokeWidth={2.4} /> : isSelected ? <Check size={11} strokeWidth={3} /> : null}
               </button>
             );
           })}
@@ -199,26 +241,44 @@ export function MultiUserSelect({
           <div className="max-h-52 overflow-y-auto space-y-0.5 pr-1">
             {filteredList.map((u) => {
               const on = selectedIds.includes(u.user_id);
+              const isPending = on && pendingSet.has(String(u.user_id));
               return (
                 <button
                   key={u.user_id}
                   type="button"
                   onClick={() => toggleUser(u.user_id)}
                   className={`flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-xs transition-colors cursor-pointer ${
-                    on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                    isPending
+                      ? "bg-amber-50/80 font-bold text-amber-600 dark:bg-amber-950/30 dark:text-amber-400"
+                      : on
+                      ? "bg-surface2 font-bold text-ink"
+                      : "hover:bg-surface2 text-ink"
                   }`}
                   data-testid={`user-option-${u.user_id}`}
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <Avatar user={u} size={22} showStatus={false} />
                     <div className="truncate text-left">
-                      <span className="block truncate font-medium">{u.name}</span>
+                      <span className={`block truncate font-medium ${isPending ? "text-amber-600 dark:text-amber-400" : "text-ink"}`}>
+                        {u.name}
+                        {isPending && (
+                          <span className="ml-1.5 text-[10px] font-medium opacity-85">· Menunggu</span>
+                        )}
+                      </span>
                       <span className="block text-[10px] text-sub">
                         {u.job_title || tr("task_field_member_fallback", "Anggota")}{u.department ? ` · ${u.department}` : ""}
                       </span>
                     </div>
                   </div>
-                  <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? "border-brand bg-brand text-white" : "border-slate-300 dark:border-slate-600"}`}>
+                  <span
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                      isPending
+                        ? "border-amber-500 bg-amber-500 text-white"
+                        : on
+                        ? "border-brand bg-brand text-white"
+                        : "border-slate-300 dark:border-slate-600"
+                    }`}
+                  >
                     {on && <Check size={11} strokeWidth={3} />}
                   </span>
                 </button>

@@ -18,8 +18,9 @@ import {
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { api, invalidateApiGetCache } from "../../lib/api";
+import { useApp } from "../../context/AppContext";
 import { AppSelect } from "../../components/ui/select";
-import { SALES_STAGES, formatIdrCurrency } from "../../lib/salesUtils";
+import { getLocalizedSalesStages, formatIdrCurrency } from "../../lib/salesUtils";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import AssistantReportCard from "../chat/AssistantReportCard";
 
@@ -108,7 +109,9 @@ export default function SalesReminderSettingsModal({
   onSaved,
   onRunRemindersNow,
 }) {
+  const { t: tr } = useApp();
   const navigate = useNavigate();
+  const localizedStages = useMemo(() => getLocalizedSalesStages(tr), [tr]);
   const [tab, setTab] = useState(initialTab || "jadwal");
   const [saving, setSaving] = useState(false);
   const [running, setRunning] = useState(false);
@@ -228,7 +231,7 @@ export default function SalesReminderSettingsModal({
 
   const handleSendReportNow = async () => {
     if (!reportSchedule.recipient_ids || reportSchedule.recipient_ids.length === 0) {
-      toast.error("Pilih minimal 1 penerima laporan (Pimpinan / Manajemen)");
+      toast.error(tr("sales_rem_err_no_recipient", "Pilih minimal 1 penerima laporan (Pimpinan / Manajemen)"));
       return;
     }
     setSendingReport(true);
@@ -244,15 +247,15 @@ export default function SalesReminderSettingsModal({
         setLastSentReportPayload(data.report);
       }
       toast.success(
-        `Laporan Statistik & Ringkasan Eksekutif berhasil dikirim ke ${
+        `${tr("sales_rem_toast_report_sent", "Laporan Statistik & Ringkasan Eksekutif berhasil dikirim ke")} ${
           data?.sent_count || reportSchedule.recipient_ids.length
-        } penerima di Asli Assistant`
+        } ${tr("sales_rem_toast_report_recipients", "penerima di Asli Assistant")}`
       );
       if (data?.settings) {
         onSaved?.(data.settings);
       }
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal mengirim laporan ke penerima");
+      toast.error(err?.response?.data?.detail || err?.message || tr("sales_rem_err_report_send", "Gagal mengirim laporan ke penerima"));
     } finally {
       setSendingReport(false);
     }
@@ -280,7 +283,7 @@ export default function SalesReminderSettingsModal({
     setAutoEscalateManager(true);
     setSendAssistantDm(true);
     setSendInAppNotif(true);
-    toast.success("Dikembalikan ke pengaturan awal PRD");
+    toast.success(tr("sales_rem_toast_reset_prd", "Dikembalikan ke pengaturan awal PRD"));
   };
 
   const handleSave = async (e) => {
@@ -312,11 +315,11 @@ export default function SalesReminderSettingsModal({
       };
       const { data } = await api.patch("/sales/settings", payload);
       invalidateApiGetCache("/sales");
-      toast.success("Pengaturan pengingat & jadwal report otomatis berhasil disimpan");
+      toast.success(tr("sales_rem_toast_saved", "Pengaturan pengingat & jadwal report otomatis berhasil disimpan"));
       onSaved?.(data?.settings || data || payload);
       onClose?.();
     } catch (err) {
-      toast.error(err?.message || "Gagal menyimpan pengaturan");
+      toast.error(err?.message || tr("sales_rem_err_save", "Gagal menyimpan pengaturan"));
     } finally {
       setSaving(false);
     }
@@ -343,11 +346,11 @@ export default function SalesReminderSettingsModal({
             <div>
               <h2 className="text-base font-extrabold text-ink">
                 {tab === "report"
-                  ? "Kirim & Jadwalkan Laporan Sales Pipeline"
-                  : "Pengaturan Jadwal Follow-Up, Reminder & Laporan"}
+                  ? tr("sales_rem_title_report", "Kirim & Jadwalkan Laporan Sales Pipeline")
+                  : tr("sales_rem_title_settings", "Pengaturan Jadwal Follow-Up, Reminder & Laporan")}
               </h2>
               <p className="text-xs text-sub">
-                Atur jadwal pengingat otomatis Asli Assistant serta pengiriman laporan berkala ke Pimpinan & Manajemen
+                {tr("sales_rem_subtitle", "Atur jadwal pengingat otomatis Asli Assistant serta pengiriman laporan berkala ke Pimpinan & Manajemen")}
               </p>
             </div>
           </div>
@@ -364,10 +367,10 @@ export default function SalesReminderSettingsModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface2/40 px-6 py-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {[
-              { id: "report", label: "Kirim & Jadwal Laporan", icon: FileText },
-              { id: "jadwal", label: "Jadwal Follow-Up & Tagihan", icon: Bell },
-              { id: "aging", label: "Batas Hari Proses", icon: Clock },
-              { id: "otomasi", label: "Saluran & Task Otomatis", icon: Sparkles },
+              { id: "report", label: tr("sales_rem_tab_report", "Kirim & Jadwal Laporan"), icon: FileText },
+              { id: "jadwal", label: tr("sales_rem_tab_schedule", "Jadwal Follow-Up & Tagihan"), icon: Bell },
+              { id: "aging", label: tr("sales_rem_tab_aging", "Batas Hari Proses"), icon: Clock },
+              { id: "otomasi", label: tr("sales_rem_tab_automation", "Saluran & Task Otomatis"), icon: Sparkles },
             ].map((t) => {
               const Icon = t.icon;
               const active = tab === t.id;
@@ -395,7 +398,7 @@ export default function SalesReminderSettingsModal({
               className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 text-xs font-semibold text-sub transition hover:text-ink"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Standar PRD
+              {tr("sales_rem_btn_reset_prd", "Standar PRD")}
             </button>
           )}
         </div>
@@ -412,10 +415,10 @@ export default function SalesReminderSettingsModal({
                       <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand" />
                       <div className="min-w-0">
                         <h3 className="text-xs font-extrabold text-ink">
-                          Preview Interaktif Kartu Laporan di Asli Assistant
+                          {tr("sales_rem_preview_title", "Preview Interaktif Kartu Laporan di Asli Assistant")}
                         </h3>
                         <p className="text-[11px] text-sub">
-                          Setiap penerima disapa langsung sesuai namanya (contoh: &ldquo;Halo {previewRecipientFirstName || "Tim Manajemen"} 👋, ...&rdquo;) dan dapat mengklik kotak statistik untuk memfilter deal
+                          {tr("sales_rem_preview_desc", "Setiap penerima disapa langsung sesuai namanya dan dapat mengklik kotak statistik untuk memfilter deal")}
                         </p>
                       </div>
                     </div>
@@ -428,7 +431,7 @@ export default function SalesReminderSettingsModal({
                       className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-center rounded-xl border border-brand/30 bg-white px-3 text-[11px] font-bold text-brand shadow-2xs transition hover:bg-brand/10"
                     >
                       <MessageSquare className="h-3.5 w-3.5" />
-                      Buka Chat Asli Assistant
+                      {tr("sales_rem_btn_open_assistant", "Buka Chat Asli Assistant")}
                     </button>
                   </div>
 
@@ -454,10 +457,10 @@ export default function SalesReminderSettingsModal({
                     <Users className="h-4 w-4 text-brand" />
                     <div>
                       <h3 className="text-sm font-bold text-ink">
-                        1. Pilih Penerima Report
+                        {tr("sales_rem_sec_recipients", "1. Pilih Penerima Report")}
                       </h3>
                       <p className="text-[11px] text-sub">
-                        Pilih siapa saja yang menerima laporan ringkasan Sales Pipeline lewat Chat Asli Assistant & Notifikasi
+                        {tr("sales_rem_sec_recipients_desc", "Pilih siapa saja yang menerima laporan ringkasan Sales Pipeline lewat Chat Asli Assistant & Notifikasi")}
                       </p>
                     </div>
                   </div>
@@ -467,21 +470,21 @@ export default function SalesReminderSettingsModal({
                       onClick={selectAllLeaders}
                       className="rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand transition hover:bg-brand/15"
                     >
-                      Pilih Semua Pimpinan
+                      {tr("sales_rem_btn_select_leaders", "Pilih Semua Pimpinan")}
                     </button>
                     <button
                       type="button"
                       onClick={selectAllDirectory}
                       className="rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-sub transition hover:text-ink"
                     >
-                      Pilih Semua
+                      {tr("sales_rem_btn_select_all", "Pilih Semua")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setReportSchedule((prev) => ({ ...prev, recipient_ids: [] }))}
                       className="rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-sub transition hover:text-rose-600"
                     >
-                      Reset
+                      {tr("common_reset", "Reset")}
                     </button>
                   </div>
                 </div>
@@ -515,7 +518,7 @@ export default function SalesReminderSettingsModal({
                         </div>
                         {isLeader && (
                           <span className="shrink-0 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                            Pimpinan
+                            {tr("sales_rem_leader_badge", "Pimpinan")}
                           </span>
                         )}
                       </label>
@@ -529,7 +532,7 @@ export default function SalesReminderSettingsModal({
                 <div className="flex items-center gap-2">
                   <FileText className="h-4 w-4 text-indigo-600" />
                   <h3 className="text-sm font-bold text-ink">
-                    2. Rincian Informasi yang Disertakan dalam Report
+                    {tr("sales_rem_sec_report_content", "2. Rincian Informasi yang Disertakan dalam Report")}
                   </h3>
                 </div>
 
@@ -537,23 +540,23 @@ export default function SalesReminderSettingsModal({
                   {[
                     {
                       key: "kpi_summary",
-                      label: "Ringkasan KPI, Total Pipeline & Kepatuhan Next Action",
+                      label: tr("sales_rem_sec_opt_kpi", "Ringkasan KPI, Total Pipeline & Kepatuhan Next Action"),
                     },
                     {
                       key: "bottlenecks",
-                      label: "Daftar Deal Tertahan & Eskalasi",
+                      label: tr("sales_rem_sec_opt_bottlenecks", "Daftar Deal Tertahan & Eskalasi"),
                     },
                     {
                       key: "legal_queue",
-                      label: "Antrean Dokumen Legal NDA & PKS",
+                      label: tr("sales_rem_sec_opt_legal", "Antrean Dokumen Legal NDA & PKS"),
                     },
                     {
                       key: "overdue_invoices",
-                      label: "Daftar Tagihan Invoice Terlambat",
+                      label: tr("sales_rem_sec_opt_invoice", "Daftar Tagihan Invoice Terlambat"),
                     },
                     {
                       key: "client_lifecycle",
-                      label: "Siklus Klien Aktif, Upsell & Renewal",
+                      label: tr("sales_rem_sec_opt_lifecycle", "Siklus Klien Aktif, Upsell & Renewal"),
                     },
                   ].map((sec) => (
                     <label
@@ -574,7 +577,7 @@ export default function SalesReminderSettingsModal({
                 <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3 sm:items-end">
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Catatan Pengantar untuk Penerima
+                      {tr("sales_rem_report_note_label", "Catatan Pengantar untuk Penerima")}
                     </label>
                     <input
                       type="text"
@@ -582,7 +585,7 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) =>
                         setReportSchedule((prev) => ({ ...prev, custom_note: e.target.value }))
                       }
-                      placeholder="Contoh: Mohon arahan untuk percepatan review NDA Bank Nusantara & penagihan Sinar Logistik"
+                      placeholder={tr("sales_rem_report_note_ph", "Contoh: Mohon arahan untuk percepatan review NDA Bank Nusantara & penagihan Sinar Logistik")}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none focus:border-brand"
                     />
                   </div>
@@ -593,7 +596,7 @@ export default function SalesReminderSettingsModal({
                     className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90 disabled:opacity-50"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    {sendingReport ? "Mengirim Report..." : "Kirim Report Sekarang"}
+                    {sendingReport ? tr("sales_rem_sending_report", "Mengirim Report...") : tr("sales_rem_send_report_now", "Kirim Report Sekarang")}
                   </button>
                 </div>
               </div>
@@ -605,10 +608,10 @@ export default function SalesReminderSettingsModal({
                     <CalendarClock className="h-4 w-4 text-emerald-600" />
                     <div>
                       <h3 className="text-sm font-bold text-ink">
-                        3. Jadwal Pengiriman Report Otomatis ke Penerima Terpilih
+                        {tr("sales_rem_sec_auto_schedule", "3. Jadwal Pengiriman Report Otomatis ke Penerima Terpilih")}
                       </h3>
                       <p className="text-[11px] text-sub">
-                        Asli Assistant akan mengirimkan laporan lengkap secara otomatis sesuai jadwal di bawah ini
+                        {tr("sales_rem_sec_auto_schedule_desc", "Asli Assistant akan mengirimkan laporan lengkap secara otomatis sesuai jadwal di bawah ini")}
                       </p>
                     </div>
                   </div>
@@ -621,14 +624,14 @@ export default function SalesReminderSettingsModal({
                       }
                       className="h-4 w-4 rounded-sm border-border text-brand"
                     />
-                    Aktifkan Jadwal Otomatis
+                    {tr("sales_rem_enable_auto_schedule", "Aktifkan Jadwal Otomatis")}
                   </label>
                 </div>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Frekuensi Report Otomatis
+                      {tr("sales_rem_report_freq_label", "Frekuensi Report Otomatis")}
                     </label>
                     <AppSelect
                       value={reportSchedule.frequency || "weekly"}
@@ -637,9 +640,9 @@ export default function SalesReminderSettingsModal({
                       }
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                       options={[
-                        { value: "daily", label: "Harian" },
-                        { value: "weekly", label: "Mingguan" },
-                        { value: "monthly", label: "Bulanan" },
+                        { value: "daily", label: tr("sales_rem_freq_daily", "Harian") },
+                        { value: "weekly", label: tr("sales_rem_freq_weekly", "Mingguan") },
+                        { value: "monthly", label: tr("sales_rem_freq_monthly", "Bulanan") },
                       ]}
                     />
                   </div>
@@ -647,7 +650,7 @@ export default function SalesReminderSettingsModal({
                   {reportSchedule.frequency === "weekly" && (
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-sub">
-                        Hari Pengiriman Mingguan
+                        {tr("sales_rem_report_weekday_label", "Hari Pengiriman Mingguan")}
                       </label>
                       <AppSelect
                         value={String(reportSchedule.day_of_week ?? 1)}
@@ -656,11 +659,11 @@ export default function SalesReminderSettingsModal({
                         }
                         className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                         options={[
-                          { value: "1", label: "Setiap Hari Senin" },
-                          { value: "2", label: "Setiap Hari Selasa" },
-                          { value: "3", label: "Setiap Hari Rabu" },
-                          { value: "4", label: "Setiap Hari Kamis" },
-                          { value: "5", label: "Setiap Hari Jumat" },
+                          { value: "1", label: tr("sales_rem_weekday_1", "Setiap Hari Senin") },
+                          { value: "2", label: tr("sales_rem_weekday_2", "Setiap Hari Selasa") },
+                          { value: "3", label: tr("sales_rem_weekday_3", "Setiap Hari Rabu") },
+                          { value: "4", label: tr("sales_rem_weekday_4", "Setiap Hari Kamis") },
+                          { value: "5", label: tr("sales_rem_weekday_5", "Setiap Hari Jumat") },
                         ]}
                       />
                     </div>
@@ -669,7 +672,7 @@ export default function SalesReminderSettingsModal({
                   {reportSchedule.frequency === "monthly" && (
                     <div>
                       <label className="mb-1 block text-xs font-semibold text-sub">
-                        Tanggal Pengiriman Bulanan
+                        {tr("sales_rem_report_monthday_label", "Tanggal Pengiriman Bulanan")}
                       </label>
                       <AppSelect
                         value={String(reportSchedule.day_of_month ?? 1)}
@@ -678,10 +681,10 @@ export default function SalesReminderSettingsModal({
                         }
                         className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                         options={[
-                          { value: "1", label: "Tanggal 1 Setiap Bulan" },
-                          { value: "5", label: "Tanggal 5 Setiap Bulan" },
-                          { value: "15", label: "Tanggal 15 Setiap Bulan" },
-                          { value: "25", label: "Tanggal 25 Setiap Bulan" },
+                          { value: "1", label: tr("sales_rem_monthday_1", "Tanggal 1 Setiap Bulan") },
+                          { value: "5", label: tr("sales_rem_monthday_5", "Tanggal 5 Setiap Bulan") },
+                          { value: "15", label: tr("sales_rem_monthday_15", "Tanggal 15 Setiap Bulan") },
+                          { value: "25", label: tr("sales_rem_monthday_25", "Tanggal 25 Setiap Bulan") },
                         ]}
                       />
                     </div>
@@ -689,7 +692,7 @@ export default function SalesReminderSettingsModal({
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Jam Pengiriman
+                      {tr("sales_rem_report_time_label", "Jam Pengiriman")}
                     </label>
                     <AppSelect
                       value={reportSchedule.time_of_day || "09:00"}
@@ -698,11 +701,11 @@ export default function SalesReminderSettingsModal({
                       }
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
                       options={[
-                        { value: "08:00", label: "08:00 Pagi" },
-                        { value: "09:00", label: "09:00 Pagi" },
-                        { value: "13:00", label: "13:00 Siang" },
-                        { value: "16:00", label: "16:00 Sore" },
-                        { value: "17:00", label: "17:00 Sore" },
+                        { value: "08:00", label: tr("sales_rem_time_0800", "08:00 Pagi") },
+                        { value: "09:00", label: tr("sales_rem_time_0900", "09:00 Pagi") },
+                        { value: "13:00", label: tr("sales_rem_time_1300", "13:00 Siang") },
+                        { value: "16:00", label: tr("sales_rem_time_1600", "16:00 Sore") },
+                        { value: "17:00", label: tr("sales_rem_time_1700", "17:00 Sore") },
                       ]}
                     />
                   </div>
@@ -718,13 +721,13 @@ export default function SalesReminderSettingsModal({
                 <div className="mb-3 flex items-center gap-2">
                   <Clock className="h-4 w-4 text-brand" />
                   <h3 className="text-sm font-bold text-ink">
-                    1. Pengingat Lead Baru & Proposal Terkirim
+                    {tr("sales_rem_sec1_title", "1. Pengingat Lead Baru & Proposal Terkirim")}
                   </h3>
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Pengingat Lead Belum Membalas
+                      {tr("sales_rem_lead_days_label", "Pengingat Lead Belum Membalas")}
                     </label>
                     <input
                       type="text"
@@ -734,12 +737,12 @@ export default function SalesReminderSettingsModal({
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
                     <p className="mt-1 text-[11px] text-sub">
-                      Contoh: 2, 5, 10
+                      {tr("sales_rem_lead_days_hint", "Contoh: 2, 5, 10")}
                     </p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Pindah Otomatis ke Nurture Setelah
+                      {tr("sales_rem_nurture_after_label", "Pindah Otomatis ke Nurture Setelah")}
                     </label>
                     <input
                       type="number"
@@ -750,12 +753,12 @@ export default function SalesReminderSettingsModal({
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
                     <p className="mt-1 text-[11px] text-sub">
-                      Default H+10 jika lead belum merespons
+                      {tr("sales_rem_nurture_after_hint", "Default H+10 jika lead belum merespons")}
                     </p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Follow-Up Proposal Terkirim
+                      {tr("sales_rem_proposal_days_label", "Follow-Up Proposal Terkirim")}
                     </label>
                     <input
                       type="text"
@@ -765,7 +768,7 @@ export default function SalesReminderSettingsModal({
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
                     <p className="mt-1 text-[11px] text-sub">
-                      Contoh: 3, 7
+                      {tr("sales_rem_proposal_days_hint", "Contoh: 3, 7")}
                     </p>
                   </div>
                 </div>
@@ -776,13 +779,13 @@ export default function SalesReminderSettingsModal({
                 <div className="mb-3 flex items-center gap-2">
                   <Scale className="h-4 w-4 text-indigo-600" />
                   <h3 className="text-sm font-bold text-ink">
-                    2. Pengingat Dokumen Legal
+                    {tr("sales_rem_sec2_title", "2. Pengingat Dokumen Legal")}
                   </h3>
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Ingatkan Sales & Legal Setiap
+                      {tr("sales_rem_legal_interval_label", "Ingatkan Sales & Legal Setiap")}
                     </label>
                     <input
                       type="number"
@@ -793,12 +796,12 @@ export default function SalesReminderSettingsModal({
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
                     <p className="mt-1 text-[11px] text-sub">
-                      Default setiap 3 hari selama draf belum ditandatangani
+                      {tr("sales_rem_legal_interval_hint", "Default setiap 3 hari selama draf belum ditandatangani")}
                     </p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Eskalasi NDA ke Pimpinan Setelah
+                      {tr("sales_rem_nda_escalate_label", "Eskalasi NDA ke Pimpinan Setelah")}
                     </label>
                     <input
                       type="number"
@@ -809,12 +812,12 @@ export default function SalesReminderSettingsModal({
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
                     <p className="mt-1 text-[11px] text-sub">
-                      Default H+10 otomatis info & buat task ke Pimpinan
+                      {tr("sales_rem_nda_escalate_hint", "Default H+10 otomatis info & buat task ke Pimpinan")}
                     </p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Eskalasi PKS ke Pimpinan Setelah
+                      {tr("sales_rem_pks_escalate_label", "Eskalasi PKS ke Pimpinan Setelah")}
                     </label>
                     <input
                       type="number"
@@ -825,7 +828,7 @@ export default function SalesReminderSettingsModal({
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
                     <p className="mt-1 text-[11px] text-sub">
-                      Default H+14 jika draf kontrak PKS masih tertahan
+                      {tr("sales_rem_pks_escalate_hint", "Default H+14 jika draf kontrak PKS masih tertahan")}
                     </p>
                   </div>
                 </div>
@@ -836,13 +839,13 @@ export default function SalesReminderSettingsModal({
                 <div className="mb-3 flex items-center gap-2">
                   <RupiahReceiptIcon size={16} className="h-4 w-4 text-amber-600" />
                   <h3 className="text-sm font-bold text-ink">
-                    3. Pengingat Tagihan Invoice
+                    {tr("sales_rem_sec3_title", "3. Pengingat Tagihan Invoice")}
                   </h3>
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Ingatkan Sebelum Jatuh Tempo
+                      {tr("sales_rem_inv_before_label", "Ingatkan Sebelum Jatuh Tempo")}
                     </label>
                     <input
                       type="number"
@@ -852,11 +855,11 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) => setInvoiceBeforeDays(e.target.value)}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default H-7 sebelum jatuh tempo</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_inv_before_hint", "Default H-7 sebelum jatuh tempo")}</p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Telat Bayar → Info Finance
+                      {tr("sales_rem_inv_finance_label", "Telat Bayar → Info Finance")}
                     </label>
                     <input
                       type="number"
@@ -866,11 +869,11 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) => setInvoiceFinanceDay(e.target.value)}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default H+3 ke tim Finance</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_inv_finance_hint", "Default H+3 ke tim Finance")}</p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Telat Bayar → Info Sales
+                      {tr("sales_rem_inv_sales_label", "Telat Bayar → Info Sales")}
                     </label>
                     <input
                       type="number"
@@ -880,11 +883,11 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) => setInvoiceSalesDay(e.target.value)}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default H+7 ke PIC Sales</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_inv_sales_hint", "Default H+7 ke PIC Sales")}</p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Telat Bayar → Eskalasi Pimpinan
+                      {tr("sales_rem_inv_manager_label", "Telat Bayar → Eskalasi Pimpinan")}
                     </label>
                     <input
                       type="number"
@@ -894,7 +897,7 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) => setInvoiceManagerDay(e.target.value)}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default H+14 eskalasi ke Pimpinan</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_inv_manager_hint", "Default H+14 eskalasi ke Pimpinan")}</p>
                   </div>
                 </div>
               </div>
@@ -904,13 +907,13 @@ export default function SalesReminderSettingsModal({
                 <div className="mb-3 flex items-center gap-2">
                   <RefreshCw className="h-4 w-4 text-emerald-600" />
                   <h3 className="text-sm font-bold text-ink">
-                    4. Siklus Klien Aktif & Sapa Ulang
+                    {tr("sales_rem_sec4_title", "4. Siklus Klien Aktif & Sapa Ulang")}
                   </h3>
                 </div>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Sapa Rutin Klien Aktif
+                      {tr("sales_rem_checkin_label", "Sapa Rutin Klien Aktif")}
                     </label>
                     <input
                       type="number"
@@ -920,11 +923,11 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) => setClientCheckinDays(e.target.value)}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default siklus 30 hari</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_checkin_hint", "Default siklus 30 hari")}</p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tawarkan Upsell Layanan
+                      {tr("sales_rem_upsell_label", "Tawarkan Upsell Layanan")}
                     </label>
                     <input
                       type="number"
@@ -934,11 +937,11 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) => setClientUpsellDays(e.target.value)}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default siklus 60 hari</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_upsell_hint", "Default siklus 60 hari")}</p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Pengingat Kontrak Berakhir
+                      {tr("sales_rem_renewal_label", "Pengingat Kontrak Berakhir")}
                     </label>
                     <input
                       type="text"
@@ -947,11 +950,11 @@ export default function SalesReminderSettingsModal({
                       placeholder="90, 60, 30"
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default H-90, H-60, H-30</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_renewal_hint", "Default H-90, H-60, H-30")}</p>
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Hubungi Ulang Deal Batal
+                      {tr("sales_rem_lost_recheck_label", "Hubungi Ulang Deal Batal")}
                     </label>
                     <input
                       type="number"
@@ -961,7 +964,7 @@ export default function SalesReminderSettingsModal({
                       onChange={(e) => setClosedLostRecheckDays(e.target.value)}
                       className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink focus:border-brand focus:outline-hidden"
                     />
-                    <p className="mt-1 text-[11px] text-sub">Default 90 hari setelah batal</p>
+                    <p className="mt-1 text-[11px] text-sub">{tr("sales_rem_lost_recheck_hint", "Default 90 hari setelah batal")}</p>
                   </div>
                 </div>
               </div>
@@ -971,10 +974,10 @@ export default function SalesReminderSettingsModal({
           {tab === "aging" && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5 text-xs text-amber-900">
-                Apabila sebuah deal berada di proses yang sama melebihi batas hari di bawah ini, sistem otomatis menandainya sebagai <strong>Deal Tertahan</strong> dan mengirimkan pengingat ramah melalui Asli Assistant.
+                {tr("sales_rem_aging_notice", "Apabila sebuah deal berada di proses yang sama melebihi batas hari di bawah ini, sistem otomatis menandainya sebagai Deal Tertahan dan mengirimkan pengingat ramah melalui Asli Assistant.")}
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {SALES_STAGES.filter((s) => s.key !== "closed_won" && s.key !== "closed_lost").map(
+                {localizedStages.filter((s) => s.key !== "closed_won" && s.key !== "closed_lost").map(
                   (st) => (
                     <div
                       key={st.key}
@@ -1003,7 +1006,7 @@ export default function SalesReminderSettingsModal({
                           }
                           className="h-8 w-16 rounded-xl border border-border bg-surface px-2 text-center text-xs font-bold text-ink tabular-nums focus:border-brand focus:outline-hidden"
                         />
-                        <span className="text-xs font-semibold text-sub">hari</span>
+                        <span className="text-xs font-semibold text-sub">{tr("common_day_unit", "hari")}</span>
                       </div>
                     </div>
                   )
@@ -1018,26 +1021,26 @@ export default function SalesReminderSettingsModal({
                 {
                   checked: sendAssistantDm,
                   onChange: setSendAssistantDm,
-                  title: "Pesan Pengingat Ramah dari Asli Assistant di Chat / DM",
-                  desc: "Asli Assistant akan mengirimkan pesan pengingat dengan bahasa sehari-hari yang mudah dipahami beserta kartu ringkasan deal.",
+                  title: tr("sales_rem_auto_dm_title", "Pesan Pengingat Ramah dari Asli Assistant di Chat / DM"),
+                  desc: tr("sales_rem_auto_dm_desc", "Asli Assistant akan mengirimkan pesan pengingat dengan bahasa sehari-hari yang mudah dipahami beserta kartu ringkasan deal."),
                 },
                 {
                   checked: sendInAppNotif,
                   onChange: setSendInAppNotif,
-                  title: "Notifikasi Lonceng & Popup Pengingat di Workspace",
-                  desc: "Menampilkan notifikasi instan di lonceng atas saat ada jadwal follow-up hari ini, dokumen legal tertahan, atau invoice jatuh tempo.",
+                  title: tr("sales_rem_auto_notif_title", "Notifikasi Lonceng & Popup Pengingat di Workspace"),
+                  desc: tr("sales_rem_auto_notif_desc", "Menampilkan notifikasi instan di lonceng atas saat ada jadwal follow-up hari ini, dokumen legal tertahan, atau invoice jatuh tempo."),
                 },
                 {
                   checked: autoTaskNextAction,
                   onChange: setAutoTaskNextAction,
-                  title: "Otomatis Buat / Perbarui Card Task dari Rencana Follow-Up",
-                  desc: "Setiap kali Sales mengisi Next Action & tanggalnya, sistem otomatis memperbarui Card Task di papan khusus 'Sales Pipeline & Follow-Up' tanpa mengganggu papan divisi lain.",
+                  title: tr("sales_rem_auto_task_title", "Otomatis Buat / Perbarui Card Task dari Rencana Follow-Up"),
+                  desc: tr("sales_rem_auto_task_desc", "Setiap kali Sales mengisi Next Action & tanggalnya, sistem otomatis memperbarui Card Task di papan khusus 'Sales Pipeline & Follow-Up' tanpa mengganggu papan divisi lain."),
                 },
                 {
                   checked: autoEscalateManager,
                   onChange: setAutoEscalateManager,
-                  title: "Otomatis Buat Task Eskalasi ke Pimpinan Saat Deal Tertahan / Invoice Telat",
-                  desc: "Saat NDA lewat H+10, deal macet parah, atau tagihan lewat jatuh tempo H+14, sistem otomatis membuat Card Task eskalasi untuk Pimpinan.",
+                  title: tr("sales_rem_auto_escalate_title", "Otomatis Buat Task Eskalasi ke Pimpinan Saat Deal Tertahan / Invoice Telat"),
+                  desc: tr("sales_rem_auto_escalate_desc", "Saat NDA lewat H+10, deal macet parah, atau tagihan lewat jatuh tempo H+14, sistem otomatis membuat Card Task eskalasi untuk Pimpinan."),
                 },
               ].map((item, idx) => (
                 <label
@@ -1070,7 +1073,7 @@ export default function SalesReminderSettingsModal({
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface px-3.5 text-xs font-bold text-ink transition hover:bg-surface2 disabled:opacity-50"
             >
               <Bell className="h-3.5 w-3.5 text-brand" />
-              {running ? "Memeriksa..." : "Cek Reminder Sekarang"}
+              {running ? tr("sales_rem_checking", "Memeriksa...") : tr("sales_rem_btn_check_now", "Cek Reminder Sekarang")}
             </button>
             {tab !== "report" && (
               <button
@@ -1079,7 +1082,7 @@ export default function SalesReminderSettingsModal({
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-brand/25 bg-brand/10 px-3.5 text-xs font-bold text-brand transition hover:bg-brand/15"
               >
                 <Send className="h-3.5 w-3.5" />
-                Kirim Laporan ke Pimpinan
+                {tr("sales_rem_btn_send_leader", "Kirim Laporan ke Pimpinan")}
               </button>
             )}
           </div>
@@ -1089,7 +1092,7 @@ export default function SalesReminderSettingsModal({
               onClick={onClose}
               className="inline-flex h-9 items-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:text-ink"
             >
-              Batal
+              {tr("common_cancel", "Batal")}
             </button>
             <button
               type="button"
@@ -1098,7 +1101,7 @@ export default function SalesReminderSettingsModal({
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-5 text-xs font-bold text-white shadow-xs transition hover:bg-brand/90 disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
-              {saving ? "Menyimpan..." : "Simpan Pengaturan & Jadwal"}
+              {saving ? tr("common_saving", "Menyimpan...") : tr("sales_rem_btn_save", "Simpan Pengaturan & Jadwal")}
             </button>
           </div>
         </div>

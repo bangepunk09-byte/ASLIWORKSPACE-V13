@@ -43,6 +43,7 @@ import {
   getNearestWeekdayIso,
   normalizeWeekdayLeaveDates,
 } from "../lib/leaveDates";
+import { useDraftPersistence, useDraftText } from "../hooks/useDraft";
 import {
   canAccessEmployeeArchives,
   canViewAllArchiveDivisions,
@@ -54,6 +55,8 @@ import { readArchivesCache, writeArchivesCache } from "../lib/archivesCache";
 const ARCHIVE_CATEGORIES = [
   {
     id: "leave",
+    labelKey: "doc_archive_cat_leave_label",
+    shortLabelKey: "doc_archive_cat_leave_short",
     label: "Surat Izin & Cuti",
     shortLabel: "Surat Izin",
     icon: CalendarDays,
@@ -69,6 +72,8 @@ const ARCHIVE_CATEGORIES = [
   },
   {
     id: "item_request",
+    labelKey: "doc_archive_cat_items_label",
+    shortLabelKey: "doc_archive_cat_items_short",
     label: "Request Barang & Aset",
     shortLabel: "Request Barang",
     icon: Package,
@@ -84,6 +89,8 @@ const ARCHIVE_CATEGORIES = [
   },
   {
     id: "reimbursement",
+    labelKey: "doc_archive_cat_reimburse_label",
+    shortLabelKey: "doc_archive_cat_reimburse_short",
     label: "Reimburse & Dana",
     shortLabel: "Reimburse",
     icon: RupiahReceiptIcon,
@@ -99,6 +106,8 @@ const ARCHIVE_CATEGORIES = [
   },
   {
     id: "other",
+    labelKey: "doc_archive_cat_other_label",
+    shortLabelKey: "doc_archive_cat_other_short",
     label: "Administrasi Lainnya",
     shortLabel: "Administrasi",
     icon: FileText,
@@ -119,21 +128,25 @@ const CATEGORY_MAP = Object.fromEntries(ARCHIVE_CATEGORIES.map((c) => [c.id, c])
 
 const STATUS_META = {
   approved: {
+    labelKey: "doc_archive_status_approved",
     label: "Approve",
     badge: "bg-emerald-50 text-emerald-700 border-emerald-200/80 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800/70",
     icon: CheckCircle2,
   },
   partial: {
+    labelKey: "doc_archive_status_partial",
     label: "Sebagian",
     badge: "bg-amber-50 text-amber-700 border-amber-200/80 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800/70",
     icon: Clock,
   },
   pending: {
+    labelKey: "doc_archive_status_pending",
     label: "Menunggu",
     badge: "bg-slate-100 text-slate-700 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700",
     icon: Clock,
   },
   rejected: {
+    labelKey: "doc_archive_status_rejected",
     label: "Ditolak",
     badge: "bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/70",
     icon: XCircle,
@@ -157,8 +170,8 @@ function fmtShortDate(iso) {
   }
 }
 
-function fmtMonthLabel(ym) {
-  if (!ym || ym === "all") return "Semua Bulan";
+function fmtMonthLabel(ym, t) {
+  if (!ym || ym === "all") return t ? t("doc_archive_all_months", "Semua Bulan") : "Semua Bulan";
   try {
     const [y, m] = ym.split("-");
     const d = new Date(Number(y), Number(m) - 1, 1);
@@ -196,7 +209,7 @@ function computeDays(startStr, endStr) {
 }
 
 function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaultDivision, onCreated }) {
-  const { me, users } = useApp();
+  const { me, users, t } = useApp();
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const fileInputRef = useRef(null);
 
@@ -236,17 +249,91 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
 
   const catMeta = CATEGORY_MAP[category] || ARCHIVE_CATEGORIES[0];
 
+  const archiveDraftValue = useMemo(
+    () => ({
+      category,
+      subCategory,
+      employeeId,
+      division,
+      title,
+      dateStart,
+      dateEnd,
+      leaveDates,
+      amount,
+      itemQty,
+      itemUnit,
+      status,
+      approverIds,
+      reason,
+      archiveNote,
+      attachments,
+    }),
+    [
+      category,
+      subCategory,
+      employeeId,
+      division,
+      title,
+      dateStart,
+      dateEnd,
+      leaveDates,
+      amount,
+      itemQty,
+      itemUnit,
+      status,
+      approverIds,
+      reason,
+      archiveNote,
+      attachments,
+    ]
+  );
+
+  const { clearDraft: clearArchiveDraft } = useDraftPersistence({
+    scopeKey: "archives:create",
+    userId: me?.user_id,
+    enabled: Boolean(open && me?.user_id),
+    value: archiveDraftValue,
+    isDirty: (v) =>
+      Boolean(
+        String(v?.title || "").trim() ||
+          String(v?.reason || "").trim() ||
+          String(v?.archiveNote || "").trim() ||
+          String(v?.amount || "").trim() ||
+          (Array.isArray(v?.attachments) && v.attachments.length > 0)
+      ),
+    onRestore: (saved) => {
+      const v = saved?.value;
+      if (!v || typeof v !== "object") return;
+      if (v.category) setCategory(v.category);
+      if (typeof v.subCategory === "string") setSubCategory(v.subCategory);
+      if (typeof v.employeeId === "string") setEmployeeId(v.employeeId);
+      if (typeof v.division === "string") setDivision(v.division);
+      if (typeof v.title === "string") setTitle(v.title);
+      if (typeof v.dateStart === "string") setDateStart(v.dateStart);
+      if (typeof v.dateEnd === "string") setDateEnd(v.dateEnd);
+      if (Array.isArray(v.leaveDates) && v.leaveDates.length > 0) setLeaveDates(v.leaveDates);
+      if (typeof v.amount === "string") setAmount(v.amount);
+      if (typeof v.itemQty === "string") setItemQty(v.itemQty);
+      if (typeof v.itemUnit === "string") setItemUnit(v.itemUnit);
+      if (typeof v.status === "string") setStatus(v.status);
+      if (Array.isArray(v.approverIds)) setApproverIds(v.approverIds);
+      if (typeof v.reason === "string") setReason(v.reason);
+      if (typeof v.archiveNote === "string") setArchiveNote(v.archiveNote);
+      if (Array.isArray(v.attachments)) setAttachments(v.attachments);
+    },
+  });
+
   useEffect(() => {
     if (!open) return;
-    setSubCategory(catMeta.subOptions[0] || "");
+    setSubCategory((prev) => (catMeta.subOptions.includes(prev) ? prev : (catMeta.subOptions[0] || "")));
   }, [category, open]); // eslint-disable-line
 
   useEffect(() => {
     if (!open) return;
     if (defaultDivision && defaultDivision !== "all") {
-      setDivision(defaultDivision);
+      setDivision((prev) => prev || defaultDivision);
     } else if (me?.department) {
-      setDivision(me.department);
+      setDivision((prev) => prev || me.department);
     }
     if (!employeeId && me?.user_id) {
       setEmployeeId(me.user_id);
@@ -269,7 +356,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
     e.target.value = "";
     if (!files.length) return;
     if (attachments.length + files.length > 10) {
-      toast.error("Maksimal 10 file lampiran per arsip dokumen.");
+      toast.error(t("doc_archive_err_max_files", "Maksimal 10 file lampiran per arsip dokumen."));
       return;
     }
     setUploading(true);
@@ -277,7 +364,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
       const uploaded = [];
       for (const file of files) {
         if (file.size > 10 * 1024 * 1024) {
-          toast.error(`File "${file.name}" melebihi batas maksimal 10 MB.`);
+          toast.error(`${t("doc_archive_err_file_size_prefix", "File")} "${file.name}" ${t("doc_archive_err_file_size_suffix", "melebihi batas maksimal 10 MB.")}`);
           continue;
         }
         const up = await uploadFile(file);
@@ -295,7 +382,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
         playSound("pop");
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah lampiran dokumen"));
+      toast.error(errMsg(err, t("doc_archive_err_upload", "Gagal mengunggah lampiran dokumen")));
     } finally {
       setUploading(false);
     }
@@ -310,15 +397,15 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
   const handleSubmit = async (e) => {
     e?.preventDefault?.();
     if (!title.trim()) {
-      toast.error("Judul / perihal dokumen wajib diisi.");
+      toast.error(t("doc_archive_err_title_required", "Judul / perihal dokumen wajib diisi."));
       return;
     }
     if (category === "leave" && normalizedLeaveDates.length === 0) {
-      toast.error("Pilih minimal 1 tanggal hari kerja (Senin–Jumat) untuk izin/cuti.");
+      toast.error(t("doc_archive_err_leave_dates_required", "Pilih minimal 1 tanggal hari kerja (Senin–Jumat) untuk izin/cuti."));
       return;
     }
     if (uploading) {
-      toast.info("Tunggu proses unggah lampiran selesai terlebih dahulu.");
+      toast.info(t("doc_archive_info_wait_upload", "Tunggu proses unggah lampiran selesai terlebih dahulu."));
       return;
     }
     setSaving(true);
@@ -363,7 +450,8 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
       });
 
       playSound("post");
-      toast.success("Dokumen berhasil disimpan ke Arsip Dokumen.");
+      toast.success(t("doc_archive_create_success", "Dokumen berhasil disimpan ke Arsip Dokumen."));
+      clearArchiveDraft();
       onCreated?.(data);
       onOpenChange(false);
 
@@ -376,7 +464,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
       setAttachments([]);
       setStatus("approved");
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengarsipkan dokumen"));
+      toast.error(errMsg(err, t("doc_archive_err_save", "Gagal mengarsipkan dokumen")));
     } finally {
       setSaving(false);
     }
@@ -398,7 +486,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-brand">
               <Archive size={18} />
             </span>
-            <span>Arsipkan Dokumen Karyawan</span>
+            <span>{t("doc_archive_create_modal_title", "Arsipkan Dokumen Karyawan")}</span>
           </DialogTitle>
         </DialogHeader>
 
@@ -424,7 +512,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                   data-testid={`archive-cat-btn-${c.id}`}
                 >
                   <Icon size={14} className="shrink-0" />
-                  <span className="truncate">{c.shortLabel}</span>
+                  <span className="truncate">{t(c.shortLabelKey, c.shortLabel)}</span>
                 </button>
               );
             })}
@@ -435,7 +523,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
             <div className="md:col-span-7 space-y-3 rounded-2xl border bg-surface2/35 p-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Karyawan Terkait</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_employee", "Karyawan Terkait")}</label>
                   <AppSelect
                     value={employeeId}
                     onChange={(e) => handleEmployeeChange(e.target.value)}
@@ -451,7 +539,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Divisi Arsip</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_division", "Divisi Arsip")}</label>
                   <AppSelect
                     value={division}
                     disabled={!canViewAll}
@@ -468,7 +556,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Sub-Kategori</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_subcategory", "Sub-Kategori")}</label>
                   <AppSelect
                     value={subCategory}
                     onChange={(e) => setSubCategory(e.target.value)}
@@ -481,33 +569,33 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Status Dokumen</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_status", "Status Dokumen")}</label>
                   <AppSelect
                     value={status}
                     onChange={(e) => setStatus(e.target.value)}
                     className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-semibold text-ink"
                     data-testid="archive-status-select"
                   >
-                    <option value="approved">Disetujui & Terarsip</option>
-                    <option value="pending">Menunggu Approval</option>
-                    <option value="rejected">Ditolak</option>
+                    <option value="approved">{t("doc_archive_opt_approved", "Disetujui & Terarsip")}</option>
+                    <option value="pending">{t("doc_archive_opt_pending", "Menunggu Approval")}</option>
+                    <option value="rejected">{t("doc_archive_opt_rejected", "Ditolak")}</option>
                   </AppSelect>
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-sub mb-1">Judul / Perihal Dokumen</label>
+                <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_title", "Judul / Perihal Dokumen")}</label>
                 <input
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder={
                     category === "leave"
-                      ? "Contoh: Izin Sakit Rawat Jalan (2 Hari)"
+                      ? t("doc_archive_title_ph_leave", "Contoh: Izin Sakit Rawat Jalan (2 Hari)")
                       : category === "item_request"
-                      ? "Contoh: Pengadaan Monitor Dell 27 Inch"
+                      ? t("doc_archive_title_ph_item", "Contoh: Pengadaan Monitor Dell 27 Inch")
                       : category === "reimbursement"
-                      ? "Contoh: Reimburse Transport Meeting Klien Jakarta"
-                      : "Contoh: Surat Tugas Dinas Luar Kota Surabaya"
+                      ? t("doc_archive_title_ph_reimb", "Contoh: Reimburse Transport Meeting Klien Jakarta")
+                      : t("doc_archive_title_ph_other", "Contoh: Surat Tugas Dinas Luar Kota Surabaya")
                   }
                   className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-semibold text-ink outline-none focus:border-brand"
                   data-testid="archive-title-input"
@@ -518,17 +606,17 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                 <div>
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <label className="text-xs font-semibold text-sub">
-                      Tanggal Izin / Cuti <span className="font-normal">(Senin–Jumat)</span>
+                      {t("doc_archive_field_leave_dates", "Tanggal Izin / Cuti")} <span className="font-normal">{t("doc_archive_field_leave_weekdays", "(Senin–Jumat)")}</span>
                     </label>
                     <span className="text-xs font-bold text-brand tabular-nums">
-                      {durationDays} Hari Kerja
+                      {durationDays} {t("doc_archive_unit_workdays", "Hari Kerja")}
                     </span>
                   </div>
                   <MultiDatePicker
                     values={normalizedLeaveDates}
                     onChange={setLeaveDates}
                     disableWeekends
-                    placeholder="Pilih satu atau beberapa hari kerja"
+                    placeholder={t("doc_archive_leave_dates_ph", "Pilih satu atau beberapa hari kerja")}
                     className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
                   />
                   {normalizedLeaveDates.length > 0 && (
@@ -550,7 +638,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
               ) : category === "item_request" ? (
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Jumlah</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_qty", "Jumlah")}</label>
                     <input
                       type="number"
                       min={1}
@@ -560,7 +648,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Satuan</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_unit", "Satuan")}</label>
                     <AppSelect
                       value={itemUnit}
                       onChange={(e) => setItemUnit(e.target.value)}
@@ -572,7 +660,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Estimasi Nilai (Rp)</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_est_value", "Estimasi Nilai (Rp)")}</label>
                     <IdrCurrencyInput
                       value={amount}
                       onValueChange={setAmount}
@@ -585,7 +673,9 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-xs font-semibold text-sub mb-1">
-                      {category === "reimbursement" ? "Tanggal Transaksi" : "Tanggal Dokumen"}
+                      {category === "reimbursement"
+                        ? t("doc_archive_field_trx_date", "Tanggal Transaksi")
+                        : t("doc_archive_field_doc_date", "Tanggal Dokumen")}
                     </label>
                     <DatePicker
                       value={dateStart}
@@ -595,7 +685,9 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-sub mb-1">
-                      {category === "reimbursement" ? "Nominal Klaim (Rp)" : "Nominal (Opsional, Rp)"}
+                      {category === "reimbursement"
+                        ? t("doc_archive_field_claim_amount", "Nominal Klaim (Rp)")
+                        : t("doc_archive_field_opt_amount", "Nominal (Opsional, Rp)")}
                     </label>
                     <IdrCurrencyInput
                       value={amount}
@@ -609,12 +701,12 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-sub mb-1">Keterangan / Ringkasan</label>
+                <label className="block text-xs font-semibold text-sub mb-1">{t("doc_archive_field_reason", "Keterangan / Ringkasan")}</label>
                 <textarea
                   rows={3}
                   value={reason}
                   onChange={(e) => setReason(e.target.value)}
-                  placeholder="Tuliskan rincian keperluan, nomor surat, atau catatan penting untuk arsip..."
+                  placeholder={t("doc_archive_reason_ph", "Tuliskan rincian keperluan, nomor surat, atau catatan penting untuk arsip...")}
                   className="w-full rounded-xl border bg-surface p-2.5 text-sm text-ink outline-none focus:border-brand resize-none"
                 />
               </div>
@@ -626,7 +718,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                 <div>
                   <label className="flex items-center gap-1.5 text-xs font-bold text-ink mb-1">
                     <Users size={13} className="text-brand" />
-                    <span>Pihak Penyetuju / Approver</span>
+                    <span>{t("doc_archive_field_approvers", "Pihak Penyetuju / Approver")}</span>
                   </label>
                   <AppSelect
                     value={approverPicker}
@@ -639,10 +731,10 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                     }}
                     className="h-9 w-full rounded-xl border bg-surface px-3 text-xs font-semibold text-ink"
                   >
-                    <option value="">+ Tambah Approver...</option>
+                    <option value="">{t("doc_archive_add_approver_ph", "+ Tambah Approver...")}</option>
                     {humanUsers.map((u) => (
                       <option key={u.user_id} value={u.user_id}>
-                        {u.name} — {u.job_title || u.department || "Tim"}
+                        {u.name} — {u.job_title || u.department || t("doc_archive_team_fallback", "Tim")}
                       </option>
                     ))}
                   </AppSelect>
@@ -674,11 +766,11 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-ink mb-1">Catatan Arsip (Opsional)</label>
+                  <label className="block text-xs font-bold text-ink mb-1">{t("doc_archive_field_note", "Catatan Arsip (Opsional)")}</label>
                   <input
                     value={archiveNote}
                     onChange={(e) => setArchiveNote(e.target.value)}
-                    placeholder="Contoh: Nota asli diterima HRD / Finance"
+                    placeholder={t("doc_archive_note_ph", "Contoh: Nota asli diterima HRD / Finance")}
                     className="h-9 w-full rounded-xl border bg-surface px-3 text-xs text-ink outline-none focus:border-brand"
                   />
                 </div>
@@ -686,7 +778,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                 {/* Lampiran File */}
                 <div>
                   <label className="block text-xs font-bold text-ink mb-1.5">
-                    Lampiran Dokumen (PDF, Foto Surat, Struk)
+                    {t("doc_archive_field_attachments", "Lampiran Dokumen (PDF, Foto Surat, Struk)")}
                   </label>
                   <input
                     ref={fileInputRef}
@@ -708,7 +800,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                     ) : (
                       <Upload size={14} className="text-brand" />
                     )}
-                    <span>{uploading ? "Mengunggah file..." : "Unggah Surat Izin / Invoice / PDF"}</span>
+                    <span>{uploading ? t("doc_archive_uploading_btn", "Mengunggah file...") : t("doc_archive_upload_btn", "Unggah Surat Izin / Invoice / PDF")}</span>
                   </button>
 
                   {attachments.length > 0 && (
@@ -738,7 +830,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                   onClick={() => onOpenChange(false)}
                   className="btn-ghost h-10 px-4 text-xs font-semibold text-sub"
                 >
-                  Batal
+                  {t("doc_archive_cancel_btn", "Batal")}
                 </button>
                 <button
                   type="submit"
@@ -746,7 +838,7 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
                   className="btn-accent h-10 px-5 text-xs font-bold shadow-xs disabled:opacity-50"
                   data-testid="archive-submit-btn"
                 >
-                  {saving ? "Menyimpan..." : "Simpan ke Arsip"}
+                  {saving ? t("doc_archive_saving_btn", "Menyimpan...") : t("doc_archive_submit_btn", "Simpan ke Arsip")}
                 </button>
               </div>
             </div>
@@ -758,15 +850,17 @@ function CreateArchiveDialog({ open, onOpenChange, divisions, canViewAll, defaul
 }
 
 function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPreviewImage, canManageAll }) {
-  const { me, userMap, isAdmin } = useApp();
+  const { me, userMap, isAdmin, t } = useApp();
   const navigate = useNavigate();
-  const [note, setNote] = useState("");
+  const [note, setNote, clearNoteDraft] = useDraftText(item?.id ? `archives:decide:${item.id}` : null, "", {
+    userId: me?.user_id,
+    enabled: Boolean(item?.id && me?.user_id),
+  });
   const [deciding, setDeciding] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
-    setNote("");
     setConfirmDelete(false);
   }, [item?.id]);
 
@@ -800,11 +894,16 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
         await api.post(`/employee-archives/${item.id}/decide`, { decision, note: note.trim() });
       }
       playSound(decision === "approve" ? "task_done" : "pop");
-      toast.success(decision === "approve" ? "Pengajuan berhasil disetujui." : "Pengajuan telah ditolak.");
+      toast.success(
+        decision === "approve"
+          ? t("doc_archive_approve_success", "Pengajuan berhasil disetujui.")
+          : t("doc_archive_reject_success", "Pengajuan telah ditolak.")
+      );
+      clearNoteDraft();
       setNote("");
       await onDecisionDone?.();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal memproses keputusan approval"));
+      toast.error(errMsg(err, t("doc_archive_err_decide", "Gagal memproses keputusan approval")));
     } finally {
       setDeciding(false);
     }
@@ -816,11 +915,11 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
     try {
       await api.delete(`/employee-archives/${item.id}`);
       playSound("trash");
-      toast.success("Arsip dokumen berhasil dihapus.");
+      toast.success(t("doc_archive_delete_success", "Arsip dokumen berhasil dihapus."));
       onDeleted?.(item.id);
       onClose?.();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menghapus arsip"));
+      toast.error(errMsg(err, t("doc_archive_err_delete", "Gagal menghapus arsip")));
     } finally {
       setDeleting(false);
     }
@@ -836,14 +935,16 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             </span>
             <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${catMeta.chipClass}`}>
               <CatIcon size={12} />
-              <span>{catMeta.shortLabel}</span>
+              <span>{t(catMeta.shortLabelKey, catMeta.shortLabel)}</span>
             </span>
             <span className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${statusMeta.badge}`}>
               <StatusIcon size={12} />
-              <span>{statusMeta.label}</span>
+              <span>{t(statusMeta.labelKey, statusMeta.label)}</span>
             </span>
             <span className="rounded-lg bg-surface2 px-2 py-0.5 text-[10px] font-semibold text-sub">
-              {item.source === "form_approval" ? "Otomatis dari Chat" : "Arsip Manual"}
+              {item.source === "form_approval"
+                ? t("doc_archive_source_auto_chat", "Otomatis dari Chat")
+                : t("doc_archive_source_manual", "Arsip Manual")}
             </span>
           </div>
           <DialogTitle className="mt-2 text-lg font-extrabold text-ink leading-snug">
@@ -857,7 +958,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             <div className="flex items-center gap-2.5 min-w-0">
               <Avatar user={empUser} size={38} showStatus={false} />
               <div className="min-w-0">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Karyawan</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_employee", "Karyawan")}</p>
                 <p className="truncate text-sm font-bold text-ink">{item.employee_name}</p>
                 {item.employee_job_title && (
                   <p className="truncate text-[11px] text-sub">{item.employee_job_title}</p>
@@ -865,7 +966,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
               </div>
             </div>
             <div className="flex flex-col justify-center">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Divisi & Tanggal Pengajuan</p>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_div_date", "Divisi & Tanggal Pengajuan")}</p>
               <div className="mt-0.5 flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 rounded-lg bg-surface border px-2 py-0.5 text-xs font-bold text-ink">
                   <Building2 size={12} className="text-brand" />
@@ -880,7 +981,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
             {item.sub_category && (
               <div className="rounded-xl border bg-surface p-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Jenis</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_type", "Jenis")}</p>
                 <p className="mt-0.5 text-xs font-bold text-ink">{item.sub_category}</p>
               </div>
             )}
@@ -889,30 +990,30 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                 <div className="rounded-xl border bg-surface p-2.5">
                   <p className="text-[10px] font-bold uppercase tracking-wider text-sub">
                     {Array.isArray(item.fields?.selected_dates) && item.fields.selected_dates.length > 1
-                      ? "Tanggal Dipilih"
-                      : "Periode"}
+                      ? t("doc_archive_detail_selected_dates", "Tanggal Dipilih")
+                      : t("doc_archive_detail_period", "Periode")}
                   </p>
                   <p className="mt-0.5 text-xs font-bold text-ink">
                     {formatLeaveDatesSummary(item.fields?.selected_dates, item.date_start, item.date_end)}
                   </p>
                 </div>
                 <div className="rounded-xl border bg-surface p-2.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Durasi</p>
-                  <p className="mt-0.5 text-xs font-extrabold text-brand">{item.duration_days || 1} Hari Kerja</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_duration", "Durasi")}</p>
+                  <p className="mt-0.5 text-xs font-extrabold text-brand">{item.duration_days || 1} {t("doc_archive_unit_workdays", "Hari Kerja")}</p>
                 </div>
               </>
             )}
             {item.category === "item_request" && (
               <>
                 <div className="rounded-xl border bg-surface p-2.5">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Kuantitas</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_qty", "Kuantitas")}</p>
                   <p className="mt-0.5 text-xs font-bold text-ink">
                     {item.fields?.qty || 1} {item.fields?.unit || "Unit"}
                   </p>
                 </div>
                 {item.fields?.urgency && (
                   <div className="rounded-xl border bg-surface p-2.5">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Prioritas</p>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_priority", "Prioritas")}</p>
                     <p className="mt-0.5 text-xs font-bold text-ink">{item.fields.urgency}</p>
                   </div>
                 )}
@@ -920,7 +1021,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             )}
             {(item.amount_label || item.amount_numeric > 0) && (
               <div className="rounded-xl border bg-surface p-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Nominal</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_amount", "Nominal")}</p>
                 <p className="mt-0.5 text-xs font-extrabold text-amber-600 dark:text-amber-400">
                   {item.amount_numeric > 0 ? fmtRp(item.amount_numeric) : item.amount_label}
                 </p>
@@ -928,7 +1029,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             )}
             {item.fields?.delegate_name && (
               <div className="rounded-xl border bg-surface p-2.5">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Delegasi / Backup</p>
+                <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_delegate", "Delegasi / Backup")}</p>
                 <p className="mt-0.5 text-xs font-bold text-ink">{item.fields.delegate_name}</p>
               </div>
             )}
@@ -939,13 +1040,13 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             <div className="rounded-2xl border bg-surface p-3.5 space-y-2">
               {item.reason && (
                 <div>
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Alasan / Rincian</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_reason", "Alasan / Rincian")}</p>
                   <p className="mt-1 text-sm text-ink whitespace-pre-wrap leading-relaxed">{item.reason}</p>
                 </div>
               )}
               {item.archive_note && (
                 <div className="border-t pt-2">
-                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">Catatan Arsip</p>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sub">{t("doc_archive_detail_note", "Catatan Arsip")}</p>
                   <p className="mt-0.5 text-xs font-medium text-sub">{item.archive_note}</p>
                 </div>
               )}
@@ -957,7 +1058,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             <div>
               <p className="text-xs font-bold text-ink mb-2 flex items-center gap-1.5">
                 <Paperclip size={13} className="text-brand" />
-                <span>Lampiran Dokumen ({item.attachments.length})</span>
+                <span>{t("doc_archive_detail_attachments", "Lampiran Dokumen")} ({item.attachments.length})</span>
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {item.attachments.map((att) => {
@@ -989,7 +1090,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                         href={`${url}?download=1`}
                         download={att.name}
                         className="btn-ghost flex h-8 w-8 shrink-0 items-center justify-center text-sub hover:text-ink"
-                        title="Unduh lampiran"
+                        title={t("doc_archive_download_att_tooltip", "Unduh lampiran")}
                       >
                         <Download size={14} />
                       </a>
@@ -1005,10 +1106,10 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
             <div className="flex items-center justify-between">
               <p className="text-xs font-bold text-ink flex items-center gap-1.5">
                 <ShieldCheck size={14} className="text-brand" />
-                <span>Riwayat Persetujuan ({item.progress || 0}%)</span>
+                <span>{t("doc_archive_detail_approval_history", "Riwayat Persetujuan")} ({item.progress || 0}%)</span>
               </p>
               <span className="text-[11px] font-semibold text-sub">
-                {approvals.length}/{Math.max(1, approverIds.length)} disetujui
+                {approvals.length}/{Math.max(1, approverIds.length)} {t("doc_archive_approved_lower", "disetujui")}
               </span>
             </div>
             <div className="space-y-1.5">
@@ -1030,15 +1131,15 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                     <div className="shrink-0 text-right">
                       {apprObj ? (
                         <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                          <CheckCircle2 size={11} /> Disetujui
+                          <CheckCircle2 size={11} /> {t("doc_archive_badge_approved", "Disetujui")}
                         </span>
                       ) : rejObj ? (
                         <span className="inline-flex items-center gap-1 rounded-lg bg-rose-50 dark:bg-rose-950/50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
-                          <XCircle size={11} /> Ditolak
+                          <XCircle size={11} /> {t("doc_archive_status_rejected", "Ditolak")}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-lg bg-surface2 px-2 py-0.5 text-[10px] font-semibold text-sub">
-                          <Clock size={11} /> Menunggu
+                          <Clock size={11} /> {t("doc_archive_status_pending", "Menunggu")}
                         </span>
                       )}
                       {(apprObj?.at || rejObj?.at) && (
@@ -1054,11 +1155,11 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
           {/* Inline Approve / Reject Action */}
           {canDecide && (
             <div className="rounded-2xl border border-brand/25 bg-brand/[0.03] p-3.5 space-y-2.5">
-              <p className="text-xs font-bold text-ink">Berikan Keputusan Approval</p>
+              <p className="text-xs font-bold text-ink">{t("doc_archive_decide_title", "Berikan Keputusan Approval")}</p>
               <input
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Tambahkan catatan persetujuan atau alasan penolakan (opsional)..."
+                placeholder={t("doc_archive_decide_note_ph", "Tambahkan catatan persetujuan atau alasan penolakan (opsional)...")}
                 className="h-9 w-full rounded-xl border bg-surface px-3 text-xs text-ink outline-none focus:border-brand"
               />
               <div className="flex items-center gap-2">
@@ -1069,7 +1170,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                   className="flex-1 inline-flex h-9 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-xs font-bold text-white transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <CheckCircle2 size={14} />
-                  <span>{deciding ? "Memproses..." : "Setujui"}</span>
+                  <span>{deciding ? t("doc_archive_processing_btn", "Memproses...") : t("doc_archive_approve_btn", "Setujui")}</span>
                 </button>
                 <button
                   type="button"
@@ -1078,7 +1179,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                   className="flex-1 inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-xs font-bold text-rose-700 dark:text-rose-300 transition-colors cursor-pointer disabled:opacity-50"
                 >
                   <XCircle size={14} />
-                  <span>Tolak</span>
+                  <span>{t("doc_archive_reject_btn", "Tolak")}</span>
                 </button>
               </div>
             </div>
@@ -1097,7 +1198,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-surface2/60 hover:bg-surface2 px-3 text-xs font-bold text-ink transition-colors cursor-pointer"
                 >
                   <ExternalLink size={13} className="text-brand" />
-                  <span>Buka di Pesan</span>
+                  <span>{t("doc_archive_open_in_chat_btn", "Buka di Pesan")}</span>
                 </button>
               )}
               {canDelete && !confirmDelete && (
@@ -1107,7 +1208,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                   className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/70 dark:bg-rose-950/30 hover:bg-rose-100 px-3 text-xs font-bold text-rose-600 dark:text-rose-400 transition-colors cursor-pointer"
                 >
                   <Trash2 size={13} />
-                  <span>Hapus Arsip</span>
+                  <span>{t("doc_archive_delete_btn", "Hapus Arsip")}</span>
                 </button>
               )}
               {canDelete && confirmDelete && (
@@ -1118,14 +1219,14 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                     onClick={handleDelete}
                     className="inline-flex h-9 items-center gap-1 rounded-xl bg-rose-600 px-3 text-xs font-bold text-white cursor-pointer disabled:opacity-50"
                   >
-                    {deleting ? "Menghapus..." : "Konfirmasi Hapus"}
+                    {deleting ? t("doc_archive_deleting_btn", "Menghapus...") : t("doc_archive_confirm_delete_btn", "Konfirmasi Hapus")}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
                     className="btn-ghost h-9 px-2.5 text-xs font-semibold text-sub"
                   >
-                    Batal
+                    {t("doc_archive_cancel_btn", "Batal")}
                   </button>
                 </div>
               )}
@@ -1135,7 +1236,7 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
               onClick={() => onClose?.()}
               className="btn-ghost h-9 px-4 text-xs font-bold text-ink border"
             >
-              Tutup
+              {t("doc_archive_close_btn", "Tutup")}
             </button>
           </div>
         </div>
@@ -1192,7 +1293,7 @@ export default function EmployeeArchives() {
       if (err?.response?.status === 403) {
         setForbidden(true);
       } else if (!silent && !hasCached) {
-        toast.error(errMsg(err, "Gagal memuat Arsip Dokumen"));
+        toast.error(errMsg(err, t("doc_archive_err_load", "Gagal memuat Arsip Dokumen")));
       }
     } finally {
       setLoading(false);
@@ -1337,36 +1438,38 @@ export default function EmployeeArchives() {
 
   const handleExportCsv = () => {
     if (filteredItems.length === 0) {
-      toast.info("Tidak ada data arsip untuk diekspor.");
+      toast.info(t("doc_archive_info_export_empty", "Tidak ada data arsip untuk diekspor."));
       return;
     }
     const headers = [
-      "No. Arsip",
-      "Kategori",
-      "Sub-Kategori",
-      "Judul / Perihal",
-      "Karyawan",
-      "Divisi",
-      "Status",
-      "Tanggal",
-      "Durasi (Hari)",
-      "Nominal",
-      "Sumber",
-      "Keterangan",
+      t("doc_archive_csv_ref", "No. Arsip"),
+      t("doc_archive_csv_cat", "Kategori"),
+      t("doc_archive_csv_subcat", "Sub-Kategori"),
+      t("doc_archive_csv_title", "Judul / Perihal"),
+      t("doc_archive_csv_employee", "Karyawan"),
+      t("doc_archive_csv_division", "Divisi"),
+      t("doc_archive_csv_status", "Status"),
+      t("doc_archive_csv_date", "Tanggal"),
+      t("doc_archive_csv_duration", "Durasi (Hari)"),
+      t("doc_archive_csv_amount", "Nominal"),
+      t("doc_archive_csv_source", "Sumber"),
+      t("doc_archive_csv_reason", "Keterangan"),
     ];
     const esc = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = filteredItems.map((it) => [
       it.ref_code,
-      CATEGORY_MAP[it.category]?.label || it.category,
+      CATEGORY_MAP[it.category] ? t(CATEGORY_MAP[it.category].labelKey, CATEGORY_MAP[it.category].label) : it.category,
       it.sub_category || "",
       it.title,
       it.employee_name,
       it.division,
-      STATUS_META[it.status]?.label || it.status,
+      STATUS_META[it.status] ? t(STATUS_META[it.status].labelKey, STATUS_META[it.status].label) : it.status,
       it.date_start || String(it.created_at || "").slice(0, 10),
       it.duration_days ?? "",
       it.amount_numeric > 0 ? it.amount_numeric : it.amount_label || "",
-      it.source === "form_approval" ? "Chat Approval" : "Arsip Manual",
+      it.source === "form_approval"
+        ? t("doc_archive_source_chat_short", "Chat Approval")
+        : t("doc_archive_source_manual", "Arsip Manual"),
       it.reason || "",
     ]);
     const csv = "\uFEFF" + [headers.map(esc).join(","), ...rows.map((r) => r.map(esc).join(","))].join("\n");
@@ -1381,7 +1484,7 @@ export default function EmployeeArchives() {
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     playSound("pop");
-    toast.success(`Rekap ${filteredItems.length} arsip dokumen berhasil diunduh.`);
+    toast.success(`${t("doc_archive_export_success_prefix", "Rekap")} ${filteredItems.length} ${t("doc_archive_export_success_suffix", "arsip dokumen berhasil diunduh.")}`);
   };
 
   if (forbidden) {
@@ -1390,16 +1493,16 @@ export default function EmployeeArchives() {
         <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/10 text-brand">
           <Lock size={28} />
         </div>
-        <h1 className="text-xl font-extrabold text-ink">Akses Arsip Dokumen Terbatas</h1>
+        <h1 className="text-xl font-extrabold text-ink">{t("doc_archive_forbidden_title", "Akses Arsip Dokumen Terbatas")}</h1>
         <p className="mt-2 text-sm text-sub leading-relaxed">
-          Halaman <strong>Arsip Dokumen</strong> hanya tersedia untuk level <strong>Lead ke atas</strong> (Lead, Manager, Direktur, C-Level), role khusus <strong>Human Resource (HR)</strong>, serta pihak yang ditunjuk sebagai <strong>Approver</strong>.
+          {t("doc_archive_forbidden_desc", "Halaman Arsip Dokumen hanya tersedia untuk level Lead ke atas (Lead, Manager, Direktur, C-Level), role khusus Human Resource (HR), serta pihak yang ditunjuk sebagai Approver.")}
         </p>
         <button
           type="button"
           onClick={() => navigate("/")}
           className="btn-accent mt-5 h-10 px-5 text-xs font-bold"
         >
-          Kembali ke Dashboard
+          {t("doc_archive_back_dashboard_btn", "Kembali ke Dashboard")}
         </button>
       </div>
     );
@@ -1422,7 +1525,9 @@ export default function EmployeeArchives() {
               <span>{userLevelMeta.label}</span>
             </span>
             <span className="inline-flex items-center gap-1 rounded-lg border bg-surface px-2 py-0.5 text-[11px] font-semibold text-sub">
-              {canViewAll ? "Semua Divisi" : `Divisi ${accessMeta?.department || me?.department || "Anda"}`}
+              {canViewAll
+                ? t("doc_archive_all_divisions", "Semua Divisi")
+                : `${t("doc_archive_div_prefix", "Divisi")} ${accessMeta?.department || me?.department || t("doc_archive_yours", "Anda")}`}
             </span>
           </>
         }
@@ -1466,7 +1571,7 @@ export default function EmployeeArchives() {
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{kpis.total}</p>
           <p className="mt-0.5 text-[11px] text-sub leading-snug">
-            {kpis.autoCount} dari Chat · {kpis.manualCount} Manual
+            {kpis.autoCount} {t("doc_archive_kpi_from_chat", "dari Chat")} · {kpis.manualCount} {t("doc_archive_kpi_manual", "Manual")}
           </p>
         </div>
 
@@ -1478,7 +1583,7 @@ export default function EmployeeArchives() {
             </span>
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{kpis.leaveCount}</p>
-          <p className="mt-0.5 text-[11px] text-sub leading-snug">Total {kpis.leaveDays} hari izin/cuti</p>
+          <p className="mt-0.5 text-[11px] text-sub leading-snug">{t("doc_archive_kpi_leave_sub_prefix", "Total")} {kpis.leaveDays} {t("doc_archive_kpi_leave_sub_suffix", "hari izin/cuti")}</p>
         </div>
 
         <div className="rounded-2xl border bg-surface p-3.5 sm:p-4 min-w-0">
@@ -1490,7 +1595,9 @@ export default function EmployeeArchives() {
           </div>
           <p className="mt-2 text-xl sm:text-2xl font-extrabold text-ink tabular-nums">{kpis.itemCount}</p>
           <p className="mt-0.5 text-[11px] text-sub leading-snug">
-            {kpis.itemPending > 0 ? `${kpis.itemPending} menunggu persetujuan` : "Semua sudah diproses"}
+            {kpis.itemPending > 0
+              ? `${kpis.itemPending} ${t("doc_archive_kpi_items_pending", "menunggu persetujuan")}`
+              : t("doc_archive_kpi_items_done", "Semua sudah diproses")}
           </p>
         </div>
 
@@ -1502,9 +1609,9 @@ export default function EmployeeArchives() {
             </span>
           </div>
           <p className="mt-2 text-lg sm:text-2xl font-extrabold text-ink tabular-nums truncate" title={fmtRp(kpis.reimbTotal)}>
-            {kpis.reimbTotal > 0 ? fmtRp(kpis.reimbTotal) : `${kpis.reimbCount} Klaim`}
+            {kpis.reimbTotal > 0 ? fmtRp(kpis.reimbTotal) : `${kpis.reimbCount} ${t("doc_archive_kpi_claims_unit", "Klaim")}`}
           </p>
-          <p className="mt-0.5 text-[11px] text-sub leading-snug">{kpis.reimbCount} pengajuan tercatat</p>
+          <p className="mt-0.5 text-[11px] text-sub leading-snug">{kpis.reimbCount} {t("doc_archive_kpi_reimb_sub", "pengajuan tercatat")}</p>
         </div>
       </div>
 
@@ -1515,7 +1622,7 @@ export default function EmployeeArchives() {
             <FolderOpen size={13} className="text-brand" />
             <span>{t("doc_archive_folder_title", "Folder Arsip per Divisi")}</span>
           </span>
-          <span className="text-[11px] text-sub">{divisions.length} divisi</span>
+          <span className="text-[11px] text-sub">{divisions.length} {t("doc_archive_div_unit", "divisi")}</span>
         </div>
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           {(canViewAll || divisions.length > 1) && (
@@ -1532,7 +1639,7 @@ export default function EmployeeArchives() {
               }`}
               data-testid="archive-div-all"
             >
-              <span>Semua Divisi</span>
+              <span>{t("doc_archive_all_divisions", "Semua Divisi")}</span>
               <span
                 className={`rounded-md px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums ${
                   activeDivision === "all" ? "bg-white/20 text-white" : "bg-surface text-sub"
@@ -1573,7 +1680,7 @@ export default function EmployeeArchives() {
                 {st.pending > 0 && (
                   <span
                     className={`h-2 w-2 rounded-full ${active ? "bg-amber-300" : "bg-amber-500"}`}
-                    title={`${st.pending} menunggu approval`}
+                    title={`${st.pending} ${t("doc_archive_pending_approval_suffix", "menunggu approval")}`}
                   />
                 )}
               </button>
@@ -1590,7 +1697,7 @@ export default function EmployeeArchives() {
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari judul dokumen, nama karyawan, nomor arsip, nominal..."
+              placeholder={t("doc_archive_search_ph", "Cari judul dokumen, nama karyawan, nomor arsip, nominal...")}
               className="h-10 flex-1 bg-transparent text-sm text-ink outline-none"
               data-testid="archive-search-input"
             />
@@ -1612,11 +1719,11 @@ export default function EmployeeArchives() {
               className="h-10 w-full lg:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
               data-testid="archive-status-filter"
             >
-              <option value="all">Semua Status</option>
-              <option value="approved">Disetujui</option>
-              <option value="pending">Menunggu</option>
-              <option value="partial">Sebagian</option>
-              <option value="rejected">Ditolak</option>
+              <option value="all">{t("doc_archive_filter_all_status", "Semua Status")}</option>
+              <option value="approved">{t("doc_archive_badge_approved", "Disetujui")}</option>
+              <option value="pending">{t("doc_archive_status_pending", "Menunggu")}</option>
+              <option value="partial">{t("doc_archive_status_partial", "Sebagian")}</option>
+              <option value="rejected">{t("doc_archive_status_rejected", "Ditolak")}</option>
             </AppSelect>
 
             <AppSelect
@@ -1625,9 +1732,9 @@ export default function EmployeeArchives() {
               className="h-10 w-full lg:w-auto rounded-xl border bg-surface2/60 px-3 text-xs font-bold text-ink"
               data-testid="archive-month-filter"
             >
-              <option value="all">Semua Bulan</option>
+              <option value="all">{t("doc_archive_all_months", "Semua Bulan")}</option>
               {availableMonths.map((ym) => (
-                <option key={ym} value={ym}>{fmtMonthLabel(ym)}</option>
+                <option key={ym} value={ym}>{fmtMonthLabel(ym, t)}</option>
               ))}
             </AppSelect>
           </div>
@@ -1648,7 +1755,7 @@ export default function EmployeeArchives() {
             }`}
           >
             <Filter size={12} />
-            <span>Semua Kategori</span>
+            <span>{t("doc_archive_filter_all_cat", "Semua Kategori")}</span>
           </button>
           {ARCHIVE_CATEGORIES.map((c) => {
             const Icon = c.icon;
@@ -1668,7 +1775,7 @@ export default function EmployeeArchives() {
                 }`}
               >
                 <Icon size={13} />
-                <span>{c.label}</span>
+                <span>{t(c.labelKey, c.label)}</span>
               </button>
             );
           })}
@@ -1687,11 +1794,11 @@ export default function EmployeeArchives() {
           <div className="py-12 px-4">
             <Empty
               icon={Archive}
-              title="Belum ada arsip dokumen"
+              title={t("doc_archive_empty_title", "Belum ada arsip dokumen")}
               text={
                 items.length === 0
-                  ? "Pengajuan Surat Izin, Request Barang, dan Reimburse dari Approval Card di Pesan akan otomatis terarsip di sini, atau klik Arsipkan Dokumen untuk menambah arsip manual."
-                  : "Tidak ada dokumen yang sesuai dengan filter divisi, kategori, atau kata kunci saat ini."
+                  ? t("doc_archive_empty_desc_initial", "Pengajuan Surat Izin, Request Barang, dan Reimburse dari Approval Card di Pesan akan otomatis terarsip di sini, atau klik Arsipkan Dokumen untuk menambah arsip manual.")
+                  : t("doc_archive_empty_desc_filtered", "Tidak ada dokumen yang sesuai dengan filter divisi, kategori, atau kata kunci saat ini.")
               }
             />
           </div>
@@ -1702,12 +1809,12 @@ export default function EmployeeArchives() {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b bg-surface2/45 text-[11px] font-bold uppercase tracking-wider text-sub">
-                    <th className="py-3 pl-4 pr-3">Dokumen & No. Arsip</th>
-                    <th className="py-3 px-3">Karyawan & Divisi</th>
-                    <th className="py-3 px-3">Ringkasan / Nilai</th>
-                    <th className="py-3 px-3">Approver</th>
-                    <th className="py-3 px-3">Tanggal</th>
-                    <th className="py-3 pl-3 pr-4 text-right">Status</th>
+                    <th className="py-3 pl-4 pr-3">{t("doc_archive_col_doc", "Dokumen & No. Arsip")}</th>
+                    <th className="py-3 px-3">{t("doc_archive_col_employee", "Karyawan & Divisi")}</th>
+                    <th className="py-3 px-3">{t("doc_archive_col_summary", "Ringkasan / Nilai")}</th>
+                    <th className="py-3 px-3">{t("doc_archive_col_approver", "Approver")}</th>
+                    <th className="py-3 px-3">{t("doc_archive_col_date", "Tanggal")}</th>
+                    <th className="py-3 pl-3 pr-4 text-right">{t("doc_archive_col_status", "Status")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y">
@@ -1740,7 +1847,9 @@ export default function EmployeeArchives() {
                                 <span className="text-[10px] font-bold font-mono text-sub">{it.ref_code}</span>
                                 <span className="text-[10px] text-sub">·</span>
                                 <span className="text-[10px] font-semibold text-sub">
-                                  {it.source === "form_approval" ? "Chat Approval" : "Manual"}
+                                  {it.source === "form_approval"
+                                    ? t("doc_archive_source_chat_short", "Chat Approval")
+                                    : t("doc_archive_kpi_manual", "Manual")}
                                 </span>
                                 {Array.isArray(it.attachments) && it.attachments.length > 0 && (
                                   <span className="inline-flex items-center gap-0.5 rounded bg-surface2 px-1 py-0.5 text-[10px] font-bold text-sub">
@@ -1779,7 +1888,7 @@ export default function EmployeeArchives() {
                                 {(Array.isArray(it.fields?.selected_dates) && it.fields.selected_dates.length > 0
                                   ? it.fields.selected_dates.length
                                   : it.duration_days || 1)}{" "}
-                                Hari Kerja
+                                {t("doc_archive_unit_workdays", "Hari Kerja")}
                               </p>
                               <p className="text-[11px] text-sub truncate max-w-[200px]">
                                 {formatLeaveDatesSummary(it.fields?.selected_dates, it.date_start, it.date_end) || fmtShortDate(it.date_start)}
@@ -1790,7 +1899,7 @@ export default function EmployeeArchives() {
                               <p className="text-xs font-extrabold text-amber-600 dark:text-amber-400">
                                 {it.amount_numeric > 0 ? fmtRp(it.amount_numeric) : (it.amount_label || "—")}
                               </p>
-                              <p className="text-[11px] text-sub">Klaim Dana</p>
+                              <p className="text-[11px] text-sub">{t("doc_archive_summary_claim", "Klaim Dana")}</p>
                             </div>
                           ) : it.category === "item_request" ? (
                             <div>
@@ -1798,15 +1907,15 @@ export default function EmployeeArchives() {
                                 {it.fields?.qty || 1} {it.fields?.unit || "Unit"}
                               </p>
                               <p className="text-[11px] text-sub">
-                                {it.amount_numeric > 0 ? fmtRp(it.amount_numeric) : (it.fields?.urgency || "Pengadaan")}
+                                {it.amount_numeric > 0 ? fmtRp(it.amount_numeric) : (it.fields?.urgency || t("doc_archive_summary_procurement", "Pengadaan"))}
                               </p>
                             </div>
                           ) : (
                             <div>
                               <p className="text-xs font-bold text-ink">
-                                {it.amount_numeric > 0 ? fmtRp(it.amount_numeric) : (it.sub_category || "Dokumen")}
+                                {it.amount_numeric > 0 ? fmtRp(it.amount_numeric) : (it.sub_category || t("doc_archive_summary_doc", "Dokumen"))}
                               </p>
-                              <p className="text-[11px] text-sub">Administrasi</p>
+                              <p className="text-[11px] text-sub">{t("doc_archive_cat_other_short", "Administrasi")}</p>
                             </div>
                           )}
                         </td>
@@ -1849,7 +1958,7 @@ export default function EmployeeArchives() {
                                 })}
                                 {apprIds.length > 2 && (
                                   <span className="pl-1 text-[10px] font-bold text-sub">
-                                    +{apprIds.length - 2} approver lainnya
+                                    +{apprIds.length - 2} {t("doc_archive_more_approvers", "approver lainnya")}
                                   </span>
                                 )}
                               </div>
@@ -1869,11 +1978,11 @@ export default function EmployeeArchives() {
                                   ? "border-brand/40 bg-brand/10 text-brand"
                                   : stMeta.badge
                               }`}
-                              title={needsMyAction ? "Klik untuk meninjau & memutuskan approval" : stMeta.label}
+                              title={needsMyAction ? t("doc_archive_review_action_tooltip", "Klik untuk meninjau & memutuskan approval") : t(stMeta.labelKey, stMeta.label)}
                             >
                               <StIcon size={12} />
                               <span>
-                                {stMeta.label}
+                                {t(stMeta.labelKey, stMeta.label)}
                                 {it.status === "partial" ? ` (${it.progress}%)` : ""}
                               </span>
                             </span>
@@ -1914,7 +2023,7 @@ export default function EmployeeArchives() {
                       </div>
                       <span className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-bold ${stMeta.badge}`}>
                         <StIcon size={10} />
-                        {stMeta.label}
+                        {t(stMeta.labelKey, stMeta.label)}
                       </span>
                     </div>
 
@@ -1928,7 +2037,7 @@ export default function EmployeeArchives() {
                           <span className="font-bold text-amber-600 dark:text-amber-400">{fmtRp(it.amount_numeric)}</span>
                         )}
                         {it.category === "leave" && (
-                          <span className="font-bold text-sky-600 dark:text-sky-400">{it.duration_days || 1} Hari</span>
+                          <span className="font-bold text-sky-600 dark:text-sky-400">{it.duration_days || 1} {t("doc_archive_unit_days_short", "Hari")}</span>
                         )}
                         <span>{fmtShortDate(it.created_at)}</span>
                       </div>

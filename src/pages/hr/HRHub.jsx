@@ -36,6 +36,9 @@ import {
   EMPLOYMENT_OPTIONS,
   EMPLOYMENT_LABELS,
   RECRUITMENT_STAGES,
+  getLocalizedEmploymentOptions,
+  getLocalizedEmploymentLabel,
+  getLocalizedRecruitmentStages,
   getHrRoleLabel,
   isContractOrProbation,
   getContractPeriodLabel,
@@ -182,6 +185,22 @@ const OFFER_STATUS_LABELS = {
 
 export default function HRHub() {
   const { me, ws, users: ctxUsers, boards: ctxBoards, canAccessHr, subscribe, currentRoomSlug, reloadUsers, setSession, t } = useApp();
+  const localizedEmploymentOptions = useMemo(() => getLocalizedEmploymentOptions(t), [t]);
+  const localizedRecruitmentStages = useMemo(() => getLocalizedRecruitmentStages(t), [t]);
+  const stageLabelMap = useMemo(
+    () => Object.fromEntries(localizedRecruitmentStages.map((s) => [s.id, s.label])),
+    [localizedRecruitmentStages]
+  );
+  const offerStatusLabels = useMemo(
+    () => ({
+      draft: t("hr_offer_status_draft", "Draft"),
+      sent: t("hr_offer_status_sent", "Terkirim"),
+      accepted: t("hr_offer_status_accepted", "Diterima"),
+      negotiating: t("hr_offer_status_negotiating", "Negosiasi"),
+      declined: t("hr_offer_status_declined", "Ditolak"),
+    }),
+    [t]
+  );
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const roomKey = currentRoomSlug || "asli-workspace";
@@ -390,7 +409,7 @@ export default function HRHub() {
         setError("");
       } catch (err) {
         if (!hasVisibleDataRef.current) {
-          setError(errMsg(err, "Gagal memuat data HR Hub."));
+          setError(errMsg(err, t("hr_err_load_overview", "Gagal memuat data HR Hub.")));
         }
       } finally {
         setLoading(false);
@@ -473,7 +492,7 @@ export default function HRHub() {
         if (e.contract_days_remaining === null || e.contract_days_remaining > 30) return false;
       }
       if (q) {
-        const roleLabel = getHrRoleLabel(e.role);
+        const roleLabel = getHrRoleLabel(e.role, t);
         const hay = `${e.name || ""} ${e.email || ""} ${e.employee_id || ""} ${e.job_title || ""} ${e.department || ""} ${e.team || ""} ${roleLabel} ${e.work_mode || ""} ${e.city || ""} ${e.office || ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
@@ -569,8 +588,8 @@ export default function HRHub() {
       });
       toast.success(
         data?.already_exists
-          ? `Card Task sudah ada (${data.task?.key || "Task"})`
-          : `Card Task evaluasi dibuat (${data.task?.key || "Task"})`
+          ? `${t("hr_toast_task_exists", "Card Task sudah ada")} (${data.task?.key || "Task"})`
+          : `${t("hr_toast_task_created", "Card Task evaluasi dibuat")} (${data.task?.key || "Task"})`
       );
       setTaskModalAlert(null);
       loadOverview({ silent: true });
@@ -578,7 +597,7 @@ export default function HRHub() {
         navigate(withRoom(`/tasks?task=${data.task.id}`));
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal membuat Card Task."));
+      toast.error(errMsg(err, t("hr_err_create_task", "Gagal membuat Card Task.")));
     } finally {
       setCreatingTask(false);
     }
@@ -587,10 +606,10 @@ export default function HRHub() {
   const handleStageQuickChange = async (candId, nextStage) => {
     try {
       await api.patch(`/hr/candidates/${candId}`, { stage: nextStage });
-      toast.success(`Tahap kandidat diubah ke ${STAGE_LABEL_MAP[nextStage] || nextStage}`);
+      toast.success(`${t("hr_toast_stage_changed", "Tahap kandidat diubah ke")} ${stageLabelMap[nextStage] || nextStage}`);
       loadOverview({ silent: true });
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengubah tahap kandidat."));
+      toast.error(errMsg(err, t("hr_err_change_stage", "Gagal mengubah tahap kandidat.")));
     }
   };
 
@@ -598,10 +617,10 @@ export default function HRHub() {
     if (!cand?.id) return;
     try {
       await api.delete(`/hr/candidates/${cand.id}`);
-      toast.success(`Kandidat ${cand.name} dihapus.`);
+      toast.success(`${t("hr_toast_cand_deleted_prefix", "Kandidat")} ${cand.name} ${t("hr_toast_cand_deleted_suffix", "dihapus.")}`);
       loadOverview({ silent: true });
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menghapus kandidat."));
+      toast.error(errMsg(err, t("hr_err_delete_cand", "Gagal menghapus kandidat.")));
     }
   };
 
@@ -628,12 +647,13 @@ export default function HRHub() {
     e.preventDefault();
     if (!convertCand?.id || converting) return;
     if (!convertForm.email.trim() || !convertForm.email.includes("@")) {
-      return toast.error("Email kerja yang valid wajib diisi.");
+      return toast.error(t("hr_err_valid_work_email", "Email kerja yang valid wajib diisi."));
     }
     const contractErr = validateContractDatesClient(
       convertForm.employment_status,
       convertForm.contract_start,
-      convertForm.contract_end
+      convertForm.contract_end,
+      t
     );
     if (contractErr) return toast.error(contractErr);
 
@@ -645,14 +665,14 @@ export default function HRHub() {
         contract_start: isContractOrProbation(convertForm.employment_status) ? convertForm.contract_start : null,
         contract_end: isContractOrProbation(convertForm.employment_status) ? convertForm.contract_end : null,
       });
-      toast.success(`${convertCand.name} berhasil dikonversi menjadi karyawan aktif!`);
+      toast.success(`${convertCand.name} ${t("hr_toast_cand_converted", "berhasil dikonversi menjadi karyawan aktif!")}`);
       setConvertCand(null);
       setCandDrawer({ open: false, candidate: null });
       reloadUsers?.();
       loadOverview({ silent: true });
       setActiveTab("employees");
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengonversi kandidat menjadi karyawan."));
+      toast.error(errMsg(err, t("hr_err_convert_cand", "Gagal mengonversi kandidat menjadi karyawan.")));
     } finally {
       setConverting(false);
     }
@@ -666,19 +686,14 @@ export default function HRHub() {
           <Lock size={26} />
         </div>
         <h1 className="text-xl font-extrabold text-ink">
-          {moduleDisabled ? "Modul HR Hub Sedang Dinonaktifkan" : "Akses HR & List Karyawan Terbatas"}
+          {moduleDisabled
+            ? t("hr_disabled_title", "Modul HR Hub Sedang Dinonaktifkan")
+            : t("hr_restricted_title", "Akses HR & List Karyawan Terbatas")}
         </h1>
         <p className="mt-2 text-sm text-sub leading-relaxed">
-          {moduleDisabled ? (
-            <>
-              Modul <strong>HR & Karyawan</strong> belum diaktifkan di workspace ini. Super Admin dapat mengaktifkannya kapan saja melalui Pengaturan Workspace.
-            </>
-          ) : (
-            <>
-              Modul <strong>HR & Karyawan</strong> hanya tersedia untuk pengguna yang ditetapkan Admin dengan role khusus{" "}
-              <strong>Human Resource (HR)</strong>.
-            </>
-          )}
+          {moduleDisabled
+            ? t("hr_disabled_desc", "Modul HR & Karyawan belum diaktifkan di workspace ini. Super Admin dapat mengaktifkannya kapan saja melalui Pengaturan Workspace.")
+            : t("hr_restricted_desc", "Modul HR & Karyawan hanya tersedia untuk pengguna yang ditetapkan Admin dengan role khusus Human Resource (HR).")}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
           <button
@@ -686,7 +701,7 @@ export default function HRHub() {
             onClick={() => navigate(withRoom("/"))}
             className="btn-accent h-10 px-5 text-xs font-bold"
           >
-            Kembali ke Dashboard
+            {t("common_back_to_dashboard", "Kembali ke Dashboard")}
           </button>
           {moduleDisabled && me?.role === "super_admin" && (
             <button
@@ -694,7 +709,7 @@ export default function HRHub() {
               onClick={() => navigate(withRoom("/settings?tab=access"))}
               className="btn-ghost h-10 border px-5 text-xs font-bold"
             >
-              Kelola Modul di Pengaturan
+              {t("common_manage_modules_settings", "Kelola Modul di Pengaturan")}
             </button>
           )}
         </div>
@@ -719,7 +734,7 @@ export default function HRHub() {
               value={String(activeYear)}
               onChange={(e) => setActiveYear(Number(e.target.value))}
               className="h-10 w-24 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink tabular-nums"
-              aria-label="Pilih Tahun"
+              aria-label={t("hr_aria_select_year", "Pilih Tahun")}
             >
               {[new Date().getFullYear() - 1, new Date().getFullYear(), new Date().getFullYear() + 1].map((y) => (
                 <option key={y} value={String(y)}>{y}</option>
@@ -734,8 +749,8 @@ export default function HRHub() {
               type="button"
               onClick={() => loadOverview({ silent: true, forceFresh: true })}
               disabled={refreshing}
-              title="Sinkronkan data HR"
-              aria-label="Sinkronkan data HR"
+              title={t("hr_sync_tooltip", "Sinkronkan data HR")}
+              aria-label={t("hr_sync_tooltip", "Sinkronkan data HR")}
               className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs hover:bg-surface2 hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
               data-testid="hr-sync-btn"
             >
@@ -779,8 +794,8 @@ export default function HRHub() {
             {kpi.totalEmp}
           </p>
           <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
-            <span className="font-bold text-emerald-600">{kpi.permanentCount} penuh waktu</span> ·{" "}
-            {kpi.divisionCount} divisi
+            <span className="font-bold text-emerald-600">{kpi.permanentCount} {t("hr_kpi_fulltime_unit", "penuh waktu")}</span> ·{" "}
+            {kpi.divisionCount} {t("hr_kpi_division_unit", "divisi")}
           </p>
         </div>
 
@@ -795,7 +810,7 @@ export default function HRHub() {
             {kpi.contractCount}
           </p>
           <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
-            {kpi.contractOnlyCount} kontrak · {kpi.probationCount} probation
+            {kpi.contractOnlyCount} {t("hr_kpi_contract_unit", "kontrak")} · {kpi.probationCount} {t("hr_kpi_probation_unit", "probation")}
           </p>
         </div>
 
@@ -825,7 +840,7 @@ export default function HRHub() {
             {kpi.expiringCount}
           </p>
           <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
-            {kpi.urgentExpiringCount} H-14/H-7 · reminder otomatis
+            {kpi.urgentExpiringCount} H-14/H-7 · {t("hr_kpi_auto_reminder", "reminder otomatis")}
           </p>
         </button>
 
@@ -844,7 +859,7 @@ export default function HRHub() {
             {kpi.activeCandidates}
           </p>
           <p className="mt-1 text-[11px] sm:text-xs text-sub font-sans tabular-nums">
-            {kpi.hiredCandidates} hired · {kpi.totalCandidates} total kandidat
+            {kpi.hiredCandidates} {t("hr_kpi_hired_unit", "hired")} · {kpi.totalCandidates} {t("hr_kpi_total_cand_unit", "total kandidat")}
           </p>
         </button>
       </div>
@@ -859,17 +874,17 @@ export default function HRHub() {
             <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-200">
               <AlertTriangle size={15} className="text-amber-600 dark:text-amber-400 shrink-0" />
               <span>
-                {t("hr_alert_contract_title", "Pengingat Akhir Kontrak & Probation")} ({overview.contract_alerts.length} karyawan memasuki bulan terakhir)
+                {t("hr_alert_contract_title", "Pengingat Akhir Kontrak & Probation")} ({overview.contract_alerts.length} {t("hr_alert_contract_suffix", "karyawan memasuki bulan terakhir")})
               </span>
             </div>
             <span className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
-              Reminder otomatis H-30 · H-14 · H-7
+              {t("hr_alert_contract_schedule_hint", "Reminder otomatis H-30 · H-14 · H-7")}
             </span>
           </div>
 
           <div className="divide-y divide-amber-200/70 dark:divide-amber-900/50 rounded-xl border border-amber-200/80 dark:border-amber-900/60 bg-surface">
             {overview.contract_alerts.map((al) => {
-              const cd = formatContractCountdown(al.days_remaining);
+              const cd = formatContractCountdown(al.days_remaining, t);
               return (
                 <div
                   key={al.user_id}
@@ -880,7 +895,7 @@ export default function HRHub() {
                       <span className="font-bold text-ink">{al.name}</span>
                       <span className="text-sub">·</span>
                       <span className="text-sub">
-                        {al.job_title || "Karyawan"} · {al.department}
+                        {al.job_title || t("hr_default_employee_title", "Karyawan")} · {al.department}
                       </span>
                       <span className="text-sub">·</span>
                       <span
@@ -890,10 +905,10 @@ export default function HRHub() {
                             : "text-amber-600 dark:text-amber-400"
                         }`}
                       >
-                        {al.employment_status === "Probation" ? "Probation" : "Kontrak"} · {cd.label}
+                        {al.employment_status === "Probation" ? t("hr_period_probation", "Probation") : t("hr_period_contract", "Kontrak")} · {cd.label}
                       </span>
                       <span className="text-[11px] text-sub tabular-nums">
-                        (s/d {formatShortDateId(al.contract_end)})
+                        ({t("hr_until_short", "s/d")} {formatShortDateId(al.contract_end)})
                       </span>
                     </div>
                   </div>
@@ -909,7 +924,7 @@ export default function HRHub() {
                       data-testid={`alert-create-task-${al.user_id}`}
                     >
                       {al.task_id ? <ExternalLink size={12} /> : <CheckSquare size={12} />}
-                      <span>{al.task_id ? `Lihat ${al.task_key || "Task"}` : "Jadikan Card Task"}</span>
+                      <span>{al.task_id ? `${t("hr_btn_view_task_prefix", "Lihat")} ${al.task_key || "Task"}` : t("hr_btn_make_contract_task", "Jadikan Card Task")}</span>
                     </button>
                   </div>
                 </div>
@@ -962,29 +977,29 @@ export default function HRHub() {
               type="button"
               onClick={() => {
                 exportEmployeesToCsv(filteredEmployees, activeYear);
-                toast.success("Data karyawan diekspor ke CSV.");
+                toast.success(t("hr_toast_export_csv", "Data karyawan diekspor ke CSV."));
               }}
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 cursor-pointer whitespace-nowrap"
               data-testid="hr-export-csv-btn"
             >
               <Download size={13} className="text-sub" />
-              <span>Export CSV</span>
+              <span>{t("hr_btn_export_csv", "Export CSV")}</span>
             </button>
             <button
               type="button"
               onClick={async () => {
                 try {
                   await exportEmployeesToExcel(filteredEmployees, activeYear);
-                  toast.success("Data karyawan diekspor ke Excel (.xlsx).");
+                  toast.success(t("hr_toast_export_xlsx", "Data karyawan diekspor ke Excel (.xlsx)."));
                 } catch {
-                  toast.error("Gagal mengekspor data ke Excel.");
+                  toast.error(t("hr_err_export_xlsx", "Gagal mengekspor data ke Excel."));
                 }
               }}
               className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 cursor-pointer whitespace-nowrap"
               data-testid="hr-export-xlsx-btn"
             >
               <FileSpreadsheet size={13} className="text-emerald-600" />
-              <span>Export Excel</span>
+              <span>{t("hr_btn_export_excel", "Export Excel")}</span>
             </button>
           </div>
         )}
@@ -994,7 +1009,7 @@ export default function HRHub() {
       {loading ? (
         <div className="flex items-center justify-center rounded-2xl border border-border bg-surface py-16 text-xs font-semibold text-sub gap-2">
           <Loader2 size={16} className="animate-spin text-brand" />
-          <span>Memuat data HR & karyawan...</span>
+          <span>{t("hr_loading_text", "Memuat data HR & karyawan...")}</span>
         </div>
       ) : error ? (
         <div className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/20 p-6 text-center space-y-2">
@@ -1004,7 +1019,7 @@ export default function HRHub() {
             onClick={() => loadOverview()}
             className="btn-accent h-9 px-4 text-xs font-bold"
           >
-            Coba Lagi
+            {t("common_retry", "Coba Lagi")}
           </button>
         </div>
       ) : activeTab === "employees" ? (
@@ -1017,7 +1032,7 @@ export default function HRHub() {
               <input
                 value={empSearch}
                 onChange={(e) => setEmpSearch(e.target.value)}
-                placeholder="Cari nama, ID, email, jabatan, atau lokasi..."
+                placeholder={t("hr_emp_search_placeholder", "Cari nama, ID, email, jabatan, atau lokasi...")}
                 className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-xs text-ink outline-none focus:border-brand"
                 data-testid="hr-emp-search-input"
               />
@@ -1027,7 +1042,7 @@ export default function HRHub() {
               onChange={(e) => setEmpDiv(e.target.value)}
               className="h-9 w-full lg:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
-              <option value="all">Semua Divisi</option>
+              <option value="all">{t("hr_filter_all_divisions", "Semua Divisi")}</option>
               {overview.divisions.map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
@@ -1037,20 +1052,20 @@ export default function HRHub() {
               onChange={(e) => setEmpStatus(e.target.value)}
               className="h-9 w-full lg:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
-              <option value="all">Semua Status</option>
-              {EMPLOYMENT_OPTIONS.map(([v, l]) => (
+              <option value="all">{t("hr_filter_all_statuses", "Semua Status")}</option>
+              {localizedEmploymentOptions.map(([v, l]) => (
                 <option key={v} value={v}>{l}</option>
               ))}
-              <option value="__unset__">Belum diatur</option>
+              <option value="__unset__">{t("hr_status_unset", "Belum diatur")}</option>
             </AppSelect>
             <AppSelect
               value={empRole}
               onChange={(e) => setEmpRole(e.target.value)}
               className="h-9 w-full lg:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
-              <option value="all">Semua Role</option>
+              <option value="all">{t("hr_filter_all_roles", "Semua Role")}</option>
               {ROLE_OPTIONS.map(([k, l]) => (
-                <option key={k} value={k}>{l}</option>
+                <option key={k} value={k}>{getHrRoleLabel(k, t) || l}</option>
               ))}
             </AppSelect>
             <button
@@ -1062,20 +1077,20 @@ export default function HRHub() {
                   : "border-border bg-surface text-sub hover:text-ink"
               }`}
             >
-              Kontrak ≤ 30 Hari
+              {t("hr_filter_expiring_chip", "Kontrak ≤ 30 Hari")}
             </button>
           </div>
 
           {/* High-Density Spreadsheet Table with Adjustable / Resizable Columns */}
           <div className="hidden lg:flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
-            <span>Geser garis batas judul kolom untuk menyesuaikan lebar kolom.</span>
+            <span>{t("hr_table_resize_hint", "Geser garis batas judul kolom untuk menyesuaikan lebar kolom.")}</span>
             <button
               type="button"
               onClick={() => resetColWidths("emp")}
               className="font-semibold text-sub hover:text-brand transition-colors cursor-pointer"
-              title="Kembalikan lebar kolom ke ukuran standar"
+              title={t("hr_table_reset_col_tooltip", "Kembalikan lebar kolom ke ukuran standar")}
             >
-              Reset Lebar Kolom
+              {t("hr_table_reset_col_btn", "Reset Lebar Kolom")}
             </button>
           </div>
           <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
@@ -1097,24 +1112,24 @@ export default function HRHub() {
               <thead>
                 <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub select-none">
                   {[
-                    { key: "karyawan", label: "Karyawan", align: "text-left", pad: "px-3.5", minW: 150 },
-                    { key: "jabatan", label: "Jabatan · Divisi · Role", align: "text-left", pad: "px-3", minW: 150 },
-                    { key: "status", label: "Status & Kontrak", align: "text-left", pad: "px-3", minW: 115 },
-                    { key: "kantor", label: "Kantor & Mode Kerja", align: "text-left", pad: "px-3", minW: 150 },
+                    { key: "karyawan", label: t("hr_col_emp", "Karyawan"), align: "text-left", pad: "px-3.5", minW: 150 },
+                    { key: "jabatan", label: t("hr_col_role", "Jabatan · Divisi · Role"), align: "text-left", pad: "px-3", minW: 150 },
+                    { key: "status", label: t("hr_col_status", "Status & Kontrak"), align: "text-left", pad: "px-3", minW: 115 },
+                    { key: "kantor", label: t("hr_col_office", "Kantor & Mode Kerja"), align: "text-left", pad: "px-3", minW: 150 },
                     {
                       key: "cuti",
-                      label: "Sisa Cuti",
+                      label: t("hr_col_leave", "Sisa Cuti"),
                       align: "text-right",
                       pad: "px-3",
                       minW: 85,
-                      title: "Reset otomatis ke jatah awal tiap 1 Januari",
+                      title: t("hr_col_leave_tooltip", "Reset otomatis ke jatah awal tiap 1 Januari"),
                     },
-                    { key: "izin", label: "Izin", align: "text-right", pad: "px-3", minW: 85 },
-                    { key: "aksi", label: "Aksi", align: "text-right", pad: "px-3.5", minW: 110 },
+                    { key: "izin", label: t("hr_col_permission", "Izin"), align: "text-right", pad: "px-3", minW: 85 },
+                    { key: "aksi", label: t("hr_col_actions", "Aksi"), align: "text-right", pad: "px-3.5", minW: 110 },
                   ].map((col, idx, arr) => (
                     <th
                       key={col.key}
-                      title={col.title || "Geser batas kanan untuk mengatur lebar kolom"}
+                      title={col.title || t("hr_col_resize_tooltip", "Geser batas kanan untuk mengatur lebar kolom")}
                       className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
                     >
                       <span className="block truncate">{col.label}</span>
@@ -1124,7 +1139,7 @@ export default function HRHub() {
                           aria-orientation="vertical"
                           onMouseDown={(e) => startColResize("emp", col.key, col.minW, e)}
                           onDoubleClick={() => resetColWidths("emp")}
-                          title="Geser untuk atur lebar kolom (klik 2x untuk reset)"
+                          title={t("hr_col_resize_dbl_tooltip", "Geser untuk atur lebar kolom (klik 2x untuk reset)")}
                           className={`group/resizer absolute right-0 top-0 bottom-0 z-10 w-2.5 cursor-col-resize flex items-center justify-center`}
                         >
                           <span
@@ -1144,29 +1159,29 @@ export default function HRHub() {
                 {filteredEmployees.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-12 text-center text-xs text-sub">
-                      Tidak ada karyawan yang sesuai filter saat ini.
+                      {t("hr_empty_employees", "Tidak ada karyawan yang sesuai filter saat ini.")}
                     </td>
                   </tr>
                 ) : (
                   filteredEmployees.map((emp) => {
                     const ls = emp.leave_stats || {};
                     const isContract = isContractOrProbation(emp.employment_status);
-                    const cd = isContract ? formatContractCountdown(emp.contract_days_remaining) : null;
+                    const cd = isContract ? formatContractCountdown(emp.contract_days_remaining, t) : null;
                     const quota = Math.max(1, Number(ls.annual_leave_effective_quota ?? emp.annual_leave_quota ?? 12));
                     const rem = Number(ls.annual_leave_remaining ?? quota);
                     const pctRem = Math.min(100, Math.max(0, Math.round((rem / quota) * 100)));
                     const officeCityLabel = [emp.office, emp.city].filter(Boolean).join(" · ");
                     const modeLabel = emp.work_mode || "";
-                    const primaryLocLabel = officeCityLabel || emp.custom_location || emp.live_location?.label || "Belum diatur";
+                    const primaryLocLabel = officeCityLabel || emp.custom_location || emp.live_location?.label || t("hr_status_unset", "Belum diatur");
                     const hasGps = Boolean(emp.live_location?.lat && emp.live_location?.lng);
                     const isHighlighted = highlightUid && emp.user_id === highlightUid;
-                    const roleLabel = getHrRoleLabel(emp.role);
+                    const roleLabel = getHrRoleLabel(emp.role, t);
                     const levelLabel = emp.org_level || inferUserOrgLevel(emp, DEFAULT_ORG_LEVELS);
                     const izinParts = [];
-                    if (ls.breakdown?.sick_count) izinParts.push(`Sakit ${ls.breakdown.sick_count}`);
-                    if (ls.breakdown?.urgent_count) izinParts.push(`Mendesak ${ls.breakdown.urgent_count}`);
-                    if (ls.breakdown?.wfh_count) izinParts.push(`WFH ${ls.breakdown.wfh_count}`);
-                    if (ls.breakdown?.special_leave_count) izinParts.push(`Khusus ${ls.breakdown.special_leave_count}`);
+                    if (ls.breakdown?.sick_count) izinParts.push(`${t("hr_perm_sick", "Sakit")} ${ls.breakdown.sick_count}`);
+                    if (ls.breakdown?.urgent_count) izinParts.push(`${t("hr_perm_urgent", "Mendesak")} ${ls.breakdown.urgent_count}`);
+                    if (ls.breakdown?.wfh_count) izinParts.push(`${t("hr_perm_wfh", "WFH")} ${ls.breakdown.wfh_count}`);
+                    if (ls.breakdown?.special_leave_count) izinParts.push(`${t("hr_perm_special", "Khusus")} ${ls.breakdown.special_leave_count}`);
 
                     return (
                       <tr
@@ -1228,7 +1243,7 @@ export default function HRHub() {
                         </td>
                         <td className="px-3 py-2.5 align-middle overflow-hidden">
                           <p className={`font-semibold leading-snug ${emp.employment_status ? "text-ink" : "text-sub font-normal"}`}>
-                            {EMPLOYMENT_LABELS[emp.employment_status] || emp.employment_status || "Belum diatur"}
+                            {emp.employment_status ? getLocalizedEmploymentLabel(emp.employment_status, t) : t("hr_status_unset", "Belum diatur")}
                           </p>
                           {isContract && (emp.contract_start || emp.contract_end) ? (
                             <p className="text-[11px] text-sub tabular-nums leading-snug mt-0.5">
@@ -1249,7 +1264,7 @@ export default function HRHub() {
                             </p>
                           ) : (
                             <p className="text-[11px] text-sub tabular-nums leading-snug mt-0.5">
-                              {emp.join_date ? `Gabung ${formatShortDateId(emp.join_date)}` : "—"}
+                              {emp.join_date ? `${t("hr_join_prefix", "Gabung")} ${formatShortDateId(emp.join_date)}` : "—"}
                             </p>
                           )}
                         </td>
@@ -1269,10 +1284,10 @@ export default function HRHub() {
                                 type="button"
                                 onClick={() => setMapUser(emp)}
                                 className="shrink-0 text-brand hover:underline inline-flex items-center gap-0.5 text-[11px] font-semibold cursor-pointer"
-                                title="Lihat titik lokasi GPS di peta"
+                                title={t("hr_gps_map_tooltip", "Lihat titik lokasi GPS di peta")}
                               >
                                 <MapPin size={12} />
-                                <span>Peta</span>
+                                <span>{t("hr_gps_map_btn", "Peta")}</span>
                               </button>
                             )}
                           </div>
@@ -1283,7 +1298,7 @@ export default function HRHub() {
                         </td>
                         <td className="px-3 py-2.5 align-middle text-right tabular-nums overflow-hidden">
                           <p className="font-bold text-ink whitespace-nowrap">
-                            {rem} <span className="font-normal text-sub">/ {ls.annual_leave_effective_quota ?? 12} hr</span>
+                            {rem} <span className="font-normal text-sub">/ {ls.annual_leave_effective_quota ?? 12} {t("hr_days_short", "hr")}</span>
                           </p>
                           <div className="mt-1 ml-auto h-1 w-full max-w-[76px] rounded-full bg-surface2 overflow-hidden">
                             <div
@@ -1295,9 +1310,9 @@ export default function HRHub() {
                           </div>
                         </td>
                         <td className="px-3 py-2.5 align-middle text-right tabular-nums overflow-hidden">
-                          <p className="font-bold text-ink whitespace-nowrap">{ls.yearly_permission_count || 0} kali</p>
+                          <p className="font-bold text-ink whitespace-nowrap">{ls.yearly_permission_count || 0} {t("hr_times_unit", "kali")}</p>
                           <p className="text-[10.5px] text-sub break-words leading-snug ml-auto">
-                            {izinParts.length > 0 ? izinParts.join(" · ") : "Belum ada izin"}
+                            {izinParts.length > 0 ? izinParts.join(" · ") : t("hr_no_permission_yet", "Belum ada izin")}
                           </p>
                         </td>
                         <td className="px-3.5 py-2.5 align-middle text-right overflow-hidden">
@@ -1307,7 +1322,7 @@ export default function HRHub() {
                                 type="button"
                                 onClick={() => openCreateContractTask(emp)}
                                 className="inline-flex h-7 items-center gap-1 rounded-lg bg-brand/10 px-2 text-[11px] font-bold text-brand hover:bg-brand hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                                title="Jadikan Card Task Evaluasi Kontrak"
+                                title={t("hr_tooltip_contract_eval_task", "Jadikan Card Task Evaluasi Kontrak")}
                               >
                                 <CheckSquare size={12} />
                                 <span>{emp.contract_task_key || "Task"}</span>
@@ -1317,16 +1332,16 @@ export default function HRHub() {
                               type="button"
                               onClick={() => setEmpDrawer({ open: true, mode: "detail", employee: emp })}
                               className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
-                              title="Cuti & Riwayat Izin"
+                              title={t("hr_tooltip_leave_history", "Cuti & Riwayat Izin")}
                             >
                               <CalendarDays size={12} />
-                              <span>Cuti</span>
+                              <span>{t("hr_btn_leave", "Cuti")}</span>
                             </button>
                             <button
                               type="button"
                               onClick={() => setEmpDrawer({ open: true, mode: "edit", employee: emp })}
                               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
-                              title="Edit Data HR"
+                              title={t("hr_tooltip_edit_hr", "Edit Data HR")}
                               data-testid={`hr-emp-edit-${emp.user_id}`}
                             >
                               <Pencil size={12} />
@@ -1355,9 +1370,9 @@ export default function HRHub() {
                   : "border-border bg-surface text-sub hover:text-ink"
               }`}
             >
-              Semua ({stageCounts.all || 0})
+              {t("hr_filter_all", "Semua")} ({stageCounts.all || 0})
             </button>
-            {RECRUITMENT_STAGES.map((st) => (
+            {localizedRecruitmentStages.map((st) => (
               <button
                 key={st.id}
                 type="button"
@@ -1380,7 +1395,7 @@ export default function HRHub() {
               <input
                 value={candSearch}
                 onChange={(e) => setCandSearch(e.target.value)}
-                placeholder="Cari nama kandidat, posisi, skill, atau email..."
+                placeholder={t("hr_cand_search_placeholder", "Cari nama kandidat, posisi, skill, atau email...")}
                 className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-xs text-ink outline-none focus:border-brand"
                 data-testid="hr-cand-search-input"
               />
@@ -1390,7 +1405,7 @@ export default function HRHub() {
               onChange={(e) => setCandDiv(e.target.value)}
               className="h-9 w-full sm:w-40 rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink"
             >
-              <option value="all">Semua Divisi</option>
+              <option value="all">{t("hr_filter_all_divisions", "Semua Divisi")}</option>
               {overview.divisions.map((d) => (
                 <option key={d} value={d}>{d}</option>
               ))}
@@ -1399,14 +1414,14 @@ export default function HRHub() {
 
           {/* Recruitment Table with Adjustable / Resizable Columns */}
           <div className="hidden md:flex items-center justify-between gap-2 px-1 text-[11px] text-sub">
-            <span>Geser garis batas judul kolom untuk menyesuaikan lebar kolom.</span>
+            <span>{t("hr_table_resize_hint", "Geser garis batas judul kolom untuk menyesuaikan lebar kolom.")}</span>
             <button
               type="button"
               onClick={() => resetColWidths("cand")}
               className="font-semibold text-sub hover:text-brand transition-colors cursor-pointer"
-              title="Kembalikan lebar kolom ke ukuran standar"
+              title={t("hr_table_reset_col_tooltip", "Kembalikan lebar kolom ke ukuran standar")}
             >
-              Reset Lebar Kolom
+              {t("hr_table_reset_col_btn", "Reset Lebar Kolom")}
             </button>
           </div>
           <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
@@ -1428,17 +1443,17 @@ export default function HRHub() {
               <thead>
                 <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold uppercase tracking-wider text-sub select-none">
                   {[
-                    { key: "kandidat", label: "Kandidat", align: "text-left", pad: "px-3.5", minW: 150 },
-                    { key: "posisi", label: "Posisi · Skill", align: "text-left", pad: "px-3", minW: 150 },
-                    { key: "tahap", label: "Tahap Pipeline", align: "text-left", pad: "px-3", minW: 130 },
-                    { key: "gaji", label: "Gaji Lama / Ekspektasi", align: "text-right", pad: "px-3", minW: 130 },
-                    { key: "skor", label: "Skor MOM", align: "text-center", pad: "px-3", minW: 85 },
-                    { key: "offering", label: "Offering", align: "text-left", pad: "px-3", minW: 120 },
-                    { key: "aksi", label: "Aksi", align: "text-right", pad: "px-3.5", minW: 190 },
+                    { key: "kandidat", label: t("hr_col_candidate", "Kandidat"), align: "text-left", pad: "px-3.5", minW: 150 },
+                    { key: "posisi", label: t("hr_col_position_skill", "Posisi · Skill"), align: "text-left", pad: "px-3", minW: 150 },
+                    { key: "tahap", label: t("hr_col_pipeline_stage", "Tahap Pipeline"), align: "text-left", pad: "px-3", minW: 130 },
+                    { key: "gaji", label: t("hr_col_salary_expectation", "Gaji Lama / Ekspektasi"), align: "text-right", pad: "px-3", minW: 130 },
+                    { key: "skor", label: t("hr_col_mom_score", "Skor MOM"), align: "text-center", pad: "px-3", minW: 85 },
+                    { key: "offering", label: t("hr_col_offering", "Offering"), align: "text-left", pad: "px-3", minW: 120 },
+                    { key: "aksi", label: t("hr_col_actions", "Aksi"), align: "text-right", pad: "px-3.5", minW: 190 },
                   ].map((col, idx, arr) => (
                     <th
                       key={col.key}
-                      title="Geser batas kanan untuk mengatur lebar kolom"
+                      title={t("hr_col_resize_tooltip", "Geser batas kanan untuk mengatur lebar kolom")}
                       className={`relative py-2.5 ${col.pad} ${col.align} whitespace-nowrap`}
                     >
                       <span className="block truncate">{col.label}</span>
@@ -1448,7 +1463,7 @@ export default function HRHub() {
                           aria-orientation="vertical"
                           onMouseDown={(e) => startColResize("cand", col.key, col.minW, e)}
                           onDoubleClick={() => resetColWidths("cand")}
-                          title="Geser untuk atur lebar kolom (klik 2x untuk reset)"
+                          title={t("hr_col_resize_dbl_tooltip", "Geser untuk atur lebar kolom (klik 2x untuk reset)")}
                           className="group/resizer absolute right-0 top-0 bottom-0 z-10 w-2.5 cursor-col-resize flex items-center justify-center"
                         >
                           <span
@@ -1468,7 +1483,7 @@ export default function HRHub() {
                 {filteredCandidates.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-12 text-center text-xs text-sub">
-                      Belum ada kandidat rekrutmen. Klik <strong>Tambah Kandidat / MOM</strong> untuk mulai mencatat interview & offering.
+                      {t("hr_empty_candidates", "Belum ada kandidat rekrutmen. Klik Tambah Kandidat / MOM untuk mulai mencatat interview & offering.")}
                     </td>
                   </tr>
                 ) : (
@@ -1480,7 +1495,7 @@ export default function HRHub() {
                         <td className="px-3.5 py-2.5 align-middle overflow-hidden">
                           <p className="font-semibold text-ink break-words leading-snug">{cand.name}</p>
                           <p className="text-[11px] text-sub break-words leading-snug">
-                            {cand.email || "Email belum diisi"}
+                            {cand.email || t("hr_email_unset", "Email belum diisi")}
                             {cand.phone ? ` · ${cand.phone}` : ""}
                           </p>
                           {cand.cv_attachment?.id && (
@@ -1502,7 +1517,7 @@ export default function HRHub() {
                           <p className="text-[11px] text-sub break-words leading-snug mt-0.5">
                             {Array.isArray(cand.skills) && cand.skills.length > 0
                               ? cand.skills.slice(0, 4).join(" · ")
-                              : "Belum ada skill dicatat"}
+                              : t("hr_skills_unset", "Belum ada skill dicatat")}
                           </p>
                         </td>
                         <td className="px-3 py-2.5 align-middle overflow-hidden">
@@ -1511,7 +1526,7 @@ export default function HRHub() {
                             onChange={(e) => handleStageQuickChange(cand.id, e.target.value)}
                             className="h-8 w-full max-w-[140px] rounded-lg border border-border bg-surface2/70 px-2.5 text-xs font-semibold text-ink"
                           >
-                            {RECRUITMENT_STAGES.map((s) => (
+                            {localizedRecruitmentStages.map((s) => (
                               <option key={s.id} value={s.id}>{s.label}</option>
                             ))}
                           </AppSelect>
@@ -1521,7 +1536,7 @@ export default function HRHub() {
                             {cand.expected_salary ? formatRupiah(cand.expected_salary) : "—"}
                           </p>
                           <p className="text-[10.5px] text-sub">
-                            Lama: {cand.previous_salary ? formatRupiah(cand.previous_salary) : "—"}
+                            {t("hr_prev_salary_prefix", "Lama:")} {cand.previous_salary ? formatRupiah(cand.previous_salary) : "—"}
                           </p>
                         </td>
                         <td className="px-3 py-2.5 align-middle text-center tabular-nums overflow-hidden">
@@ -1558,7 +1573,7 @@ export default function HRHub() {
                                     : "text-sub"
                                 }`}
                               >
-                                {OFFER_STATUS_LABELS[latestOff.status] || latestOff.status}
+                                {offerStatusLabels[latestOff.status] || latestOff.status}
                                 {latestOff.status === "negotiating" &&
                                 (latestOff.counter_offer_salary || latestOff.counter_offer_amount)
                                   ? ` (${formatRupiah(
@@ -1568,7 +1583,7 @@ export default function HRHub() {
                               </p>
                             </div>
                           ) : (
-                            <span className="text-sub">Belum ada</span>
+                            <span className="text-sub">{t("hr_offering_none", "Belum ada")}</span>
                           )}
                         </td>
                         <td className="px-3.5 py-2.5 align-middle text-right overflow-hidden">
@@ -1580,7 +1595,7 @@ export default function HRHub() {
                               data-testid={`hr-cand-mom-${cand.id}`}
                             >
                               <FileText size={12} />
-                              <span>MOM</span>
+                              <span>{t("hr_btn_mom", "MOM")}</span>
                             </button>
                             <button
                               type="button"
@@ -1589,29 +1604,29 @@ export default function HRHub() {
                               data-testid={`hr-cand-offer-${cand.id}`}
                             >
                               <Calculator size={12} />
-                              <span>Offering</span>
+                              <span>{t("hr_btn_offering", "Offering")}</span>
                             </button>
                             {!cand.converted_user_id ? (
                               <button
                                 type="button"
                                 onClick={() => openConvertModal(cand)}
                                 className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 px-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-600 hover:text-white transition-colors cursor-pointer whitespace-nowrap"
-                                title="Konversi 1-Klik Menjadi Karyawan Aktif"
+                                title={t("hr_tooltip_convert_hire", "Konversi 1-Klik Menjadi Karyawan Aktif")}
                                 data-testid={`hr-cand-convert-${cand.id}`}
                               >
                                 <UserPlus size={12} />
-                                <span>Hire</span>
+                                <span>{t("hr_btn_hire", "Hire")}</span>
                               </button>
                             ) : (
                               <span className="px-1.5 text-[10.5px] font-semibold text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
-                                Aktif
+                                {t("hr_cand_active_badge", "Aktif")}
                               </span>
                             )}
                             <button
                               type="button"
                               onClick={() => handleDeleteCandidate(cand)}
                               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border text-sub hover:text-rose-600 cursor-pointer"
-                              title="Hapus kandidat"
+                              title={t("hr_tooltip_delete_cand", "Hapus kandidat")}
                             >
                               <Trash2 size={12} />
                             </button>
@@ -1703,10 +1718,10 @@ export default function HRHub() {
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-ink flex items-center gap-2">
               <CheckSquare size={17} className="text-brand" />
-              <span>Buat Card Task Evaluasi Kontrak</span>
+              <span>{t("hr_modal_contract_task_title", "Buat Card Task Evaluasi Kontrak")}</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              Otomatis membuat Card Task dengan checklist evaluasi performa, persetujuan pimpinan, dan dokumen addendum/PKWT.
+              {t("hr_modal_contract_task_desc", "Otomatis membuat Card Task dengan checklist evaluasi performa, persetujuan pimpinan, dan dokumen addendum/PKWT.")}
             </DialogDescription>
           </DialogHeader>
 
@@ -1716,14 +1731,14 @@ export default function HRHub() {
                 <p className="font-bold text-ink">{taskModalAlert.name}</p>
                 <p className="text-sub">
                   {taskModalAlert.department || "Umum"} ·{" "}
-                  {taskModalAlert.employment_status === "Probation" ? "Probation" : "Kontrak"} · Berakhir{" "}
+                  {taskModalAlert.employment_status === "Probation" ? t("hr_period_probation", "Probation") : t("hr_period_contract", "Kontrak")} · {t("hr_contract_ends_prefix", "Berakhir")}{" "}
                   <strong className="text-ink tabular-nums">{formatShortDateId(taskModalAlert.contract_end)}</strong>
                 </p>
               </div>
 
               {overview.boards.length > 0 && (
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Pilih Board Tugas</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_modal_select_board", "Pilih Board Tugas")}</label>
                   <AppSelect
                     value={selectedBoardId}
                     onChange={(e) => setSelectedBoardId(e.target.value)}
@@ -1747,7 +1762,7 @@ export default function HRHub() {
               onClick={() => setTaskModalAlert(null)}
               className="h-9 rounded-xl border border-border px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
             >
-              Batal
+              {t("common_cancel", "Batal")}
             </button>
             <button
               type="button"
@@ -1757,7 +1772,7 @@ export default function HRHub() {
               data-testid="confirm-create-contract-task-btn"
             >
               {creatingTask ? <Loader2 size={13} className="animate-spin" /> : <CheckSquare size={13} />}
-              <span>Buat Card Task Sekarang</span>
+              <span>{t("hr_modal_create_task_now", "Buat Card Task Sekarang")}</span>
             </button>
           </div>
         </DialogContent>
@@ -1769,48 +1784,48 @@ export default function HRHub() {
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-ink flex items-center gap-2">
               <UserPlus size={17} className="text-emerald-600" />
-              <span>Konversi Kandidat ke Karyawan Aktif</span>
+              <span>{t("hr_modal_convert_title", "Konversi Kandidat ke Karyawan Aktif")}</span>
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              {convertCand?.name} ({convertCand?.position} · {convertCand?.department}) akan langsung masuk ke List Karyawan Aktif.
+              {convertCand?.name} ({convertCand?.position} · {convertCand?.department}) {t("hr_modal_convert_desc_suffix", "akan langsung masuk ke List Karyawan Aktif.")}
             </DialogDescription>
           </DialogHeader>
 
           <form onSubmit={handleConfirmConvert} className="space-y-3.5 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="mb-1 block font-semibold text-sub">Email Kerja *</label>
+                <label className="mb-1 block font-semibold text-sub">{t("hr_field_work_email", "Email Kerja *")}</label>
                 <input
                   type="email"
                   value={convertForm.email}
                   onChange={(e) => setConvertForm((p) => ({ ...p, email: e.target.value }))}
-                  placeholder="nama@perusahaan.id"
+                  placeholder={t("hr_placeholder_work_email", "nama@perusahaan.id")}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink outline-none focus:border-brand"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-sub">ID Karyawan</label>
+                <label className="mb-1 block font-semibold text-sub">{t("hr_field_employee_id", "ID Karyawan")}</label>
                 <input
                   value={convertForm.employee_id}
                   onChange={(e) => setConvertForm((p) => ({ ...p, employee_id: e.target.value }))}
-                  placeholder="mis. EMP-045"
+                  placeholder={t("hr_placeholder_employee_id", "mis. EMP-045")}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink outline-none focus:border-brand"
                 />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-sub">Status Kepegawaian</label>
+                <label className="mb-1 block font-semibold text-sub">{t("hr_field_employment_status", "Status Kepegawaian")}</label>
                 <AppSelect
                   value={convertForm.employment_status}
                   onChange={(e) => setConvertForm((p) => ({ ...p, employment_status: e.target.value }))}
                   className="h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-xs text-ink"
                 >
-                  {EMPLOYMENT_OPTIONS.map(([v, l]) => (
+                  {localizedEmploymentOptions.map(([v, l]) => (
                     <option key={v} value={v}>{l}</option>
                   ))}
                 </AppSelect>
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-sub">Level</label>
+                <label className="mb-1 block font-semibold text-sub">{t("hr_field_org_level", "Level")}</label>
                 <AppSelect
                   value={convertForm.org_level}
                   onChange={(e) => setConvertForm((p) => ({ ...p, org_level: e.target.value }))}
@@ -1826,7 +1841,7 @@ export default function HRHub() {
                 <>
                   <div>
                     <label className="mb-1 block font-semibold text-sub">
-                      Mulai {getContractPeriodLabel(convertForm.employment_status)} *
+                      {t("hr_field_period_start", "Mulai")} {getContractPeriodLabel(convertForm.employment_status, t)} *
                     </label>
                     <DatePicker
                       showQuickPresets={false}
@@ -1837,7 +1852,7 @@ export default function HRHub() {
                   </div>
                   <div>
                     <label className="mb-1 block font-semibold text-sub">
-                      Akhir {getContractPeriodLabel(convertForm.employment_status)} *
+                      {t("hr_field_period_end", "Akhir")} {getContractPeriodLabel(convertForm.employment_status, t)} *
                     </label>
                     <DatePicker
                       showQuickPresets={false}
@@ -1850,7 +1865,7 @@ export default function HRHub() {
               )}
 
               <div>
-                <label className="mb-1 block font-semibold text-sub">Tanggal Bergabung</label>
+                <label className="mb-1 block font-semibold text-sub">{t("hr_field_join_date", "Tanggal Bergabung")}</label>
                 <DatePicker
                   showQuickPresets={false}
                   value={convertForm.join_date}
@@ -1859,7 +1874,7 @@ export default function HRHub() {
                 />
               </div>
               <div>
-                <label className="mb-1 block font-semibold text-sub">Kuota Cuti Tahunan (Hari)</label>
+                <label className="mb-1 block font-semibold text-sub">{t("hr_field_leave_quota", "Kuota Cuti Tahunan (Hari)")}</label>
                 <input
                   type="number"
                   min={0}
@@ -1878,7 +1893,7 @@ export default function HRHub() {
                 onClick={() => setConvertCand(null)}
                 className="h-10 rounded-xl border border-border px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
               >
-                Batal
+                {t("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
@@ -1887,7 +1902,7 @@ export default function HRHub() {
                 data-testid="confirm-convert-candidate-btn"
               >
                 {converting ? <Loader2 size={14} className="animate-spin" /> : <UserPlus size={14} />}
-                <span>Konversi Menjadi Karyawan</span>
+                <span>{t("hr_modal_convert_submit", "Konversi Menjadi Karyawan")}</span>
               </button>
             </div>
           </form>

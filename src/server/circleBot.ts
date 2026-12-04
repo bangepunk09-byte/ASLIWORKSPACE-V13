@@ -16,6 +16,7 @@ import {
 import {
   createDivisionScopedDb,
   detectAssistantScopeViolation,
+  resolveAssistantAccessScope,
   type AssistantAccessScope
 } from "./assistantAccess";
 
@@ -624,7 +625,9 @@ export function buildWorkspaceIntelligence(db: Record<string, any>, senderUser?:
       pending_invitations_count: pendingInvites.length
     },
     activity_recent: allActivity.slice(0, 6).map((a: any) => a.text || a.title || a.action || "").filter(Boolean),
-    sales_pipeline: getSalesPipelineSnapshotForAssistant(db)
+    sales_pipeline: resolveAssistantAccessScope(senderUser).canQuerySalesPipeline
+      ? getSalesPipelineSnapshotForAssistant(db)
+      : null
   };
 }
 
@@ -735,15 +738,9 @@ function buildCapabilityHelpMessage(
       lines.push(
         ``,
         `💼 **Pantau Pipeline Sales, Legal & Tagihan**`,
-        ...(effectiveScope.salesAccessMode === "legal"
-          ? [`• _"Dokumen NDA atau PKS mana yang masih ditunggu?"_`]
-          : effectiveScope.salesAccessMode === "finance"
-          ? [`• _"Cek tagihan invoice yang sudah jatuh tempo"_`]
-          : [
-              `• _"Ada deal klien yang perlu di-follow up hari ini?"_`,
-              `• _"Dokumen NDA atau PKS mana yang masih ditunggu?"_`,
-              `• _"Cek tagihan invoice yang sudah jatuh tempo"_`
-            ])
+        `• _"Ada deal klien yang perlu di-follow up hari ini?"_`,
+        `• _"Dokumen NDA atau PKS mana yang masih ditunggu?"_`,
+        `• _"Cek tagihan invoice yang sudah jatuh tempo"_`
       );
     }
 

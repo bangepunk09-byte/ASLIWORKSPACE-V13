@@ -316,6 +316,35 @@ function IsolatedExpandWidthButton({ containerRef, storageKey }) {
   return <ExpandWidthButton wideLayout={wide} onToggle={handleToggle} />;
 }
 
+function findDepartmentBoard(boardList, department) {
+  const deptLower = String(department || "").trim().toLowerCase();
+  if (!deptLower || !Array.isArray(boardList)) return null;
+  return (
+    boardList.find(
+      (b) => b?.department && String(b.department).trim().toLowerCase() === deptLower && !isBoardCollaborative(b)
+    ) ||
+    boardList.find(
+      (b) => b?.department && String(b.department).trim().toLowerCase() === deptLower
+    ) ||
+    null
+  );
+}
+
+function pickDefaultBoardId(boardList, me, projectId) {
+  const list = Array.isArray(boardList) ? boardList : [];
+  if (list.length === 0) return "";
+  if (projectId) {
+    const projBoard =
+      list.find((b) => b?.project_id === projectId) ||
+      list.find((b) => isBoardCollaborative(b));
+    return projBoard?.id || list[0]?.id || "";
+  }
+  const ownBoard = findDepartmentBoard(list, me?.department);
+  if (ownBoard?.id) return ownBoard.id;
+  const firstDivBoard = list.find((b) => !isBoardCollaborative(b));
+  return firstDivBoard?.id || list[0]?.id || "";
+}
+
 export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, expandStorageKey }) {
   const { me, isAdmin, isManager, users, userMap, labels, labelMap, statuses, getStatusesForDivision, subscribe, prefs, savePrefs, ws, t, tasks: ctxTasks, boards: ctxBoards, currentRoomSlug } = useApp();
   const activeRid = currentRoomSlug || syncTasksCacheRoom();
@@ -348,12 +377,15 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
   const [boardId, setBoardId] = useState(() => {
     const fromUrl = params.get("board");
     if (fromUrl) return fromUrl;
-    if (projectId || params.get("assignee")) return "";
-    if (!isAdmin && me?.department && Array.isArray(boards) && boards.length > 0) {
-      const myBoard = boards.find(
-        (b) => b?.department && b.department.toLowerCase() === me.department.toLowerCase()
-      );
-      if (myBoard) return myBoard.id;
+    if (params.get("assignee")) return "";
+    if (projectId) {
+      const projBoard = Array.isArray(boards) ? boards.find((b) => b?.project_id === projectId) : null;
+      return projBoard?.id || "";
+    }
+    const ownBoard = findDepartmentBoard(boards, me?.department);
+    if (ownBoard?.id) return ownBoard.id;
+    if (!me?.department && Array.isArray(boards) && boards.length > 0) {
+      return pickDefaultBoardId(boards, me, projectId);
     }
     return "";
   });
@@ -620,6 +652,13 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     if (boardId) {
       if (t.board_id !== boardId) {
         const selectedBoard = boards.find((b) => b.id === boardId);
+        const matchesProjectBoardFallback = Boolean(
+          projectId &&
+          selectedBoard &&
+          selectedBoard.project_id === projectId &&
+          t.project_id === projectId &&
+          !t.board_id
+        );
         const userDept = String(me?.department || "").trim().toLowerCase();
         const boardDept = String(selectedBoard?.department || "").trim().toLowerCase();
         const isOwnDivBoard = Boolean(userDept && boardDept && userDept === boardDept);
@@ -628,7 +667,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           t.created_by === me.user_id ||
           (Array.isArray(t.requestor_ids) && t.requestor_ids.includes(me.user_id))
         );
-        if (!canSeeCrossBoard) return false;
+        if (!matchesProjectBoardFallback && !canSeeCrossBoard) return false;
       }
     }
     if (f.assignee_id && !isTaskAssignedToMe(t, f.assignee_id)) return false;
@@ -661,21 +700,32 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
   }, [view, saved, projectId, boardId, boards, me?.user_id, me?.department, isAdmin, f, isTaskAssignedToMe]);
 
   useEffect(() => {
-    if (didAutoSelectBoardRef.current || projectId) return;
-    if (params.get("assignee")) {
+    if (didAutoSelectBoardRef.current) return;
+    if (params.get("assignee") && !params.get("board")) {
       didAutoSelectBoardRef.current = true;
       return;
     }
-    if (!boardId && !params.get("board") && boards.length > 0 && me?.department && !isAdmin) {
-      const myBoard = boards.find(
-        (b) => b.department && b.department.toLowerCase() === me.department.toLowerCase()
-      );
-      if (myBoard) {
-        didAutoSelectBoardRef.current = true;
-        setBoardId(myBoard.id);
-      }
+    if (boardId || params.get("board")) {
+      didAutoSelectBoardRef.current = true;
+      return;
     }
-  }, [boards, me?.department, isAdmin, boardId, params, projectId]);
+    if (!Array.isArray(boards) || boards.length === 0) return;
+
+    const myDivBoard = !projectId ? findDepartmentBoard(boards, me?.department) : null;
+    if (myDivBoard?.id) {
+      didAutoSelectBoardRef.current = true;
+      setBoardId(myDivBoard.id);
+      return;
+    }
+    if (!hasCompletedInitialHydrate() && isDefaultRoom && !projectId) {
+      return;
+    }
+    const defaultId = pickDefaultBoardId(boards, me, projectId);
+    if (defaultId) {
+      didAutoSelectBoardRef.current = true;
+      setBoardId(defaultId);
+    }
+  }, [boards, me, boardId, params, projectId, isDefaultRoom]);
   const pickBoard = (id) => {
     didAutoSelectBoardRef.current = true;
     setBoardId(id);
@@ -1003,8 +1053,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
   const filteredAssigneeUser = f.assignee_id ? userMap?.[f.assignee_id] : null;
 
   const activeBoardObj = useMemo(() => boards.find((b) => b.id === boardId), [boards, boardId]);
-  const activeBoardName = activeBoardObj?.name || t("tasks_all_boards", "Semua Board");
-  const activeDivisionName = activeBoardObj?.department || (!boardId && !isAdmin ? me?.department : "") || "";
+  const activeBoardName = activeBoardObj?.name || (projectId ? t("tasks_project_board", "Board Proyek") : t("tasks_board_fallback", "Board Tugas"));
+  const activeDivisionName = activeBoardObj?.department || me?.department || "";
   const liveBoardTaskCounts = useMemo(() => {
     const source = isArchiveMode
       ? (Array.isArray(ctxTasks) ? ctxTasks : [])
@@ -1078,6 +1128,10 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     if (val) nextParams.set("assignee", val);
     else nextParams.delete("assignee");
     setParams(nextParams, { replace: true });
+    if (!val && !boardId) {
+      const fallbackId = pickDefaultBoardId(boards, me, projectId);
+      if (fallbackId) setBoardId(fallbackId);
+    }
   };
 
   return (
@@ -1259,7 +1313,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             if (b?.id && !editBoard?.id) {
               pickBoard(b.id);
             } else if (!b && editBoard.id === boardId) {
-              pickBoard("");
+              const remaining = boards.filter((x) => x.id !== editBoard.id);
+              pickBoard(pickDefaultBoardId(remaining, me, projectId));
             }
           }}
         />
@@ -1281,14 +1336,18 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       {/* Unified Toolbar: Board Dropdown, Actions, Search, Filter, Columns (Left) + View Switcher (Right) */}
       <div className="flex w-full min-w-0 flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 print:hidden" data-testid="tasks-toolbar">
         {(() => {
-          const currentBoard = boards.find((b) => b.id === boardId);
           const displayedBoards = projectId
             ? boards.filter((b) => b.project_id === projectId || isBoardCollaborative(b))
             : boards;
+          const currentBoard = displayedBoards.find((b) => b.id === boardId) || boards.find((b) => b.id === boardId);
           const divisionBoards = displayedBoards.filter((b) => !isBoardCollaborative(b));
           const projectBoards = displayedBoards.filter((b) => isBoardCollaborative(b));
-          const allBoardsLabel = projectId ? t("tasks_all_project_boards", "Semua Board Proyek") : t("tasks_all_boards", "Semua Board");
-          const currentLabel = currentBoard ? `${currentBoard.name} · ${getBoardTaskCount(currentBoard)}` : allBoardsLabel;
+          const fallbackBoardLabel = projectId
+            ? t("tasks_project_board", "Board Proyek")
+            : filteredAssigneeUser
+            ? `${t("tasks_assignee_prefix", "Tugas")} ${filteredAssigneeUser.name?.split(" ")[0] || ""}`.trim()
+            : t("tasks_pick_board", "Pilih Board");
+          const currentLabel = currentBoard ? `${currentBoard.name} · ${getBoardTaskCount(currentBoard)}` : fallbackBoardLabel;
 
           const renderBoardOption = (b, isProjectBoard = false) => {
             const selected = boardId === b.id;
@@ -1356,39 +1415,30 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                   className="z-[300] w-64 max-w-[85vw] overflow-hidden rounded-2xl border border-border bg-surface p-1.5 text-ink shadow-xl shadow-slate-900/12 dark:shadow-black/45"
                 >
                   <div className="max-h-80 overflow-y-auto overflow-x-hidden overscroll-contain space-y-0.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        pickBoard("");
-                        setBoardMenuOpen(false);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs sm:text-sm transition-colors cursor-pointer ${
-                        !boardId
-                          ? "bg-brand/10 text-brand font-semibold hover:bg-brand/15"
-                          : "text-ink font-medium hover:bg-surface2"
-                      }`}
-                    >
-                      <span className="truncate">{allBoardsLabel}</span>
-                      {!boardId && <Check className="h-4 w-4 shrink-0 text-brand" />}
-                    </button>
-
-                    {divisionBoards.length > 0 && (
+                    {displayedBoards.length === 0 ? (
+                      <p className="px-3 py-2 text-xs text-sub">
+                        {t("tasks_no_boards_empty", "Belum ada board tersedia")}
+                      </p>
+                    ) : (
                       <>
-                        <div className="-mx-1 my-1 h-px bg-border/60" />
-                        <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
-                          {t("board_group_divisi", "Board Divisi")}
-                        </div>
-                        {divisionBoards.map((b) => renderBoardOption(b, false))}
-                      </>
-                    )}
+                        {divisionBoards.length > 0 && (
+                          <>
+                            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
+                              {t("board_group_divisi", "Board Divisi")}
+                            </div>
+                            {divisionBoards.map((b) => renderBoardOption(b, false))}
+                          </>
+                        )}
 
-                    {projectBoards.length > 0 && (
-                      <>
-                        <div className="-mx-1 my-1 h-px bg-border/60" />
-                        <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
-                          {t("board_group_proyek", "Proyek / Kolaborasi")}
-                        </div>
-                        {projectBoards.map((b) => renderBoardOption(b, true))}
+                        {projectBoards.length > 0 && (
+                          <>
+                            {divisionBoards.length > 0 && <div className="-mx-1 my-1 h-px bg-border/60" />}
+                            <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-sub">
+                              {t("board_group_proyek", "Proyek / Kolaborasi")}
+                            </div>
+                            {projectBoards.map((b) => renderBoardOption(b, true))}
+                          </>
+                        )}
                       </>
                     )}
                   </div>
@@ -1632,6 +1682,10 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                   nextParams.delete("assignee");
                   setParams(nextParams, { replace: true });
                 }
+                if (!boardId) {
+                  const fallbackId = pickDefaultBoardId(boards, me, projectId);
+                  if (fallbackId) setBoardId(fallbackId);
+                }
               }}
               className="col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-1 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors sm:ml-auto"
               data-testid="clear-filters-btn"
@@ -1667,7 +1721,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <AppSelect onChange={(e) => e.target.value && bulk({ assignee_id: e.target.value, assignee_ids: [e.target.value] })} value="" className="h-10 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid={`bulk-assignee`}>
             <option value="">{t("tasks_bulk_assign_to", "Tugaskan ke…")}</option>
             {(() => {
-              const scope = getBoardAssigneeScope({ boards, boardId, projectId, users });
+              const scope = getBoardAssigneeScope({ boards, boardId, projectId, users, tr: t });
               return users
                 .filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant" && scope.ids.includes(u.user_id))
                 .map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>);

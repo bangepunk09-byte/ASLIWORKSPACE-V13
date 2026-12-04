@@ -36,16 +36,11 @@ import {
   ArrowDown,
   Briefcase
 } from "lucide-react";
-const loadStickyNotesWidget = () => import("../components/StickyNotesWidget");
-const loadMonthlyStats = () => import("./dashboard/MonthlyStats");
-const loadSalesDashboardOverview = () => import("./dashboard/SalesDashboardOverview");
-const loadInstagramTrackerWidget = () => import("../components/InstagramTrackerWidget");
-
-const StickyNotesWidget = lazy(loadStickyNotesWidget);
-const InstagramTrackerWidget = lazy(loadInstagramTrackerWidget);
+import StickyNotesWidget from "../components/StickyNotesWidget";
+import InstagramTrackerWidget from "../components/InstagramTrackerWidget";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
-import { api, errMsg, fileUrl, getCachedSessionUser } from "../lib/api";
+import { api, errMsg, fileUrl } from "../lib/api";
 import { hasCompletedInitialHydrate } from "../lib/mirrorLite";
 import { getRecentBootstrapDashboard, isBootstrapInFlight } from "../lib/bootstrapCaches";
 import { scheduleJsonStorageWrite } from "../lib/workspaceCaches";
@@ -63,26 +58,8 @@ import {
 } from "./dashboard/salesDashboardConfig";
 import { playSound } from "../lib/sound";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
-
-const MonthlyStats = lazy(loadMonthlyStats);
-const SalesDashboardOverview = lazy(loadSalesDashboardOverview);
-
-// Preload dashboard mode chunks immediately at module eval so switching between Umum and Sales Pipeline has zero waterfall
-if (typeof window !== "undefined") {
-  try {
-    const bootUser = getCachedSessionUser();
-    if (bootUser && canAccessSalesPipeline(bootUser)) {
-      void loadSalesDashboardOverview();
-      void loadMonthlyStats();
-      void loadStickyNotesWidget();
-      void loadInstagramTrackerWidget();
-    } else if (bootUser) {
-      void loadMonthlyStats();
-      void loadStickyNotesWidget();
-      void loadInstagramTrackerWidget();
-    }
-  } catch {}
-}
+import MonthlyStats from "./dashboard/MonthlyStats";
+import SalesDashboardOverview from "./dashboard/SalesDashboardOverview";
 
 const BackgroundEditor = lazy(() => import("./settings/BackgroundEditor"));
 const TaskCreate = lazy(() => import("./tasks/TaskCreate"));
@@ -215,21 +192,24 @@ export default function Dashboard() {
     });
   }, [isSalesMode]);
 
-  // Warm the alternate dashboard mode chunks & mount Umum panel in background idle time so switching Sales Pipeline -> Umum is 0ms instant
+  // Mount the alternate hidden mode only when browser is idle so initial render & data hydration are zero-contention
   useEffect(() => {
-    if (!hasSalesAccess) return;
-    const warmChunks = () => {
-      void loadSalesDashboardOverview();
-      void loadMonthlyStats();
-      void loadStickyNotesWidget();
-      void loadInstagramTrackerWidget();
-    };
-    const chunkTimer = setTimeout(warmChunks, 80);
-    const mountTimer = setTimeout(() => {
+    if (!hasSalesAccess) return undefined;
+    let cancelled = false;
+    const mountBoth = () => {
+      if (cancelled) return;
       setMountedModes((prev) => (prev.general && prev.sales ? prev : { sales: true, general: true }));
-    }, 320);
+    };
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      const idleId = window.requestIdleCallback(mountBoth, { timeout: 2000 });
+      return () => {
+        cancelled = true;
+        window.cancelIdleCallback(idleId);
+      };
+    }
+    const mountTimer = setTimeout(mountBoth, 1400);
     return () => {
-      clearTimeout(chunkTimer);
+      cancelled = true;
       clearTimeout(mountTimer);
     };
   }, [hasSalesAccess]);
@@ -453,13 +433,16 @@ export default function Dashboard() {
     if (Date.now() - lastBootstrapMeetingsAtRef.current < 4000) {
       return undefined;
     }
+    if (!isBootstrapInFlight()) {
+      loadData();
+      return undefined;
+    }
     // Coalesce with AppContext /api/bootstrap so Dashboard does not fire duplicate requests
-    const delayMs = isBootstrapInFlight() ? 900 : 120;
     const timer = setTimeout(() => {
       if (Date.now() - lastBootstrapMeetingsAtRef.current < 4000) return;
       if (getRecentBootstrapDashboard(me?.user_id)) return;
       loadData();
-    }, delayMs);
+    }, 900);
     return () => clearTimeout(timer);
   }, [me?.user_id, loadData]);
 
@@ -993,9 +976,7 @@ export default function Dashboard() {
 
   // Column Renderer: Sticky Notes Checklist
   const renderMessagesColumn = () => (
-    <Suspense key="messages" fallback={<div className="h-[340px] rounded-2xl sm:rounded-[28px] border border-border bg-surface/90 animate-pulse animate-skeleton-fade" />}>
-      <StickyNotesWidget densityStyles={densityStyles} />
-    </Suspense>
+    <StickyNotesWidget key="messages" densityStyles={densityStyles} />
   );
 
   return (
@@ -1023,8 +1004,8 @@ export default function Dashboard() {
               <div className="mt-2.5 flex w-full sm:inline-flex sm:w-auto items-center gap-1 rounded-xl border border-slate-200/80 dark:border-slate-800 bg-surface p-1 shadow-2xs" data-testid="dashboard-mode-switcher">
                 <button
                   type="button"
-                  onMouseEnter={() => void loadSalesDashboardOverview()}
-                  onPointerDown={() => void loadSalesDashboardOverview()}
+                  onMouseEnter={() => setMountedModes((prev) => (prev.sales ? prev : { ...prev, sales: true }))}
+                  onPointerDown={() => setMountedModes((prev) => (prev.sales ? prev : { ...prev, sales: true }))}
                   onClick={() => {
                     playSound("click");
                     hasUserSwitchedModeRef.current = true;
@@ -1043,18 +1024,8 @@ export default function Dashboard() {
                 </button>
                 <button
                   type="button"
-                  onMouseEnter={() => {
-                    void loadMonthlyStats();
-                    void loadStickyNotesWidget();
-                    void loadInstagramTrackerWidget();
-                    setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
-                  }}
-                  onPointerDown={() => {
-                    void loadMonthlyStats();
-                    void loadStickyNotesWidget();
-                    void loadInstagramTrackerWidget();
-                    setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
-                  }}
+                  onMouseEnter={() => setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }))}
+                  onPointerDown={() => setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }))}
                   onClick={() => {
                     playSound("click");
                     hasUserSwitchedModeRef.current = true;
@@ -1145,26 +1116,12 @@ export default function Dashboard() {
 
         {hasSalesAccess && mountedModes.sales && (
           <div className={isSalesMode ? "block" : "hidden"} aria-hidden={!isSalesMode}>
-            <Suspense
-              fallback={
-                <div className="space-y-4 animate-skeleton-fade">
-                  <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
-                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
-                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
-                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
-                    <div className="h-24 sm:h-28 rounded-2xl border border-border bg-surface/85 animate-pulse" />
-                  </div>
-                  <div className="h-64 rounded-3xl border border-border bg-surface/80 animate-pulse" />
-                </div>
-              }
-            >
-              <SalesDashboardOverview
-                layout={salesWidgetLayout}
-                createOpen={newDealOpen}
-                onCreateOpenChange={setNewDealOpen}
-                onResetLayout={resetSalesLayout}
-              />
-            </Suspense>
+            <SalesDashboardOverview
+              layout={salesWidgetLayout}
+              createOpen={newDealOpen}
+              onCreateOpenChange={setNewDealOpen}
+              onResetLayout={resetSalesLayout}
+            />
           </div>
         )}
 
@@ -1175,21 +1132,13 @@ export default function Dashboard() {
         {/* ============================================================ */}
         {(widgetLayout.visible.performance !== false || widgetLayout.visible.bottleneck !== false || widgetLayout.visible.personnel !== false) && (
           <div className="w-full min-w-0">
-            <Suspense
-              fallback={
-                <div className="space-y-4 animate-skeleton-fade">
-                  <div className="h-72 rounded-2xl sm:rounded-[28px] border border-border bg-surface/85 animate-pulse" />
-                </div>
-              }
-            >
-              <MonthlyStats
-                showPerformance={widgetLayout.visible.performance !== false}
-                showBottleneck={widgetLayout.visible.bottleneck !== false}
-                showPersonnel={widgetLayout.visible.personnel !== false}
-                tasks={tasks}
-                onOpenTask={setSelectedTaskId}
-              />
-            </Suspense>
+            <MonthlyStats
+              showPerformance={widgetLayout.visible.performance !== false}
+              showBottleneck={widgetLayout.visible.bottleneck !== false}
+              showPersonnel={widgetLayout.visible.personnel !== false}
+              tasks={tasks}
+              onOpenTask={setSelectedTaskId}
+            />
           </div>
         )}
 
@@ -1225,9 +1174,7 @@ export default function Dashboard() {
         {/* INSTAGRAM LATEST POST TRACKER (LIVE CONTENT MONITOR)         */}
         {/* ============================================================ */}
         {widgetLayout.visible.instagram_tracker !== false && (
-          <Suspense fallback={<div className="h-44 w-full rounded-3xl border border-border bg-surface/80 animate-pulse animate-skeleton-fade" />}>
-            <InstagramTrackerWidget densityStyles={densityStyles} />
-          </Suspense>
+          <InstagramTrackerWidget densityStyles={densityStyles} />
         )}
 
         {/* ============================================================ */}

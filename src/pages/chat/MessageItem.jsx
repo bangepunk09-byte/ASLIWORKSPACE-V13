@@ -16,7 +16,8 @@ import AssistantReportCard, { detectAssistantReport } from "./AssistantReportCar
 import TaskAssignmentApprovalCard from "./TaskAssignmentApprovalCard";
 import { StickerTile } from "./Composer";
 import SmartLinkChip from "../../components/SmartLinkChip";
-import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken } from "../../lib/smartLinks";
+import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken, normalizeExplicitLinkInput } from "../../lib/smartLinks";
+import { useDraftText } from "../../hooks/useDraft";
 
 const STICKY_THEMES = {
   amber: {
@@ -114,7 +115,7 @@ const StickyNoteMessageCard = memo(function StickyNoteMessageCard({ m }) {
     } catch (err) {
       setNoteState(prevState);
       updateMessageInCache({ ...m, sticky_note: prevState });
-      toast.error(errMsg(err, "Gagal memperbarui checklist sticky note"));
+      toast.error(errMsg(err, tr("notes_sticky_toggle_err", "Gagal memperbarui checklist sticky note")));
     } finally {
       setBusyId(null);
     }
@@ -232,7 +233,7 @@ const StickyNoteMessageCard = memo(function StickyNoteMessageCard({ m }) {
 });
 
 const TaskPreview = memo(function TaskPreview({ m }) {
-  const { userMap, me, isManager, isAdmin, subscribe, t: tr } = useApp();
+  const { userMap, me, tasks: ctxTasks = [], subscribe, t: tr } = useApp();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [task, setTask] = useState(m.task || {});
@@ -256,8 +257,13 @@ const TaskPreview = memo(function TaskPreview({ m }) {
       }
     });
   }, [subscribe, task.id, m.id]);
-  
-  const t = task || {};
+
+  const liveTask = useMemo(
+    () => (Array.isArray(ctxTasks) ? ctxTasks.find((x) => x && x.id === (task?.id || m.task_id)) : null),
+    [ctxTasks, task?.id, m.task_id]
+  );
+  const t = liveTask ? { ...(task || {}), ...liveTask } : (task || {});
+  const previewHref = normalizeExplicitLinkInput(t.link_url || task?.link_url || "");
   // Handle approvals on both t.approvals, t.approval, and m.approvals
   const approval = t.approvals || t.approval || m.approvals || {
     needed: 2,
@@ -294,10 +300,10 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           [];
         if (updatedTask?.status === "done" || nextApproved.length >= 2) {
           playSound("task_done");
-          toast.success("Approval tercapai 2/2 (100%)! Tugas otomatis pindah ke Done.");
+          toast.success(tr("chat_task_approved_done_toast", "Approval tercapai 2/2 (100%)! Tugas otomatis pindah ke Done."));
         } else {
           playSound("click");
-          toast.success("Approval 1/2 tercatat. Menunggu 1 orang lagi.");
+          toast.success(tr("chat_task_approved_one_toast", "Approval 1/2 tercatat. Menunggu 1 orang lagi."));
         }
       } else {
         playSound("click");
@@ -311,7 +317,7 @@ const TaskPreview = memo(function TaskPreview({ m }) {
             }
           })
         );
-        toast.info("Silakan ketik catatan revisi langsung di kolom chat");
+        toast.info(tr("chat_task_revise_hint_toast", "Silakan ketik catatan revisi langsung di kolom chat"));
       }
     } catch (e) {
       toast.error(errMsg(e));
@@ -332,8 +338,31 @@ const TaskPreview = memo(function TaskPreview({ m }) {
         </div>
       </button>
 
+      {previewHref ? (
+        <div
+          className="mt-3 pt-2.5 border-t border-border/60 flex items-center justify-between gap-2"
+          data-testid={`task-preview-link-chip-${t.id}`}
+        >
+          <span className="shrink-0 text-xs font-medium text-sub">
+            {tr("task_field_link_url", "Preview")}
+          </span>
+          <SmartLinkChip href={previewHref} autoResolve className="min-w-0 max-w-[220px]" />
+        </div>
+      ) : (
+        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-sub">
+          <span>{tr("task_field_link_url", "Preview")}</span>
+          <button
+            type="button"
+            onClick={() => navigate(`/tasks?task=${t.id}`)}
+            className="font-semibold text-brand hover:underline cursor-pointer"
+          >
+            {tr("chat_task_open_detail_link", "Tambah di detail")}
+          </button>
+        </div>
+      )}
+
       {/* 2-Person Approval Progress */}
-      <div className="mt-3.5 pt-3 border-t">
+      <div className="mt-3 pt-3 border-t">
         <div className="flex items-center justify-between gap-2 text-xs font-semibold mb-1.5">
           <span className="text-slate-500 truncate">{tr("chat_task_approval_progress", "Progres Approval")}</span>
           <span className={`font-bold shrink-0 whitespace-nowrap ${isApprovedFull ? "text-emerald-600" : approvedCount === 1 ? "text-amber-600" : "text-slate-500"}`}>
@@ -454,11 +483,11 @@ const AccessRequestCard = memo(function AccessRequestCard({ m }) {
         department: req.department
       });
       if (isDeleteReq) {
-        toast.success(`Employee ${req.name} berhasil dihapus.`);
+        toast.success(`${tr("chat_access_toast_del_prefix", "Employee")} ${req.name} ${tr("chat_access_toast_del_suffix", "berhasil dihapus.")}`);
       } else if (isPasswordReset) {
-        toast.success(`Reset password untuk ${req.name} telah di-approve!`);
+        toast.success(`${tr("chat_access_toast_pw_prefix", "Reset password untuk")} ${req.name} ${tr("chat_access_toast_pw_suffix", "telah di-approve!")}`);
       } else {
-        toast.success(`Akses untuk ${req.name} berhasil di-approve!`);
+        toast.success(`${tr("chat_access_toast_login_prefix", "Akses untuk")} ${req.name} ${tr("chat_access_toast_login_suffix", "berhasil di-approve!")}`);
       }
     } catch (e) {
       setReq(prevReq);
@@ -481,11 +510,11 @@ const AccessRequestCard = memo(function AccessRequestCard({ m }) {
     try {
       await api.post(`/admin/access-requests/${req.id}/reject`);
       if (isDeleteReq) {
-        toast.info(`Permohonan hapus ${req.name} ditolak.`);
+        toast.info(`${tr("chat_access_toast_rej_del", "Permohonan hapus")} ${req.name} ${tr("chat_join_rejected_suffix", "ditolak")}.`);
       } else if (isPasswordReset) {
-        toast.info(`Permintaan reset password ${req.name} ditolak.`);
+        toast.info(`${tr("chat_access_toast_rej_pw", "Permintaan reset password")} ${req.name} ${tr("chat_join_rejected_suffix", "ditolak")}.`);
       } else {
-        toast.info(`Permintaan akses ${req.name} ditolak.`);
+        toast.info(`${tr("chat_access_toast_rej_login", "Permintaan akses")} ${req.name} ${tr("chat_join_rejected_suffix", "ditolak")}.`);
       }
     } catch (e) {
       setReq(prevReq);
@@ -579,8 +608,8 @@ const AccessRequestCard = memo(function AccessRequestCard({ m }) {
                     className="h-8 flex-1 rounded-xl border bg-surface px-2.5 text-xs font-semibold text-ink"
                     data-testid="access-role-select"
                   >
-                    <option value="employee">Anggota</option>
-                    {me?.role === "super_admin" && <option value="super_admin">Super Admin</option>}
+                    <option value="employee">{tr("common_member", "Anggota")}</option>
+                    {me?.role === "super_admin" && <option value="super_admin">{tr("common_role_super_admin", "Super Admin")}</option>}
                   </AppSelect>
                 </div>
               )}
@@ -610,11 +639,11 @@ const AccessRequestCard = memo(function AccessRequestCard({ m }) {
           )
         ) : isApproved ? (
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 p-2 text-center text-xs font-bold text-emerald-700 dark:text-emerald-300">
-            {isDeleteReq ? `✓ Dihapus · Approved oleh ${req.approved_by || "Manajer"}` : isPasswordReset ? `✓ Reset Password Approved oleh ${req.approved_by || "Admin"}` : `✓ Akses Approved oleh ${req.approved_by || "Admin"}`}
+            {isDeleteReq ? `${tr("chat_access_done_deleted_by", "✓ Dihapus · Approved oleh")} ${req.approved_by || tr("common_role_manager", "Manajer")}` : isPasswordReset ? `${tr("chat_access_done_pw_by", "✓ Reset Password Approved oleh")} ${req.approved_by || tr("common_admin", "Admin")}` : `${tr("chat_access_done_login_by", "✓ Akses Approved oleh")} ${req.approved_by || tr("common_admin", "Admin")}`}
           </div>
         ) : (
           <div className="rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 p-2 text-center text-xs font-bold text-rose-700 dark:text-rose-300">
-            ✕ Permintaan Ditolak oleh {req.rejected_by || "Admin"}
+            {tr("chat_access_done_rejected_by", "✕ Permintaan Ditolak oleh")} {req.rejected_by || tr("common_admin", "Admin")}
           </div>
         )}
       </div>
@@ -777,6 +806,7 @@ function renderText(text, userMap, isMine = false, mentionIds = []) {
 }
 
 function MessageEmojiPicker({ onReact, messageId, isMine }) {
+  const { t: tr } = useApp();
   const [open, setOpen] = useState(false);
   const timerRef = useRef(null);
 
@@ -813,7 +843,7 @@ function MessageEmojiPicker({ onReact, messageId, isMine }) {
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         className="flex h-8 w-8 items-center justify-center rounded-full text-sub hover:bg-surface2 hover:text-ink transition-colors"
-        aria-label="Pilih emoji reaksi"
+        aria-label={tr("chat_msg_react_aria", "Pilih emoji reaksi")}
         data-testid={`message-react-btn-${messageId}`}
       >
         <Smile size={15} />
@@ -822,7 +852,7 @@ function MessageEmojiPicker({ onReact, messageId, isMine }) {
       {open && (
         <div
           role="menu"
-          aria-label="Pilihan emoji"
+          aria-label={tr("chat_msg_emoji_menu_aria", "Pilihan emoji")}
           className={`absolute bottom-full mb-1.5 z-40 flex items-center gap-1 rounded-full border border-subtle bg-surface p-1 shadow-xl animate-in fade-in zoom-in-95 duration-120 ${
             isMine ? "right-0" : "left-0"
           }`}
@@ -838,7 +868,7 @@ function MessageEmojiPicker({ onReact, messageId, isMine }) {
                 setOpen(false);
               }}
               className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-base sm:text-lg transition-transform duration-150 hover:scale-125 hover:bg-surface2 active:scale-95"
-              title={`Reaksi ${e}`}
+              title={`${tr("chat_msg_react_prefix", "Reaksi")} ${e}`}
               data-testid={`react-hover-${e}`}
             >
               {e}
@@ -853,7 +883,11 @@ function MessageEmojiPicker({ onReact, messageId, isMine }) {
 function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCreateTask, readBy }) {
   const { userMap, me, t: tr } = useApp();
   const [editing, setEditing] = useState(false);
-  const [val, setVal] = useState(m.text);
+  const [val, setVal, clearEditDraft] = useDraftText(`chat-edit:${m.id}`, m.text || "", {
+    userId: me?.user_id,
+    enabled: editing,
+    baselineValue: m.text || "",
+  });
   const [lightboxImg, setLightboxImg] = useState(null);
   const [localReactions, setLocalReactions] = useState(m.reactions || {});
   useEffect(() => {
@@ -898,7 +932,7 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
       toast.error(errMsg(e));
     }
   };
-  const save = act(async () => { await api.patch(`/messages/${m.id}`, { text: val }); setEditing(false); }, "success");
+  const save = act(async () => { await api.patch(`/messages/${m.id}`, { text: val }); clearEditDraft(); setEditing(false); }, "success");
 
   const bubble = isMine
     ? "chat-bubble-mine rounded-br-md shadow-xs"
@@ -910,13 +944,14 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
   const isFormApproval = m.type === "form_approval" || Boolean(m.form_approval);
   const isTaskAssignApproval = m.type === "task_assignment_approval" || Boolean(m.task_assignment);
   const isAssistantReport = useMemo(() => detectAssistantReport(m), [m]);
-  const isCardMessage = isPoll || isStickyNote || isFormApproval || isTaskAssignApproval || isAssistantReport || m.type === "task" || m.type === "approval_card" || m.type === "access_request_card";
+  const isTaskPreviewCard = (m.type === "task" || m.type === "approval_card") && Boolean(m.task);
+  const isCardMessage = isPoll || isStickyNote || isFormApproval || isTaskAssignApproval || isAssistantReport || isTaskPreviewCard || m.type === "access_request_card";
   const plain = m.type === "sticker" || isCardMessage;
   const renderedBody = useMemo(
-    () => (m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && m.type !== "access_request_card"
+    () => (m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card"
       ? renderText(m.text, userMap, isMine && !plain, m.mention_ids)
       : null),
-    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAssistantReport, userMap, isMine, plain, m.mention_ids]
+    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAssistantReport, isTaskPreviewCard, userMap, isMine, plain, m.mention_ids]
   );
   const topSpacingClass = (isCardMessage || prevIsCard)
     ? "mt-4 sm:mt-5"
@@ -956,11 +991,11 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
               {isFormApproval && m.form_approval && <ApprovalRequestCard m={m} />}
               {isTaskAssignApproval && m.task_assignment && <TaskAssignmentApprovalCard m={m} />}
               {isAssistantReport && <AssistantReportCard m={m} />}
-              {(m.type === "task" || m.type === "approval_card") && m.task && <TaskPreview m={m} />}
+              {isTaskPreviewCard && <TaskPreview m={m} />}
               {m.type === "access_request_card" && (m.access_request || m.data) && <AccessRequestCard m={m} />}
-              {(m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && m.type !== "access_request_card") && (editing ? (
+              {(m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card") && (editing ? (
                 <div className="flex flex-col gap-1"><textarea value={val} onChange={(e) => setVal(e.target.value)} className="w-72 max-w-full rounded-xl border bg-surface p-2 text-sm text-ink" data-testid="edit-message-input" />
-                  <div className="flex gap-2 text-xs"><button onClick={save} className="font-semibold text-brand" data-testid="save-edit-btn">{tr("chat_msg_save_edit", "Simpan")}</button><button onClick={() => setEditing(false)} className="text-sub">{tr("chat_msg_cancel_edit", "Batal")}</button></div></div>
+                  <div className="flex gap-2 text-xs"><button onClick={save} className="font-semibold text-brand" data-testid="save-edit-btn">{tr("chat_msg_save_edit", "Simpan")}</button><button onClick={() => { clearEditDraft(); setVal(m.text || ""); setEditing(false); }} className="text-sub">{tr("chat_msg_cancel_edit", "Batal")}</button></div></div>
               ) : <div className={`${plain ? "mt-1 text-sm" : `rounded-2xl px-3.5 py-2 text-[14.5px] leading-relaxed ${bubble}`} whitespace-pre-wrap break-words`}>{renderedBody}{m.edited && <span className="ml-1 text-[10px] opacity-70">{tr("chat_msg_edited", "· diedit")}</span>}</div>)}
               {images.length > 0 && (
                 <div
@@ -999,7 +1034,7 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
           {!m.deleted && !editing && (
             <div className={`flex flex-col sm:flex-row items-center gap-0.5 opacity-100 md:opacity-0 transition-opacity group-hover:opacity-100 ${isMine ? "order-1" : ""}`}>
               <DropdownMenu>
-                <DropdownMenuTrigger asChild><button className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-sub hover:bg-surface2" aria-label="Opsi pesan" data-testid={`message-actions-${m.id}`}><MoreHorizontal size={15} /></button></DropdownMenuTrigger>
+                <DropdownMenuTrigger asChild><button className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-sub hover:bg-surface2" aria-label={tr("chat_msg_actions_aria", "Opsi pesan")} data-testid={`message-actions-${m.id}`}><MoreHorizontal size={15} /></button></DropdownMenuTrigger>
                 <DropdownMenuContent align={isMine ? "end" : "start"} className="bg-surface">
                   <div className="flex gap-0.5 p-1">{QUICK.map((e) => <DropdownMenuItem key={e} onClick={(evt) => react(e, evt)} className="h-8 w-8 justify-center rounded-lg p-0 text-lg" data-testid={`react-${e}`}>{e}</DropdownMenuItem>)}</div>
                   <DropdownMenuItem onClick={() => onReply(m)} data-testid="action-reply"><Reply size={14} className="mr-2" />{tr("chat_msg_action_reply", "Balas")}</DropdownMenuItem>

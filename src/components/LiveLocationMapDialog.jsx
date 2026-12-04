@@ -3,6 +3,7 @@ import { MapPin, LocateFixed, RefreshCw, ExternalLink, Copy, Check, Radar, Clock
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Avatar } from "./common";
+import { useApp } from "../context/AppContext";
 import {
   resolveRadiusMeters,
   formatRadiusMeters,
@@ -41,6 +42,7 @@ export function LiveLocationMapDialog({
   onRefresh,
   refreshing = false,
 }) {
+  const { t: tr } = useApp();
   const [mapProvider, setMapProvider] = useState("google"); // "google" | "osm"
   const [copied, setCopied] = useState(false);
 
@@ -91,10 +93,10 @@ export function LiveLocationMapDialog({
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      toast.success("Koordinat disalin");
+      toast.success(tr("common_map_coords_copied", "Koordinat disalin"));
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.error("Gagal menyalin koordinat");
+      toast.error(tr("common_map_coords_copy_fail", "Gagal menyalin koordinat"));
     }
   };
 
@@ -110,13 +112,13 @@ export function LiveLocationMapDialog({
             <div className="min-w-0">
               <DialogHeader className="text-left space-y-0">
                 <DialogTitle className="text-base font-bold text-ink truncate">
-                  Lokasi {user?.name || "Pengguna"}
+                  {tr("common_map_title_prefix", "Lokasi")} {user?.name || tr("common_map_default_user", "Pengguna")}
                 </DialogTitle>
               </DialogHeader>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-sub">
                 <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
                   <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                  Dalam {radiusLabel}
+                  {tr("common_map_within_prefix", "Dalam")} {radiusLabel}
                 </span>
                 {timeAgo && (
                   <>
@@ -139,7 +141,7 @@ export function LiveLocationMapDialog({
                 mapProvider === "google" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
-              Google Maps
+              {tr("common_map_provider_gmaps", "Google Maps")}
             </button>
             <button
               type="button"
@@ -148,7 +150,7 @@ export function LiveLocationMapDialog({
                 mapProvider === "osm" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
-              OSM
+              {tr("common_map_provider_osm", "OSM")}
             </button>
           </div>
         </div>
@@ -157,7 +159,7 @@ export function LiveLocationMapDialog({
           <div className="relative h-72 sm:h-80 w-full bg-surface2 overflow-hidden">
             <iframe
               key={`${mapProvider}-${lat}-${lng}-${radiusMeters}`}
-              title={`Peta lokasi ${user?.name || ""}`}
+              title={`${tr("common_map_iframe_title", "Peta lokasi")} ${user?.name || ""}`}
               src={mapProvider === "google" ? googleEmbedUrl : osmEmbedUrl}
               className="h-full w-full border-0"
               loading="lazy"
@@ -168,7 +170,7 @@ export function LiveLocationMapDialog({
             <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-1.5">
               <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900/80 text-white px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md shadow-sm">
                 <Radar size={12} className="text-emerald-400" />
-                Area deteksi: {radiusLabel}
+                {tr("common_map_detect_area", "Area deteksi:")} {radiusLabel}
               </span>
               {distanceLabel && (
                 <span className="inline-flex items-center gap-1 rounded-lg bg-slate-900/80 text-white px-2.5 py-1 text-[11px] font-semibold backdrop-blur-md shadow-sm">
@@ -180,7 +182,7 @@ export function LiveLocationMapDialog({
           </div>
         ) : (
           <div className="flex h-56 items-center justify-center bg-surface2/60 text-sm text-sub">
-            Koordinat peta tidak tersedia.
+            {tr("common_map_no_coords", "Koordinat peta tidak tersedia.")}
           </div>
         )}
 
@@ -190,7 +192,7 @@ export function LiveLocationMapDialog({
               <MapPin size={16} className="text-brand shrink-0 mt-0.5" />
               <div className="min-w-0 flex-1">
                 <p className="text-sm font-semibold text-ink">
-                  {liveLocation?.label || "Lokasi Terdeteksi"}
+                  {liveLocation?.label || tr("common_map_detected_loc", "Lokasi Terdeteksi")}
                 </p>
                 {liveLocation?.full_address && liveLocation.full_address !== liveLocation.label && (
                   <p className="mt-0.5 text-xs text-sub leading-relaxed">
@@ -203,11 +205,11 @@ export function LiveLocationMapDialog({
             <div className="pt-2 border-t border-border/60 flex flex-wrap items-center justify-between gap-2 text-xs text-sub">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span>
-                  Akurasi: <strong className="text-ink">±{radiusMeters} meter</strong>
+                  {tr("common_map_accuracy_label", "Akurasi:")} <strong className="text-ink">±{radiusMeters} {tr("common_map_meter_unit", "meter")}</strong>
                 </span>
                 {formattedClock && (
                   <span>
-                    Diperbarui: <strong className="text-ink">{formattedClock}</strong>
+                    {tr("common_map_updated_label", "Diperbarui:")} <strong className="text-ink">{formattedClock}</strong>
                   </span>
                 )}
               </div>
@@ -240,7 +242,7 @@ export function LiveLocationMapDialog({
                 ) : (
                   <LocateFixed size={14} className="text-brand" />
                 )}
-                <span>{refreshing ? "Melacak ulang…" : "Lacak Ulang"}</span>
+                <span>{refreshing ? tr("common_map_refreshing", "Melacak ulang…") : tr("common_map_refresh_btn", "Lacak Ulang")}</span>
               </button>
             )}
             {externalMapsUrl && (
@@ -251,7 +253,7 @@ export function LiveLocationMapDialog({
                 data-testid="map-dialog-open-gmaps"
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand hover:opacity-95 px-4 text-xs font-semibold text-white transition-opacity ml-auto"
               >
-                <span>Buka di Google Maps</span>
+                <span>{tr("common_map_open_gmaps", "Buka di Google Maps")}</span>
                 <ExternalLink size={13} />
               </a>
             )}

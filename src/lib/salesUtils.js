@@ -242,6 +242,96 @@ export const REPEAT_REMINDER_OPTIONS = [
   { value: 7, label: "Ulangi setiap minggu (7 hari)" },
 ];
 
+export function getLocalizedSalesStages(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return SALES_STAGES.map((s) => ({
+    ...s,
+    label: tr(`sales_stage_${s.key}_label`, s.label),
+    shortLabel: tr(`sales_stage_${s.key}_short`, s.shortLabel),
+    exitCriteria: tr(`sales_stage_${s.key}_exit`, s.exitCriteria),
+  }));
+}
+
+export function getLocalizedStageLabel(stageKey, t = null, fallbackLabel = "") {
+  const st = STAGE_MAP[stageKey];
+  const fb = fallbackLabel || st?.label || stageKey || "";
+  if (typeof t === "function" && st) return t(`sales_stage_${st.key}_label`, fb);
+  return fb;
+}
+
+export function getLocalizedBottleneckOptions(customList = [], t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return mergeBottleneckOptions(customList).map((b) => ({
+    ...b,
+    label: b.isCustom ? b.label : tr(`sales_bottleneck_${b.key}`, b.label),
+  }));
+}
+
+export function getLocalizedBottleneckLabel(key, customList = [], t = null) {
+  const norm = key === "no_reply" ? "no_response" : key;
+  const found = getLocalizedBottleneckOptions(customList, t).find((b) => b.key === norm);
+  if (found) return found.label;
+  return norm || "-";
+}
+
+export function getLocalizedLegalStatusOptions(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return LEGAL_STATUS_OPTIONS.map((o) => ({
+    ...o,
+    label: tr(`sales_legal_status_${o.key}`, o.label),
+  }));
+}
+
+export function getLocalizedLegalPositionOptions(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return LEGAL_POSITION_OPTIONS.map((o) => ({
+    ...o,
+    label: tr(`sales_legal_pos_${o.key}`, o.label),
+  }));
+}
+
+export function getLocalizedInvoiceStatusOptions(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return INVOICE_STATUS_OPTIONS.map((o) => ({
+    ...o,
+    label: tr(`sales_inv_status_${o.key}`, o.label),
+  }));
+}
+
+export function getLocalizedFollowupPresets(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  const keyMap = {
+    0: "sales_followup_preset_today",
+    1: "sales_followup_preset_tomorrow",
+    2: "sales_followup_preset_2d",
+    3: "sales_followup_preset_3d",
+    5: "sales_followup_preset_5d",
+    7: "sales_followup_preset_7d",
+    14: "sales_followup_preset_14d",
+    30: "sales_followup_preset_30d",
+  };
+  return FOLLOWUP_QUICK_PRESETS.map((p) => ({
+    ...p,
+    label: tr(keyMap[p.addDays] || `sales_followup_preset_${p.addDays}`, p.label),
+  }));
+}
+
+export function getLocalizedRemindBeforeOptions(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return REMIND_BEFORE_OPTIONS.map((o) => ({
+    ...o,
+    label: tr(`sales_remind_before_${o.value}`, o.label),
+  }));
+}
+
+export function getLocalizedRepeatReminderOptions(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return REPEAT_REMINDER_OPTIONS.map((o) => ({
+    ...o,
+    label: tr(`sales_repeat_rem_${o.value}`, o.label),
+  }));
+}
+
 export function addDaysIsoDate(days = 0, baseIso) {
   const base = baseIso ? new Date(baseIso) : new Date();
   const validBase = Number.isNaN(base.getTime()) ? new Date() : base;
@@ -317,6 +407,14 @@ export const CLOSING_PERIOD_OPTIONS = [
   { value: "THIS_QUARTER", label: "Target Closing Kuartal Ini" },
 ];
 
+export function getLocalizedClosingPeriodOptions(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return CLOSING_PERIOD_OPTIONS.map((o) => ({
+    ...o,
+    label: tr(`sales_closing_period_${o.value.toLowerCase()}`, o.label),
+  }));
+}
+
 export function matchesClosingPeriodFilter(deal, periodFilter = "ALL") {
   if (!periodFilter || periodFilter === "ALL") return true;
   const rawDate = deal?.expected_close_date || deal?.expected_close_month || "";
@@ -370,9 +468,20 @@ export const QUICK_FOLLOWUP_OUTCOMES = [
   },
 ];
 
-export function formatRelativeDayLabel(daysFromToday) {
+export function getLocalizedQuickFollowupOutcomes(t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  return QUICK_FOLLOWUP_OUTCOMES.map((q, idx) => ({
+    ...q,
+    label: tr(`sales_quick_outcome_${idx + 1}_label`, q.label),
+    outcome: tr(`sales_quick_outcome_${idx + 1}_text`, q.outcome),
+    suggestedNext: tr(`sales_quick_outcome_${idx + 1}_next`, q.suggestedNext),
+  }));
+}
+
+export function formatRelativeDayLabel(daysFromToday, t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
   if (daysFromToday === null || daysFromToday === undefined || daysFromToday === "") {
-    return "Belum dijadwalkan";
+    return tr("sales_rel_unscheduled", "Belum dijadwalkan");
   }
   let delta = Number(daysFromToday);
   if (!Number.isFinite(delta) && typeof daysFromToday === "string") {
@@ -386,11 +495,11 @@ export function formatRelativeDayLabel(daysFromToday) {
       delta = Math.round((parsed.getTime() - today.getTime()) / 86400000);
     }
   }
-  if (!Number.isFinite(delta)) return "Belum dijadwalkan";
-  if (delta === 0) return "Hari ini";
-  if (delta === 1) return "Besok";
-  if (delta > 1) return `${delta} hari lagi`;
-  return `Terlewat ${Math.abs(delta)} hari`;
+  if (!Number.isFinite(delta)) return tr("sales_rel_unscheduled", "Belum dijadwalkan");
+  if (delta === 0) return tr("sales_rel_today", "Hari ini");
+  if (delta === 1) return tr("sales_rel_tomorrow", "Besok");
+  if (delta > 1) return `${delta} ${tr("sales_rel_days_later", "hari lagi")}`;
+  return `${tr("sales_rel_overdue_prefix", "Terlewat")} ${Math.abs(delta)} ${tr("common_day_unit", "hari")}`;
 }
 
 export function resolveDealFollowUpTarget(deal, { liveTasks = [], directory = [] } = {}) {
@@ -577,21 +686,25 @@ export function resolveDealFollowUpTarget(deal, { liveTasks = [], directory = []
 
 export function buildSalesLegalFollowUpMessage(
   deal,
-  { docLabel = "Dokumen Legal", draftVersion = "", taskKey = "", picName = "" } = {}
+  { docLabel = "Dokumen Legal", draftVersion = "", taskKey = "", picName = "", t = null } = {}
 ) {
-  const firstPic = String(picName || "").trim().split(/\s+/)[0] || "Tim Legal";
-  const company = deal?.company_name || "klien";
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  const firstPic = String(picName || "").trim().split(/\s+/)[0] || tr("sales_team_legal_label", "Tim Legal");
+  const company = deal?.company_name || tr("sales_tpl_client_fallback", "klien");
   const verStr = draftVersion ? ` (${draftVersion})` : "";
   const taskStr = taskKey ? ` [${taskKey}]` : "";
-  return `Halo ${firstPic}, izin follow-up progres dokumen ${docLabel}${verStr} untuk ${company}${taskStr} yang posisinya saat ini masih Di Internal. Boleh dibantu update progresnya ya? Terima kasih.`;
+  return `${tr("sales_tpl_legal_dm_prefix", "Halo")} ${firstPic}, ${tr("sales_tpl_legal_dm_body_1", "izin follow-up progres dokumen")} ${docLabel}${verStr} ${tr("sales_tpl_legal_dm_body_2", "untuk")} ${company}${taskStr} ${tr("sales_tpl_legal_dm_body_3", "yang posisinya saat ini masih Di Internal. Boleh dibantu update progresnya ya? Terima kasih.")}`;
 }
 
-export function buildSalesFollowUpCopy(deal, senderName = "Tim ASLI RI") {
-  const pic = deal?.client_pic_name || "Bapak/Ibu";
-  const company = deal?.company_name || "Perusahaan Bapak/Ibu";
-  const product = deal?.product_interest || "solusi layanan kami";
+export function buildSalesFollowUpCopy(deal, senderName = "Tim ASLI RI", t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  const pic = deal?.client_pic_name || tr("sales_tpl_pic_fallback", "Bapak/Ibu");
+  const company = deal?.company_name || tr("sales_tpl_company_fallback", "Perusahaan Bapak/Ibu");
+  const product = deal?.product_interest || tr("sales_tpl_product_fallback", "solusi layanan kami");
   const stage = deal?.stage || "lead";
-  const nextAction = deal?.next_action ? `\n\nTerkait agenda berikutnya (${deal.next_action}), ` : "\n\n";
+  const nextAction = deal?.next_action
+    ? `\n\n${tr("sales_tpl_next_agenda_prefix", "Terkait agenda berikutnya")} (${deal.next_action}), `
+    : "\n\n";
 
   const hasNdaAtClient =
     deal?.nda_position === "client" &&
@@ -607,57 +720,59 @@ export function buildSalesFollowUpCopy(deal, senderName = "Tim ASLI RI") {
   if (stage === "nda" || stage === "pks" || hasNdaAtClient || hasPksAtClient) {
     const isPks =
       stage === "pks" || (!hasNdaAtClient && hasPksAtClient && stage !== "nda");
-    const docName = isPks ? "Perjanjian Kerja Sama (PKS)" : "dokumen kerahasiaan (NDA)";
+    const docName = isPks
+      ? tr("sales_tpl_doc_pks_name", "Perjanjian Kerja Sama (PKS)")
+      : tr("sales_tpl_doc_nda_name", "dokumen kerahasiaan (NDA)");
     const draftVer = isPks ? deal?.pks_draft_version : deal?.nda_draft_version;
     return {
-      subject: `Update Review ${docName.toUpperCase()} (${draftVer || "Draf Terbaru"}) — ${company}`,
-      message: `Halo ${pic}, semoga hari Anda menyenangkan.\n\nSaya ${senderName} ingin menanyakan perkembangan review ${docName} ${draftVer ? `versi ${draftVer} ` : ""}untuk kerja sama ${product} dengan ${company}. Apakah ada poin dari tim Legal ${company} yang perlu disesuaikan bersama tim Legal Internal? Terima kasih.`,
+      subject: `${tr("sales_tpl_legal_subj_prefix", "Update Review")} ${docName.toUpperCase()} (${draftVer || tr("sales_tpl_latest_draft", "Draf Terbaru")}) — ${company}`,
+      message: `${tr("sales_tpl_greeting_halo", "Halo")} ${pic}, ${tr("sales_tpl_greeting_nice_day", "semoga hari Anda menyenangkan.")}\n\n${tr("sales_tpl_i_am", "Saya")} ${senderName} ${tr("sales_tpl_legal_body_1", "ingin menanyakan perkembangan review")} ${docName} ${draftVer ? `${tr("sales_tpl_version_word", "versi")} ${draftVer} ` : ""}${tr("sales_tpl_legal_body_2", "untuk kerja sama")} ${product} ${tr("sales_tpl_with_word", "dengan")} ${company}. ${tr("sales_tpl_legal_body_3", "Apakah ada poin dari tim Legal")} ${company} ${tr("sales_tpl_legal_body_4", "yang perlu disesuaikan bersama tim Legal Internal? Terima kasih.")}`,
     };
   }
 
   if (stage === "lead" || stage === "initial_meeting" || stage === "qualification") {
     return {
-      subject: `Tindak Lanjut Diskusi Kerja Sama ${product} — ${company}`,
-      message: `Halo ${pic} dari ${company}, semoga sehat dan lancar selalu.\n\nSaya ${senderName} ingin menindaklanjuti diskusi sebelumnya bersama tim Internal mengenai kebutuhan ${product} untuk mendukung operasional di ${company}.${nextAction}kira-kira apakah Bapak/Ibu ada waktu luang minggu ini untuk berdiskusi singkat? Terima kasih banyak.`,
+      subject: `${tr("sales_tpl_early_subj_prefix", "Tindak Lanjut Diskusi Kerja Sama")} ${product} — ${company}`,
+      message: `${tr("sales_tpl_greeting_halo", "Halo")} ${pic} ${tr("sales_tpl_from_word", "dari")} ${company}, ${tr("sales_tpl_greeting_healthy", "semoga sehat dan lancar selalu.")}\n\n${tr("sales_tpl_i_am", "Saya")} ${senderName} ${tr("sales_tpl_early_body_1", "ingin menindaklanjuti diskusi sebelumnya bersama tim Internal mengenai kebutuhan")} ${product} ${tr("sales_tpl_early_body_2", "untuk mendukung operasional di")} ${company}.${nextAction}${tr("sales_tpl_early_body_3", "kira-kira apakah Bapak/Ibu ada waktu luang minggu ini untuk berdiskusi singkat? Terima kasih banyak.")}`,
     };
   }
 
   if (stage === "poc" || stage === "proposal_negotiation") {
     return {
-      subject: `Tindak Lanjut Proposal & Penawaran ${product} — ${company}`,
-      message: `Halo ${pic}, semoga sehat selalu.\n\nSaya ${senderName} ingin menindaklanjuti penawaran dan pembahasan ${product} yang sudah kami kirimkan untuk ${company}. Apakah ada hal terkait skema kerja sama atau kebutuhan teknis yang ingin didiskusikan lebih lanjut? Kami siap membantu. Terima kasih.`,
+      subject: `${tr("sales_tpl_proposal_subj_prefix", "Tindak Lanjut Proposal & Penawaran")} ${product} — ${company}`,
+      message: `${tr("sales_tpl_greeting_halo", "Halo")} ${pic}, ${tr("sales_tpl_greeting_healthy_short", "semoga sehat selalu.")}\n\n${tr("sales_tpl_i_am", "Saya")} ${senderName} ${tr("sales_tpl_proposal_body_1", "ingin menindaklanjuti penawaran dan pembahasan")} ${product} ${tr("sales_tpl_proposal_body_2", "yang sudah kami kirimkan untuk")} ${company}. ${tr("sales_tpl_proposal_body_3", "Apakah ada hal terkait skema kerja sama atau kebutuhan teknis yang ingin didiskusikan lebih lanjut? Kami siap membantu. Terima kasih.")}`,
     };
   }
 
   if (stage === "po_invoice") {
-    const invNum = deal?.invoice_number || "tagihan terakhir";
+    const invNum = deal?.invoice_number || tr("sales_tpl_inv_fallback", "tagihan terakhir");
     const invAmt = formatIdrCurrency(deal?.invoice_amount || deal?.deal_value || 0);
     return {
-      subject: `Konfirmasi Tagihan Invoice ${invNum} — ${company}`,
-      message: `Halo ${pic} dan tim Finance ${company}, semoga sehat selalu.\n\nKami ingin mengonfirmasi status pemrosesan Invoice ${invNum} senilai ${invAmt} untuk layanan ${product}${deal?.invoice_due_date ? ` (jatuh tempo ${formatShortDateId(deal.invoice_due_date)})` : ""}. Apabila membutuhkan dokumen pendukung tambahan atau bukti potong pajak, silakan kabari kami ya. Terima kasih atas kerja samanya.`,
+      subject: `${tr("sales_tpl_inv_subj_prefix", "Konfirmasi Tagihan Invoice")} ${invNum} — ${company}`,
+      message: `${tr("sales_tpl_greeting_halo", "Halo")} ${pic} ${tr("sales_tpl_inv_finance_team", "dan tim Finance")} ${company}, ${tr("sales_tpl_greeting_healthy_short", "semoga sehat selalu.")}\n\n${tr("sales_tpl_inv_body_1", "Kami ingin mengonfirmasi status pemrosesan Invoice")} ${invNum} ${tr("sales_tpl_inv_body_amount", "senilai")} ${invAmt} ${tr("sales_tpl_inv_body_service", "untuk layanan")} ${product}${deal?.invoice_due_date ? ` (${tr("sales_tpl_inv_due_prefix", "jatuh tempo")} ${formatShortDateId(deal.invoice_due_date)})` : ""}. ${tr("sales_tpl_inv_body_2", "Apabila membutuhkan dokumen pendukung tambahan atau bukti potong pajak, silakan kabari kami ya. Terima kasih atas kerja samanya.")}`,
     };
   }
 
   if (stage === "closed_won") {
     return {
-      subject: `Pendampingan Layanan & Evaluasi Berkala ${product} — ${company}`,
-      message: `Halo ${pic}, semoga operasional di ${company} berjalan lancar.\n\nSaya ${senderName} ingin menyapa sekaligus memastikan layanan ${product} berjalan optimal untuk tim ${company}. Dalam waktu dekat, apakah tim Internal kami dapat menjadwalkan sesi evaluasi singkat atau berdiskusi mengenai rencana pengembangan kapasitas ke depan? Terima kasih banyak.`,
+      subject: `${tr("sales_tpl_won_subj_prefix", "Pendampingan Layanan & Evaluasi Berkala")} ${product} — ${company}`,
+      message: `${tr("sales_tpl_greeting_halo", "Halo")} ${pic}, ${tr("sales_tpl_won_greeting", "semoga operasional di")} ${company} ${tr("sales_tpl_won_greeting_end", "berjalan lancar.")}\n\n${tr("sales_tpl_i_am", "Saya")} ${senderName} ${tr("sales_tpl_won_body_1", "ingin menyapa sekaligus memastikan layanan")} ${product} ${tr("sales_tpl_won_body_2", "berjalan optimal untuk tim")} ${company}. ${tr("sales_tpl_won_body_3", "Dalam waktu dekat, apakah tim Internal kami dapat menjadwalkan sesi evaluasi singkat atau berdiskusi mengenai rencana pengembangan kapasitas ke depan? Terima kasih banyak.")}`,
     };
   }
 
   return {
-    subject: `Menyapa Kembali dari Tim ASLI RI — ${company}`,
-    message: `Halo ${pic} dari ${company}, semoga sehat dan sukses selalu.\n\nSaya ${senderName} ingin menyapa kembali terkait rencana kebutuhan ${product} yang sempat dibahas bersama tim Internal beberapa waktu lalu. Jika saat ini ${company} sudah membuka kembali rencana tersebut, kami dengan senang hati siap berdiskusi. Terima kasih.`,
+    subject: `${tr("sales_tpl_recheck_subj_prefix", "Menyapa Kembali dari")} ${senderName || "Tim ASLI RI"} — ${company}`,
+    message: `${tr("sales_tpl_greeting_halo", "Halo")} ${pic} ${tr("sales_tpl_from_word", "dari")} ${company}, ${tr("sales_tpl_greeting_success", "semoga sehat dan sukses selalu.")}\n\n${tr("sales_tpl_i_am", "Saya")} ${senderName} ${tr("sales_tpl_recheck_body_1", "ingin menyapa kembali terkait rencana kebutuhan")} ${product} ${tr("sales_tpl_recheck_body_2", "yang sempat dibahas bersama tim Internal beberapa waktu lalu. Jika saat ini")} ${company} ${tr("sales_tpl_recheck_body_3", "sudah membuka kembali rencana tersebut, kami dengan senang hati siap berdiskusi. Terima kasih.")}`,
   };
 }
 
-export function buildSalesWhatsAppUrl(deal, senderName) {
+export function buildSalesWhatsAppUrl(deal, senderName, t = null) {
   const rawPhone = String(deal?.client_pic_phone || "").replace(/[^\d+]/g, "");
   let cleanPhone = rawPhone.replace(/^\+/, "");
   if (cleanPhone.startsWith("0")) {
     cleanPhone = `62${cleanPhone.slice(1)}`;
   }
-  const { message } = buildSalesFollowUpCopy(deal, senderName);
+  const { message } = buildSalesFollowUpCopy(deal, senderName, t);
   const encoded = encodeURIComponent(message);
   if (!cleanPhone) {
     return `https://wa.me/?text=${encoded}`;
@@ -665,34 +780,37 @@ export function buildSalesWhatsAppUrl(deal, senderName) {
   return `https://wa.me/${cleanPhone}?text=${encoded}`;
 }
 
-export function buildSalesMailtoUrl(deal, senderName) {
+export function buildSalesMailtoUrl(deal, senderName, t = null) {
   const email = String(deal?.client_pic_email || "").trim();
-  const { subject, message } = buildSalesFollowUpCopy(deal, senderName);
+  const { subject, message } = buildSalesFollowUpCopy(deal, senderName, t);
   return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
 }
 
 export function buildSalesDocumentCopy(
   deal,
-  { docLabel = "Dokumen", draftVersion = "", docUrl = "", senderName = "Tim ASLI RI" } = {}
+  { docLabel = "Dokumen", draftVersion = "", docUrl = "", senderName = "Tim ASLI RI", t = null } = {}
 ) {
-  const pic = deal?.client_pic_name || "Bapak/Ibu";
-  const company = deal?.company_name || "Perusahaan Bapak/Ibu";
-  const product = deal?.product_interest || "solusi layanan kami";
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  const pic = deal?.client_pic_name || tr("sales_tpl_pic_fallback", "Bapak/Ibu");
+  const company = deal?.company_name || tr("sales_tpl_company_fallback", "Perusahaan Bapak/Ibu");
+  const product = deal?.product_interest || tr("sales_tpl_product_fallback", "solusi layanan kami");
   const isInvoice = String(docLabel).toLowerCase() === "invoice";
   const invNum = deal?.invoice_number ? ` ${deal.invoice_number}` : "";
   const verStr = !isInvoice && draftVersion ? ` (${draftVersion})` : "";
-  const docTitle = isInvoice ? `Invoice${invNum}` : `dokumen ${docLabel}${verStr}`;
+  const docTitle = isInvoice ? `Invoice${invNum}` : `${tr("sales_tpl_doc_word", "dokumen")} ${docLabel}${verStr}`;
   const subject = isInvoice
-    ? `Pengiriman Invoice${invNum} — ${company}`
-    : `Pengiriman ${docLabel}${verStr} — ${company}`;
-  const linkLine = docUrl ? `\n\nBerikut tautan ${isInvoice ? `Invoice${invNum}` : docLabel} yang dapat diakses:\n${docUrl}` : "";
+    ? `${tr("sales_tpl_doc_subj_prefix", "Pengiriman")} Invoice${invNum} — ${company}`
+    : `${tr("sales_tpl_doc_subj_prefix", "Pengiriman")} ${docLabel}${verStr} — ${company}`;
+  const linkLine = docUrl
+    ? `\n\n${tr("sales_tpl_doc_link_intro", "Berikut tautan")} ${isInvoice ? `Invoice${invNum}` : docLabel} ${tr("sales_tpl_doc_link_accessible", "yang dapat diakses:")}\n${docUrl}`
+    : "";
   const closingLine = isInvoice
-    ? "\n\nMohon konfirmasinya apabila dokumen sudah diterima oleh tim terkait. Terima kasih atas kerja samanya."
-    : "\n\nMohon kesediaannya untuk meninjau dokumen tersebut. Apabila ada masukan atau revisi dari tim Bapak/Ibu, silakan informasikan kepada kami. Terima kasih.";
+    ? `\n\n${tr("sales_tpl_doc_close_inv", "Mohon konfirmasinya apabila dokumen sudah diterima oleh tim terkait. Terima kasih atas kerja samanya.")}`
+    : `\n\n${tr("sales_tpl_doc_close_legal", "Mohon kesediaannya untuk meninjau dokumen tersebut. Apabila ada masukan atau revisi dari tim Bapak/Ibu, silakan informasikan kepada kami. Terima kasih.")}`;
 
   return {
     subject,
-    message: `Halo ${pic} dari ${company}, semoga sehat dan lancar selalu.\n\nSaya ${senderName} ingin mengirimkan ${docTitle} terkait kerja sama ${product}.${linkLine}${closingLine}`,
+    message: `${tr("sales_tpl_greeting_halo", "Halo")} ${pic} ${tr("sales_tpl_from_word", "dari")} ${company}, ${tr("sales_tpl_greeting_healthy", "semoga sehat dan lancar selalu.")}\n\n${tr("sales_tpl_i_am", "Saya")} ${senderName} ${tr("sales_tpl_doc_send_body", "ingin mengirimkan")} ${docTitle} ${tr("sales_tpl_doc_send_coop", "terkait kerja sama")} ${product}.${linkLine}${closingLine}`,
   };
 }
 
@@ -716,35 +834,42 @@ export function buildSalesDocumentMailtoUrl(deal, opts = {}) {
   return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
 }
 
-export function buildSalesExportRows(deals = []) {
+export function buildSalesExportRows(deals = [], t = null) {
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  const legalStatusOpts = getLocalizedLegalStatusOptions(t);
+  const legalPosOpts = getLocalizedLegalPositionOptions(t);
+  const invStatusOpts = getLocalizedInvoiceStatusOptions(t);
+  const findLabel = (arr, key, map) => arr.find((x) => x.key === key)?.label || map[key]?.label || key || "";
   return deals.map((d, idx) => ({
-    No: idx + 1,
-    Perusahaan: d.company_name || "",
-    "PIC Klien": d.client_pic_name || "",
-    "WhatsApp PIC": d.client_pic_phone || "",
-    "Email PIC": d.client_pic_email || "",
-    "PIC Sales": d.sales_owner_name || "",
-    "Produk Diminati": d.product_interest || "",
-    "Nilai Deal (IDR)": Number(d.deal_value || 0),
-    "Proses Pipeline": d.stage_label || d.stage || "",
-    "Hari di Proses Ini": Number(d.days_in_stage || 0),
-    "Rencana Follow-Up (Next Action)": d.next_action || "",
-    "Tanggal Follow-Up": d.next_action_date || "",
-    "Hambatan (Bottleneck)": BOTTLENECK_MAP[d.bottleneck_type]?.label || d.bottleneck_type || "",
-    "Catatan Hambatan": d.bottleneck_note || "",
-    "Status NDA": LEGAL_STATUS_MAP[d.nda_status]?.label || d.nda_status || "",
-    "Versi & Posisi NDA": `${d.nda_draft_version || "-"} (${LEGAL_POSITION_MAP[d.nda_position]?.label || d.nda_position || "-"})`,
-    "Status PKS": LEGAL_STATUS_MAP[d.pks_status]?.label || d.pks_status || "",
-    "Versi & Posisi PKS": `${d.pks_draft_version || "-"} (${LEGAL_POSITION_MAP[d.pks_position]?.label || d.pks_position || "-"})`,
-    "Nomor Invoice": d.invoice_number || "",
-    "Status Invoice": INVOICE_STATUS_MAP[d.invoice_status]?.label || d.invoice_status || "",
-    "Jatuh Tempo Invoice": d.invoice_due_date || "",
-    "Catatan Terakhir": d.last_note || "",
+    [tr("sales_exp_no", "No")]: idx + 1,
+    [tr("sales_exp_company", "Perusahaan")]: d.company_name || "",
+    [tr("sales_exp_client_pic", "PIC Klien")]: d.client_pic_name || "",
+    [tr("sales_exp_client_wa", "WhatsApp PIC")]: d.client_pic_phone || "",
+    [tr("sales_exp_client_email", "Email PIC")]: d.client_pic_email || "",
+    [tr("sales_exp_sales_pic", "PIC Sales")]: d.sales_owner_name || "",
+    [tr("sales_exp_product", "Produk Diminati")]: d.product_interest || "",
+    [tr("sales_exp_deal_value", "Nilai Deal (IDR)")]: Number(d.deal_value || 0),
+    [tr("sales_exp_stage", "Proses Pipeline")]: getLocalizedStageLabel(d.stage, t, d.stage_label || d.stage || ""),
+    [tr("sales_exp_days_in_stage", "Hari di Proses Ini")]: Number(d.days_in_stage || 0),
+    [tr("sales_exp_next_action", "Rencana Follow-Up (Next Action)")]: d.next_action || "",
+    [tr("sales_exp_next_action_date", "Tanggal Follow-Up")]: d.next_action_date || "",
+    [tr("sales_exp_bottleneck", "Hambatan (Bottleneck)")]: d.bottleneck_type && d.bottleneck_type !== "none"
+      ? getLocalizedBottleneckLabel(d.bottleneck_type, [], t)
+      : BOTTLENECK_MAP[d.bottleneck_type]?.label || d.bottleneck_type || "",
+    [tr("sales_exp_bottleneck_note", "Catatan Hambatan")]: d.bottleneck_note || "",
+    [tr("sales_exp_nda_status", "Status NDA")]: findLabel(legalStatusOpts, d.nda_status, LEGAL_STATUS_MAP),
+    [tr("sales_exp_nda_ver_pos", "Versi & Posisi NDA")]: `${d.nda_draft_version || "-"} (${findLabel(legalPosOpts, d.nda_position, LEGAL_POSITION_MAP) || "-"})`,
+    [tr("sales_exp_pks_status", "Status PKS")]: findLabel(legalStatusOpts, d.pks_status, LEGAL_STATUS_MAP),
+    [tr("sales_exp_pks_ver_pos", "Versi & Posisi PKS")]: `${d.pks_draft_version || "-"} (${findLabel(legalPosOpts, d.pks_position, LEGAL_POSITION_MAP) || "-"})`,
+    [tr("sales_exp_inv_number", "Nomor Invoice")]: d.invoice_number || "",
+    [tr("sales_exp_inv_status", "Status Invoice")]: findLabel(invStatusOpts, d.invoice_status, INVOICE_STATUS_MAP),
+    [tr("sales_exp_inv_due", "Jatuh Tempo Invoice")]: d.invoice_due_date || "",
+    [tr("sales_exp_last_note", "Catatan Terakhir")]: d.last_note || "",
   }));
 }
 
-export function exportSalesDealsToCsv(deals = [], filename = "sales-pipeline-deals.csv") {
-  const rows = buildSalesExportRows(deals);
+export function exportSalesDealsToCsv(deals = [], filename = "sales-pipeline-deals.csv", t = null) {
+  const rows = buildSalesExportRows(deals, t);
   if (!rows.length) return;
   const headers = Object.keys(rows[0]);
   const csvLines = [
@@ -769,8 +894,8 @@ export function exportSalesDealsToCsv(deals = [], filename = "sales-pipeline-dea
   URL.revokeObjectURL(url);
 }
 
-export async function exportSalesDealsToExcel(deals = [], filename = "sales-pipeline-deals.xlsx") {
-  const rows = buildSalesExportRows(deals);
+export async function exportSalesDealsToExcel(deals = [], filename = "sales-pipeline-deals.xlsx", t = null) {
+  const rows = buildSalesExportRows(deals, t);
   if (!rows.length) return;
   const XLSX = await import("xlsx");
   const ws = XLSX.utils.json_to_sheet(rows);

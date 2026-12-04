@@ -7,13 +7,13 @@ import { CHAT_BUBBLE_PRESETS, DEFAULTS, TOKEN_LABELS, contrast, getReadableTextC
 import { Slider } from "../../components/ui/slider";
 
 const SHAPE_OPTIONS = [
-  ["pill", "Kapsul", "9999px", "Sudut kapsul penuh untuk semua tombol, input & badge"],
-  ["rounded", "Membulat", "14px", "Sudut membulat selaras mengikuti slider kelengkungan"],
-  ["sharp", "Tegas", "4px", "Sudut tegas & presisi untuk seluruh elemen"],
+  ["pill", "theme_shape_pill", "Kapsul", "9999px", "theme_shape_pill_desc", "Sudut kapsul penuh untuk semua tombol, input & badge"],
+  ["rounded", "theme_shape_rounded", "Membulat", "14px", "theme_shape_rounded_desc", "Sudut membulat selaras mengikuti slider kelengkungan"],
+  ["sharp", "theme_shape_sharp", "Tegas", "4px", "theme_shape_sharp_desc", "Sudut tegas & presisi untuk seluruh elemen"],
 ];
 
 export default function ThemeEditor({ scope }) {
-  const { prefs, ws, savePrefs, setThemeDraft, reloadWs } = useApp();
+  const { prefs, ws, savePrefs, setThemeDraft, reloadWs, t } = useApp();
   const mode = resolveMode(prefs.theme_mode || "light");
   const source = scope === "workspace" ? (ws?.theme || {}) : (prefs?.theme || {});
   const [draft, setDraft] = useState(source);
@@ -70,9 +70,9 @@ export default function ThemeEditor({ scope }) {
         await savePrefs({ theme: cleanDraft });
       }
       setThemeDraft(null);
-      toast.success("Tema, warna chat bubble & bentuk shapes berhasil disimpan!");
+      toast.success(t("theme_save_success", "Tema, warna chat bubble & bentuk shapes berhasil disimpan!"));
     } catch (e) {
-      toast.error(errMsg(e, "Gagal menyimpan tema"));
+      toast.error(errMsg(e, t("theme_save_error", "Gagal menyimpan tema")));
     } finally {
       setSaving(false);
     }
@@ -88,12 +88,12 @@ export default function ThemeEditor({ scope }) {
   return (
     <div className="space-y-5" data-testid={`theme-editor-${scope}`}>
       <p className="text-sm text-sub">
-        Mengatur palet warna, warna chat bubble di Pesan, bentuk elemen (Kapsul / Membulat / Tegas), dan mode{" "}
-        <b className="text-ink">{mode === "dark" ? "Gelap" : "Terang"}</b>{" "}
+        {t("theme_editor_intro_prefix", "Mengatur palet warna, warna chat bubble di Pesan, bentuk elemen (Kapsul / Membulat / Tegas), dan mode")}{" "}
+        <b className="text-ink">{mode === "dark" ? t("theme_mode_dark", "Gelap") : t("theme_mode_light", "Terang")}</b>{" "}
         {scope === "workspace"
-          ? "untuk seluruh anggota workspace"
-          : "khusus untuk tampilan Anda"}
-        . Perubahan langsung terlihat secara live dan tersimpan permanen saat klik Simpan.
+          ? t("theme_scope_desc_workspace", "untuk seluruh anggota workspace")
+          : t("theme_scope_desc_personal", "khusus untuk tampilan Anda")}
+        . {t("theme_editor_intro_suffix", "Perubahan langsung terlihat secara live dan tersimpan permanen saat klik Simpan.")}
       </p>
 
       {/* Opsi Warna Chat Bubble di Pesan */}
@@ -102,17 +102,17 @@ export default function ThemeEditor({ scope }) {
           <div>
             <p className="text-xs font-bold text-ink flex items-center gap-1.5">
               <MessageCircle size={15} className="text-brand" />
-              Opsi Warna Chat Bubble di Pesan
+              {t("theme_chat_bubble_title", "Opsi Warna Chat Bubble di Pesan")}
             </p>
             <p className="text-[11px] text-sub mt-0.5">
-              Pilih preset warna atau sesuaikan warna bubble pesan keluar (Anda) dan pesan masuk (lawan bicara).
+              {t("theme_chat_bubble_desc", "Pilih preset warna atau sesuaikan warna bubble pesan keluar (Anda) dan pesan masuk (lawan bicara).")}
             </p>
           </div>
         </div>
 
         {/* Preset Swatches */}
         <div>
-          <span className="block text-[11px] font-semibold text-sub mb-2">Preset Warna Bubble Cepat:</span>
+          <span className="block text-[11px] font-semibold text-sub mb-2">{t("theme_chat_bubble_presets_label", "Preset Warna Bubble Cepat:")}</span>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {CHAT_BUBBLE_PRESETS.map((preset) => {
               const otherCol = mode === "dark" ? preset.otherDark : preset.otherLight;
@@ -157,11 +157,11 @@ export default function ThemeEditor({ scope }) {
               value={mineBubbleBg}
               onChange={(e) => setTok("chatBubbleMine", e.target.value)}
               className="h-9 w-9 shrink-0 cursor-pointer rounded-lg"
-              aria-label="Warna Chat Bubble Anda"
+              aria-label={t("theme_bubble_mine_aria", "Warna Chat Bubble Anda")}
               data-testid="chat-bubble-mine-picker"
             />
             <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold text-ink">Bubble Pesan Anda (Keluar)</span>
+              <span className="block text-xs font-semibold text-ink">{t("theme_bubble_mine_label", "Bubble Pesan Anda (Keluar)")}</span>
               <input
                 value={tokens.chatBubbleMine || ""}
                 onChange={(e) => setTok("chatBubbleMine", e.target.value)}
@@ -177,11 +177,11 @@ export default function ThemeEditor({ scope }) {
               value={otherBubbleBg}
               onChange={(e) => setTok("chatBubbleOther", e.target.value)}
               className="h-9 w-9 shrink-0 cursor-pointer rounded-lg"
-              aria-label="Warna Chat Bubble Lawan Bicara"
+              aria-label={t("theme_bubble_other_aria", "Warna Chat Bubble Lawan Bicara")}
               data-testid="chat-bubble-other-picker"
             />
             <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold text-ink">Bubble Pesan Masuk (Lawan Bicara)</span>
+              <span className="block text-xs font-semibold text-ink">{t("theme_bubble_other_label", "Bubble Pesan Masuk (Lawan Bicara)")}</span>
               <input
                 value={tokens.chatBubbleOther || ""}
                 onChange={(e) => setTok("chatBubbleOther", e.target.value)}
@@ -195,7 +195,7 @@ export default function ThemeEditor({ scope }) {
         {/* Live Chat Preview */}
         <div className="rounded-2xl border bg-surface p-3.5 space-y-2.5" data-testid="chat-bubble-live-preview">
           <span className="block text-[10px] font-bold uppercase tracking-wider text-sub">
-            Live Preview Tampilan Pesan
+            {t("theme_chat_live_preview_title", "Live Preview Tampilan Pesan")}
           </span>
           <div className="flex flex-col gap-2">
             <div className="flex items-end gap-2">
@@ -206,7 +206,7 @@ export default function ThemeEditor({ scope }) {
                 className="max-w-[78%] rounded-2xl rounded-bl-md border border-slate-200/80 dark:border-slate-700 px-3.5 py-2 text-xs sm:text-sm shadow-xs"
                 style={{ backgroundColor: otherBubbleBg, color: otherBubbleText }}
               >
-                Halo! Apakah warna chat bubble baru ini sudah nyaman dilihat?
+                {t("theme_chat_preview_msg_in", "Halo! Apakah warna chat bubble baru ini sudah nyaman dilihat?")}
               </div>
             </div>
             <div className="flex items-end justify-end gap-2">
@@ -214,7 +214,7 @@ export default function ThemeEditor({ scope }) {
                 className="max-w-[78%] rounded-2xl rounded-br-md px-3.5 py-2 text-xs sm:text-sm shadow-xs"
                 style={{ backgroundColor: mineBubbleBg, color: mineBubbleText }}
               >
-                Sudah mantap! Kontras teks dan warnanya langsung menyesuaikan otomatis ✨
+                {t("theme_chat_preview_msg_out", "Sudah mantap! Kontras teks dan warnanya langsung menyesuaikan otomatis ✨")}
               </div>
             </div>
           </div>
@@ -224,13 +224,13 @@ export default function ThemeEditor({ scope }) {
       {/* Bentuk Elemen & Tombol (Kapsul - Membulat - Tegas) */}
       <div className="rounded-2xl border bg-surface2/60 p-3.5 space-y-3">
         <div>
-          <p className="text-xs font-bold text-ink">Bentuk Shapes & Gaya Tombol (Kapsul · Membulat · Tegas)</p>
+          <p className="text-xs font-bold text-ink">{t("theme_shapes_title", "Bentuk Shapes & Gaya Tombol (Kapsul · Membulat · Tegas)")}</p>
           <p className="text-[11px] text-sub">
-            Menyelaraskan seluruh tombol, kolom input, dropdown select, chip/badge, dan kartu di seluruh halaman aplikasi.
+            {t("theme_shapes_desc", "Menyelaraskan seluruh tombol, kolom input, dropdown select, chip/badge, dan kartu di seluruh halaman aplikasi.")}
           </p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-          {SHAPE_OPTIONS.map(([k, l, radPreview, desc]) => {
+          {SHAPE_OPTIONS.map(([k, lblKey, defLbl, , descKey, defDesc]) => {
             const isSelected = activeShape === k;
             return (
               <button
@@ -250,9 +250,9 @@ export default function ThemeEditor({ scope }) {
               >
                 <span className="text-xs sm:text-sm font-bold flex items-center gap-1.5">
                   {isSelected && <Check size={14} strokeWidth={3} />}
-                  {l}
+                  {t(lblKey, defLbl)}
                 </span>
-                <span className={`text-[10px] line-clamp-1 ${isSelected ? "opacity-90" : "text-sub"}`}>{desc}</span>
+                <span className={`text-[10px] line-clamp-1 ${isSelected ? "opacity-90" : "text-sub"}`}>{t(descKey, defDesc)}</span>
               </button>
             );
           })}
@@ -260,7 +260,7 @@ export default function ThemeEditor({ scope }) {
 
         <div>
           <p className="mb-2 flex justify-between text-xs font-semibold">
-            <span>Kelengkungan Sudut (Radius Dasar & Kartu)</span>
+            <span>{t("theme_radius_label", "Kelengkungan Sudut (Radius Dasar & Kartu)")}</span>
             <span className="text-sub">{activeRadius}px</span>
           </p>
           <Slider
@@ -283,11 +283,11 @@ export default function ThemeEditor({ scope }) {
               value={isHex(tokens[k]) ? tokens[k] : "#000000"}
               onChange={(e) => setTok(k, e.target.value)}
               className="h-9 w-9 shrink-0 cursor-pointer rounded-lg"
-              aria-label={l}
+              aria-label={t(`theme_token_${k}`, l)}
               data-testid={`theme-color-${k}`}
             />
             <span className="min-w-0 flex-1">
-              <span className="block text-xs font-semibold">{l}</span>
+              <span className="block text-xs font-semibold">{t(`theme_token_${k}`, l)}</span>
               <input
                 value={tokens[k]}
                 onChange={(e) => setTok(k, e.target.value)}
@@ -307,11 +307,11 @@ export default function ThemeEditor({ scope }) {
           data-testid="contrast-warning"
         >
           <AlertTriangle size={16} className="mt-0.5 shrink-0" />
-          Kontras rendah:{" "}
+          {t("theme_contrast_low", "Kontras rendah:")}{" "}
           {warnings
-            .map(([a, b]) => `${TOKEN_LABELS[a]} di atas ${TOKEN_LABELS[b]} (${contrast(tokens[a], tokens[b]).toFixed(1)}:1)`)
+            .map(([a, b]) => `${t(`theme_token_${a}`, TOKEN_LABELS[a])} ${t("theme_contrast_on", "di atas")} ${t(`theme_token_${b}`, TOKEN_LABELS[b])} (${contrast(tokens[a], tokens[b]).toFixed(1)}:1)`)
             .join(", ")}
-          . Teks mungkin sulit terbaca.
+          . {t("theme_contrast_warn_suffix", "Teks mungkin sulit terbaca.")}
         </div>
       )}
 
@@ -323,7 +323,7 @@ export default function ThemeEditor({ scope }) {
           className="btn-accent h-10 px-5 text-sm font-semibold disabled:opacity-50 cursor-pointer"
           data-testid="theme-save-btn"
         >
-          {saving ? "Menyimpan..." : "Simpan Tema"}
+          {saving ? t("common_saving", "Menyimpan...") : t("theme_save_btn", "Simpan Tema")}
         </button>
         <button
           type="button"
@@ -331,7 +331,7 @@ export default function ThemeEditor({ scope }) {
           className="btn-ghost h-10 border px-5 text-sm font-semibold cursor-pointer"
           data-testid="theme-cancel-btn"
         >
-          Batal
+          {t("common_cancel", "Batal")}
         </button>
         <button
           type="button"
@@ -339,7 +339,7 @@ export default function ThemeEditor({ scope }) {
           className="btn-ghost h-10 border px-5 text-sm font-semibold cursor-pointer"
           data-testid="theme-reset-btn"
         >
-          Reset ke Default
+          {t("theme_reset_btn", "Reset ke Default")}
         </button>
       </div>
     </div>

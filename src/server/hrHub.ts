@@ -2068,6 +2068,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     res.json({
       workspace_name: db.workspace?.name || "ASLI Workspace",
       workspace_logo_file_id: db.workspace?.logo_file_id || null,
+      custom_copywriting: db.workspace?.custom_copywriting || {},
       candidate_name: offering.candidate_name,
       position: offering.position,
       department: offering.department,

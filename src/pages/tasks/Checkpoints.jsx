@@ -7,7 +7,7 @@ import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Avatar, rel, MentionText } from "../../components/common";
 import { DatePicker } from "../../components/ui/date-picker";
-import { UserSelect } from "./fields";
+import { UserSelect, getPendingAssigneeIdSet } from "./fields";
 import { playSound } from "../../lib/sound";
 import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
 import { roomStorageKey } from "../../lib/roomContext";
@@ -1913,6 +1913,8 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
       )
   );
   const defaultTaskPic = t.assignee_id || t.assignee_ids?.[0] || null;
+  const pendingSet = getPendingAssigneeIdSet(t);
+  const pendingIds = Array.from(pendingSet);
   const rawCps = t.checkpoints || [];
   const cps = rawCps.map((c, i) => {
     if (typeof c === "string") return { id: `cp_${i}`, title: c, assignee_id: null, unassigned: false, deadline: "", done: false };
@@ -1968,8 +1970,18 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
       }
     }
     if (ch.assignee_id && targetIdx === nextActiveIdx && !nextList[targetIdx]?.done) {
-      const picName = userMap[ch.assignee_id]?.name || "PIC";
-      notifToast = `${tr("cp_ready_notif_prefix", "Notifikasi dikirim ke")} ${picName}: "${tr("cp_ready_notif_msg_prefix", "Tugas")} "${t.title}" ${tr("cp_ready_notif_msg_suffix", "sudah siap dikerjakan, semangat ya!")}"`;
+      const taskAssignedSet = new Set([
+        ...(Array.isArray(t.assignee_ids) ? t.assignee_ids : []),
+        ...(t.assignee_id ? [t.assignee_id] : []),
+        ...cps.map((x) => x.assignee_id),
+      ].filter(Boolean).map(String));
+      const isAlreadyConfirmedPic =
+        ch.assignee_id === me?.user_id ||
+        (taskAssignedSet.has(String(ch.assignee_id)) && !pendingSet.has(String(ch.assignee_id)));
+      if (isAlreadyConfirmedPic) {
+        const picName = userMap[ch.assignee_id]?.name || "PIC";
+        notifToast = `${tr("cp_ready_notif_prefix", "Notifikasi dikirim ke")} ${picName}: "${tr("cp_ready_notif_msg_prefix", "Tugas")} "${t.title}" ${tr("cp_ready_notif_msg_suffix", "sudah siap dikerjakan, semangat ya!")}"`;
+      }
     }
 
     save(nextList, notifToast);
@@ -2171,11 +2183,22 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
                 {/* Checkpoint PIC */}
                 <div className="w-[106px] sm:w-[116px] shrink-0">
                   {ro ? (
-                    <span className="text-[11px] text-sub truncate block">{picUser?.name || tr("cp_no_pic", "Tanpa PIC")}</span>
+                    <span
+                      className={`text-[11px] truncate block ${
+                        effectivePicId && pendingSet.has(String(effectivePicId))
+                          ? "text-amber-600 dark:text-amber-400 font-semibold"
+                          : "text-ink font-medium"
+                      }`}
+                      title={effectivePicId && pendingSet.has(String(effectivePicId)) ? "Menunggu konfirmasi penugasan via DM" : picUser?.name}
+                    >
+                      {picUser?.name || tr("cp_no_pic", "Tanpa PIC")}
+                      {effectivePicId && pendingSet.has(String(effectivePicId)) ? " · Menunggu" : ""}
+                    </span>
                   ) : (
                     <UserSelect
                       value={effectivePicId}
                       ids={members}
+                      pendingIds={pendingIds}
                       emptyMessage={emptyMessage}
                       onChange={(v) => edit(c.id, { assignee_id: v, unassigned: !v })}
                       placeholder={tr("cp_pic_ph", "PIC")}
@@ -2260,6 +2283,7 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
             <UserSelect
               value={pic}
               ids={members}
+              pendingIds={pendingIds}
               emptyMessage={emptyMessage}
               onChange={setPic}
               placeholder={tr("cp_pic_ph", "PIC")}

@@ -64,8 +64,8 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
   );
 
   const analyzedRows = useMemo(
-    () => rawRows.map((t) => analyzeTaskFlow(t, userMap, todayDay)),
-    [rawRows, userMap, todayDay]
+    () => rawRows.map((t) => analyzeTaskFlow(t, userMap, todayDay, tr)),
+    [rawRows, userMap, todayDay, tr]
   );
 
   const bottleneckRows = useMemo(

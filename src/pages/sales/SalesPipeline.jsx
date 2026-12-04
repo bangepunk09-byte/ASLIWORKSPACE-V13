@@ -42,18 +42,25 @@ import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import SalesDealDrawer from "./SalesDealDrawer";
 import SalesReminderSettingsModal from "./SalesReminderSettingsModal";
 import SalesTrashModal from "./SalesTrashModal";
+import { useDraftPersistence } from "../../hooks/useDraft";
+import { readDraft } from "../../lib/draftStorage";
 import {
   SALES_STAGES,
   STAGE_MAP,
   isLateStageDeal,
-  BOTTLENECK_OPTIONS,
   BOTTLENECK_MAP,
-  mergeBottleneckOptions,
+  getLocalizedSalesStages,
+  getLocalizedStageLabel,
+  getLocalizedBottleneckOptions,
+  getLocalizedBottleneckLabel,
+  getLocalizedLegalStatusOptions,
+  getLocalizedLegalPositionOptions,
+  getLocalizedInvoiceStatusOptions,
+  getLocalizedFollowupPresets,
+  getLocalizedQuickFollowupOutcomes,
   LEGAL_STATUS_MAP,
   LEGAL_POSITION_MAP,
   INVOICE_STATUS_MAP,
-  FOLLOWUP_QUICK_PRESETS,
-  QUICK_FOLLOWUP_OUTCOMES,
   addDaysIsoDate,
   formatIdrCurrency,
   formatCompactIdr,
@@ -71,44 +78,6 @@ import {
   getInitialSalesOverview,
 } from "../../lib/salesUtils";
 
-const COMPACT_LEGAL_STATUS = {
-  not_started: "Belum",
-  drafting: "Draf",
-  sent_to_client: "Terkirim",
-  review: "Review",
-  negotiation: "Revisi",
-  signed: "TTD",
-};
-
-const COMPACT_INVOICE_STATUS = {
-  not_sent: "Belum",
-  sent: "Terkirim",
-  received_by_client: "Diterima",
-  received: "Diterima",
-  processing: "Diproses",
-  paid: "Lunas",
-  overdue: "Telat",
-};
-
-const TASK_STATUS_CHIP_META = {
-  todo: {
-    label: "To Do",
-    className: "border-brand/25 bg-brand/10 text-brand hover:bg-brand/15",
-  },
-  in_progress: {
-    label: "In Progress",
-    className: "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100",
-  },
-  in_review: {
-    label: "In Review",
-    className: "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100",
-  },
-  done: {
-    label: "Selesai",
-    className: "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
-  },
-};
-
 const DEFAULT_PIPELINE_COL_WIDTHS = {
   perusahaan: 185,
   produk: 160,
@@ -123,6 +92,70 @@ export default function SalesPipeline() {
   const { me, ws, users, tasks = [], canAccessSales, salesPersona, subscribe, reloadTasks, currentRoomSlug, t } = useApp();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const localizedStages = useMemo(() => getLocalizedSalesStages(t), [t]);
+  const localizedStageMap = useMemo(
+    () => Object.fromEntries(localizedStages.map((s) => [s.key, s])),
+    [localizedStages]
+  );
+  const compactLegalStatus = useMemo(
+    () => ({
+      not_started: t("sales_compact_legal_not_started", "Belum"),
+      drafting: t("sales_compact_legal_drafting", "Draf"),
+      sent_to_client: t("sales_compact_legal_sent", "Terkirim"),
+      review: t("sales_compact_legal_review", "Review"),
+      negotiation: t("sales_compact_legal_negotiation", "Revisi"),
+      signed: t("sales_compact_legal_signed", "TTD"),
+    }),
+    [t]
+  );
+  const compactInvoiceStatus = useMemo(
+    () => ({
+      not_sent: t("sales_compact_inv_not_sent", "Belum"),
+      sent: t("sales_compact_inv_sent", "Terkirim"),
+      received_by_client: t("sales_compact_inv_received", "Diterima"),
+      received: t("sales_compact_inv_received", "Diterima"),
+      processing: t("sales_compact_inv_processing", "Diproses"),
+      paid: t("sales_compact_inv_paid", "Lunas"),
+      overdue: t("sales_compact_inv_overdue", "Telat"),
+    }),
+    [t]
+  );
+  const taskStatusChipMeta = useMemo(
+    () => ({
+      todo: {
+        label: t("tasks_status_todo", "To Do"),
+        className: "border-brand/25 bg-brand/10 text-brand hover:bg-brand/15",
+      },
+      in_progress: {
+        label: t("tasks_status_in_progress", "In Progress"),
+        className: "border-sky-300 bg-sky-50 text-sky-700 hover:bg-sky-100",
+      },
+      in_review: {
+        label: t("tasks_status_in_review", "In Review"),
+        className: "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100",
+      },
+      done: {
+        label: t("common_done", "Selesai"),
+        className: "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100",
+      },
+    }),
+    [t]
+  );
+  const legalStatusLabelMap = useMemo(
+    () => Object.fromEntries(getLocalizedLegalStatusOptions(t).map((o) => [o.key, o.label])),
+    [t]
+  );
+  const legalPositionLabelMap = useMemo(
+    () => Object.fromEntries(getLocalizedLegalPositionOptions(t).map((o) => [o.key, o.label])),
+    [t]
+  );
+  const invoiceStatusLabelMap = useMemo(
+    () => Object.fromEntries(getLocalizedInvoiceStatusOptions(t).map((o) => [o.key, o.label])),
+    [t]
+  );
+  const quickOutcomes = useMemo(() => getLocalizedQuickFollowupOutcomes(t), [t]);
+  const followupPresets = useMemo(() => getLocalizedFollowupPresets(t), [t]);
 
   const currentUserId = me?.user_id || null;
   const [overview, setOverview] = useState(() => getInitialSalesOverview(currentUserId));
@@ -169,6 +202,19 @@ export default function SalesPipeline() {
     bottleneck_type: "none",
   });
   const [savingQuickFollowup, setSavingQuickFollowup] = useState(false);
+
+  const { clearDraft: clearQuickFollowupDraft } = useDraftPersistence({
+    scopeKey: quickFollowupDeal?.id ? `sales:quick-followup:${quickFollowupDeal.id}` : null,
+    userId: me?.user_id,
+    value: quickFollowupForm,
+    enabled: Boolean(quickFollowupDeal?.id && me?.user_id),
+    isDirty: (v) => Boolean(String(v?.outcome_note || "").trim() || String(v?.next_action || "").trim()),
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setQuickFollowupForm((prev) => ({ ...prev, ...saved.value }));
+      }
+    },
+  });
 
   // Adjustable column widths for Sales Pipeline table
   const [colWidths, setColWidths] = useState(DEFAULT_PIPELINE_COL_WIDTHS);
@@ -250,14 +296,16 @@ export default function SalesPipeline() {
         setOverview((prev) => prev || { deals: [], metrics: {} });
         if (!silent) {
           toast.error(
-            err?.response?.data?.detail || err?.message || "Gagal memuat data Sales Pipeline"
+            err?.response?.data?.detail ||
+              err?.message ||
+              t("sales_err_load_overview", "Gagal memuat data Sales Pipeline")
           );
         }
       } finally {
         setLoading(false);
       }
     },
-    [currentUserId]
+    [currentUserId, t]
   );
 
   useEffect(() => {
@@ -592,17 +640,17 @@ export default function SalesPipeline() {
       const count = Number(data?.sent_count ?? data?.notifications_sent ?? 0);
       if (count > 0) {
         toast.success(
-          `Asli Assistant baru saja mengirimkan ${count} pengingat follow-up & update Card Tugas ke tim terkait`
+          `${t("sales_toast_reminders_sent_prefix", "Asli Assistant baru saja mengirimkan")} ${count} ${t("sales_toast_reminders_sent_suffix", "pengingat follow-up & update Card Tugas ke tim terkait")}`
         );
       } else {
         toast.success(
-          "Semua jadwal follow-up hari ini sudah terpantau dan pengingat terbaru sudah dikirim"
+          t("sales_toast_reminders_up_to_date", "Semua jadwal follow-up hari ini sudah terpantau dan pengingat terbaru sudah dikirim")
         );
       }
       await loadOverview({ silent: true });
       reloadTasks?.();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal menjalankan pengingat otomatis");
+      toast.error(err?.response?.data?.detail || err?.message || t("sales_err_run_reminders", "Gagal menjalankan pengingat otomatis"));
     } finally {
       setRunningReminders(false);
     }
@@ -625,27 +673,27 @@ export default function SalesPipeline() {
         });
       }
       const labelMap = {
-        followup: "Card Tugas Follow-Up Sales",
-        legal_nda: "Card Tugas Review NDA",
-        legal_pks: "Card Tugas Review PKS",
-        finance_invoice: "Card Tugas Penagihan Invoice",
-        manager_escalation: "Card Tugas Eskalasi Deal ke Pimpinan",
+        followup: t("sales_task_kind_followup", "Card Tugas Follow-Up Sales"),
+        legal_nda: t("sales_task_kind_legal_nda", "Card Tugas Review NDA"),
+        legal_pks: t("sales_task_kind_legal_pks", "Card Tugas Review PKS"),
+        finance_invoice: t("sales_task_kind_finance_inv", "Card Tugas Penagihan Invoice"),
+        manager_escalation: t("sales_task_kind_escalation", "Card Tugas Eskalasi Deal ke Pimpinan"),
       };
       const defaultBoardName =
         kind === "legal_nda" || kind === "legal_pks"
-          ? "Legal"
+          ? t("sales_board_legal", "Legal")
           : kind === "finance_invoice"
-          ? "Finance"
-          : "Sales Pipeline";
+          ? t("sales_board_finance", "Finance")
+          : t("sales_page_title", "Sales Pipeline");
       const boardName = data?.board_name || defaultBoardName;
       const keyStr = data?.task?.key ? ` (${data.task.key})` : "";
       toast.success(
-        `${labelMap[kind] || "Card Tugas"}${keyStr} dikirim ke Board ${boardName} & dinotifikasikan ke PIC`
+        `${labelMap[kind] || t("sales_task_card_default", "Card Tugas")}${keyStr} ${t("sales_toast_task_sent_to", "dikirim ke Board")} ${boardName} ${t("sales_toast_task_notified", "& dinotifikasikan ke PIC")}`
       );
       loadOverview({ silent: true, bypassCache: true });
       reloadTasks?.();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal membuat Card Tugas");
+      toast.error(err?.response?.data?.detail || err?.message || t("sales_err_create_task", "Gagal membuat Card Tugas"));
     } finally {
       setCreatingTaskForDealId(null);
     }
@@ -661,12 +709,12 @@ export default function SalesPipeline() {
     if (pic?.user_id) {
       if (pic.user_id === me?.user_id) {
         if (target.taskId) {
-          toast.info(`Anda ditugaskan sebagai PIC Legal untuk ${target.docLabel} deal ini`);
+          toast.info(`${t("sales_info_you_are_legal_pic", "Anda ditugaskan sebagai PIC Legal untuk")} ${target.docLabel} ${t("sales_info_deal_this", "deal ini")}`);
           navigate(`/tasks?task=${target.taskId}`);
         } else {
           setSelectedDealInitialTab("legal");
           setSelectedDealId(dealObj.id);
-          toast.info(`Anda ditugaskan sebagai PIC Legal untuk ${target.docLabel} deal ini`);
+          toast.info(`${t("sales_info_you_are_legal_pic", "Anda ditugaskan sebagai PIC Legal untuk")} ${target.docLabel} ${t("sales_info_deal_this", "deal ini")}`);
         }
         return;
       }
@@ -678,17 +726,18 @@ export default function SalesPipeline() {
           draftVersion: target.draftVersion,
           taskKey: target.taskKey,
           picName: pic.name,
+          t,
         });
         const { data } = await api.post("/conversations/dm", { user_id: pic.user_id });
         if (data?.id) {
           toast.success(
-            `Membuka pesan langsung ke ${pic.name} (${target.docLabel} Di Internal)`
+            `${t("sales_toast_open_dm_legal", "Membuka pesan langsung ke")} ${pic.name} (${target.docLabel} ${t("sales_legal_pos_us", "Di Internal")})`
           );
           navigate(`/messages/${data.id}?draft=${encodeURIComponent(draftMsg)}`);
           return;
         }
       } catch (err) {
-        toast.error(err?.response?.data?.detail || "Gagal membuka chat dengan Tim Legal");
+        toast.error(err?.response?.data?.detail || t("sales_err_open_legal_dm", "Gagal membuka chat dengan Tim Legal"));
       } finally {
         setOpeningLegalDmDealId(null);
       }
@@ -696,7 +745,7 @@ export default function SalesPipeline() {
 
     if (target.taskId) {
       toast.info(
-        `Belum ada tim Legal yang menerima ${target.taskKey || target.docLabel} — membuka card tugas`
+        `${t("sales_info_no_legal_accepted", "Belum ada tim Legal yang menerima")} ${target.taskKey || target.docLabel} — ${t("sales_info_opening_task", "membuka card tugas")}`
       );
       navigate(`/tasks?task=${target.taskId}`);
       return;
@@ -705,7 +754,7 @@ export default function SalesPipeline() {
     setSelectedDealInitialTab("legal");
     setSelectedDealId(dealObj.id);
     toast.info(
-      `Belum ada tim Legal yang ditugaskan untuk ${target.docLabel || "dokumen"} — silakan buat task di tab Legal`
+      `${t("sales_info_no_legal_assigned", "Belum ada tim Legal yang ditugaskan untuk")} ${target.docLabel || t("sales_doc_generic", "dokumen")} — ${t("sales_info_create_task_legal_tab", "silakan buat task di tab Legal")}`
     );
   };
 
@@ -713,11 +762,11 @@ export default function SalesPipeline() {
     if (!dealObj?.id || dealObj.stage === nextStage) return;
     if (nextStage === "closed_lost" && !dealObj.lost_reason) {
       setSelectedDealId(dealObj.id);
-      toast.info("Untuk memindahkan ke Closed Lost, mohon isi alasan batal di panel detail.");
+      toast.info(t("sales_info_closed_lost_reason_req", "Untuk memindahkan ke Closed Lost, mohon isi alasan batal di panel detail."));
       return;
     }
     const prevStage = dealObj.stage;
-    const stLabel = STAGE_MAP[nextStage]?.label || nextStage;
+    const stLabel = getLocalizedStageLabel(nextStage, t);
 
     // Instant 0ms optimistic stage update
     updateOverviewState((prev) => {
@@ -758,11 +807,11 @@ export default function SalesPipeline() {
       const createdDept = deptTasks.filter((dt) => dt?.created);
       const deptMsg =
         createdDept.length > 0
-          ? ` — Card Tugas ${createdDept
-              .map((dt) => `${dt.key || "Task"} (Board ${dt.board_name || "Terkait"})`)
-              .join(", ")} otomatis dibuat & dinotifikasikan`
+          ? ` — ${t("sales_task_card_default", "Card Tugas")} ${createdDept
+              .map((dt) => `${dt.key || "Task"} (${t("sales_board_prefix", "Board")} ${dt.board_name || t("sales_board_related", "Terkait")})`)
+              .join(", ")} ${t("sales_toast_auto_created", "otomatis dibuat & dinotifikasikan")}`
           : "";
-      toast.success(`Proses ${dealObj.company_name} dipindahkan ke ${stLabel}${deptMsg}`);
+      toast.success(`${t("sales_toast_stage_prefix", "Proses")} ${dealObj.company_name} ${t("sales_toast_stage_moved", "dipindahkan ke")} ${stLabel}${deptMsg}`);
       loadOverview({ silent: true, bypassCache: true });
       reloadTasks?.();
     } catch (err) {
@@ -774,7 +823,7 @@ export default function SalesPipeline() {
           deals: prev.deals.map((d) => (d.id === dealObj.id ? { ...d, stage: prevStage } : d)),
         };
       });
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal memperbarui proses deal");
+      toast.error(err?.response?.data?.detail || err?.message || t("sales_err_update_stage", "Gagal memperbarui proses deal"));
     } finally {
       setUpdatingStageDealId(null);
     }
@@ -795,27 +844,29 @@ export default function SalesPipeline() {
   const openQuickFollowupModal = (dealObj, e) => {
     e?.stopPropagation?.();
     if (!dealObj) return;
-    setQuickFollowupDeal(dealObj);
-    setQuickFollowupForm({
+    const baseForm = {
       outcome_note: dealObj.primary_task_done
-        ? `Card Tugas ${dealObj.primary_task_key || ""} selesai dikerjakan.`
+        ? `${t("sales_task_card_default", "Card Tugas")} ${dealObj.primary_task_key || ""} ${t("sales_followup_task_done_suffix", "selesai dikerjakan.")}`
         : "",
       next_action: "",
       next_action_date: addDaysIsoDate(3),
       next_stage: dealObj.stage || "lead",
       bottleneck_type: dealObj.bottleneck_type || "none",
-    });
+    };
+    const saved = readDraft(`sales:quick-followup:${dealObj.id}`, { userId: me?.user_id });
+    setQuickFollowupDeal(dealObj);
+    setQuickFollowupForm(saved?.value && typeof saved.value === "object" ? { ...baseForm, ...saved.value } : baseForm);
   };
 
   const handleSaveQuickFollowup = async (e) => {
     e?.preventDefault?.();
     if (!quickFollowupDeal?.id) return;
     if (!String(quickFollowupForm.outcome_note || "").trim()) {
-      toast.error("Hasil follow-up wajib diisi singkat");
+      toast.error(t("sales_err_followup_outcome_req", "Hasil follow-up wajib diisi singkat"));
       return;
     }
     if (!String(quickFollowupForm.next_action || "").trim()) {
-      toast.error("Rencana follow-up berikutnya wajib diisi");
+      toast.error(t("sales_err_followup_next_req", "Rencana follow-up berikutnya wajib diisi"));
       return;
     }
 
@@ -851,14 +902,15 @@ export default function SalesPipeline() {
         quickFollowupDeal.primary_task_key ||
         "Task";
       toast.success(
-        `Follow-up tercatat & Card Tugas (${taskKey}) otomatis diperbarui untuk jadwal berikutnya`
+        `${t("sales_toast_followup_saved_prefix", "Follow-up tercatat & Card Tugas")} (${taskKey}) ${t("sales_toast_followup_saved_suffix", "otomatis diperbarui untuk jadwal berikutnya")}`
       );
+      clearQuickFollowupDraft();
       setQuickFollowupDeal(null);
       loadOverview({ silent: true, bypassCache: true });
       reloadTasks?.();
     } catch (err) {
       toast.error(
-        err?.response?.data?.detail || err?.message || "Gagal menyimpan hasil follow-up"
+        err?.response?.data?.detail || err?.message || t("sales_err_save_followup", "Gagal menyimpan hasil follow-up")
       );
     } finally {
       setSavingQuickFollowup(false);
@@ -874,13 +926,13 @@ export default function SalesPipeline() {
           <TrendingUp className="mx-auto h-12 w-12 text-brand" />
           <h2 className="mt-3 text-xl font-bold text-ink">
             {moduleDisabled
-              ? "Modul Sales Pipeline Sedang Dinonaktifkan"
-              : "Akses Khusus Tim Sales, Legal, Finance & Manajemen"}
+              ? t("sales_access_disabled_title", "Modul Sales Pipeline Sedang Dinonaktifkan")
+              : t("sales_access_denied_title", "Akses Khusus Tim Sales, Pimpinan & Admin")}
           </h2>
           <p className="mt-1 text-sm text-sub">
             {moduleDisabled
-              ? "Modul Sales Pipeline belum diaktifkan di workspace ini. Super Admin dapat mengaktifkannya kapan saja melalui Pengaturan Workspace."
-              : "Halaman Sales Pipeline Tracker ini hanya dapat diakses oleh anggota Divisi Sales, Legal, Finance, serta Pimpinan (Lead, Manager, Direktur, C-Level) dan Admin."}
+              ? t("sales_access_disabled_desc", "Modul Sales Pipeline belum diaktifkan di workspace ini. Super Admin dapat mengaktifkannya kapan saja melalui Pengaturan Workspace.")
+              : t("sales_access_denied_desc", "Halaman Sales Pipeline Tracker ini hanya dapat diakses oleh anggota yang diizinkan (Tim Sales, Pimpinan terkait, dan Admin). Tim Legal & Finance dapat menindaklanjuti tugas yang masuk langsung melalui menu Tugas.")}
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
             <button
@@ -888,15 +940,24 @@ export default function SalesPipeline() {
               onClick={() => navigate(roomPrefix)}
               className="btn-accent h-10 px-5 text-xs font-bold"
             >
-              Kembali ke Dashboard
+              {t("common_back_to_dashboard", "Kembali ke Dashboard")}
             </button>
+            {!moduleDisabled && (
+              <button
+                type="button"
+                onClick={() => navigate(`${roomPrefix}/tasks`)}
+                className="btn-ghost h-10 border px-5 text-xs font-bold"
+              >
+                {t("sales_btn_open_tasks_menu", "Buka Menu Tugas")}
+              </button>
+            )}
             {moduleDisabled && me?.role === "super_admin" && (
               <button
                 type="button"
                 onClick={() => navigate(`${roomPrefix}/settings?tab=access`)}
                 className="btn-ghost h-10 border px-5 text-xs font-bold"
               >
-                Kelola Modul di Pengaturan
+                {t("sales_btn_manage_module", "Kelola Modul di Pengaturan")}
               </button>
             )}
           </div>
@@ -928,7 +989,7 @@ export default function SalesPipeline() {
               type="button"
               onClick={() => openSettingsModal("report")}
               className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
-              title="Kirim laporan Sales Pipeline ke Pimpinan atau atur jadwal laporan otomatis"
+              title={t("sales_btn_report_title", "Kirim laporan Sales Pipeline ke Pimpinan atau atur jadwal laporan otomatis")}
             >
               <Send className="h-3.5 w-3.5 text-brand shrink-0" />
               <span className="truncate">{t("sales_btn_report", "Kirim / Jadwal Report")}</span>
@@ -938,7 +999,7 @@ export default function SalesPipeline() {
               type="button"
               onClick={() => openSettingsModal("jadwal")}
               className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
-              title="Atur jadwal follow-up & batas hari tiap proses"
+              title={t("sales_btn_reminder_title", "Atur jadwal follow-up & batas hari tiap proses")}
             >
               <Settings2 className="h-3.5 w-3.5 text-brand shrink-0" />
               <span className="truncate">{t("sales_btn_reminder", "Atur Reminder")}</span>
@@ -950,12 +1011,12 @@ export default function SalesPipeline() {
                 onClick={handleRunRemindersNow}
                 disabled={runningReminders}
                 className="inline-flex h-10 flex-1 sm:flex-initial shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
-                title="Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang"
+                title={t("sales_btn_remind_now_title", "Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang")}
               >
                 <Bell
                   className={`h-3.5 w-3.5 text-amber-500 shrink-0 ${runningReminders ? "animate-bounce" : ""}`}
                 />
-                <span>{runningReminders ? "Mengirim..." : t("sales_btn_remind_now", "Ingatkan Sekarang")}</span>
+                <span>{runningReminders ? t("common_sending", "Mengirim...") : t("sales_btn_remind_now", "Ingatkan Sekarang")}</span>
               </button>
 
               <ExpandWidthButton
@@ -1000,11 +1061,17 @@ export default function SalesPipeline() {
             </p>
           )}
           <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-sub tabular-nums">
-            <span className="whitespace-nowrap">{!overview ? "Memuat..." : `${kpiSummary.activeCount} deal aktif`}</span>
+            <span className="whitespace-nowrap">
+              {!overview
+                ? t("common_loading", "Memuat...")
+                : `${kpiSummary.activeCount} ${t("sales_kpi_active_deals_unit", "deal aktif")}`}
+            </span>
             {overview && (
               <>
                 <span>·</span>
-                <span className="whitespace-nowrap">Rata-rata {kpiSummary.avgDaysInStage}h/proses</span>
+                <span className="whitespace-nowrap">
+                  {t("sales_kpi_avg_prefix", "Rata-rata")} {kpiSummary.avgDaysInStage}{t("sales_kpi_days_per_stage_unit", "h/proses")}
+                </span>
               </>
             )}
           </div>
@@ -1031,15 +1098,15 @@ export default function SalesPipeline() {
                 {formatCompactIdr(kpiSummary.lateStageValue)}
               </span>
               <span className="text-[11px] sm:text-xs font-bold text-ink tabular-nums whitespace-nowrap">
-                {kpiSummary.lateStageCount} deal
+                {kpiSummary.lateStageCount} {t("sales_deal_unit_lower", "deal")}
               </span>
             </div>
           )}
           <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             {!overview
-              ? "Memuat..."
+              ? t("common_loading", "Memuat...")
               : kpiSummary.lateStageCount > 0
-              ? `${kpiSummary.lateProposalCount} Proposal · ${kpiSummary.latePksCount} PKS · ${kpiSummary.latePoCount} PO/Inv`
+              ? `${kpiSummary.lateProposalCount} ${t("sales_stage_proposal_short", "Proposal")} · ${kpiSummary.latePksCount} ${t("sales_doc_pks", "PKS")} · ${kpiSummary.latePoCount} ${t("sales_kpi_po_inv_short", "PO/Inv")}`
               : t("sales_kpi_late_stage_empty", "Belum ada deal di tahap akhir")}
           </p>
         </button>
@@ -1072,14 +1139,14 @@ export default function SalesPipeline() {
                   : "text-emerald-600 dark:text-emerald-400"
               }`}
             >
-              {kpiSummary.stalledCount} Deal
+              {kpiSummary.stalledCount} {t("sales_deal_unit_cap", "Deal")}
             </p>
           )}
           <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             {!overview
-              ? "Memuat..."
+              ? t("common_loading", "Memuat...")
               : kpiSummary.stalledCount > 0
-              ? `Nilai tertahan ${formatCompactIdr(kpiSummary.stalledValue)}`
+              ? `${t("sales_kpi_stalled_value_prefix", "Nilai tertahan")} ${formatCompactIdr(kpiSummary.stalledValue)}`
               : t("sales_kpi_stalled_empty", "Seluruh deal berjalan sesuai SLA")}
           </p>
         </button>
@@ -1113,11 +1180,13 @@ export default function SalesPipeline() {
           )}
           <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-sub tabular-nums">
             <span className="whitespace-nowrap">
-              Target {metrics.next_action_target_pct || 95}%
+              {t("sales_kpi_target_prefix", "Target")} {metrics.next_action_target_pct || 95}%
             </span>
             <span>·</span>
             <span className="whitespace-nowrap">
-              {!overview ? "Memuat..." : `${kpiSummary.urgentFollowups} agenda prioritas hari ini`}
+              {!overview
+                ? t("common_loading", "Memuat...")
+                : `${kpiSummary.urgentFollowups} ${t("sales_kpi_urgent_agenda_suffix", "agenda prioritas hari ini")}`}
             </span>
           </div>
         </button>
@@ -1130,7 +1199,7 @@ export default function SalesPipeline() {
             <div className="flex items-center gap-2.5">
               <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600" />
               <h3 className="text-xs font-bold text-amber-950">
-                {t("sales_urgent_banner_title", "Prioritas Follow-Up & Bottleneck Hari Ini")} ({urgentBannerDeals.length} Klien Perlu Tindakan)
+                {t("sales_urgent_banner_title", "Prioritas Follow-Up & Bottleneck Hari Ini")} ({urgentBannerDeals.length} {t("sales_urgent_clients_need_action", "Klien Perlu Tindakan")})
               </h3>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1158,31 +1227,32 @@ export default function SalesPipeline() {
                 liveTasks: tasks,
                 directory,
               });
-              let badgeText = "Follow-Up Hari Ini";
+              let badgeText = t("sales_badge_followup_today", "Follow-Up Hari Ini");
               let badgeColor = "bg-amber-100 text-amber-800";
               if (d.is_invoice_overdue) {
-                badgeText = `Inv Telat ${Math.abs(d.invoice_days_from_today || d.invoice_days_overdue || 1)}h`;
+                badgeText = `${t("sales_badge_inv_overdue_short", "Inv Telat")} ${Math.abs(d.invoice_days_from_today || d.invoice_days_overdue || 1)}${t("sales_day_short_unit", "h")}`;
                 badgeColor = "bg-rose-100 text-rose-700";
               } else if (d.is_missing_next_action) {
-                badgeText = "Wajib Isi Next Action";
+                badgeText = t("sales_badge_missing_next_action", "Wajib Isi Next Action");
                 badgeColor = "bg-rose-100 text-rose-700";
               } else if (d.is_next_action_overdue) {
-                badgeText = `Terlewat ${Math.abs(d.next_action_days_from_today || 1)}h`;
+                badgeText = `${t("sales_rel_overdue_prefix", "Terlewat")} ${Math.abs(d.next_action_days_from_today || 1)}${t("sales_day_short_unit", "h")}`;
                 badgeColor = "bg-rose-100 text-rose-700";
               } else if (followTarget.docLabel && d.is_waiting_legal) {
-                const daysStr = d.is_aging_breached ? ` ${d.days_in_stage}h ·` : "";
-                badgeText = `${followTarget.docLabel}${daysStr} ${followTarget.positionLabel}`;
+                const daysStr = d.is_aging_breached ? ` ${d.days_in_stage}${t("sales_day_short_unit", "h")} ·` : "";
+                const localizedPosLabel = legalPositionLabelMap[followTarget.position] || followTarget.positionLabel;
+                badgeText = `${followTarget.docLabel}${daysStr} ${localizedPosLabel}`;
                 badgeColor =
                   followTarget.mode === "internal_legal"
                     ? "bg-indigo-100 text-indigo-800"
                     : "bg-sky-100 text-sky-800";
               } else if (d.is_aging_breached) {
-                badgeText = `${STAGE_MAP[d.stage]?.shortLabel || d.stage} ${d.days_in_stage}h`;
+                badgeText = `${localizedStageMap[d.stage]?.shortLabel || STAGE_MAP[d.stage]?.shortLabel || d.stage} ${d.days_in_stage}${t("sales_day_short_unit", "h")}`;
                 badgeColor = "bg-amber-100 text-amber-800";
               }
 
-              const waHref = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
-              const mailHref = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
+              const waHref = buildSalesWhatsAppUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
+              const mailHref = buildSalesMailtoUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
 
               return (
                 <div
@@ -1208,14 +1278,14 @@ export default function SalesPipeline() {
                         type="button"
                         disabled={openingLegalDmDealId === d.id}
                         onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
-                        title={`Follow-Up ${followTarget.docLabel} Di Internal langsung ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                        title={`${t("sales_tooltip_fu_legal_internal", "Follow-Up")} ${followTarget.docLabel} ${t("sales_legal_pos_us", "Di Internal")} ${t("sales_tooltip_direct_to", "langsung ke")} ${followTarget.assignedPic?.name || t("sales_team_legal_label", "Tim Legal")}`}
                         className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                       >
                         <Scale className="h-3.5 w-3.5 shrink-0" />
                         <span>
                           {followTarget.assignedPic?.name
                             ? followTarget.assignedPic.name.split(" ")[0]
-                            : "Legal"}
+                            : t("sales_board_legal", "Legal")}
                         </span>
                       </button>
                     ) : (
@@ -1224,14 +1294,14 @@ export default function SalesPipeline() {
                           href={waHref}
                           target="_blank"
                           rel="noopener noreferrer"
-                          title="Kirim pesan follow-up WhatsApp ke Klien"
+                          title={t("sales_tooltip_send_wa", "Kirim pesan follow-up WhatsApp ke Klien")}
                           className="rounded-md p-1 text-emerald-600 transition hover:bg-emerald-50"
                         >
                           <MessageCircle className="h-3.5 w-3.5" />
                         </a>
                         <a
                           href={mailHref}
-                          title="Kirim email follow-up ke Klien"
+                          title={t("sales_tooltip_send_email", "Kirim email follow-up ke Klien")}
                           className="rounded-md p-1 text-sky-600 transition hover:bg-sky-50"
                         >
                           <Mail className="h-3.5 w-3.5" />
@@ -1315,24 +1385,24 @@ export default function SalesPipeline() {
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => exportSalesDealsToCsv(filteredDeals)}
+              onClick={() => exportSalesDealsToCsv(filteredDeals, "sales-pipeline-deals.csv", t)}
               className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5 shrink-0 text-sub" />
-              CSV
+              {t("sales_btn_export_csv", "CSV")}
             </button>
             <button
               type="button"
-              onClick={() => exportSalesDealsToExcel(filteredDeals)}
+              onClick={() => exportSalesDealsToExcel(filteredDeals, "sales-pipeline-deals.xlsx", t)}
               className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
             >
               <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-              Excel
+              {t("sales_btn_export_excel", "Excel")}
             </button>
             <button
               type="button"
               onClick={() => setTrashModalOpen(true)}
-              title="Buka Trash Sales Pipeline"
+              title={t("sales_btn_trash_title", "Buka Trash Sales Pipeline")}
               className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold shadow-xs transition cursor-pointer ${
                 trashCount > 0
                   ? "border-rose-200 bg-rose-50/75 text-rose-700 hover:bg-rose-100/80"
@@ -1342,7 +1412,7 @@ export default function SalesPipeline() {
               <Trash2
                 className={`h-3.5 w-3.5 shrink-0 ${trashCount > 0 ? "text-rose-600" : "text-sub"}`}
               />
-              <span>Trash</span>
+              <span>{t("sales_btn_trash", "Trash")}</span>
               {trashCount > 0 && (
                 <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-md bg-rose-600 px-1.5 text-[10px] font-bold text-white tabular-nums">
                   {trashCount}
@@ -1390,13 +1460,13 @@ export default function SalesPipeline() {
                 },
                 {
                   id: "overdue_invoice",
-                  label: "Tagihan Invoice Terlambat",
+                  label: t("sales_quick_overdue_invoice", "Tagihan Invoice Terlambat"),
                   count: deals.filter((d) => d.is_invoice_overdue).length,
                   alert: true,
                 },
                 {
                   id: "nurture_recheck",
-                  label: "Nurture & Cek Ulang 90 Hari",
+                  label: t("sales_quick_nurture_recheck", "Nurture & Cek Ulang 90 Hari"),
                   count: deals.filter((d) => d.in_nurture || d.stage === "closed_lost").length,
                 },
               ].map((v) => {
@@ -1437,7 +1507,7 @@ export default function SalesPipeline() {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari perusahaan, PIC klien, produk, nomor invoice, atau next action..."
+                  placeholder={t("sales_search_placeholder", "Cari perusahaan, PIC klien, produk, nomor invoice, atau next action...")}
                   className="h-9 w-full rounded-full border border-border bg-surface pr-3.5 pl-9 text-xs text-ink placeholder:text-sub shadow-xs outline-none transition focus:border-brand"
                 />
               </div>
@@ -1445,11 +1515,11 @@ export default function SalesPipeline() {
               <AppSelect
                 value={stageFilter}
                 onValueChange={setStageFilter}
-                placeholder="Semua Proses"
+                placeholder={t("sales_filter_all_stages", "Semua Proses")}
                 className="h-9 w-full lg:w-44 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink"
                 options={[
-                  { value: "ALL", label: "Semua Proses" },
-                  ...SALES_STAGES.map((s) => ({
+                  { value: "ALL", label: t("sales_filter_all_stages", "Semua Proses") },
+                  ...localizedStages.map((s) => ({
                     value: s.key,
                     label: `${s.order}. ${s.label}`,
                   })),
@@ -1459,10 +1529,10 @@ export default function SalesPipeline() {
               <AppSelect
                 value={ownerFilter}
                 onValueChange={setOwnerFilter}
-                placeholder="Semua PIC Sales"
+                placeholder={t("sales_filter_all_owners", "Semua PIC Sales")}
                 className="h-9 w-full lg:w-40 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink"
                 options={[
-                  { value: "ALL", label: "Semua PIC Sales" },
+                  { value: "ALL", label: t("sales_filter_all_owners", "Semua PIC Sales") },
                   ...salesOwnersList.map((o) => ({
                     value: o.id,
                     label: o.name,
@@ -1473,11 +1543,11 @@ export default function SalesPipeline() {
               <AppSelect
                 value={bottleneckFilter}
                 onValueChange={setBottleneckFilter}
-                placeholder="Semua Kondisi"
+                placeholder={t("sales_filter_all_bottlenecks_short", "Semua Kondisi")}
                 className="col-span-2 sm:col-span-1 h-9 w-full lg:w-44 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink"
                 options={[
-                  { value: "ALL", label: "Semua Kondisi / Hambatan" },
-                  ...mergeBottleneckOptions(overview?.settings?.custom_bottlenecks).map((b) => ({
+                  { value: "ALL", label: t("sales_filter_all_bottlenecks", "Semua Kondisi / Hambatan") },
+                  ...getLocalizedBottleneckOptions(overview?.settings?.custom_bottlenecks, t).map((b) => ({
                     value: b.key,
                     label: b.label,
                   })),
@@ -1489,9 +1559,9 @@ export default function SalesPipeline() {
                   type="button"
                   onClick={resetColWidths}
                   className="col-span-2 sm:col-span-3 lg:col-span-1 inline-flex h-9 items-center justify-center lg:justify-start gap-1 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub shadow-xs transition hover:bg-surface2 hover:text-ink cursor-pointer"
-                  title="Kembalikan lebar kolom tabel ke ukuran standar"
+                  title={t("sales_btn_reset_columns_title", "Kembalikan lebar kolom tabel ke ukuran standar")}
                 >
-                  Reset Kolom
+                  {t("sales_btn_reset_columns", "Reset Kolom")}
                 </button>
               )}
             </div>
@@ -1518,10 +1588,10 @@ export default function SalesPipeline() {
                       }}
                       className="group/th relative py-3.5 pr-3 pl-4"
                     >
-                      <span>Perusahaan & PIC Klien</span>
+                      <span>{t("sales_col_company_pic", "Perusahaan & PIC Klien")}</span>
                       <div
                         onMouseDown={startColResize("perusahaan", 140)}
-                        title="Geser untuk menyesuaikan lebar kolom"
+                        title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                         className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                       />
                     </th>
@@ -1531,10 +1601,10 @@ export default function SalesPipeline() {
                       }}
                       className="group/th relative px-3 py-3.5"
                     >
-                      <span>Produk & Nilai Deal</span>
+                      <span>{t("sales_col_product_value", "Produk & Nilai Deal")}</span>
                       <div
                         onMouseDown={startColResize("produk", 125)}
-                        title="Geser untuk menyesuaikan lebar kolom"
+                        title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                         className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                       />
                     </th>
@@ -1544,10 +1614,10 @@ export default function SalesPipeline() {
                       }}
                       className="group/th relative px-3 py-3.5"
                     >
-                      <span>Proses & Durasi</span>
+                      <span>{t("sales_col_stage_duration", "Proses & Durasi")}</span>
                       <div
                         onMouseDown={startColResize("proses", 135)}
-                        title="Geser untuk menyesuaikan lebar kolom"
+                        title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                         className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                       />
                     </th>
@@ -1557,10 +1627,10 @@ export default function SalesPipeline() {
                       }}
                       className="group/th relative px-3 py-3.5"
                     >
-                      <span>Rencana Follow-Up & Task</span>
+                      <span>{t("sales_col_followup_task", "Rencana Follow-Up & Task")}</span>
                       <div
                         onMouseDown={startColResize("followup", 170)}
-                        title="Geser untuk menyesuaikan lebar kolom"
+                        title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                         className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                       />
                     </th>
@@ -1570,10 +1640,10 @@ export default function SalesPipeline() {
                       }}
                       className="group/th relative px-3 py-3.5"
                     >
-                      <span>Legal & Tagihan</span>
+                      <span>{t("sales_col_legal_invoice", "Legal & Tagihan")}</span>
                       <div
                         onMouseDown={startColResize("legal", 115)}
-                        title="Geser untuk menyesuaikan lebar kolom"
+                        title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                         className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                       />
                     </th>
@@ -1583,10 +1653,10 @@ export default function SalesPipeline() {
                       }}
                       className="group/th relative px-2.5 py-3.5"
                     >
-                      <span>PIC</span>
+                      <span>{t("sales_col_pic", "PIC")}</span>
                       <div
                         onMouseDown={startColResize("pic", 70)}
-                        title="Geser untuk menyesuaikan lebar kolom"
+                        title={t("sales_col_resize_title", "Geser untuk menyesuaikan lebar kolom")}
                         className="absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none transition-colors hover:bg-brand/40 active:bg-brand"
                       />
                     </th>
@@ -1596,7 +1666,7 @@ export default function SalesPipeline() {
                       }}
                       className="py-3.5 pr-4 pl-2 text-right"
                     >
-                      Aksi
+                      {t("common_action", "Aksi")}
                     </th>
                   </tr>
                 </thead>
@@ -1604,25 +1674,26 @@ export default function SalesPipeline() {
                   {loading || !overview ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-10 text-center text-sub">
-                        Memuat data pipeline klien...
+                        {t("sales_loading_pipeline", "Memuat data pipeline klien...")}
                       </td>
                     </tr>
                   ) : filteredDeals.length === 0 ? (
                     <tr>
                       <td colSpan={7} className="px-4 py-10 text-center text-sub">
-                        Tidak ada deal yang sesuai dengan filter saat ini.
+                        {t("sales_empty_filtered", "Tidak ada deal yang sesuai dengan filter saat ini.")}
                       </td>
                     </tr>
                   ) : (
                     filteredDeals.map((d) => {
-                      const st = STAGE_MAP[d.stage] || SALES_STAGES[0];
-                      const bn =
-                        BOTTLENECK_MAP[d.bottleneck_type] ||
-                        (d.bottleneck_type && d.bottleneck_type !== "none"
-                          ? { key: d.bottleneck_type, label: d.bottleneck_label || d.bottleneck_type }
-                          : null);
-                      const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
-                      const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
+                      const st = localizedStageMap[d.stage] || localizedStages[0] || STAGE_MAP[d.stage] || SALES_STAGES[0];
+                      const bnLabel =
+                        d.bottleneck_type && d.bottleneck_type !== "none"
+                          ? getLocalizedBottleneckLabel(d.bottleneck_type, overview?.settings?.custom_bottlenecks, t) ||
+                            d.bottleneck_label ||
+                            d.bottleneck_type
+                          : null;
+                      const waUrl = buildSalesWhatsAppUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
+                      const mailUrl = buildSalesMailtoUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
                       const followTarget = resolveDealFollowUpTarget(d, {
                         liveTasks: tasks,
                         directory,
@@ -1650,7 +1721,7 @@ export default function SalesPipeline() {
                                 </p>
                                 {d.in_nurture && (
                                   <span className="shrink-0 rounded-sm bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
-                                    Nurture
+                                    {t("sales_badge_nurture", "Nurture")}
                                   </span>
                                 )}
                               </div>
@@ -1680,7 +1751,7 @@ export default function SalesPipeline() {
                               disabled={updatingStageDealId === d.id}
                               onValueChange={(nextStage) => handleQuickStageChange(d, nextStage)}
                               className={`h-7 w-full gap-1 rounded-xl border px-2 text-[11px] sm:text-[11px] font-bold [&_svg]:h-3 [&_svg]:w-3 ${st.badgeClass}`}
-                              options={SALES_STAGES.map((s) => ({
+                              options={localizedStages.map((s) => ({
                                 value: s.key,
                                 label: `${s.order}. ${s.shortLabel || s.label}`,
                               }))}
@@ -1693,11 +1764,11 @@ export default function SalesPipeline() {
                                     : "text-sub"
                                 }
                               >
-                                {d.days_in_stage}h di proses ini
+                                {d.days_in_stage}{t("sales_days_in_stage_compact", "h di proses ini")}
                               </span>
                               {d.is_aging_breached && (
                                 <span className="rounded-sm bg-rose-100 px-1 py-0.2 text-[9px] font-bold text-rose-700">
-                                  &gt;{d.stage_max_days}h
+                                  &gt;{d.stage_max_days}{t("sales_day_short_unit", "h")}
                                 </span>
                               )}
                             </div>
@@ -1709,14 +1780,14 @@ export default function SalesPipeline() {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[10px] font-bold text-rose-700">
                                   <AlertTriangle className="h-3 w-3 shrink-0" />
-                                  Wajib isi follow-up!
+                                  {t("sales_badge_must_fill_followup", "Wajib isi follow-up!")}
                                 </span>
                                 <button
                                   type="button"
                                   onClick={(e) => openQuickFollowupModal(d, e)}
                                   className="inline-flex items-center gap-0.5 rounded-sm border border-brand/30 bg-brand/10 px-1.5 py-0.2 text-[10px] font-bold text-brand transition hover:bg-brand/15 cursor-pointer"
                                 >
-                                  + Jadwalkan Follow-Up
+                                  {t("sales_btn_schedule_followup_inline", "+ Jadwalkan Follow-Up")}
                                 </button>
                               </div>
                             ) : (
@@ -1738,8 +1809,8 @@ export default function SalesPipeline() {
                                   >
                                     {formatShortDateId(d.next_action_date)} ·{" "}
                                     {d.primary_task_done
-                                      ? "Task Selesai"
-                                      : formatRelativeDayLabel(d.next_action_days_from_today)}
+                                      ? t("sales_task_done_label", "Task Selesai")
+                                      : formatRelativeDayLabel(d.next_action_days_from_today, t)}
                                   </span>
 
                                   {d.primary_task_id ? (
@@ -1748,16 +1819,16 @@ export default function SalesPipeline() {
                                         ? "done"
                                         : d.primary_task_status || "todo";
                                       const stMeta =
-                                        TASK_STATUS_CHIP_META[stKey] || TASK_STATUS_CHIP_META.todo;
+                                        taskStatusChipMeta[stKey] || taskStatusChipMeta.todo;
                                       return (
                                         <Link
                                           to={`/tasks?task=${d.primary_task_id}`}
                                           onClick={(e) => e.stopPropagation()}
                                           className={`inline-flex items-center gap-0.5 rounded-sm border px-1.5 py-0.2 text-[10px] font-bold transition ${stMeta.className}`}
-                                          title={`Card Tugas ${d.primary_task_key || "Task"} di kolom "${stMeta.label}" — klik untuk melihat`}
+                                          title={`${t("sales_task_card_default", "Card Tugas")} ${d.primary_task_key || "Task"} ${t("sales_tooltip_in_col", "di kolom")} "${stMeta.label}" — ${t("sales_tooltip_click_to_view", "klik untuk melihat")}`}
                                         >
                                           {d.primary_task_done
-                                            ? `✓ ${d.primary_task_key || "Task"} · Selesai`
+                                            ? `✓ ${d.primary_task_key || "Task"} · ${t("common_done", "Selesai")}`
                                             : `${d.primary_task_key || "Task"} · ${stMeta.label}`}
                                         </Link>
                                       );
@@ -1768,9 +1839,9 @@ export default function SalesPipeline() {
                                       disabled={creatingTaskForDealId === `${d.id}:followup`}
                                       onClick={(e) => handleOneClickCreateTask(d.id, "followup", e)}
                                       className="inline-flex items-center gap-0.5 rounded-sm border border-border bg-surface2/80 px-1.5 py-0.2 text-[10px] font-bold text-sub transition hover:border-brand/30 hover:bg-brand/10 hover:text-brand cursor-pointer"
-                                      title="Buat Card Tugas Follow-Up"
+                                      title={t("sales_tooltip_create_followup_task", "Buat Card Tugas Follow-Up")}
                                     >
-                                      + Buat Task
+                                      {t("sales_btn_create_task_short", "+ Buat Task")}
                                     </button>
                                   )}
 
@@ -1782,16 +1853,18 @@ export default function SalesPipeline() {
                                         ? "border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
                                         : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                     }`}
-                                    title="Catat hasil follow-up & langsung jadwalkan langkah berikutnya"
+                                    title={t("sales_tooltip_log_followup", "Catat hasil follow-up & langsung jadwalkan langkah berikutnya")}
                                   >
-                                    {d.primary_task_done ? "Jadwalkan Lanjut →" : "✓ Selesai / Catat"}
+                                    {d.primary_task_done
+                                      ? t("sales_btn_schedule_next", "Jadwalkan Lanjut →")
+                                      : t("sales_btn_done_log", "✓ Selesai / Catat")}
                                   </button>
                                 </div>
                               </div>
                             )}
                             {d.bottleneck_type && d.bottleneck_type !== "none" && (
                               <p className="mt-1 whitespace-normal break-words text-[10px] font-semibold leading-snug text-amber-700">
-                                Hambatan: {bn?.label || d.bottleneck_type}
+                                {t("sales_label_bottleneck_prefix", "Hambatan:")} {bnLabel || d.bottleneck_type}
                               </p>
                             )}
                           </td>
@@ -1807,8 +1880,8 @@ export default function SalesPipeline() {
                                       : "border-indigo-200 bg-indigo-50 text-indigo-800"
                                   }`}
                                 >
-                                  <strong>NDA:</strong> {COMPACT_LEGAL_STATUS[d.nda_status] || d.nda_status}{" "}
-                                  {d.nda_draft_version} · {d.nda_position === "client" ? "Klien" : "Internal"}
+                                  <strong>{t("sales_doc_nda", "NDA")}:</strong> {compactLegalStatus[d.nda_status] || d.nda_status}{" "}
+                                  {d.nda_draft_version} · {d.nda_position === "client" ? t("sales_pos_client_short", "Klien") : t("sales_pos_internal_short", "Internal")}
                                 </span>
                               )}
                               {hasPks && (
@@ -1819,8 +1892,8 @@ export default function SalesPipeline() {
                                       : "border-purple-200 bg-purple-50 text-purple-800"
                                   }`}
                                 >
-                                  <strong>PKS:</strong> {COMPACT_LEGAL_STATUS[d.pks_status] || d.pks_status}{" "}
-                                  {d.pks_draft_version} · {d.pks_position === "client" ? "Klien" : "Internal"}
+                                  <strong>{t("sales_doc_pks", "PKS")}:</strong> {compactLegalStatus[d.pks_status] || d.pks_status}{" "}
+                                  {d.pks_draft_version} · {d.pks_position === "client" ? t("sales_pos_client_short", "Klien") : t("sales_pos_internal_short", "Internal")}
                                 </span>
                               )}
                               {hasInv && (
@@ -1833,8 +1906,8 @@ export default function SalesPipeline() {
                                         : "border-amber-200 bg-amber-50 text-amber-800"
                                   }`}
                                 >
-                                  <strong>Inv:</strong>{" "}
-                                  {COMPACT_INVOICE_STATUS[d.invoice_status] || d.invoice_status}
+                                  <strong>{t("sales_doc_inv_short", "Inv")}:</strong>{" "}
+                                  {compactInvoiceStatus[d.invoice_status] || d.invoice_status}
                                   {d.invoice_due_date ? ` · ${formatShortDateId(d.invoice_due_date)}` : ""}
                                 </span>
                               )}
@@ -1848,11 +1921,11 @@ export default function SalesPipeline() {
                           <td className="px-2.5 py-3.5">
                             <div
                               className="flex items-center gap-1.5"
-                              title={d.sales_owner_name || "PIC Sales"}
+                              title={d.sales_owner_name || t("sales_label_pic_sales", "PIC Sales")}
                             >
                               <Avatar
                                 user={{
-                                  name: d.sales_owner_name || "Sales",
+                                  name: d.sales_owner_name || t("sales_team_sales_short", "Sales"),
                                   avatar: d.sales_owner_avatar,
                                 }}
                                 size={22}
@@ -1874,11 +1947,11 @@ export default function SalesPipeline() {
                                   type="button"
                                   disabled={openingLegalDmDealId === d.id}
                                   onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
-                                  title={`Follow-Up ${followTarget.docLabel} Di Internal ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                                  title={`${t("sales_tooltip_fu_legal_internal", "Follow-Up")} ${followTarget.docLabel} ${t("sales_legal_pos_us", "Di Internal")} ${t("sales_tooltip_to", "ke")} ${followTarget.assignedPic?.name || t("sales_team_legal_label", "Tim Legal")}`}
                                   className="inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-indigo-200 bg-indigo-50 px-2 text-[11px] font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
                                 >
                                   <Scale className="h-3 w-3 shrink-0" />
-                                  <span>Legal</span>
+                                  <span>{t("sales_board_legal", "Legal")}</span>
                                 </button>
                               ) : (
                                 <>
@@ -1886,14 +1959,14 @@ export default function SalesPipeline() {
                                     href={waUrl}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    title="1-Klik Follow-Up via WhatsApp"
+                                    title={t("sales_tooltip_1click_wa", "1-Klik Follow-Up via WhatsApp")}
                                     className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100"
                                   >
                                     <MessageCircle className="h-3.5 w-3.5" />
                                   </a>
                                   <a
                                     href={mailUrl}
-                                    title="1-Klik Follow-Up via Email"
+                                    title={t("sales_tooltip_1click_email", "1-Klik Follow-Up via Email")}
                                     className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-700 transition hover:bg-sky-100"
                                   >
                                     <Mail className="h-3.5 w-3.5" />
@@ -1914,7 +1987,7 @@ export default function SalesPipeline() {
             <div className="space-y-3">
               {/* Stage Quick-Jump Pill Strip matching Board.jsx */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {SALES_STAGES.map((st) => {
+                {localizedStages.map((st) => {
                   const count = filteredDeals.filter((d) => d.stage === st.key).length;
                   return (
                     <button
@@ -1943,7 +2016,7 @@ export default function SalesPipeline() {
 
               {/* 10-Stage Kanban Columns Styled Identically to Board.jsx */}
               <div className="flex snap-x snap-mandatory gap-3.5 overflow-x-auto pb-4">
-                {SALES_STAGES.map((st) => {
+                {localizedStages.map((st) => {
                   const stageDeals = filteredDeals.filter((d) => d.stage === st.key);
                   const stageTotal = stageDeals.reduce(
                     (sum, d) => sum + Number(d.deal_value || 0),
@@ -1993,7 +2066,7 @@ export default function SalesPipeline() {
                           type="button"
                           onClick={() => setCreateDrawerOpen(true)}
                           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sub transition-colors hover:bg-surface hover:text-ink"
-                          title={`Tambah deal di proses ${st.label}`}
+                          title={`${t("sales_tooltip_add_deal_stage", "Tambah deal di proses")} ${st.label}`}
                         >
                           <Plus size={16} />
                         </button>
@@ -2002,8 +2075,8 @@ export default function SalesPipeline() {
                       {/* Column Cards matching TaskCard in Board.jsx */}
                       <div className="flex min-h-[120px] flex-1 flex-col gap-3">
                         {stageDeals.map((d) => {
-                          const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
-                          const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
+                          const waUrl = buildSalesWhatsAppUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
+                          const mailUrl = buildSalesMailtoUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
                           const followTarget = resolveDealFollowUpTarget(d, {
                             liveTasks: tasks,
                             directory,
@@ -2013,29 +2086,29 @@ export default function SalesPipeline() {
                           const progressPct = st.progressPct ?? 20;
 
                           // Compliance status pill matching TaskCard in Board.jsx
-                          let compLabel = "On time";
+                          let compLabel = t("sales_kanban_comp_ontime", "On time");
                           let compStyle =
                             "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300";
                           let compDot = "bg-emerald-500";
                           if (d.is_invoice_overdue) {
-                            compLabel = `Invoice Telat ${Math.abs(d.invoice_days_from_today || 1)}h`;
+                            compLabel = `${t("sales_kanban_comp_inv_overdue", "Invoice Telat")} ${Math.abs(d.invoice_days_from_today || 1)}${t("sales_day_short_unit", "h")}`;
                             compStyle =
                               "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300";
                             compDot = "bg-rose-500";
                           } else if (d.is_next_action_overdue || d.is_missing_next_action) {
                             compLabel = d.is_missing_next_action
-                              ? "Wajib Isi Action"
-                              : "Overdue";
+                              ? t("sales_kanban_comp_must_action", "Wajib Isi Action")
+                              : t("sales_kanban_comp_overdue", "Overdue");
                             compStyle =
                               "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300";
                             compDot = "bg-rose-500";
                           } else if (d.is_aging_breached) {
-                            compLabel = `Tertahan ${d.days_in_stage}h`;
+                            compLabel = `${t("sales_kanban_comp_stalled", "Tertahan")} ${d.days_in_stage}${t("sales_day_short_unit", "h")}`;
                             compStyle =
                               "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300";
                             compDot = "bg-amber-500";
                           } else if (d.is_next_action_today) {
-                            compLabel = "Follow-Up Hari Ini";
+                            compLabel = t("sales_badge_followup_today", "Follow-Up Hari Ini");
                             compStyle =
                               "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300";
                             compDot = "bg-amber-500";
@@ -2064,7 +2137,7 @@ export default function SalesPipeline() {
                               {/* Top Header: Days in stage + Quick actions */}
                               <div className="flex items-center justify-between text-slate-400">
                                 <span className="text-[12px] font-medium tracking-tight text-[#64748B] dark:text-slate-400">
-                                  {d.days_in_stage} hari di proses ini
+                                  {d.days_in_stage} {t("sales_days_in_stage_long", "hari di proses ini")}
                                 </span>
                                 <div
                                   className="flex items-center gap-1"
@@ -2075,11 +2148,11 @@ export default function SalesPipeline() {
                                       type="button"
                                       disabled={openingLegalDmDealId === d.id}
                                       onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
-                                      title={`Follow-Up ${followTarget.docLabel} Di Internal ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                                      title={`${t("sales_tooltip_fu_legal_internal", "Follow-Up")} ${followTarget.docLabel} ${t("sales_legal_pos_us", "Di Internal")} ${t("sales_tooltip_to", "ke")} ${followTarget.assignedPic?.name || t("sales_team_legal_label", "Tim Legal")}`}
                                       className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 transition-colors hover:bg-indigo-100 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                                     >
                                       <Scale size={11} strokeWidth={2.2} />
-                                      <span>Legal</span>
+                                      <span>{t("sales_board_legal", "Legal")}</span>
                                     </button>
                                   ) : (
                                     <>
@@ -2087,14 +2160,14 @@ export default function SalesPipeline() {
                                         href={waUrl}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        title="WhatsApp PIC"
+                                        title={t("sales_tooltip_wa_pic", "WhatsApp PIC")}
                                         className="rounded-full p-1.5 text-emerald-600 transition-colors hover:bg-emerald-50 dark:hover:bg-slate-800"
                                       >
                                         <MessageCircle size={13} strokeWidth={2.2} />
                                       </a>
                                       <a
                                         href={mailUrl}
-                                        title="Email PIC"
+                                        title={t("sales_tooltip_email_pic", "Email PIC")}
                                         className="rounded-full p-1.5 text-sky-600 transition-colors hover:bg-sky-50 dark:hover:bg-slate-800"
                                       >
                                         <Mail size={13} strokeWidth={2.2} />
@@ -2136,18 +2209,18 @@ export default function SalesPipeline() {
                               {/* Next Action Preview */}
                               <div className="mb-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 px-2.5 py-2 text-[11px]">
                                 <p className="line-clamp-1 font-semibold text-[#0F172A] dark:text-slate-100">
-                                  {d.next_action || "Belum ada rencana follow-up"}
+                                  {d.next_action || t("sales_kanban_no_next_action", "Belum ada rencana follow-up")}
                                 </p>
                                 <p className="mt-0.5 text-[10px] font-bold text-[#64748B] dark:text-slate-400">
-                                  Target: {formatShortDateId(d.next_action_date)} (
-                                  {formatRelativeDayLabel(d.next_action_days_from_today)})
+                                  {t("sales_kpi_target_prefix", "Target")}: {formatShortDateId(d.next_action_date)} (
+                                  {formatRelativeDayLabel(d.next_action_days_from_today, t)})
                                 </p>
                               </div>
 
                               {/* PROGRES Bar matching TaskCard in Board.jsx */}
                               <div className="mb-3.5">
                                 <p className="mb-1.5 text-[10px] font-black tracking-widest text-[#64748B] dark:text-slate-400 uppercase">
-                                  PROGRES PIPELINE
+                                  {t("sales_kanban_progress_label", "PROGRES PIPELINE")}
                                 </p>
                                 <div className="flex items-center gap-2.5">
                                   <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-slate-800">
@@ -2174,12 +2247,12 @@ export default function SalesPipeline() {
                                         ? "done"
                                         : d.primary_task_status || "todo";
                                       const stMeta =
-                                        TASK_STATUS_CHIP_META[stKey] || TASK_STATUS_CHIP_META.todo;
+                                        taskStatusChipMeta[stKey] || taskStatusChipMeta.todo;
                                       return (
                                         <Link
                                           to={`/tasks?task=${d.primary_task_id}`}
                                           className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-bold ${stMeta.className}`}
-                                          title={`Card Tugas di kolom "${stMeta.label}" — klik untuk buka`}
+                                          title={`${t("sales_task_card_default", "Card Tugas")} ${t("sales_tooltip_in_col", "di kolom")} "${stMeta.label}" — ${t("sales_tooltip_click_to_open", "klik untuk buka")}`}
                                         >
                                           <ListTodo className="h-3 w-3" />
                                           {d.primary_task_done
@@ -2197,16 +2270,16 @@ export default function SalesPipeline() {
                                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-700 dark:text-slate-300 hover:border-brand hover:text-brand"
                                     >
                                       <ListTodo className="h-3 w-3 text-brand" />
-                                      + Buat Task
+                                      {t("sales_btn_create_task_short", "+ Buat Task")}
                                     </button>
                                   )}
                                   <button
                                     type="button"
                                     onClick={(e) => openQuickFollowupModal(d, e)}
                                     className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 hover:bg-emerald-100 cursor-pointer"
-                                    title="Catat hasil follow-up & jadwalkan langkah berikutnya"
+                                    title={t("sales_tooltip_log_followup", "Catat hasil follow-up & jadwalkan langkah berikutnya")}
                                   >
-                                    ✓ Catat
+                                    {t("sales_btn_log_short", "✓ Catat")}
                                   </button>
                                 </div>
 
@@ -2219,7 +2292,7 @@ export default function SalesPipeline() {
                                   </span>
                                   <Avatar
                                     user={{
-                                      name: d.sales_owner_name || "Sales",
+                                      name: d.sales_owner_name || t("sales_team_sales_short", "Sales"),
                                       avatar: d.sales_owner_avatar,
                                     }}
                                     size={24}
@@ -2235,7 +2308,7 @@ export default function SalesPipeline() {
                           draggingDealId &&
                           !stageDeals.some((x) => x.id === draggingDealId) && (
                             <div className="pointer-events-none animate-pulse rounded-2xl border-2 border-dashed border-brand/60 bg-brand/5 p-4 text-center text-xs font-bold text-brand">
-                              Lepas untuk pindahkan ke {st.label}
+                              {t("sales_kanban_drop_hint", "Lepas untuk pindahkan ke")} {st.label}
                             </div>
                           )}
 
@@ -2245,7 +2318,7 @@ export default function SalesPipeline() {
                           onClick={() => setCreateDrawerOpen(true)}
                           className="mt-1 flex h-11 items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[color:var(--c-border)] text-sm font-semibold text-sub transition-colors hover:bg-surface hover:text-ink"
                         >
-                          + Deal Baru
+                          {t("sales_btn_new_deal_short", "+ Deal Baru")}
                         </button>
                       </div>
                     </div>
@@ -2265,10 +2338,13 @@ export default function SalesPipeline() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface2/40 px-5 py-3.5">
               <div>
                 <h2 className="text-sm font-extrabold text-ink">
-                  Antrean Dokumen Legal (Status NDA & PKS Terpisah)
+                  {t("sales_legal_tracker_title", "Antrean Dokumen Legal (Status NDA & PKS Terpisah)")}
                 </h2>
                 <p className="text-xs text-sub">
-                  Pengingat otomatis dikirim setiap 3 hari ke Sales & Legal, serta eskalasi ke Pimpinan bila NDA melewati H+10.
+                  {t(
+                    "sales_legal_tracker_subtitle",
+                    "Pengingat otomatis dikirim setiap 3 hari ke Sales & Legal, serta eskalasi ke Pimpinan bila NDA melewati H+10."
+                  )}
                 </p>
               </div>
             </div>
@@ -2276,11 +2352,11 @@ export default function SalesPipeline() {
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold tracking-wider text-sub uppercase">
-                    <th className="px-4 py-3">Perusahaan & Produk</th>
-                    <th className="px-4 py-3">Status & Versi NDA</th>
-                    <th className="px-4 py-3">Status & Versi PKS</th>
-                    <th className="px-4 py-3">Durasi & PIC Legal</th>
-                    <th className="px-4 py-3 text-right">1-Klik Task ke Legal</th>
+                    <th className="px-4 py-3">{t("sales_legal_col_company", "Perusahaan & Produk")}</th>
+                    <th className="px-4 py-3">{t("sales_legal_col_nda", "Status & Versi NDA")}</th>
+                    <th className="px-4 py-3">{t("sales_legal_col_pks", "Status & Versi PKS")}</th>
+                    <th className="px-4 py-3">{t("sales_legal_col_duration", "Durasi & PIC Legal")}</th>
+                    <th className="px-4 py-3 text-right">{t("sales_legal_col_action", "1-Klik Task ke Legal")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -2289,12 +2365,24 @@ export default function SalesPipeline() {
                     const pksSt = LEGAL_STATUS_MAP[d.pks_status] || LEGAL_STATUS_MAP.not_started;
                     const ndaPos = LEGAL_POSITION_MAP[d.nda_position] || LEGAL_POSITION_MAP.us;
                     const pksPos = LEGAL_POSITION_MAP[d.pks_position] || LEGAL_POSITION_MAP.us;
+                    const ndaStLabel = legalStatusLabelMap[ndaSt.key] || ndaSt.label;
+                    const pksStLabel = legalStatusLabelMap[pksSt.key] || pksSt.label;
+                    const ndaPosLabel = legalPositionLabelMap[ndaPos.key] || ndaPos.label;
+                    const pksPosLabel = legalPositionLabelMap[pksPos.key] || pksPos.label;
                     const followTarget = resolveDealFollowUpTarget(d, {
                       liveTasks: tasks,
                       directory,
                     });
-                    const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
-                    const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim ASLI RI");
+                    const waUrl = buildSalesWhatsAppUrl(
+                      d,
+                      me?.name || t("sales_default_sender", "Tim ASLI RI"),
+                      t
+                    );
+                    const mailUrl = buildSalesMailtoUrl(
+                      d,
+                      me?.name || t("sales_default_sender", "Tim ASLI RI"),
+                      t
+                    );
 
                     return (
                       <tr
@@ -2308,7 +2396,7 @@ export default function SalesPipeline() {
                         <td className="px-4 py-3">
                           <p className="font-bold text-ink">{d.company_name}</p>
                           <p className="text-[11px] text-sub">
-                            {d.product_interest} · Sales: {d.sales_owner_name}
+                            {d.product_interest} · {t("sales_label_sales_prefix", "Sales:")} {d.sales_owner_name}
                           </p>
                         </td>
                         <td className="px-4 py-3">
@@ -2316,7 +2404,7 @@ export default function SalesPipeline() {
                             <span
                               className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${ndaSt.badgeClass}`}
                             >
-                              {ndaSt.label}
+                              {ndaStLabel}
                             </span>
                             {d.nda_status !== "not_started" && (
                               <>
@@ -2326,7 +2414,7 @@ export default function SalesPipeline() {
                                 <span
                                   className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${ndaPos.badgeClass}`}
                                 >
-                                  {ndaPos.label}
+                                  {ndaPosLabel}
                                 </span>
                               </>
                             )}
@@ -2342,7 +2430,7 @@ export default function SalesPipeline() {
                             <span
                               className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${pksSt.badgeClass}`}
                             >
-                              {pksSt.label}
+                              {pksStLabel}
                             </span>
                             {d.pks_status !== "not_started" && (
                               <>
@@ -2352,7 +2440,7 @@ export default function SalesPipeline() {
                                 <span
                                   className={`rounded-md border px-1.5 py-0.5 text-[10px] font-bold ${pksPos.badgeClass}`}
                                 >
-                                  {pksPos.label}
+                                  {pksPosLabel}
                                 </span>
                               </>
                             )}
@@ -2369,10 +2457,12 @@ export default function SalesPipeline() {
                               d.is_aging_breached ? "text-rose-600" : "text-ink"
                             }`}
                           >
-                            {d.days_in_stage} hari di proses {STAGE_MAP[d.stage]?.shortLabel}
+                            {d.days_in_stage} {t("sales_days_in_process", "hari di proses")}{" "}
+                            {localizedStageMap[d.stage]?.shortLabel}
                           </p>
                           <p className="text-[11px] text-sub">
-                            PIC Legal: {d.legal_pic_name || "Tim Legal"}
+                            {t("sales_label_pic_legal", "PIC Legal:")}{" "}
+                            {d.legal_pic_name || t("sales_team_legal", "Tim Legal")}
                           </p>
                         </td>
                         <td
@@ -2385,11 +2475,19 @@ export default function SalesPipeline() {
                                 type="button"
                                 disabled={openingLegalDmDealId === d.id}
                                 onClick={(e) => handleFollowUpLegalTeam(d, followTarget, e)}
-                                title={`Follow-Up ${followTarget.docLabel} Di Internal ke ${followTarget.assignedPic?.name || "Tim Legal"}`}
+                                title={t(
+                                  "sales_tooltip_followup_internal",
+                                  "Follow-Up {doc} Di Internal ke {pic}"
+                                )
+                                  .replace("{doc}", followTarget.docLabel)
+                                  .replace(
+                                    "{pic}",
+                                    followTarget.assignedPic?.name || t("sales_team_legal", "Tim Legal")
+                                  )}
                                 className="inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
                               >
                                 <Scale className="h-3 w-3 shrink-0" />
-                                Follow-Up Legal
+                                {t("sales_btn_followup_legal", "Follow-Up Legal")}
                               </button>
                             ) : (
                               <>
@@ -2397,14 +2495,14 @@ export default function SalesPipeline() {
                                   href={waUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  title="Follow-Up Klien via WhatsApp"
+                                  title={t("sales_tooltip_followup_wa", "Follow-Up Klien via WhatsApp")}
                                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
                                 >
                                   <MessageCircle className="h-3.5 w-3.5" />
                                 </a>
                                 <a
                                   href={mailUrl}
-                                  title="Follow-Up Klien via Email"
+                                  title={t("sales_tooltip_followup_email", "Follow-Up Klien via Email")}
                                   className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"
                                 >
                                   <Mail className="h-3.5 w-3.5" />
@@ -2417,7 +2515,7 @@ export default function SalesPipeline() {
                               onClick={(e) => handleOneClickCreateTask(d.id, "legal_nda", e)}
                               className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-[11px] font-bold text-indigo-700 hover:bg-indigo-100"
                             >
-                              + Task NDA
+                              {t("sales_btn_task_nda", "+ Task NDA")}
                             </button>
                             <button
                               type="button"
@@ -2425,7 +2523,7 @@ export default function SalesPipeline() {
                               onClick={(e) => handleOneClickCreateTask(d.id, "legal_pks", e)}
                               className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-xl border border-purple-200 bg-purple-50 px-3 text-[11px] font-bold text-purple-700 hover:bg-purple-100"
                             >
-                              + Task PKS
+                              {t("sales_btn_task_pks", "+ Task PKS")}
                             </button>
                           </div>
                         </td>
@@ -2442,10 +2540,13 @@ export default function SalesPipeline() {
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface2/40 px-5 py-3.5">
               <div>
                 <h2 className="text-sm font-extrabold text-ink">
-                  Tracker Tagihan & Penagihan Invoice (Finance)
+                  {t("sales_invoice_tracker_title", "Tracker Tagihan & Penagihan Invoice (Finance)")}
                 </h2>
                 <p className="text-xs text-sub">
-                  Pengingat otomatis jalan di H-7, H-0 (hari jatuh tempo), H+3 (Finance), H+7 (Sales), dan H+14 (Eskalasi Pimpinan).
+                  {t(
+                    "sales_invoice_tracker_subtitle",
+                    "Pengingat otomatis jalan di H-7, H-0 (hari jatuh tempo), H+3 (Finance), H+7 (Sales), dan H+14 (Eskalasi Pimpinan)."
+                  )}
                 </p>
               </div>
             </div>
@@ -2453,19 +2554,24 @@ export default function SalesPipeline() {
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold tracking-wider text-sub uppercase">
-                    <th className="px-4 py-3">Perusahaan & No. Invoice</th>
-                    <th className="px-4 py-3">Nominal Tagihan</th>
-                    <th className="px-4 py-3">Status Tagihan</th>
-                    <th className="px-4 py-3">Jatuh Tempo & Keterlambatan</th>
-                    <th className="px-4 py-3">Catatan Finance</th>
-                    <th className="px-4 py-3 text-right">Tindakan Penagihan</th>
+                    <th className="px-4 py-3">{t("sales_inv_col_company", "Perusahaan & No. Invoice")}</th>
+                    <th className="px-4 py-3">{t("sales_inv_col_amount", "Nominal Tagihan")}</th>
+                    <th className="px-4 py-3">{t("sales_inv_col_status", "Status Tagihan")}</th>
+                    <th className="px-4 py-3">{t("sales_inv_col_due", "Jatuh Tempo & Keterlambatan")}</th>
+                    <th className="px-4 py-3">{t("sales_inv_col_notes", "Catatan Finance")}</th>
+                    <th className="px-4 py-3 text-right">{t("sales_inv_col_action", "Tindakan Penagihan")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {legalAndInvoiceDeals.map((d) => {
                     const invSt =
                       INVOICE_STATUS_MAP[d.invoice_status] || INVOICE_STATUS_MAP.not_sent;
-                    const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim Finance ASLI RI");
+                    const invStLabel = invoiceStatusLabelMap[invSt.key] || invSt.label;
+                    const waUrl = buildSalesWhatsAppUrl(
+                      d,
+                      me?.name || t("sales_default_finance_sender", "Tim Finance ASLI RI"),
+                      t
+                    );
                     return (
                       <tr
                         key={d.id}
@@ -2475,7 +2581,7 @@ export default function SalesPipeline() {
                         <td className="px-4 py-3">
                           <p className="font-bold text-ink">{d.company_name}</p>
                           <p className="text-[11px] font-semibold text-sub">
-                            {d.invoice_number || "Belum terbit nomor invoice"}
+                            {d.invoice_number || t("sales_inv_no_number", "Belum terbit nomor invoice")}
                           </p>
                         </td>
                         <td className="px-4 py-3 font-extrabold text-ink tabular-nums">
@@ -2485,7 +2591,7 @@ export default function SalesPipeline() {
                           <span
                             className={`rounded-md border px-2 py-0.5 text-[11px] font-bold ${invSt.badgeClass}`}
                           >
-                            {invSt.label}
+                            {invStLabel}
                           </span>
                         </td>
                         <td className="px-4 py-3">
@@ -2500,7 +2606,7 @@ export default function SalesPipeline() {
                                   : "text-sub"
                               }`}
                             >
-                              {formatRelativeDayLabel(d.invoice_days_from_today)}
+                              {formatRelativeDayLabel(d.invoice_days_from_today, t)}
                             </p>
                           )}
                         </td>
@@ -2513,7 +2619,8 @@ export default function SalesPipeline() {
                             )}
                           </p>
                           <p className="text-[11px] text-sub">
-                            PIC Finance: {d.finance_pic_name || "Tim Finance"}
+                            {t("sales_label_pic_finance", "PIC Finance:")}{" "}
+                            {d.finance_pic_name || t("sales_team_finance", "Tim Finance")}
                           </p>
                         </td>
                         <td
@@ -2528,7 +2635,7 @@ export default function SalesPipeline() {
                               className="inline-flex h-8 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
                             >
                               <MessageCircle className="h-3 w-3" />
-                              WA Tagihan
+                              {t("sales_btn_wa_billing", "WA Tagihan")}
                             </a>
                             <button
                               type="button"
@@ -2539,7 +2646,7 @@ export default function SalesPipeline() {
                               className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 text-[11px] font-bold text-amber-800 hover:bg-amber-100"
                             >
                               <ListTodo className="h-3 w-3" />
-                              Task Penagihan
+                              {t("sales_btn_task_billing", "Task Penagihan")}
                             </button>
                           </div>
                         </td>
@@ -2558,28 +2665,38 @@ export default function SalesPipeline() {
         <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
           <div className="border-b border-border bg-surface2/40 px-5 py-3.5">
             <h2 className="text-sm font-extrabold text-ink">
-              Siklus Pendampingan Klien Aktif (Closed Won) & Jadwal Sapa Ulang (Closed Lost / Nurture)
+              {t(
+                "sales_cycle_tab_title",
+                "Siklus Pendampingan Klien Aktif (Closed Won) & Jadwal Sapa Ulang (Closed Lost / Nurture)"
+              )}
             </h2>
             <p className="text-xs text-sub">
-              Menjaga retensi klien lewat jadwal check-in 30 hari, penawaran upsell 60 hari, pengingat perpanjangan kontrak H-90/H-60/H-30, serta hubungi ulang deal batal setelah 90 hari.
+              {t(
+                "sales_cycle_tab_subtitle",
+                "Menjaga retensi klien lewat jadwal check-in 30 hari, penawaran upsell 60 hari, pengingat perpanjangan kontrak H-90/H-60/H-30, serta hubungi ulang deal batal setelah 90 hari."
+              )}
             </p>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-border bg-surface2/60 text-[11px] font-bold tracking-wider text-sub uppercase">
-                  <th className="px-4 py-3">Klien & Status</th>
-                  <th className="px-4 py-3">Jadwal Sapa Rutin (30 Hari)</th>
-                  <th className="px-4 py-3">Jadwal Tanya Upsell (60 Hari)</th>
-                  <th className="px-4 py-3">Akhir Kontrak / Sapa Ulang 90H</th>
-                  <th className="px-4 py-3">Peluang Upsell / Alasan Batal</th>
-                  <th className="px-4 py-3 text-right">Aksi Cepat</th>
+                  <th className="px-4 py-3">{t("sales_cycle_col_client", "Klien & Status")}</th>
+                  <th className="px-4 py-3">{t("sales_cycle_col_30d", "Jadwal Sapa Rutin (30 Hari)")}</th>
+                  <th className="px-4 py-3">{t("sales_cycle_col_60d", "Jadwal Tanya Upsell (60 Hari)")}</th>
+                  <th className="px-4 py-3">{t("sales_cycle_col_end", "Akhir Kontrak / Sapa Ulang 90H")}</th>
+                  <th className="px-4 py-3">{t("sales_cycle_col_notes", "Peluang Upsell / Alasan Batal")}</th>
+                  <th className="px-4 py-3 text-right">{t("sales_cycle_col_action", "Aksi Cepat")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
                 {activeClientCycleDeals.map((d) => {
-                  const st = STAGE_MAP[d.stage] || SALES_STAGES[0];
-                  const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim ASLI RI");
+                  const st = localizedStageMap[d.stage] || localizedStages[0];
+                  const waUrl = buildSalesWhatsAppUrl(
+                    d,
+                    me?.name || t("sales_default_sender", "Tim ASLI RI"),
+                    t
+                  );
                   return (
                     <tr
                       key={d.id}
@@ -2604,7 +2721,7 @@ export default function SalesPipeline() {
                           {formatShortDateId(d.checkin_30d_date)}
                         </p>
                         <p className="text-[11px] text-sub">
-                          {formatRelativeDayLabel(d.checkin_days_from_today)}
+                          {formatRelativeDayLabel(d.checkin_days_from_today, t)}
                         </p>
                       </td>
                       <td className="px-4 py-3">
@@ -2612,17 +2729,18 @@ export default function SalesPipeline() {
                           {formatShortDateId(d.upsell_60d_date)}
                         </p>
                         <p className="text-[11px] text-sub">
-                          {formatRelativeDayLabel(d.upsell_days_from_today)}
+                          {formatRelativeDayLabel(d.upsell_days_from_today, t)}
                         </p>
                       </td>
                       <td className="px-4 py-3">
                         {d.stage === "closed_lost" || d.in_nurture ? (
                           <div>
                             <span className="text-[11px] font-bold text-amber-700">
-                              Sapa Ulang: {formatShortDateId(d.recheck_date)}
+                              {t("sales_cycle_recheck_prefix", "Sapa Ulang:")}{" "}
+                              {formatShortDateId(d.recheck_date)}
                             </span>
                             <p className="text-[11px] text-sub">
-                              {formatRelativeDayLabel(d.recheck_days_from_today)}
+                              {formatRelativeDayLabel(d.recheck_days_from_today, t)}
                             </p>
                           </div>
                         ) : (
@@ -2638,7 +2756,8 @@ export default function SalesPipeline() {
                                     : "text-emerald-600"
                                 }`}
                               >
-                                H-{Math.max(0, d.contract_days_left)} menuju renewal
+                                H-{Math.max(0, d.contract_days_left)}{" "}
+                                {t("sales_cycle_to_renewal", "menuju renewal")}
                               </p>
                             )}
                           </div>
@@ -2647,7 +2766,10 @@ export default function SalesPipeline() {
                       <td className="max-w-[260px] px-4 py-3">
                         <div className="line-clamp-2 text-ink">
                           {d.stage === "closed_lost" ? (
-                            <>Alasan batal: {d.lost_reason ? <MentionText text={d.lost_reason} /> : "—"}</>
+                            <>
+                              {t("sales_cycle_lost_reason_prefix", "Alasan batal:")}{" "}
+                              {d.lost_reason ? <MentionText text={d.lost_reason} /> : "—"}
+                            </>
                           ) : d.upsell_potential_note || d.last_note ? (
                             <MentionText text={d.upsell_potential_note || d.last_note} />
                           ) : (
@@ -2667,7 +2789,7 @@ export default function SalesPipeline() {
                             className="inline-flex h-8 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-700 hover:bg-emerald-100"
                           >
                             <MessageCircle className="h-3 w-3" />
-                            Sapa WA
+                            {t("sales_btn_greet_wa", "Sapa WA")}
                           </a>
                           {d.primary_task_id ? (
                             <Link
@@ -2685,7 +2807,7 @@ export default function SalesPipeline() {
                               className="inline-flex h-8 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-[11px] font-bold text-ink hover:bg-surface2"
                             >
                               <ListTodo className="h-3 w-3 text-brand" />
-                              Buat Task
+                              {t("sales_btn_create_task", "Buat Task")}
                             </button>
                           )}
                         </div>
@@ -2806,21 +2928,22 @@ export default function SalesPipeline() {
             <div className="flex items-center gap-2 pr-8">
               <span className="inline-flex h-6 items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-bold text-emerald-700">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Catat Hasil & Jadwalkan Lanjut
+                {t("sales_qf_badge", "Catat Hasil & Jadwalkan Lanjut")}
               </span>
               {quickFollowupDeal?.primary_task_key && (
                 <span className="rounded-md border border-brand/25 bg-brand/10 px-2 py-0.5 text-[11px] font-bold text-brand">
-                  Sinkron {quickFollowupDeal.primary_task_key}
+                  {t("sales_qf_sync_prefix", "Sinkron")} {quickFollowupDeal.primary_task_key}
                 </span>
               )}
             </div>
             <DialogTitle className="mt-1.5 text-base font-extrabold text-ink">
-              {quickFollowupDeal?.company_name || "Follow-Up Klien"}
+              {quickFollowupDeal?.company_name || t("sales_qf_default_title", "Follow-Up Klien")}
             </DialogTitle>
             <DialogDescription className="text-xs text-sub">
-              Agenda sebelumnya:{" "}
+              {t("sales_qf_prev_agenda", "Agenda sebelumnya:")}{" "}
               <strong className="text-ink">
-                {quickFollowupDeal?.next_action || "Follow-up proses berjalan"}
+                {quickFollowupDeal?.next_action ||
+                  t("sales_qf_prev_agenda_fallback", "Follow-up proses berjalan")}
               </strong>
             </DialogDescription>
           </DialogHeader>
@@ -2829,12 +2952,13 @@ export default function SalesPipeline() {
             {/* 1. Hasil Follow-Up Saat Ini + Quick Chips */}
             <div className="space-y-2">
               <label className="block text-xs font-bold text-ink">
-                1. Hasil Follow-Up yang Baru Selesai <span className="text-rose-500">*</span>
+                {t("sales_qf_sec1_label", "1. Hasil Follow-Up yang Baru Selesai")}{" "}
+                <span className="text-rose-500">*</span>
               </label>
               <div className="flex flex-wrap gap-1.5">
-                {QUICK_FOLLOWUP_OUTCOMES.map((item) => (
+                {quickOutcomes.map((item) => (
                   <button
-                    key={item.label}
+                    key={item.key || item.label}
                     type="button"
                     onClick={() =>
                       setQuickFollowupForm((prev) => ({
@@ -2857,7 +2981,10 @@ export default function SalesPipeline() {
                 onChangeText={(val) =>
                   setQuickFollowupForm((prev) => ({ ...prev, outcome_note: val }))
                 }
-                placeholder="Tulis singkat hasil komunikasi dengan PIC klien..."
+                placeholder={t(
+                  "sales_qf_outcome_placeholder",
+                  "Tulis singkat hasil komunikasi dengan PIC klien..."
+                )}
                 className="w-full rounded-xl border border-border bg-surface p-2.5 text-xs font-medium text-ink outline-none transition focus:border-brand"
               />
             </div>
@@ -2866,10 +2993,11 @@ export default function SalesPipeline() {
             <div className="space-y-2.5 rounded-xl border border-border bg-surface2/30 p-3.5">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <label className="text-xs font-bold text-ink">
-                  2. Langkah Follow-Up Berikutnya (Next Action) <span className="text-rose-500">*</span>
+                  {t("sales_qf_sec2_label", "2. Langkah Follow-Up Berikutnya (Next Action)")}{" "}
+                  <span className="text-rose-500">*</span>
                 </label>
                 <div className="flex flex-wrap items-center gap-1">
-                  {FOLLOWUP_QUICK_PRESETS.slice(1, 7).map((preset) => {
+                  {followupPresets.slice(1, 7).map((preset) => {
                     const iso = addDaysIsoDate(preset.addDays);
                     const active = quickFollowupForm.next_action_date === iso;
                     return (
@@ -2899,14 +3027,17 @@ export default function SalesPipeline() {
                 onChange={(e) =>
                   setQuickFollowupForm((prev) => ({ ...prev, next_action: e.target.value }))
                 }
-                placeholder="Contoh: Follow up hasil review draf PKS & jadwalkan tanda tangan"
+                placeholder={t(
+                  "sales_qf_next_placeholder",
+                  "Contoh: Follow up hasil review draf PKS & jadwalkan tanda tangan"
+                )}
                 className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
               />
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-sub">
-                    Target Tanggal Follow-Up
+                    {t("sales_qf_target_date", "Target Tanggal Follow-Up")}
                   </label>
                   <DatePicker
                     value={quickFollowupForm.next_action_date}
@@ -2918,7 +3049,7 @@ export default function SalesPipeline() {
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-sub">
-                    Proses Pipeline
+                    {t("sales_qf_pipeline_stage", "Proses Pipeline")}
                   </label>
                   <AppSelect
                     value={quickFollowupForm.next_stage}
@@ -2926,7 +3057,7 @@ export default function SalesPipeline() {
                       setQuickFollowupForm((prev) => ({ ...prev, next_stage: v }))
                     }
                     className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink"
-                    options={SALES_STAGES.map((s) => ({
+                    options={localizedStages.map((s) => ({
                       value: s.key,
                       label: `${s.order}. ${s.label}`,
                     }))}
@@ -2941,7 +3072,7 @@ export default function SalesPipeline() {
                 onClick={() => setQuickFollowupDeal(null)}
                 className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
               >
-                Batal
+                {t("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
@@ -2950,8 +3081,8 @@ export default function SalesPipeline() {
               >
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 {savingQuickFollowup
-                  ? "Menyimpan..."
-                  : "Simpan & Sinkronkan Card Tugas"}
+                  ? t("common_saving", "Menyimpan...")
+                  : t("sales_qf_btn_save", "Simpan & Sinkronkan Card Tugas")}
               </button>
             </div>
           </form>

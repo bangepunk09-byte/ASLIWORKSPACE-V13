@@ -16,6 +16,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { detectSmartLinkMeta, normalizeSafeHttpUrl, resolveSmartLinkMeta, sanitizeChipLabel } from "../lib/smartLinks";
+import { useApp } from "../context/AppContext";
 
 const PROVIDER_UI = {
   google_docs: { Icon: FileText, iconCls: "text-sky-600 dark:text-sky-400" },
@@ -52,6 +53,7 @@ export default function SmartLinkChip({
   onClick,
   className = "",
 }) {
+  const { t: tr } = useApp();
   const safeHref = normalizeSafeHttpUrl(href);
   const meta = detectSmartLinkMeta(safeHref || href);
   const [resolvedMeta, setResolvedMeta] = useState(null);
@@ -107,12 +109,12 @@ export default function SmartLinkChip({
             }
           }}
           className="h-5 w-36 sm:w-44 bg-transparent text-xs font-semibold text-ink outline-none"
-          placeholder="Nama file / dokumen..."
+          placeholder={tr("common_smartlink_name_ph", "Nama file / dokumen...")}
         />
         <button
           type="button"
           onClick={commitRename}
-          title="Simpan nama"
+          title={tr("common_smartlink_save_name", "Simpan nama")}
           className="flex h-5 w-5 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 cursor-pointer"
         >
           <Check size={12} />
@@ -123,7 +125,7 @@ export default function SmartLinkChip({
             setDraft(displayLabel);
             setEditing(false);
           }}
-          title="Batal"
+          title={tr("common_cancel", "Batal")}
           className="flex h-5 w-5 items-center justify-center rounded text-sub hover:bg-surface2 cursor-pointer"
         >
           <X size={12} />
@@ -163,8 +165,8 @@ export default function SmartLinkChip({
             setDraft(displayLabel);
             setEditing(true);
           }}
-          title="Ubah nama tampilan link"
-          aria-label="Ubah nama tampilan link"
+          title={tr("common_smartlink_rename_title", "Ubah nama tampilan link")}
+          aria-label={tr("common_smartlink_rename_title", "Ubah nama tampilan link")}
           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
         >
           <Pencil size={11} />
@@ -178,8 +180,8 @@ export default function SmartLinkChip({
             e.stopPropagation();
             onRemove();
           }}
-          title="Hapus link"
-          aria-label="Hapus link"
+          title={tr("common_smartlink_remove_title", "Hapus link")}
+          aria-label={tr("common_smartlink_remove_title", "Hapus link")}
           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-sub hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
         >
           <X size={12} />

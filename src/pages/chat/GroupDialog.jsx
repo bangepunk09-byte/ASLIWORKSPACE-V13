@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ShieldCheck } from "lucide-react";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Avatar } from "../../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../components/ui/dialog";
+import { useDraftPersistence, mergeRestoredForm } from "../../hooks/useDraft";
 
 export function MemberPicker({ open, onOpenChange, exclude = [], onPick, title, submitLabel }) {
   const { users, t: tr } = useApp();
@@ -38,28 +39,41 @@ const GROUP_TYPE_HINTS = {
 
 export function GroupDialog({ open, onOpenChange, group, onSaved }) {
   const { users, me, isAdmin, t: tr } = useApp();
-  const [f, setF] = useState({ name: "", description: "", group_type: "public", location: "", image: "", member_ids: [], admin_ids: [] });
-  useEffect(() => {
-    if (open) {
-      if (group) {
-        setF({
-          ...group,
-          member_ids: Array.isArray(group.member_ids) ? group.member_ids : [],
-          admin_ids: Array.isArray(group.admin_ids) ? group.admin_ids : (group.created_by ? [group.created_by] : []),
-        });
-      } else {
-        setF({
-          name: "",
-          description: "",
-          group_type: "public",
-          location: "",
-          image: "",
-          member_ids: [],
-          admin_ids: me?.user_id ? [me.user_id] : [],
-        });
-      }
+  const baselineGroupForm = useMemo(() => {
+    if (group) {
+      return {
+        ...group,
+        member_ids: Array.isArray(group.member_ids) ? group.member_ids : [],
+        admin_ids: Array.isArray(group.admin_ids) ? group.admin_ids : (group.created_by ? [group.created_by] : []),
+      };
     }
-  }, [open, group, me?.user_id]);
+    return {
+      name: "",
+      description: "",
+      group_type: "public",
+      location: "",
+      image: "",
+      member_ids: [],
+      admin_ids: me?.user_id ? [me.user_id] : [],
+    };
+  }, [group, me?.user_id]);
+
+  const [f, setF] = useState(() => baselineGroupForm);
+
+  const { clearDraft: clearGroupDraft } = useDraftPersistence({
+    scopeKey: open ? (group?.id ? `group:edit:${group.id}` : "group:create") : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && me?.user_id),
+    value: f,
+    baselineValue: baselineGroupForm,
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setF(mergeRestoredForm(baselineGroupForm, saved.value));
+      } else {
+        setF(baselineGroupForm);
+      }
+    },
+  });
 
   const creatorId = group?.created_by || me?.user_id;
   const isExistingDeptGroup = Boolean(
@@ -96,7 +110,7 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
 
   const save = async () => {
     if (!f.name?.trim()) {
-      toast.error("Nama grup wajib diisi");
+      toast.error(tr("groups_err_name_required", "Nama grup wajib diisi"));
       return;
     }
     const resolvedGroupType = isExistingDeptGroup
@@ -116,15 +130,17 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
         ...(canManageAdmins ? { admin_ids: mergedAdmins, deputy_admin_ids: deputyAdminIds } : {}),
       };
       if (group) {
+        clearGroupDraft();
         onOpenChange(false);
         onSaved?.({ ...group, ...body });
         const { data } = await api.patch(`/groups/${group.id}`, body);
-        toast.success("Grup berhasil diperbarui");
+        toast.success(tr("groups_toast_updated", "Grup berhasil diperbarui"));
         if (data) onSaved?.(data);
       } else {
         const mergedMembers = Array.from(new Set([...(f.member_ids || []), ...mergedAdmins].filter(Boolean)));
         const { data } = await api.post("/groups", { ...body, member_ids: mergedMembers });
-        toast.success("Grup berhasil dibuat");
+        toast.success(tr("groups_toast_created", "Grup berhasil dibuat"));
+        clearGroupDraft();
         onOpenChange(false);
         onSaved?.(data);
       }
@@ -176,7 +192,7 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
               <ShieldCheck size={14} />
               <span>{groupTypeLabels.department}</span>
             </span>
-            <span className="text-[11px] font-medium opacity-80">Dikelola otomatis dari divisi</span>
+            <span className="text-[11px] font-medium opacity-80">{tr("groups_dialog_dept_auto_note", "Dikelola otomatis dari divisi")}</span>
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-2">

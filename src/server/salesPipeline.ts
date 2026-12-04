@@ -542,15 +542,11 @@ export function classifyUserSalesRole(user: any): {
     return { canAccess: true, persona: "admin", canViewAllDeals: true, canManageSettings: true };
   }
 
-  if (user.can_access_sales === false) {
+  if (user.can_access_sales !== true) {
     return { canAccess: false, persona: "none", canViewAllDeals: false, canManageSettings: false };
   }
 
   const manualRole = String(user.sales_team_role || "").toLowerCase();
-  const hasManualRole = ["legal", "finance", "sales", "atasan_sales", "atasan"].includes(manualRole);
-  if (user.can_access_sales !== true && !hasManualRole) {
-    return { canAccess: false, persona: "none", canViewAllDeals: false, canManageSettings: false };
-  }
 
   if (manualRole === "legal") {
     return { canAccess: true, persona: "legal", canViewAllDeals: true, canManageSettings: false };
@@ -2167,6 +2163,19 @@ function ensureSalesCollections(db: Record<string, any>) {
   // Upgrade seed to v2 with 8 diverse, realistic B2B client simulations across all stages & cases
   // Only apply demo seed to the default legacy room (never to newly created tenant rooms)
   if (!db.workspace) db.workspace = {};
+  if (!db.workspace.legal_finance_sales_access_migrated_v1) {
+    if (Array.isArray(db.users)) {
+      for (const u of db.users) {
+        if (!u || u.is_bot || u.role === "assistant" || u.status === "deleted") continue;
+        if (String(u.role || "").toLowerCase() === "super_admin") continue;
+        const bucket = resolveSalesTeamBucket(u);
+        if (bucket === "legal" || bucket === "finance") {
+          u.can_access_sales = false;
+        }
+      }
+    }
+    db.workspace.legal_finance_sales_access_migrated_v1 = true;
+  }
   const isNonDefaultRoom = Boolean(db.workspace.slug && db.workspace.slug !== "asli-workspace");
   if (isNonDefaultRoom) {
     db.workspace.sales_pipeline_seeded = true;
@@ -2950,7 +2959,26 @@ function sendNaturalAssistantDm(
 
   const deal = opts.deal;
   const stageLabel = STAGE_LABEL_BY_ID[deal.stage] || deal.stage;
-  const primaryHref = opts.taskId ? `/tasks?task=${opts.taskId}` : `/sales?deal=${deal.id}`;
+  const recUser = (Array.isArray(db.users) ? db.users : []).find((u: any) => u && u.user_id === recipientUserId);
+  const recHasSalesAccess = canAccessSalesPipelineServer(recUser);
+  const taskOnlyHref = opts.taskId ? `/tasks?task=${opts.taskId}` : "/tasks";
+  const primaryHref = opts.taskId
+    ? `/tasks?task=${opts.taskId}`
+    : recHasSalesAccess
+    ? `/sales?deal=${deal.id}`
+    : "/tasks";
+  const resolvedCtaHref = recHasSalesAccess
+    ? opts.ctaHref || primaryHref
+    : opts.ctaHref && !String(opts.ctaHref).startsWith("/sales")
+    ? opts.ctaHref
+    : taskOnlyHref;
+  const resolvedCtaLabel = recHasSalesAccess
+    ? opts.ctaLabel || "Buka Sales Pipeline"
+    : opts.ctaLabel && !/sales pipeline/i.test(String(opts.ctaLabel))
+    ? opts.ctaLabel
+    : opts.taskKey
+    ? `Buka Card Tugas (${opts.taskKey})`
+    : "Buka Menu Tugas";
   const assistantReport = buildSummaryReportPayload({
     title: opts.greetingTitle,
     subtitle: `${deal.company_name} · PIC ${deal.client_pic_name || "-"}`,
@@ -2996,12 +3024,12 @@ function sendNaturalAssistantDm(
         right_value: formatRupiahNatural(
           opts.taskId && deal.invoice_tracker?.amount ? deal.invoice_tracker.amount : deal.deal_value
         ),
-        href: primaryHref,
+        href: recHasSalesAccess ? primaryHref : taskOnlyHref,
       },
     ],
     footerNote: opts.actionHint,
-    ctaLabel: opts.ctaLabel || "Buka Sales Pipeline",
-    ctaHref: opts.ctaHref || primaryHref,
+    ctaLabel: resolvedCtaLabel,
+    ctaHref: resolvedCtaHref,
   });
 
   const msg = {
@@ -3434,12 +3462,83 @@ export function evaluateSalesPipelineReminders(
   const humanUsers = (db.users || []).filter(
     (u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "suspended" && u.status !== "deleted"
   );
-  const legalUsers = humanUsers.filter((u: any) => classifyUserSalesRole(u).persona === "legal");
-  const financeUsers = humanUsers.filter((u: any) => classifyUserSalesRole(u).persona === "finance");
+  const legalUsers = humanUsers.filter((u: any) => resolveSalesTeamBucket(u) === "legal");
+  const financeUsers = humanUsers.filter((u: any) => resolveSalesTeamBucket(u) === "finance");
   const leaderUsers = humanUsers.filter((u: any) => {
     const c = classifyUserSalesRole(u);
     return c.persona === "leader" || c.persona === "admin";
   });
+
+  const resolveReminderTaskForUser = (
+    deal: any,
+    preferredKind: "legal_nda" | "legal_pks" | "finance" | "next_action" | "escalation" | undefined,
+    recUser: any
+  ) => {
+    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
+    const lt = deal?.linked_tasks || {};
+    const findActiveTask = (tid?: string | null) =>
+      tid
+        ? allTasks.find((t: any) => t && t.id === tid && !t.archived && !isTaskSalesTrashed(t)) || null
+        : null;
+
+    if (preferredKind === "legal_nda") {
+      return (
+        findActiveTask(lt.legal_nda_task_id) ||
+        findActiveTask(lt.legal_task_id) ||
+        allTasks.find(
+          (t: any) => t && t.sales_deal_id === deal?.id && t.sales_task_kind === "legal_nda" && !t.archived && !isTaskSalesTrashed(t)
+        ) ||
+        null
+      );
+    }
+    if (preferredKind === "legal_pks") {
+      return (
+        findActiveTask(lt.legal_pks_task_id) ||
+        findActiveTask(lt.legal_task_id) ||
+        allTasks.find(
+          (t: any) => t && t.sales_deal_id === deal?.id && t.sales_task_kind === "legal_pks" && !t.archived && !isTaskSalesTrashed(t)
+        ) ||
+        null
+      );
+    }
+    if (preferredKind === "finance") {
+      return (
+        findActiveTask(lt.finance_task_id) ||
+        allTasks.find(
+          (t: any) => t && t.sales_deal_id === deal?.id && t.sales_task_kind === "finance" && !t.archived && !isTaskSalesTrashed(t)
+        ) ||
+        null
+      );
+    }
+    if (preferredKind === "escalation") {
+      return findActiveTask(lt.escalation_task_id) || findActiveTask(lt.next_action_task_id);
+    }
+
+    const bucket = resolveSalesTeamBucket(recUser);
+    if (bucket === "legal") {
+      return (
+        findActiveTask(lt.legal_pks_task_id) ||
+        findActiveTask(lt.legal_nda_task_id) ||
+        findActiveTask(lt.legal_task_id)
+      );
+    }
+    if (bucket === "finance") {
+      return findActiveTask(lt.finance_task_id);
+    }
+    if (recUser?.user_id) {
+      const assignedForDeal = allTasks.find(
+        (t: any) =>
+          t &&
+          t.sales_deal_id === deal?.id &&
+          !t.archived &&
+          !isTaskSalesTrashed(t) &&
+          (t.assignee_id === recUser.user_id ||
+            (Array.isArray(t.assignee_ids) && t.assignee_ids.includes(recUser.user_id)))
+      );
+      if (assignedForDeal) return assignedForDeal;
+    }
+    return findActiveTask(lt.next_action_task_id);
+  };
 
   const alerts: any[] = [];
   let mutated = false;
@@ -3477,6 +3576,7 @@ export function evaluateSalesPipelineReminders(
     badgeLabel: string;
     badgeTone: "good" | "warn" | "danger";
     actionHint: string;
+    preferredTaskKind?: "legal_nda" | "legal_pks" | "finance" | "next_action" | "escalation";
   }) => {
     if (options.collectAlertsOnly) return;
     const uniqueRecipients = Array.from(new Set(params.recipientIds.filter(Boolean)));
@@ -3489,17 +3589,32 @@ export function evaluateSalesPipelineReminders(
     for (const uid of uniqueRecipients) {
       const recUser = humanUsers.find((u: any) => u.user_id === uid);
       const recFirstName = String(recUser?.name || "").trim().split(/\s+/)[0];
+      const recHasSalesAccess = canAccessSalesPipelineServer(recUser);
+      const linkedTask = resolveReminderTaskForUser(params.deal, params.preferredTaskKind, recUser);
+      const linkedTaskKey = linkedTask?.key || linkedTask?.number_str || undefined;
+      const recipientLink = recHasSalesAccess
+        ? `/sales?deal=${params.deal.id}`
+        : linkedTask
+        ? `/tasks?task=${linkedTask.id}`
+        : "/tasks";
       const perUserBody = params.buildBody ? params.buildBody(recUser, recFirstName) : params.naturalBody;
+      const perUserHint = recHasSalesAccess
+        ? params.actionHint
+        : linkedTask
+        ? `${params.actionHint} Buka Card Tugas ${linkedTaskKey || ""} di menu Tugas.`
+        : `${params.actionHint} Cek detail pekerjaan Anda di menu Tugas.`;
+
       if (settings.in_app_notif_enabled !== false) {
         createNotification({
           user_id: uid,
           title: params.title,
           body: perUserBody,
           type: "sales_pipeline_reminder",
-          category: "sales",
+          category: recHasSalesAccess ? "sales" : "tasks",
+          task_id: linkedTask?.id || undefined,
           deal_id: params.deal.id,
           company_name: params.deal.company_name,
-          link: `/sales?deal=${params.deal.id}`,
+          link: recipientLink,
         });
       }
       if (settings.assistant_dm_enabled !== false) {
@@ -3509,7 +3624,21 @@ export function evaluateSalesPipelineReminders(
           deal: params.deal,
           badgeLabel: params.badgeLabel,
           badgeTone: params.badgeTone,
-          actionHint: params.actionHint,
+          actionHint: perUserHint,
+          ...(linkedTask && !recHasSalesAccess
+            ? {
+                taskId: linkedTask.id,
+                taskKey: linkedTaskKey,
+                taskTitle: linkedTask.title,
+                ctaLabel: linkedTaskKey ? `Buka Card Tugas (${linkedTaskKey})` : "Buka Card Tugas",
+                ctaHref: `/tasks?task=${linkedTask.id}`,
+              }
+            : !recHasSalesAccess
+            ? {
+                ctaLabel: "Buka Menu Tugas",
+                ctaHref: "/tasks",
+              }
+            : {}),
         });
       }
     }
@@ -3678,6 +3807,7 @@ export function evaluateSalesPipelineReminders(
           badgeLabel: `${docLabel} ${waitDays} Hari`,
           badgeTone: waitDays >= ndaEscalationDays ? "danger" : "warn",
           actionHint: `Posisi draf terakhir: ${posLabel}`,
+          preferredTaskKind: docType === "pks" ? "legal_pks" : "legal_nda",
         });
       }
 
@@ -3705,6 +3835,7 @@ export function evaluateSalesPipelineReminders(
           badgeLabel: `Eskalasi NDA ${waitDays} Hari`,
           badgeTone: "danger",
           actionHint: "Bantu percepat koordinasi NDA dengan tim Legal atau pihak klien.",
+          preferredTaskKind: "escalation",
         });
       }
     }
@@ -3796,6 +3927,7 @@ export function evaluateSalesPipelineReminders(
               badgeLabel: `Tagihan Lewat ${daysLate} Hari`,
               badgeTone: "danger",
               actionHint: "Koordinasikan penagihan prioritas bersama tim Finance dan Sales.",
+              preferredTaskKind: "finance",
             });
           } else if (daysLate >= Number(invCfg.sales_overdue || 7)) {
             dispatchFriendlyReminder({
@@ -3807,6 +3939,7 @@ export function evaluateSalesPipelineReminders(
               badgeLabel: `Tagihan Lewat ${daysLate} Hari`,
               badgeTone: "danger",
               actionHint: "Sales & Finance mohon bantu ingatkan PIC klien.",
+              preferredTaskKind: "finance",
             });
           } else if (daysLate >= Number(invCfg.finance_overdue || 3)) {
             dispatchFriendlyReminder({
@@ -3818,6 +3951,7 @@ export function evaluateSalesPipelineReminders(
               badgeLabel: `Tagihan H+${daysLate}`,
               badgeTone: "danger",
               actionHint: "Kirim pengingat pembayaran ramah ke bagian Finance klien.",
+              preferredTaskKind: "finance",
             });
           }
         } else if (dueDiff === 0) {
@@ -3830,6 +3964,7 @@ export function evaluateSalesPipelineReminders(
             badgeLabel: "Jatuh Tempo Hari Ini",
             badgeTone: "warn",
             actionHint: "Konfirmasi jadwal transfer hari ini.",
+            preferredTaskKind: "finance",
           });
         } else if (dueDiff <= Number(invCfg.before_due || 7)) {
           dispatchFriendlyReminder({
@@ -3843,6 +3978,7 @@ export function evaluateSalesPipelineReminders(
             badgeLabel: `Jatuh Tempo ${dueDiff} Hari Lagi`,
             badgeTone: "warn",
             actionHint: "Pastikan tidak ada kendala administrasi invoice di klien.",
+            preferredTaskKind: "finance",
           });
         }
       }
@@ -4807,6 +4943,7 @@ export function dispatchExecutiveSalesReport(
 
   for (const uid of uniqueRecipients) {
     const recUser = users.find((u: any) => u && u.user_id === uid);
+    if (!canAccessSalesPipelineServer(recUser)) continue;
     const recFirstName = String(recUser?.name || "").trim().split(/\s+/)[0];
     const greetingPrefix = recFirstName ? `Halo ${recFirstName} 👋,` : "Halo Tim Manajemen 👋,";
     const personalizedSummaryText = [
@@ -5260,7 +5397,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (!roleInfo.canAccess) {
       res.status(403).json({
         detail:
-          "Menu Sales Pipeline khusus untuk tim Sales, Legal, Finance, serta Pimpinan dan Admin.",
+          "Menu Sales Pipeline khusus untuk tim Sales, Pimpinan terkait, dan Admin. Tim Legal & Finance dapat menindaklanjuti tugas terkait melalui menu Tugas.",
       });
       return null;
     }
@@ -6769,10 +6906,14 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const previewSnippet = cleanText.length > 140 ? `${cleanText.slice(0, 137)}...` : cleanText;
     const notifTitle = `Revisi ${docLabel} — ${companyName}`;
     const notifBody = `${actorName} mengirim catatan revisi untuk ${docLabel} ${companyName}${taskKey ? ` (${taskKey})` : ""}: "${previewSnippet}"`;
-    const notifLink = targetTask ? `/tasks?task=${targetTask.id}` : `/sales?deal=${deal.id}`;
-
     const notifiedIds = Array.from(recipientSet).filter(Boolean);
     for (const uid of notifiedIds) {
+      const recUser = (Array.isArray(db.users) ? db.users : []).find((u: any) => u && u.user_id === uid);
+      const perUserLink = targetTask
+        ? `/tasks?task=${targetTask.id}`
+        : canAccessSalesPipelineServer(recUser)
+        ? `/sales?deal=${deal.id}`
+        : "/tasks";
       deps.createNotification({
         user_id: uid,
         title: notifTitle,
@@ -6783,7 +6924,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         task_id: targetTask?.id || undefined,
         deal_id: deal.id,
         company_name: companyName,
-        link: notifLink,
+        link: perUserLink,
         sender: sanitizeUser(reqUser),
       });
     }
@@ -7046,10 +7187,14 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const notifBody = targetTask
       ? `${actorName} meng-approve ${docLabel} ${companyName}. Card ${taskKey} otomatis dipindah ke status Done.`
       : `${actorName} meng-approve ${docLabel} ${companyName}.`;
-    const notifLink = targetTask ? `/tasks?task=${targetTask.id}` : `/sales?deal=${deal.id}`;
-
     const notifiedIds = Array.from(recipientSet).filter(Boolean);
     for (const uid of notifiedIds) {
+      const recUser = (Array.isArray(db.users) ? db.users : []).find((u: any) => u && u.user_id === uid);
+      const perUserLink = targetTask
+        ? `/tasks?task=${targetTask.id}`
+        : canAccessSalesPipelineServer(recUser)
+        ? `/sales?deal=${deal.id}`
+        : "/tasks";
       deps.createNotification({
         user_id: uid,
         title: notifTitle,
@@ -7060,7 +7205,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         task_id: targetTask?.id || undefined,
         deal_id: deal.id,
         company_name: companyName,
-        link: notifLink,
+        link: perUserLink,
         sender: sanitizeUser(reqUser),
       });
     }

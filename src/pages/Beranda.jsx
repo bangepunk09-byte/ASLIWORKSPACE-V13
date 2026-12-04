@@ -45,6 +45,7 @@ import {
   seedPollCache,
 } from "../lib/workspaceCaches";
 import { isImageLoaded, markImageLoaded, prewarmImages } from "../lib/imagePreloader";
+import { useDraftPersistence } from "../hooks/useDraft";
 
 export { hydratePostsCache };
 
@@ -360,12 +361,59 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
   const [pollOpen, setPollOpen] = useState(false);
   const fileRef = useRef(null);
   const smartLinkPrompt = useSmartLinkPrompt(text, setText);
+  const composerScopeKey = parentId
+    ? `beranda:reply:${parentId}`
+    : defaultTopic
+    ? `beranda:topic:${String(defaultTopic).replace(/^#+/, "").trim().toLowerCase()}`
+    : "beranda:post";
 
-  useEffect(() => {
-    if (!parentId) {
-      setTopic(defaultTopic ? String(defaultTopic).replace(/^#+/, "").trim() : "");
-    }
-  }, [defaultTopic, parentId]);
+  const composerMeta = useMemo(() => {
+    const cleanFiles = files
+      .filter((f) => f && f.id)
+      .map((f) => ({ id: f.id, name: f.name || "gambar.png" }));
+    const cleanTopic = !parentId ? String(topic || "").replace(/^#+/, "").trim() : "";
+    const defaultClean = !parentId ? String(defaultTopic || "").replace(/^#+/, "").trim() : "";
+    const hasCustomTopic = Boolean(cleanTopic && cleanTopic !== defaultClean);
+    if (!hasCustomTopic && mentions.length === 0 && cleanFiles.length === 0) return null;
+    return {
+      ...(hasCustomTopic ? { topic: cleanTopic } : {}),
+      ...(mentions.length > 0 ? { mentions } : {}),
+      ...(cleanFiles.length > 0 ? { files: cleanFiles } : {}),
+    };
+  }, [parentId, topic, defaultTopic, mentions, files]);
+
+  const handleRestoreComposer = useCallback(
+    (saved) => {
+      if (!saved) {
+        setText("");
+        setFiles([]);
+        setMentions([]);
+        setMq(null);
+        setTopic(defaultTopic ? String(defaultTopic).replace(/^#+/, "").trim() : "");
+        return;
+      }
+      setText(typeof saved.value === "string" ? saved.value : "");
+      setFiles(Array.isArray(saved.meta?.files) ? saved.meta.files.filter((f) => f && f.id) : []);
+      setMentions(Array.isArray(saved.meta?.mentions) ? saved.meta.mentions : []);
+      setMq(null);
+      if (!parentId && typeof saved.meta?.topic === "string") {
+        setTopic(saved.meta.topic);
+      } else if (!parentId) {
+        setTopic(defaultTopic ? String(defaultTopic).replace(/^#+/, "").trim() : "");
+      }
+    },
+    [defaultTopic, parentId]
+  );
+
+  const { clearDraft: clearComposerDraft } = useDraftPersistence({
+    scopeKey: composerScopeKey,
+    userId: me?.user_id,
+    value: text,
+    meta: composerMeta,
+    enabled: Boolean(me?.user_id),
+    isDirty: (v) => Boolean(String(v || "").trim() || files.length > 0),
+    onRestore: handleRestoreComposer,
+  });
 
   const activeMentionUsers = (users || []).filter(
     (u) => u && u.user_id !== me?.user_id && !u.is_bot && u.role !== "assistant" && u.status !== "suspended" && u.status !== "pending"
@@ -482,6 +530,7 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
 
     // Play sound & optimistically update UI immediately on post click
     playSound(parentId ? "message" : "post");
+    clearComposerDraft();
     setText("");
     if (!defaultTopic) setTopic("");
     setFiles([]);
@@ -993,6 +1042,22 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply, priority
     }
   }, [p.text, p.topic, p.attachments, editing]);
 
+  const { clearDraft: clearEditPostDraft } = useDraftPersistence({
+    scopeKey: editing && p?.id ? `beranda:edit:${p.id}` : null,
+    userId: me?.user_id,
+    value: editText,
+    enabled: Boolean(editing && p?.id && me?.user_id),
+    baselineValue: p.text || "",
+    isDirty: (v) => String(v || "") !== String(p.text || ""),
+    onRestore: (saved) => {
+      if (saved && typeof saved.value === "string") {
+        setEditText(saved.value);
+      } else {
+        setEditText(p.text || "");
+      }
+    },
+  });
+
   useEffect(() => {
     if (!hasLoadedFull && Array.isArray(p.replies_preview)) {
       setReplies((prev) => {
@@ -1142,6 +1207,7 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply, priority
       updated_at: new Date().toISOString()
     };
     onChange(nextPost);
+    clearEditPostDraft();
     setEditing(false);
     playSound("success");
     toast.success(t("beranda_post_updated_toast", "Postingan berhasil diperbarui"));

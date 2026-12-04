@@ -125,14 +125,14 @@ function extractLiveCheckpointInfo(t) {
   };
 }
 
-function formatCheckpointStatus(item) {
+function formatCheckpointStatus(item, tr) {
   const total = Number(item.checkpoints_total) || 0;
   const done = Number(item.checkpoints_done) || 0;
   if (total > 0) {
     if (done >= total || item.is_done) {
       return {
-        label: `CP ${total}/${total} · Selesai`,
-        tooltip: `Semua ${total} checkpoint selesai`,
+        label: `CP ${total}/${total} · ${tr("chat_report_done", "Selesai")}`,
+        tooltip: `${tr("chat_report_cp_all_done_1", "Semua")} ${total} ${tr("chat_report_cp_all_done_2", "checkpoint selesai")}`,
         tone: "done",
       };
     }
@@ -140,52 +140,52 @@ function formatCheckpointStatus(item) {
     return {
       label: `CP ${done}/${total}${current}`,
       tooltip: item.current_checkpoint
-        ? `Checkpoint ${done} dari ${total} selesai — proses saat ini: ${item.current_checkpoint}`
-        : `Checkpoint ${done} dari ${total} selesai`,
+        ? `${tr("chat_report_cp_word", "Checkpoint")} ${done} ${tr("common_of", "dari")} ${total} ${tr("chat_report_done_lower", "selesai")} — ${tr("chat_report_cp_current", "proses saat ini:")} ${item.current_checkpoint}`
+        : `${tr("chat_report_cp_word", "Checkpoint")} ${done} ${tr("common_of", "dari")} ${total} ${tr("chat_report_done_lower", "selesai")}`,
       tone: done > 0 ? "active" : "idle",
     };
   }
   const stKey = String(item.status || "todo").toLowerCase();
-  const stLabel = item.is_done ? "Selesai" : (STATUS_FALLBACK_LABELS[stKey] || item.status || "To Do");
+  const stLabel = item.is_done ? tr("chat_report_done", "Selesai") : (STATUS_FALLBACK_LABELS[stKey] || item.status || "To Do");
   return {
     label: stLabel,
-    tooltip: `Status tugas: ${stLabel}`,
+    tooltip: `${tr("chat_report_status_tooltip", "Status tugas:")} ${stLabel}`,
     tone: item.is_done ? "done" : stKey === "in_review" || stKey === "review" ? "active" : "idle",
   };
 }
 
-function formatShortDeadline(item) {
-  if (item.is_done) return { text: "Selesai", tone: "done" };
+function formatShortDeadline(item, tr) {
+  if (item.is_done) return { text: tr("chat_report_done", "Selesai"), tone: "done" };
   if (item.is_overdue) {
     return {
-      text: item.late_duration ? `Terlambat ${item.late_duration}` : "Terlambat",
+      text: item.late_duration ? `${tr("chat_report_late", "Terlambat")} ${item.late_duration}` : tr("chat_report_late", "Terlambat"),
       tone: "overdue",
     };
   }
   if (item.is_under_6h) {
     return {
-      text: item.deadline_wib && item.deadline_wib !== "-" ? `Mepet · ${item.deadline_wib.replace(/ WIB$/i, "")}` : "Mepet (<6 jam)",
+      text: item.deadline_wib && item.deadline_wib !== "-" ? `${tr("chat_report_soon", "Mepet")} · ${item.deadline_wib.replace(/ WIB$/i, "")}` : tr("chat_report_soon_6h", "Mepet (<6 jam)"),
       tone: "soon",
     };
   }
   if (item.is_due_today) {
     return {
-      text: item.deadline_wib && item.deadline_wib !== "-" ? `Hari ini · ${item.deadline_wib.split(",")[1]?.replace(/ WIB$/i, "").trim() || item.deadline_wib}` : "Hari ini",
+      text: item.deadline_wib && item.deadline_wib !== "-" ? `${tr("common_today", "Hari ini")} · ${item.deadline_wib.split(",")[1]?.replace(/ WIB$/i, "").trim() || item.deadline_wib}` : tr("common_today", "Hari ini"),
       tone: "soon",
     };
   }
   if (item.is_due_tomorrow) {
     return {
-      text: item.deadline_wib && item.deadline_wib !== "-" ? `Besok · ${item.deadline_wib.split(",")[1]?.replace(/ WIB$/i, "").trim() || item.deadline_wib}` : "Besok",
+      text: item.deadline_wib && item.deadline_wib !== "-" ? `${tr("common_tomorrow", "Besok")} · ${item.deadline_wib.split(",")[1]?.replace(/ WIB$/i, "").trim() || item.deadline_wib}` : tr("common_tomorrow", "Besok"),
       tone: "soon",
     };
   }
   const raw = String(item.deadline_wib || "").trim();
   if (!raw || raw === "-" || /^tanpa deadline$/i.test(raw)) {
-    return { text: "Tanpa deadline", tone: "muted" };
+    return { text: tr("chat_assign_no_deadline", "Tanpa deadline"), tone: "muted" };
   }
   if (/^telat\b/i.test(raw)) {
-    return { text: raw.replace(/^telat\b/i, "Terlambat"), tone: "overdue" };
+    return { text: raw.replace(/^telat\b/i, tr("chat_report_late", "Terlambat")), tone: "overdue" };
   }
   return { text: raw.replace(/ WIB$/i, ""), tone: "normal" };
 }
@@ -1015,7 +1015,7 @@ function deriveStatsFromMetrics(metrics = []) {
   return cells.length >= 2 ? cells : null;
 }
 
-function buildCopyTextForTaskReport(report) {
+function buildCopyTextForTaskReport(report, tr) {
   const s = report.summary;
   const header = `${report.title} — ${s.progress_percent}%`;
   const metaParts = [];
@@ -1024,8 +1024,8 @@ function buildCopyTextForTaskReport(report) {
   if (s.overdue > 0) metaParts.push(`${s.overdue} terlambat`);
   if (s.due_soon > 0) metaParts.push(`${s.due_soon} mepet`);
   const rows = report.items.map((it) => {
-    const dl = formatShortDeadline(it).text;
-    const cp = formatCheckpointStatus(it).label;
+    const dl = formatShortDeadline(it, tr).text;
+    const cp = formatCheckpointStatus(it, tr).label;
     const pics = it.assignee_names?.length ? ` · PIC: ${it.assignee_names.join(", ")}` : "";
     return `• ${it.number_str} — ${it.title} (${it.progress}%) · ${it.board_name}${pics} · ${dl} · ${cp}`;
   });
@@ -1104,7 +1104,7 @@ function progressNumColorClass(tone, pct) {
  * Shared hairline KPI Stat Strip used uniformly across every Asli Assistant
  * statistics & workload card (2 to 4 columns, strict tabular-nums, zero pills).
  */
-const StatStrip = memo(function StatStrip({ stats, activeFilterKey, onSelectFilter }) {
+const StatStrip = memo(function StatStrip({ stats, activeFilterKey, onSelectFilter, tr }) {
   if (!Array.isArray(stats) || stats.length === 0) return null;
   const colsClass =
     stats.length === 1
@@ -1143,7 +1143,7 @@ const StatStrip = memo(function StatStrip({ stats, activeFilterKey, onSelectFilt
                 {cell.label}
               </span>
               {isActive && (
-                <span className="text-[9.5px] font-semibold text-brand shrink-0">Filter</span>
+                <span className="text-[9.5px] font-semibold text-brand shrink-0">{tr("common_filter", "Filter")}</span>
               )}
             </div>
             <div className={`mt-0.5 text-[15px] font-bold tracking-tight leading-snug tabular-nums ${statValueColorClass(cell.tone)}`}>
@@ -1161,7 +1161,7 @@ const StatStrip = memo(function StatStrip({ stats, activeFilterKey, onSelectFilt
   );
 });
 
-const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, userByNameLower, fullWidth = false }) {
+const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, userByNameLower, fullWidth = false, tr }) {
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1214,7 +1214,7 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
   const effectiveCtaHref =
     report.cta_href || (subjectUser?.user_id ? `/profile/${subjectUser.user_id}` : undefined);
   const effectiveCtaLabel =
-    report.cta_label || (subjectUser?.user_id ? "Buka Profil" : "Buka Tugas");
+    report.cta_label || (subjectUser?.user_id ? tr("chat_report_open_profile", "Buka Profil") : tr("chat_report_open_tasks", "Buka Tugas"));
 
   const handleSelectFilter = (key) => {
     if (!key) return;
@@ -1226,10 +1226,10 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
     try {
       await navigator.clipboard.writeText(buildCopyTextForSummaryReport(report));
       setCopied(true);
-      toast.success("Ringkasan laporan disalin");
+      toast.success(tr("chat_report_copied_ok", "Ringkasan laporan disalin"));
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.error("Gagal menyalin ringkasan");
+      toast.error(tr("chat_report_copied_err", "Gagal menyalin ringkasan"));
     }
   };
 
@@ -1275,7 +1275,7 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
               {pct}%
             </div>
             <p className="mt-1 text-[10.5px] font-medium text-sub whitespace-nowrap">
-              {report.progress_label || "Ringkasan"}
+              {report.progress_label || tr("chat_report_summary_lbl", "Ringkasan")}
             </p>
           </div>
         </div>
@@ -1306,6 +1306,7 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
         stats={resolvedStats}
         activeFilterKey={activeFilterKey}
         onSelectFilter={handleSelectFilter}
+        tr={tr}
       />
 
       {/* Interactive Executive Summary & Analysis Block for Atasan */}
@@ -1313,14 +1314,14 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
         <div className="border-t border-slate-100 dark:border-slate-800/80 bg-brand/[0.03] px-4 py-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand">
-              Ringkasan & Analisis Eksekutif
+              {tr("chat_report_exec_summary_title", "Ringkasan & Analisis Eksekutif")}
             </span>
             <button
               type="button"
               onClick={() => setShowSummary((v) => !v)}
               className="text-[11px] font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
             >
-              {showSummary ? "Sembunyikan" : "Lihat Analisis"}
+              {showSummary ? tr("chat_report_hide_analysis", "Sembunyikan") : tr("chat_report_show_analysis", "Lihat Analisis")}
             </button>
           </div>
           {showSummary && (
@@ -1365,14 +1366,14 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
       {activeFilterKey !== "all" && (
         <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 bg-surface2/60 px-4 py-1.5 text-[11px]">
           <span className="font-semibold text-sub">
-            Menampilkan {filteredRows.length} item sesuai filter KPI terpilih
+            {tr("chat_report_filter_showing_1", "Menampilkan")} {filteredRows.length} {tr("chat_report_filter_showing_2", "item sesuai filter KPI terpilih")}
           </span>
           <button
             type="button"
             onClick={() => setActiveFilterKey("all")}
             className="font-bold text-brand hover:underline cursor-pointer"
           >
-            Tampilkan Semua ({rows.length})
+            {tr("chat_report_show_all_btn", "Tampilkan Semua")} ({rows.length})
           </button>
         </div>
       )}
@@ -1382,8 +1383,8 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
         {visibleRows.length === 0 ? (
           <div className="px-4 py-3.5 text-xs text-sub">
             {activeFilterKey !== "all"
-              ? "Tidak ada item pada kategori filter KPI ini."
-              : report.empty_note || "Tidak ada data untuk ditampilkan."}
+              ? tr("chat_report_empty_filter", "Tidak ada item pada kategori filter KPI ini.")
+              : report.empty_note || tr("chat_report_empty_data", "Tidak ada data untuk ditampilkan.")}
           </div>
         ) : (
           visibleRows.map((row, idx) => {
@@ -1525,18 +1526,18 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
               {expanded ? (
                 <>
                   <ChevronUp size={13} />
-                  <span>Tampilkan lebih sedikit</span>
+                  <span>{tr("chat_report_show_less", "Tampilkan lebih sedikit")}</span>
                 </>
               ) : (
                 <>
                   <ChevronDown size={13} />
-                  <span>Lihat {hiddenCount} lainnya</span>
+                  <span>{tr("chat_report_see_more_prefix", "Lihat")} {hiddenCount} {tr("common_more", "lainnya")}</span>
                 </>
               )}
             </button>
           ) : (
             <span className="text-[11px] text-sub tabular-nums">
-              {rows.length} item ditampilkan
+              {rows.length} {tr("chat_report_items_shown", "item ditampilkan")}
             </span>
           )}
         </div>
@@ -1549,7 +1550,7 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
             data-testid="assistant-report-copy"
           >
             {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-            <span>{copied ? "Disalin" : "Salin"}</span>
+            <span>{copied ? tr("chat_report_copied_btn", "Disalin") : tr("chat_report_copy_btn", "Salin")}</span>
           </button>
           {effectiveCtaHref && (
             <button
@@ -1579,7 +1580,7 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
     [m, directReport]
   );
   const navigate = useNavigate();
-  const { tasks = [], users = [], userMap = {} } = useApp();
+  const { tasks = [], users = [], userMap = {}, t: tr } = useApp();
   const [expanded, setExpanded] = useState(false);
   const [filterMode, setFilterMode] = useState("all"); // "all" | "overdue" | "soon"
   const [copied, setCopied] = useState(false);
@@ -1768,6 +1769,7 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
         userMap={userMap}
         userByNameLower={userByNameLower}
         fullWidth={isFullWidth}
+        tr={tr}
       />
     );
   }
@@ -1804,10 +1806,10 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
   const progressLabel =
     report.progress_label ||
     (report.summary.total === 0 && report.summary.active === 0
-      ? "Kapasitas"
+      ? tr("chat_report_capacity_lbl", "Kapasitas")
       : report.summary.progress_mode === "completion"
-      ? "Penyelesaian"
-      : "Rata-rata progres");
+      ? tr("chat_report_completion_lbl", "Penyelesaian")
+      : tr("chat_report_avg_progress_lbl", "Rata-rata progres"));
 
   // Build unified 4-column StatStrip (explicit stats if supplied, else auto-derived from live summary)
   const taskStats = (() => {
@@ -1816,22 +1818,22 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
         ? report.stats.slice(0, 4)
         : [
             {
-              label: "Tugas Aktif",
+              label: tr("chat_report_stat_active", "Tugas Aktif"),
               value: String(report.summary.active),
               tone: report.summary.active === 0 ? "good" : "strong",
             },
             {
-              label: "Selesai",
+              label: tr("chat_report_done", "Selesai"),
               value: String(report.summary.done),
               tone: report.summary.done > 0 ? "good" : "strong",
             },
             {
-              label: "Terlambat",
+              label: tr("chat_report_late", "Terlambat"),
               value: String(report.summary.overdue),
               tone: report.summary.overdue > 0 ? "danger" : "good",
             },
             {
-              label: "Mepet",
+              label: tr("chat_report_soon", "Mepet"),
               value: String(report.summary.due_soon),
               tone: report.summary.due_soon > 0 ? "warn" : "good",
             },
@@ -1857,22 +1859,22 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
   const effectiveCtaHref =
     report.cta_href || (subjectUser?.user_id ? `/profile/${subjectUser.user_id}` : "/tasks");
   const effectiveCtaLabel =
-    report.cta_label || (subjectUser?.user_id ? "Buka Profil" : "Buka Tugas");
+    report.cta_label || (subjectUser?.user_id ? tr("chat_report_open_profile", "Buka Profil") : tr("chat_report_open_tasks", "Buka Tugas"));
 
   const defaultEmptyNote =
     report.summary.done === 0 && report.summary.active === 0
-      ? "Tidak ada tugas aktif saat ini — kapasitas tersedia penuh."
-      : "Semua tugas sudah selesai — tidak ada tugas aktif yang tertunda.";
+      ? tr("chat_report_empty_full_cap", "Tidak ada tugas aktif saat ini — kapasitas tersedia penuh.")
+      : tr("chat_report_empty_all_done", "Semua tugas sudah selesai — tidak ada tugas aktif yang tertunda.");
 
   const handleCopy = async () => {
     try {
-      const text = buildCopyTextForTaskReport(report);
+      const text = buildCopyTextForTaskReport(report, tr);
       await navigator.clipboard.writeText(text);
       setCopied(true);
-      toast.success("Ringkasan laporan disalin");
+      toast.success(tr("chat_report_copied_ok", "Ringkasan laporan disalin"));
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      toast.error("Gagal menyalin ringkasan");
+      toast.error(tr("chat_report_copied_err", "Gagal menyalin ringkasan"));
     }
   };
 
@@ -1945,15 +1947,16 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
         stats={taskStats}
         activeFilterKey={filterMode !== "all" ? filterMode : null}
         onSelectFilter={handleToggleFilter}
+        tr={tr}
       />
 
       {/* Active Filter Reset Strip */}
       {filterMode !== "all" && (
         <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 bg-surface2/45 px-4 py-1.5 text-[11px] text-sub">
           <span>
-            Menampilkan tugas{" "}
+            {tr("chat_report_showing_tasks_prefix", "Menampilkan tugas")}{" "}
             <strong className="text-ink">
-              {filterMode === "overdue" ? "terlambat" : "deadline mepet"}
+              {filterMode === "overdue" ? tr("chat_report_late_lower", "terlambat") : tr("chat_report_soon_lower", "deadline mepet")}
             </strong>{" "}
             ({filteredItems.length})
           </span>
@@ -1962,7 +1965,7 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
             onClick={() => setFilterMode("all")}
             className="font-semibold text-brand hover:underline underline-offset-2 cursor-pointer"
           >
-            Tampilkan semua
+            {tr("chat_report_show_all_lower", "Tampilkan semua")}
           </button>
         </div>
       )}
@@ -1972,19 +1975,19 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
         {visibleItems.length === 0 ? (
           <div className="px-4 py-3.5 text-xs text-sub">
             {filterMode !== "all"
-              ? "Tidak ada tugas pada filter ini."
+              ? tr("chat_report_empty_task_filter", "Tidak ada tugas pada filter ini.")
               : report.empty_note || defaultEmptyNote}
           </div>
         ) : (
           visibleItems.map((item, idx) => {
-            const dl = formatShortDeadline(item);
-            const cp = formatCheckpointStatus(item);
+            const dl = formatShortDeadline(item, tr);
+            const cp = formatCheckpointStatus(item, tr);
             const pics = item.pic_users || [];
             const visiblePics = pics.slice(0, 3);
             const extraPics = Math.max(0, pics.length - visiblePics.length);
             const picTooltip = item.assignee_names?.length
               ? `PIC: ${item.assignee_names.join(", ")}`
-              : "Belum ada PIC";
+              : tr("chat_report_no_pic", "Belum ada PIC");
             const dlColorClass =
               dl.tone === "overdue"
                 ? "text-rose-600 dark:text-rose-400 font-semibold"
@@ -2055,7 +2058,7 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
                     </div>
                   )}
 
-                  <div className="flex items-center gap-1.5" title={`Progres ${item.progress}%`}>
+                  <div className="flex items-center gap-1.5" title={`${tr("chat_appr_progress", "Progres")} ${item.progress}%`}>
                     <div className="h-1.5 w-9 overflow-hidden rounded-full bg-slate-200/80 dark:bg-slate-800">
                       <div
                         className={`h-full rounded-full ${
@@ -2101,18 +2104,18 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
               {expanded ? (
                 <>
                   <ChevronUp size={13} />
-                  <span>Tampilkan lebih sedikit</span>
+                  <span>{tr("chat_report_show_less", "Tampilkan lebih sedikit")}</span>
                 </>
               ) : (
                 <>
                   <ChevronDown size={13} />
-                  <span>Lihat {hiddenCount} lainnya</span>
+                  <span>{tr("chat_report_see_more_prefix", "Lihat")} {hiddenCount} {tr("common_more", "lainnya")}</span>
                 </>
               )}
             </button>
           ) : (
             <span className="text-[11px] text-sub tabular-nums">
-              {filteredItems.length} tugas ditampilkan
+              {filteredItems.length} {tr("chat_report_tasks_shown", "tugas ditampilkan")}
             </span>
           )}
         </div>
@@ -2125,7 +2128,7 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
             data-testid="assistant-report-copy"
           >
             {copied ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-            <span>{copied ? "Disalin" : "Salin"}</span>
+            <span>{copied ? tr("chat_report_copied_btn", "Disalin") : tr("chat_report_copy_btn", "Salin")}</span>
           </button>
           {effectiveCtaHref && (
             <button

@@ -9,14 +9,14 @@ import { playSound } from "../../lib/sound";
 import { updateMessageInCache } from "../../lib/workspaceCaches";
 
 const PRIORITY_META = {
-  urgent: { label: "Mendesak", cls: "text-rose-600 dark:text-rose-400" },
-  high: { label: "Tinggi", cls: "text-amber-600 dark:text-amber-400" },
-  medium: { label: "Sedang", cls: "text-sky-600 dark:text-sky-400" },
-  low: { label: "Rendah", cls: "text-slate-500 dark:text-slate-400" },
+  urgent: { labelKey: "chat_assign_prio_urgent", label: "Mendesak", cls: "text-rose-600 dark:text-rose-400" },
+  high: { labelKey: "chat_assign_prio_high", label: "Tinggi", cls: "text-amber-600 dark:text-amber-400" },
+  medium: { labelKey: "chat_assign_prio_medium", label: "Sedang", cls: "text-sky-600 dark:text-sky-400" },
+  low: { labelKey: "chat_assign_prio_low", label: "Rendah", cls: "text-slate-500 dark:text-slate-400" },
 };
 
-function formatDeadlineLabel(iso) {
-  if (!iso) return "Tanpa deadline";
+function formatDeadlineLabel(iso, tr) {
+  if (!iso) return tr("chat_assign_no_deadline", "Tanpa deadline");
   try {
     return fmtDate(iso, "d MMM yyyy, HH:mm");
   } catch {
@@ -26,7 +26,7 @@ function formatDeadlineLabel(iso) {
 
 const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m }) {
   const navigate = useNavigate();
-  const { me, userMap, subscribe } = useApp();
+  const { me, userMap, subscribe, t: tr } = useApp();
   const [info, setInfo] = useState(() => m.task_assignment || {});
   const [busy, setBusy] = useState(false);
   const [showRejectBox, setShowRejectBox] = useState(false);
@@ -51,8 +51,8 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
   const isCancelled = status === "cancelled";
 
   const isTargetAssignee = Boolean(me?.user_id && info.assignee_id && me.user_id === info.assignee_id);
-  const inviterUser = (info.invited_by && userMap?.[info.invited_by]) || { name: info.invited_by_name || "Rekan Kerja" };
-  const assigneeUser = (info.assignee_id && userMap?.[info.assignee_id]) || { name: info.assignee_name || "Anggota Tim" };
+  const inviterUser = (info.invited_by && userMap?.[info.invited_by]) || { name: info.invited_by_name || tr("common_colleague", "Rekan Kerja") };
+  const assigneeUser = (info.assignee_id && userMap?.[info.assignee_id]) || { name: info.assignee_name || tr("common_team_member", "Anggota Tim") };
   const prKey = String(info.priority || "medium").toLowerCase();
   const prMeta = PRIORITY_META[prKey] || PRIORITY_META.medium;
 
@@ -73,12 +73,12 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
     : "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300";
 
   const statusLabel = isAccepted
-    ? "Diterima"
+    ? tr("chat_assign_status_accepted", "Diterima")
     : isRejected
-    ? "Ditolak"
+    ? tr("chat_assign_status_rejected", "Ditolak")
     : isCancelled
-    ? "Dibatalkan"
-    : "Menunggu Konfirmasi";
+    ? tr("chat_assign_status_cancelled", "Dibatalkan")
+    : tr("chat_assign_status_pending", "Menunggu Konfirmasi");
 
   const respond = async (decision, noteText = "") => {
     if (busy || !info.task_id) return;
@@ -106,15 +106,15 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
       setRejectNote("");
       if (decision === "accept") {
         playSound("task_done");
-        toast.success(`Tugas ${info.number_str || ""} diterima dan kini aktif atas nama Anda.`);
+        toast.success(`${tr("chat_assign_toast_accept_prefix", "Tugas")} ${info.number_str || ""} ${tr("chat_assign_toast_accept_suffix", "diterima dan kini aktif atas nama Anda.")}`);
       } else {
         playSound("click");
-        toast.info(`Penugasan ${info.number_str || ""} ditolak.`);
+        toast.info(`${tr("chat_assign_toast_reject_prefix", "Penugasan")} ${info.number_str || ""} ${tr("chat_assign_toast_reject_suffix", "ditolak.")}`);
       }
     } catch (e) {
       setInfo(prevInfo);
       updateMessageInCache({ ...m, task_assignment: prevInfo });
-      toast.error(errMsg(e, "Gagal memproses konfirmasi tugas"));
+      toast.error(errMsg(e, tr("chat_assign_toast_err", "Gagal memproses konfirmasi tugas")));
     } finally {
       setBusy(false);
     }
@@ -133,7 +133,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className="text-[10.5px] font-extrabold uppercase tracking-wider text-sub">
-              Approval Penugasan
+              {tr("chat_assign_header", "Approval Penugasan")}
             </span>
             {info.number_str && (
               <span className="text-[11px] font-bold text-ink/75 tabular-nums">
@@ -153,7 +153,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
         </div>
 
         <h4 className="mt-1.5 text-[15px] font-bold leading-snug tracking-tight text-ink">
-          {info.title || "Tugas Baru"}
+          {info.title || tr("chat_assign_new_task", "Tugas Baru")}
         </h4>
         {info.description && (
           <p className="mt-1 text-[12px] leading-relaxed text-sub line-clamp-2">
@@ -166,48 +166,48 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
       <div className="grid grid-cols-2 gap-px border-t border-slate-100 dark:border-slate-800/80 bg-slate-100 dark:bg-slate-800/80">
         <div className="bg-surface px-4 py-2.5 min-w-0">
           <span className="block text-[10px] font-bold uppercase tracking-wider text-sub">
-            Ditugaskan oleh
+            {tr("chat_assign_by", "Ditugaskan oleh")}
           </span>
           <div className="mt-1 flex items-center gap-1.5 min-w-0">
             <Avatar user={inviterUser} size={18} showStatus={false} ringDeadline={false} />
             <span className="truncate text-[12px] font-semibold text-ink">
-              {inviterUser?.name || info.invited_by_name || "Rekan Kerja"}
+              {inviterUser?.name || info.invited_by_name || tr("common_colleague", "Rekan Kerja")}
             </span>
           </div>
         </div>
 
         <div className="bg-surface px-4 py-2.5 min-w-0">
           <span className="block text-[10px] font-bold uppercase tracking-wider text-sub">
-            Board / Divisi
+            {tr("chat_assign_board_div", "Board / Divisi")}
           </span>
           <div className="mt-1 flex items-center gap-1.5 min-w-0">
             <Layers size={13} className="shrink-0 text-sub" />
             <span className="truncate text-[12px] font-semibold text-ink">
-              {info.board_name || info.department || "Workspace"}
+              {info.board_name || info.department || tr("common_workspace", "Workspace")}
             </span>
           </div>
         </div>
 
         <div className="bg-surface px-4 py-2.5 min-w-0">
           <span className="block text-[10px] font-bold uppercase tracking-wider text-sub">
-            Prioritas
+            {tr("chat_assign_priority", "Prioritas")}
           </span>
           <div className="mt-1 flex items-center gap-1.5 min-w-0">
             <Flag size={12} className={`shrink-0 ${prMeta.cls}`} />
             <span className={`truncate text-[12px] font-semibold ${prMeta.cls}`}>
-              {prMeta.label}
+              {tr(prMeta.labelKey, prMeta.label)}
             </span>
           </div>
         </div>
 
         <div className="bg-surface px-4 py-2.5 min-w-0">
           <span className="block text-[10px] font-bold uppercase tracking-wider text-sub">
-            Deadline
+            {tr("chat_assign_deadline", "Deadline")}
           </span>
           <div className="mt-1 flex items-center gap-1.5 min-w-0">
             <Calendar size={12} className="shrink-0 text-sub" />
             <span className="truncate text-[12px] font-semibold text-ink tabular-nums">
-              {formatDeadlineLabel(info.deadline)}
+              {formatDeadlineLabel(info.deadline, tr)}
             </span>
           </div>
         </div>
@@ -226,7 +226,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && !busy) respond("reject", rejectNote);
                   }}
-                  placeholder="Alasan penolakan (opsional)..."
+                  placeholder={tr("chat_assign_reject_ph", "Alasan penolakan (opsional)...")}
                   maxLength={300}
                   autoFocus
                   className="h-9 w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-surface2/60 px-3 text-xs text-ink placeholder:text-sub outline-none focus:border-rose-400"
@@ -241,7 +241,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
                     data-testid="task-assign-confirm-reject"
                   >
                     <X size={14} strokeWidth={2.5} />
-                    <span>Konfirmasi Tolak</span>
+                    <span>{tr("chat_assign_confirm_reject_btn", "Konfirmasi Tolak")}</span>
                   </button>
                   <button
                     type="button"
@@ -252,14 +252,14 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
                     }}
                     className="flex h-9 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-surface hover:bg-surface2 text-xs font-semibold text-sub transition-colors cursor-pointer"
                   >
-                    Batal
+                    {tr("common_cancel", "Batal")}
                   </button>
                 </div>
               </div>
             ) : (
               <div className="space-y-2">
                 <p className="text-[11.5px] text-sub leading-relaxed">
-                  Tugas akan aktif atas nama Anda di board setelah Anda mengklik <strong className="font-semibold text-ink">Terima Tugas</strong>.
+                  {tr("chat_assign_prompt", "Konfirmasi penerimaan tugas ini agar penugasan atas nama Anda terkonfirmasi aktif (atau tolak jika tidak sesuai).")}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -270,7 +270,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
                     data-testid={`task-assign-accept-${info.invite_id || m.id}`}
                   >
                     <Check size={14} strokeWidth={2.6} />
-                    <span>Terima Tugas</span>
+                    <span>{tr("chat_assign_accept_btn", "Terima Tugas")}</span>
                   </button>
                   <button
                     type="button"
@@ -280,7 +280,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
                     data-testid={`task-assign-reject-${info.invite_id || m.id}`}
                   >
                     <X size={14} strokeWidth={2.5} />
-                    <span>Tolak</span>
+                    <span>{tr("chat_assign_reject_btn", "Tolak")}</span>
                   </button>
                 </div>
               </div>
@@ -289,17 +289,17 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
             <div className="flex items-start gap-2 text-[11.5px] text-sub leading-relaxed">
               <Clock size={14} className="mt-0.5 shrink-0 text-amber-500" />
               <span>
-                Menunggu <strong className="font-semibold text-ink">{assigneeUser?.name || info.assignee_name || "penerima"}</strong> menerima atau menolak penugasan. Kartu tugas tetap ada tanpa nama PIC sampai diterima.
+                {tr("chat_assign_waiting_prefix", "Menunggu")} <strong className="font-semibold text-ink">{assigneeUser?.name || info.assignee_name || tr("chat_assign_recipient_fallback", "penerima")}</strong> {tr("chat_assign_waiting_suffix", "menerima atau menolak penugasan. Nama PIC sudah tampil dengan tanda menunggu konfirmasi.")}
               </span>
             </div>
           )
         ) : isAccepted ? (
           <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/70 dark:bg-emerald-950/30 px-3 py-2 text-[12px] font-semibold text-emerald-700 dark:text-emerald-300">
-            ✓ Diterima oleh {assigneeUser?.name || info.assignee_name} · Tugas kini aktif atas nama {assigneeUser?.name || info.assignee_name}
+            ✓ {tr("chat_assign_accepted_by", "Diterima oleh")} {assigneeUser?.name || info.assignee_name} · {tr("chat_assign_accepted_active_for", "Tugas kini aktif atas nama")} {assigneeUser?.name || info.assignee_name}
           </div>
         ) : isRejected ? (
           <div className="rounded-xl border border-rose-200/80 dark:border-rose-800/60 bg-rose-50/70 dark:bg-rose-950/30 px-3 py-2 text-[12px] font-semibold text-rose-700 dark:text-rose-300">
-            <div>✕ Penugasan ditolak oleh {assigneeUser?.name || info.assignee_name}</div>
+            <div>✕ {tr("chat_assign_rejected_by", "Penugasan ditolak oleh")} {assigneeUser?.name || info.assignee_name}</div>
             {info.note && (
               <p className="mt-1 text-[11px] font-normal italic text-rose-600/90 dark:text-rose-300/90">
                 "{info.note}"
@@ -308,7 +308,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
           </div>
         ) : (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-surface2/60 px-3 py-2 text-[12px] font-medium text-sub">
-            Undangan penugasan ini telah dibatalkan.
+            {tr("chat_assign_cancelled_note", "Undangan penugasan ini telah dibatalkan.")}
           </div>
         )}
       </div>
@@ -317,7 +317,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
       {info.task_id && (
         <div className="flex items-center justify-between border-t border-slate-100 dark:border-slate-800/80 bg-surface2/35 px-4 py-2">
           <span className="text-[11px] text-sub truncate">
-            {isAccepted ? "Tugas aktif di board" : isPending ? "Tinjau detail sebelum konfirmasi" : "Kartu tugas di workspace"}
+            {isAccepted ? tr("chat_assign_footer_active", "Tugas aktif di board") : isPending ? tr("chat_assign_footer_pending", "Tinjau detail sebelum konfirmasi") : tr("chat_assign_footer_card", "Kartu tugas di workspace")}
           </span>
           <button
             type="button"
@@ -325,7 +325,7 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
             className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold text-brand hover:bg-soft-red transition-colors whitespace-nowrap cursor-pointer"
             data-testid={`task-assign-open-${info.invite_id || m.id}`}
           >
-            <span>Lihat Tugas</span>
+            <span>{tr("chat_assign_view_task", "Lihat Tugas")}</span>
             <ArrowUpRight size={13} />
           </button>
         </div>

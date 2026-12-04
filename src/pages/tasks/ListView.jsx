@@ -7,7 +7,7 @@ import { PRIORITY, fmtDate, Avatar, AvatarStack, getTaskCompliance, getTaskCompl
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
 import { TaskCard } from "./Board";
-import { ItemPicker, ItemChip, getItemMeta, getItemTypesForDivision, itemStyle } from "./fields";
+import { ItemPicker, ItemChip, getItemMeta, getItemTypesForDivision, itemStyle, getPendingAssigneeIdSet } from "./fields";
 import { getBoardAssigneeScope } from "./boardScope";
 
 const MONTH_OPTIONS = [
@@ -373,15 +373,17 @@ const Cell = memo(function Cell({
       );
     }
     case "assignee_id": {
+      const pendingSet = getPendingAssigneeIdSet(taskItem);
       if (cp) {
         const effUids = getEffectiveCheckpointAssignees(cp, taskItem);
         const cpUid = cp.assignee_id || effUids[0] || null;
         const cpUser = cpUid ? userMap[cpUid] : null;
         const isInherited = !cp.assignee_id && !cp.unassigned && effUids.length > 0;
+        const hasPendingCp = effUids.some((id) => pendingSet.has(String(id)));
         return (
           <LazyPopover
             triggerClassName="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none"
-            triggerTitle={`PIC Tahap ${row.cpIndex + 1}: ${cp.title}${isInherited ? " · Otomatis dari Assignee" : ""}`}
+            triggerTitle={`PIC Tahap ${row.cpIndex + 1}: ${cp.title}${isInherited ? " · Otomatis dari Assignee" : ""}${hasPendingCp ? " · Menunggu konfirmasi DM" : ""}`}
             triggerTestId={`sheet-name-${row.rowKey}`}
             triggerChildren={
               <>
@@ -389,14 +391,34 @@ const Cell = memo(function Cell({
                   {effUids.length > 1 && isInherited ? (
                     <>
                       <AvatarStack ids={effUids} max={2} size={18} />
-                      <span className="truncate font-medium">
-                        {effUids.map((id) => userMap[id]?.name?.split(" ")[0]).filter(Boolean).join(", ")}
+                      <span className="truncate">
+                        {effUids.map((id, idx) => {
+                          const first = userMap[id]?.name?.split(" ")[0];
+                          if (!first) return null;
+                          const isPend = pendingSet.has(String(id));
+                          return (
+                            <span key={id}>
+                              {idx > 0 && <span className="text-sub">, </span>}
+                              <span className={isPend ? "text-amber-600 dark:text-amber-400 font-semibold" : "text-ink font-medium"}>
+                                {first}
+                              </span>
+                            </span>
+                          );
+                        })}
                       </span>
                     </>
                   ) : cpUser ? (
                     <>
                       <Avatar user={cpUser} size={18} showStatus={false} ringDeadline={false} />
-                      <span className="truncate font-medium">{cpUser.name?.split(" ")[0] || cpUser.name}</span>
+                      <span
+                        className={`truncate ${
+                          pendingSet.has(String(cpUid))
+                            ? "text-amber-600 dark:text-amber-400 font-semibold"
+                            : "text-ink font-medium"
+                        }`}
+                      >
+                        {cpUser.name?.split(" ")[0] || cpUser.name}
+                      </span>
                     </>
                   ) : (
                     <span className="text-sub">-</span>
@@ -433,6 +455,7 @@ const Cell = memo(function Cell({
                   ) : (
                     scopedAssignUsers.map((u) => {
                       const on = cpUid === u.user_id;
+                      const isPend = on && pendingSet.has(String(u.user_id));
                       return (
                         <button
                           key={u.user_id}
@@ -449,11 +472,18 @@ const Cell = memo(function Cell({
                             patch(taskItem, patchBody);
                           }}
                           className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer ${
-                            on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                            isPend
+                              ? "bg-amber-50/80 font-bold text-amber-600 dark:bg-amber-950/30 dark:text-amber-400"
+                              : on
+                              ? "bg-surface2 font-bold text-ink"
+                              : "hover:bg-surface2 text-ink"
                           }`}
                         >
-                          <span className="truncate">{u.name}</span>
-                          {on && <span className="text-brand font-bold text-xs">✓</span>}
+                          <span className="truncate">
+                            {u.name}
+                            {isPend && <span className="ml-1 text-[10px] font-medium opacity-85">· Menunggu</span>}
+                          </span>
+                          {on && <span className={`font-bold text-xs ${isPend ? "text-amber-600 dark:text-amber-400" : "text-brand"}`}>✓</span>}
                         </button>
                       );
                     })
@@ -466,9 +496,14 @@ const Cell = memo(function Cell({
       }
 
       const uids = getAssigneeIds(taskItem);
+      const pendingNames = uids
+        .filter((id) => pendingSet.has(String(id)))
+        .map((id) => userMap[id]?.name?.split(" ")[0])
+        .filter(Boolean);
       return (
         <LazyPopover
           triggerClassName="flex h-7 w-full min-w-0 items-center justify-between gap-1.5 rounded-full border border-transparent bg-surface2 px-2.5 text-left text-xs hover:border-brand/40 transition-colors duration-100 cursor-pointer outline-none focus:outline-none focus:ring-0"
+          triggerTitle={pendingNames.length > 0 ? `Menunggu konfirmasi DM: ${pendingNames.join(", ")}` : undefined}
           triggerTestId={`sheet-name-${taskItem.id}`}
           triggerChildren={
             <>
@@ -476,8 +511,20 @@ const Cell = memo(function Cell({
                 {uids.length > 0 ? (
                   <>
                     <AvatarStack ids={uids} max={2} size={18} />
-                    <span className="truncate font-medium">
-                      {uids.map((id) => userMap[id]?.name?.split(" ")[0]).filter(Boolean).join(", ")}
+                    <span className="truncate">
+                      {uids.map((id, idx) => {
+                        const first = userMap[id]?.name?.split(" ")[0];
+                        if (!first) return null;
+                        const isPend = pendingSet.has(String(id));
+                        return (
+                          <span key={id}>
+                            {idx > 0 && <span className="text-sub">, </span>}
+                            <span className={isPend ? "text-amber-600 dark:text-amber-400 font-semibold" : "text-ink font-medium"}>
+                              {first}
+                            </span>
+                          </span>
+                        );
+                      })}
                     </span>
                   </>
                 ) : (
@@ -498,6 +545,7 @@ const Cell = memo(function Cell({
                 ) : (
                   scopedAssignUsers.map((u) => {
                     const on = uids.includes(u.user_id);
+                    const isPend = on && pendingSet.has(String(u.user_id));
                     return (
                       <button
                         key={u.user_id}
@@ -519,11 +567,18 @@ const Cell = memo(function Cell({
                           patch(taskItem, patchBody);
                         }}
                         className={`flex w-full items-center justify-between rounded-xl px-2 py-1.5 text-xs transition-colors cursor-pointer outline-none focus:outline-none ${
-                          on ? "bg-brand/10 font-bold text-brand" : "hover:bg-surface2 text-ink"
+                          isPend
+                            ? "bg-amber-50/80 font-bold text-amber-600 dark:bg-amber-950/30 dark:text-amber-400"
+                            : on
+                            ? "bg-surface2 font-bold text-ink"
+                            : "hover:bg-surface2 text-ink"
                         }`}
                       >
-                        <span className="truncate">{u.name}</span>
-                        {on && <span className="text-brand font-bold text-xs">✓</span>}
+                        <span className="truncate">
+                          {u.name}
+                          {isPend && <span className="ml-1 text-[10px] font-medium opacity-85">· Menunggu</span>}
+                        </span>
+                        {on && <span className={`font-bold text-xs ${isPend ? "text-amber-600 dark:text-amber-400" : "text-brand"}`}>✓</span>}
                       </button>
                     );
                   })
@@ -1093,24 +1148,57 @@ const ListView = memo(function ListView({
   const visible = cols.filter((c) => !(cfg.hidden || []).includes(c[0]));
   const total = 4 + visible.reduce((s, c) => s + c[2], 0);
   const patch = useCallback(async (taskObj, body) => {
-    const involvesAssigneeChange =
-      body.assignee_ids !== undefined || body.assignee_id !== undefined || body.checkpoints !== undefined;
-    if (!involvesAssigneeChange) {
-      onPatchTask?.(taskObj.id, body);
+    const optimisticPatch = { ...body };
+    if (body.assignee_ids !== undefined || body.assignee_id !== undefined || body.checkpoints !== undefined) {
+      const prevAssignees = Array.isArray(taskObj.assignee_ids) && taskObj.assignee_ids.length
+        ? taskObj.assignee_ids
+        : (taskObj.assignee_id ? [taskObj.assignee_id] : []);
+      const prevCpPics = (Array.isArray(taskObj.checkpoints) ? taskObj.checkpoints : [])
+        .map((c) => c?.assignee_id)
+        .filter(Boolean);
+      const prevAssignedSet = new Set([...prevAssignees, ...prevCpPics].map(String));
+
+      const nextAssignees = body.assignee_ids !== undefined
+        ? (Array.isArray(body.assignee_ids) ? body.assignee_ids.filter(Boolean) : [])
+        : body.assignee_id !== undefined
+        ? (body.assignee_id ? [body.assignee_id] : [])
+        : prevAssignees;
+      const nextCps = Array.isArray(body.checkpoints) ? body.checkpoints : (taskObj.checkpoints || []);
+      const nextCpPics = nextCps.map((c) => c?.assignee_id).filter(Boolean);
+      const nextAllAssignedSet = new Set([...nextAssignees, ...nextCpPics].map(String));
+
+      const existingPending = Array.isArray(taskObj.pending_assignees) ? taskObj.pending_assignees : [];
+      const nextPending = existingPending.filter((p) => {
+        if (!p) return false;
+        if (p.status !== "pending") return true;
+        return nextAllAssignedSet.has(String(p.user_id));
+      });
+      nextAllAssignedSet.forEach((uid) => {
+        if (uid !== me?.user_id && !prevAssignedSet.has(uid) && !nextPending.some((p) => p && p.user_id === uid && p.status === "pending")) {
+          nextPending.push({
+            id: `opt_${uid}`,
+            user_id: uid,
+            name: userMap?.[uid]?.name || "Anggota",
+            status: "pending",
+          });
+        }
+      });
+      optimisticPatch.pending_assignees = nextPending;
     }
+    onPatchTask?.(taskObj.id, optimisticPatch);
     try {
       const { data } = await api.patch(`/tasks/${taskObj.id}`, body);
       if (data) onPatchTask?.(taskObj.id, data);
       const invited = Array.isArray(data?.newly_invited_assignees) ? data.newly_invited_assignees : [];
       if (invited.length > 0) {
         const names = invited.map((x) => x.name).filter(Boolean).join(", ");
-        toast.info(`Konfirmasi penugasan telah dikirim melalui pesan langsung ke ${names}. Nama PIC akan aktif setelah disetujui.`);
+        toast.info(`PIC ditambahkan (${names}). Konfirmasi penugasan telah dikirim via pesan langsung.`);
       }
     } catch (e) {
       toast.error(errMsg(e));
       reload();
     }
-  }, [onPatchTask, reload]);
+  }, [onPatchTask, reload, me?.user_id, userMap]);
 
   const humanUsers = useMemo(
     () => users.filter((u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
@@ -1130,14 +1218,15 @@ const ListView = memo(function ListView({
         boardId: taskItem.board_id,
         projectId: taskItem.project_id,
         department: taskItem.department,
-        users
+        users,
+        tr: t
       });
       const idSet = new Set(assigneeScope.ids);
       const scopedAssignUsers = humanUsers.filter((u) => idSet.has(u.user_id));
       map.set(sKey, { assigneeScope, scopedAssignUsers });
     });
     return map;
-  }, [tasks, boards, users, humanUsers]);
+  }, [tasks, boards, users, humanUsers, t]);
 
   const expandedRows = useMemo(() => {
     const out = [];
@@ -1263,7 +1352,7 @@ const ListView = memo(function ListView({
 
   const toggleSel = (id) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   const addRow = async (key, title) => {
-    const rowScope = getBoardAssigneeScope({ boards, boardId, projectId, users });
+    const rowScope = getBoardAssigneeScope({ boards, boardId, projectId, users, tr: t });
     const body = { title, ...(boardId ? { board_id: boardId } : {}), ...(projectId ? { project_id: projectId } : {}) };
     if (groupBy === "status") body.status = key;
     if (groupBy === "assignee" && key !== "none") {

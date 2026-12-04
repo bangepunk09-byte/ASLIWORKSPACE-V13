@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Pencil, Check, X, RotateCcw } from "lucide-react";
 import { getSmartLinkProviderMeta } from "./SmartLinkChip";
+import { useApp } from "../context/AppContext";
 import {
   detectSmartLinkMeta,
   extractPlainUrlInfo,
@@ -22,6 +23,7 @@ export function SmartLinkTabPrompt({
   onRenamePending,
   className = "",
 }) {
+  const { t: tr } = useApp();
   const [editing, setEditing] = useState(false);
   const [draftLabel, setDraftLabel] = useState("");
 
@@ -45,11 +47,11 @@ export function SmartLinkTabPrompt({
     >
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
         <span className="text-[11px] font-medium text-sub whitespace-nowrap">
-          Tekan{" "}
+          {tr("common_smartlink_press", "Tekan")}{" "}
           <kbd className="rounded border border-slate-300 dark:border-slate-600 bg-surface2 px-1 py-0.5 font-mono text-[10px] font-bold text-ink">
             Tab
           </kbd>{" "}
-          untuk ganti jadi chip:
+          {tr("common_smartlink_to_chip", "untuk ganti jadi chip:")}
         </span>
 
         {editing ? (
@@ -73,7 +75,7 @@ export function SmartLinkTabPrompt({
                   setEditing(false);
                 }
               }}
-              placeholder="Nama file / dokumen..."
+              placeholder={tr("common_smartlink_name_ph", "Nama file / dokumen...")}
               className="h-5 w-40 bg-transparent text-xs font-semibold text-ink outline-none"
             />
             <button
@@ -85,7 +87,7 @@ export function SmartLinkTabPrompt({
                 onConvert?.(next);
               }}
               className="flex h-5 w-5 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 cursor-pointer"
-              title="Simpan & Ubah ke Chip"
+              title={tr("common_smartlink_save_convert", "Simpan & Ubah ke Chip")}
             >
               <Check size={12} />
             </button>
@@ -94,7 +96,7 @@ export function SmartLinkTabPrompt({
           <button
             type="button"
             onClick={() => onConvert?.(activeLabel)}
-            title={`Klik atau tekan Tab untuk ubah link jadi "${activeLabel}"`}
+            title={`${tr("common_smartlink_convert_hint", "Klik atau tekan Tab untuk ubah link jadi")} "${activeLabel}"`}
             className="inline-flex max-w-[230px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-surface2 px-2 py-0.5 text-[11px] font-bold text-ink hover:border-brand/50 hover:text-brand transition-colors cursor-pointer"
             data-testid="smart-link-tab-convert-btn"
           >
@@ -104,10 +106,10 @@ export function SmartLinkTabPrompt({
         )}
 
         {pending.resolving ? (
-          <span className="text-[10px] text-sub italic">Membaca judul…</span>
+          <span className="text-[10px] text-sub italic">{tr("common_smartlink_reading_title", "Membaca judul…")}</span>
         ) : pending.isPrivateFallback ? (
           <span className="text-[10px] text-sub">
-            (Akses terbatas · bisa edit nama)
+            {tr("common_smartlink_private_hint", "(Akses terbatas · bisa edit nama)")}
           </span>
         ) : null}
       </div>
@@ -121,10 +123,10 @@ export function SmartLinkTabPrompt({
               setEditing(true);
             }}
             className="inline-flex h-6 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
-            title="Edit nama chip sebelum diubah"
+            title={tr("common_smartlink_edit_before", "Edit nama chip sebelum diubah")}
           >
             <Pencil size={11} />
-            <span className="hidden sm:inline">Edit Nama</span>
+            <span className="hidden sm:inline">{tr("common_smartlink_edit_name", "Edit Nama")}</span>
           </button>
         )}
         <button
@@ -132,13 +134,13 @@ export function SmartLinkTabPrompt({
           onClick={() => onConvert?.(activeLabel)}
           className="inline-flex h-6 items-center rounded-lg bg-brand/10 px-2 text-[11px] font-bold text-brand hover:bg-brand/15 transition-colors cursor-pointer whitespace-nowrap"
         >
-          Ubah (Tab)
+          {tr("common_smartlink_convert_tab", "Ubah (Tab)")}
         </button>
         <button
           type="button"
           onClick={() => onDismiss?.()}
-          title="Abaikan (Esc)"
-          aria-label="Abaikan"
+          title={tr("common_smartlink_dismiss_title", "Abaikan (Esc)")}
+          aria-label={tr("common_smartlink_dismiss_aria", "Abaikan")}
           className="flex h-6 w-6 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
         >
           <X size={12} />
@@ -153,6 +155,7 @@ export function SmartLinkTabPrompt({
  * allowing 1-click rename or revert to raw URL without manually editing markdown brackets.
  */
 export function DraftSmartChipsBar({ text, onChangeText, className = "" }) {
+  const { t: tr } = useApp();
   const chips = extractSmartLinksFromText(text);
   const [editingIdx, setEditingIdx] = useState(null);
   const [draft, setDraft] = useState("");
@@ -164,7 +167,7 @@ export function DraftSmartChipsBar({ text, onChangeText, className = "" }) {
       className={`flex flex-wrap items-center gap-1.5 text-[11px] ${className}`}
       data-testid="draft-smart-chips-bar"
     >
-      <span className="font-semibold text-sub">Link chip:</span>
+      <span className="font-semibold text-sub">{tr("common_smartlink_chip_prefix", "Link chip:")}</span>
       {chips.map((c, idx) => {
         const { Icon, iconCls } = getSmartLinkProviderMeta(c.provider);
         const isEditing = editingIdx === idx;
@@ -201,7 +204,7 @@ export function DraftSmartChipsBar({ text, onChangeText, className = "" }) {
                 type="button"
                 onClick={save}
                 className="flex h-4 w-4 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 cursor-pointer"
-                title="Simpan nama"
+                title={tr("common_smartlink_save_name", "Simpan nama")}
               >
                 <Check size={11} />
               </button>
@@ -209,7 +212,7 @@ export function DraftSmartChipsBar({ text, onChangeText, className = "" }) {
                 type="button"
                 onClick={() => setEditingIdx(null)}
                 className="flex h-4 w-4 items-center justify-center rounded text-sub hover:bg-surface2 cursor-pointer"
-                title="Batal"
+                title={tr("common_cancel", "Batal")}
               >
                 <X size={11} />
               </button>
@@ -229,7 +232,7 @@ export function DraftSmartChipsBar({ text, onChangeText, className = "" }) {
                 setDraft(c.label);
                 setEditingIdx(idx);
               }}
-              title="Edit nama chip"
+              title={tr("common_smartlink_edit_chip", "Edit nama chip")}
               className="ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-sub hover:bg-surface hover:text-brand cursor-pointer"
             >
               <Pencil size={10} />
@@ -237,7 +240,7 @@ export function DraftSmartChipsBar({ text, onChangeText, className = "" }) {
             <button
               type="button"
               onClick={() => onChangeText?.(revertSmartLinkInText(text, c.raw))}
-              title="Kembalikan ke URL penuh"
+              title={tr("common_smartlink_revert_url", "Kembalikan ke URL penuh")}
               className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-sub hover:bg-surface hover:text-rose-600 cursor-pointer"
             >
               <RotateCcw size={10} />

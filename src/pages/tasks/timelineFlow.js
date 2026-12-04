@@ -37,8 +37,8 @@ export function fmtShortDay(d) {
   }
 }
 
-export function firstName(user) {
-  if (!user?.name) return "Tanpa PIC";
+export function firstName(user, tr = (_k, fb) => fb) {
+  if (!user?.name) return tr("timeline_flow_no_pic", "Tanpa PIC");
   return String(user.name).trim().split(/\s+/)[0];
 }
 
@@ -51,7 +51,7 @@ function collectTaskAssigneeIds(task, userMap) {
   return validKnown.length > 0 ? validKnown : uniq;
 }
 
-export function analyzeTaskFlow(task, userMap = {}, todayDayInput = null) {
+export function analyzeTaskFlow(task, userMap = {}, todayDayInput = null, tr = (_k, fb) => fb) {
   const todayDay = todayDayInput || toDayDate(new Date());
   const isTaskDone = task.status === "done";
   const taskStart = toDayDate(task.start_date) || toDayDate(task.created_at) || toDayDate(task.deadline) || todayDay;
@@ -77,7 +77,7 @@ export function analyzeTaskFlow(task, userMap = {}, todayDayInput = null) {
     return {
       ...c,
       id: c.id || `cp_${idx}`,
-      title: c.title || `Tahap ${idx + 1}`,
+      title: c.title || `${tr("timeline_flow_stage", "Tahap")} ${idx + 1}`,
       assignee_id: c.assignee_id || (!c.unassigned ? defaultPicId : null),
       deadline: c.deadline || "",
       done: !!c.done,
@@ -153,33 +153,35 @@ export function analyzeTaskFlow(task, userMap = {}, todayDayInput = null) {
       : (!cp.unassigned ? taskPicIds : []);
     const picUser = stagePicIds.map((id) => userMap?.[id]).find(Boolean) || null;
     const picUsers = stagePicIds.map((id) => userMap?.[id]).filter(Boolean);
-    const picName = picUsers.length > 0 ? picUsers.map((u) => u.name).join(", ") : "Belum ada PIC";
-    const picShort = picUser ? firstName(picUser) : "Tanpa PIC";
+    const picName = picUsers.length > 0 ? picUsers.map((u) => u.name).join(", ") : tr("timeline_flow_unassigned_pic", "Belum ada PIC");
+    const picShort = picUser ? firstName(picUser, tr) : tr("timeline_flow_no_pic", "Tanpa PIC");
 
     const downstreamWaiting = cps.slice(i + 1).filter((x) => !x.done);
     const nextBlocked = downstreamWaiting[0] || null;
     const nextPicUser = nextBlocked?.assignee_id ? userMap?.[nextBlocked.assignee_id] : null;
 
+    const hrUnit = tr("timeline_flow_day_short", "hr");
+    const issueUnit = tr("timeline_flow_issue_unit", "kendala");
     const reasonParts = [];
-    if (overdueDays > 0) reasonParts.push(`Telat ${overdueDays} hr`);
-    if (issueCount > 0) reasonParts.push(`${issueCount} kendala`);
-    if (isStalled && overdueDays === 0) reasonParts.push(`Mandek ${daysInStage} hr`);
+    if (overdueDays > 0) reasonParts.push(`${tr("timeline_flow_late_short", "Telat")} ${overdueDays} ${hrUnit}`);
+    if (issueCount > 0) reasonParts.push(`${issueCount} ${issueUnit}`);
+    if (isStalled && overdueDays === 0) reasonParts.push(`${tr("timeline_flow_stalled_short", "Mandek")} ${daysInStage} ${hrUnit}`);
     const shortReason = reasonParts.join(" · ");
 
     const detailParts = [];
     if (overdueDays > 0) {
-      detailParts.push(`telat ${overdueDays} hari dari target ${fmtShortDay(cpDeadline)}`);
+      detailParts.push(`${tr("timeline_flow_late_detail_prefix", "telat")} ${overdueDays} ${tr("timeline_flow_days_from_target", "hari dari target")} ${fmtShortDay(cpDeadline)}`);
     }
     if (issueCount > 0) {
-      detailParts.push(`${issueCount} kendala aktif`);
+      detailParts.push(`${issueCount} ${tr("timeline_flow_active_issues", "kendala aktif")}`);
     }
     if (isStalled) {
-      detailParts.push(`mengendap ${daysInStage} hari tanpa selesai`);
+      detailParts.push(`${tr("timeline_flow_stalled_detail_prefix", "mengendap")} ${daysInStage} ${tr("timeline_flow_days_unfinished", "hari tanpa selesai")}`);
     }
     let impactText = "";
     if (downstreamWaiting.length > 0 && nextBlocked) {
-      const nextPicLabel = nextPicUser ? ` (${firstName(nextPicUser)})` : "";
-      impactText = `Menahan ${downstreamWaiting.length} tahap berikutnya: ${nextBlocked.title}${nextPicLabel}`;
+      const nextPicLabel = nextPicUser ? ` (${firstName(nextPicUser, tr)})` : "";
+      impactText = `${tr("timeline_flow_blocking_prefix", "Menahan")} ${downstreamWaiting.length} ${tr("timeline_flow_next_stages", "tahap berikutnya:")} ${nextBlocked.title}${nextPicLabel}`;
     }
 
     const status = cp.done
@@ -249,25 +251,27 @@ export function analyzeTaskFlow(task, userMap = {}, todayDayInput = null) {
   if (stages.length === 0 && !isTaskDone && (taskOverdueDays > 0 || taskIssues.length > 0)) {
     const picUsers = taskPicIds.map((id) => userMap?.[id]).filter(Boolean);
     const picUser = picUsers[0] || null;
+    const hrUnit = tr("timeline_flow_day_short", "hr");
+    const issueUnit = tr("timeline_flow_issue_unit", "kendala");
     const reasonParts = [];
-    if (taskOverdueDays > 0) reasonParts.push(`Telat ${taskOverdueDays} hr`);
-    if (taskIssues.length > 0) reasonParts.push(`${taskIssues.length} kendala`);
+    if (taskOverdueDays > 0) reasonParts.push(`${tr("timeline_flow_late_short", "Telat")} ${taskOverdueDays} ${hrUnit}`);
+    if (taskIssues.length > 0) reasonParts.push(`${taskIssues.length} ${issueUnit}`);
     const detailParts = [];
     if (taskOverdueDays > 0) {
-      detailParts.push(`melewati deadline ${taskOverdueDays} hari (${fmtShortDay(taskDeadline)})`);
+      detailParts.push(`${tr("timeline_flow_past_deadline_prefix", "melewati deadline")} ${taskOverdueDays} ${tr("timeline_flow_days_unit", "hari")} (${fmtShortDay(taskDeadline)})`);
     }
     if (taskIssues.length > 0) {
-      detailParts.push(`${taskIssues.length} kendala aktif`);
+      detailParts.push(`${taskIssues.length} ${tr("timeline_flow_active_issues", "kendala aktif")}`);
     }
     bottlenecks.push({
       id: `${task.id}_task`,
-      title: "Deadline Tugas",
+      title: tr("timeline_flow_task_deadline", "Deadline Tugas"),
       index: -1,
       picIds: taskPicIds,
       picUser,
       picUsers,
-      picName: picUsers.length > 0 ? picUsers.map((u) => u.name).join(", ") : "Belum ada PIC",
-      picShort: picUser ? firstName(picUser) : "Tanpa PIC",
+      picName: picUsers.length > 0 ? picUsers.map((u) => u.name).join(", ") : tr("timeline_flow_unassigned_pic", "Belum ada PIC"),
+      picShort: picUser ? firstName(picUser, tr) : tr("timeline_flow_no_pic", "Tanpa PIC"),
       shortReason: reasonParts.join(" · "),
       detailSummary: detailParts.join(", "),
       issueNotes: taskIssueNotes,

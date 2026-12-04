@@ -26,10 +26,13 @@ import {
   getNearestWeekdayIso,
   normalizeWeekdayLeaveDates,
 } from "../../lib/leaveDates";
+import { useDraftPersistence } from "../../hooks/useDraft";
 
 export const APPROVAL_FORM_TYPES = [
   {
     id: "leave",
+    labelKey: "chat_appr_type_leave",
+    shortLabelKey: "chat_appr_short_leave",
     label: "Form Izin Cuti",
     shortLabel: "Izin Cuti",
     icon: CalendarDays,
@@ -38,6 +41,8 @@ export const APPROVAL_FORM_TYPES = [
   },
   {
     id: "item_request",
+    labelKey: "chat_appr_type_item",
+    shortLabelKey: "chat_appr_short_item",
     label: "Form Request Barang",
     shortLabel: "Request Barang",
     icon: Package,
@@ -46,6 +51,8 @@ export const APPROVAL_FORM_TYPES = [
   },
   {
     id: "reimbursement",
+    labelKey: "chat_appr_type_reimb",
+    shortLabelKey: "chat_appr_short_reimb",
     label: "Form Reimbursement & Dana",
     shortLabel: "Reimbursement",
     icon: RupiahReceiptIcon,
@@ -55,30 +62,41 @@ export const APPROVAL_FORM_TYPES = [
 ];
 
 const LEAVE_CATEGORIES = [
-  "Cuti Tahunan",
-  "Izin Sakit",
-  "Izin Keperluan Keluarga / Mendesak",
-  "Cuti Menikah / Melahirkan",
-  "Work From Home (WFH) / Dinas Luar",
+  { value: "Cuti Tahunan", labelKey: "chat_appr_leave_cat_annual" },
+  { value: "Izin Sakit", labelKey: "chat_appr_leave_cat_sick" },
+  { value: "Izin Keperluan Keluarga / Mendesak", labelKey: "chat_appr_leave_cat_family" },
+  { value: "Cuti Menikah / Melahirkan", labelKey: "chat_appr_leave_cat_marry" },
+  { value: "Work From Home (WFH) / Dinas Luar", labelKey: "chat_appr_leave_cat_wfh" },
 ];
 
 const ITEM_CATEGORIES = [
-  "Perangkat Kerja & IT",
-  "Kebutuhan Produksi & Studio",
-  "Perlengkapan Kantor (ATK & Inventaris)",
-  "Lisensi Software & Langganan",
-  "Lainnya",
+  { value: "Perangkat Kerja & IT", labelKey: "chat_appr_item_cat_it" },
+  { value: "Kebutuhan Produksi & Studio", labelKey: "chat_appr_item_cat_prod" },
+  { value: "Perlengkapan Kantor (ATK & Inventaris)", labelKey: "chat_appr_item_cat_office" },
+  { value: "Lisensi Software & Langganan", labelKey: "chat_appr_item_cat_soft" },
+  { value: "Lainnya", labelKey: "chat_appr_cat_other" },
 ];
 
-const ITEM_UNITS = ["Unit", "Pcs", "Set / Paket", "Box", "Lisensi"];
-const ITEM_URGENCY = ["Normal", "Penting", "Mendesak (Urgent)"];
+const ITEM_UNITS = [
+  { value: "Unit", labelKey: "chat_appr_unit_unit" },
+  { value: "Pcs", labelKey: "chat_appr_unit_pcs" },
+  { value: "Set / Paket", labelKey: "chat_appr_unit_set" },
+  { value: "Box", labelKey: "chat_appr_unit_box" },
+  { value: "Lisensi", labelKey: "chat_appr_unit_license" },
+];
+
+const ITEM_URGENCY = [
+  { value: "Normal", labelKey: "chat_appr_urg_normal" },
+  { value: "Penting", labelKey: "chat_appr_urg_important" },
+  { value: "Mendesak (Urgent)", labelKey: "chat_appr_urg_urgent" },
+];
 
 const REIMBURSE_CATEGORIES = [
-  "Transportasi & Perjalanan Dinas",
-  "Kebutuhan Produksi & Operasional",
-  "Konsumsi & Jamuan Klien",
-  "Iklan & Kampanye Marketing",
-  "Lainnya",
+  { value: "Transportasi & Perjalanan Dinas", labelKey: "chat_appr_reimb_cat_trans" },
+  { value: "Kebutuhan Produksi & Operasional", labelKey: "chat_appr_reimb_cat_ops" },
+  { value: "Konsumsi & Jamuan Klien", labelKey: "chat_appr_reimb_cat_meal" },
+  { value: "Iklan & Kampanye Marketing", labelKey: "chat_appr_reimb_cat_ads" },
+  { value: "Lainnya", labelKey: "chat_appr_cat_other" },
 ];
 
 function isImageAttachment(a) {
@@ -96,7 +114,7 @@ function formatFileSize(bytes) {
 }
 
 export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreated }) {
-  const { me, users } = useApp();
+  const { me, users, t: tr } = useApp();
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const reimbFileInputRef = useRef(null);
 
@@ -106,7 +124,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
   const [busy, setBusy] = useState(false);
 
   // Leave form state (weekday-only multi-date)
-  const [leaveCategory, setLeaveCategory] = useState(LEAVE_CATEGORIES[0]);
+  const [leaveCategory, setLeaveCategory] = useState(LEAVE_CATEGORIES[0].value);
   const [leaveDates, setLeaveDates] = useState(() => [getNearestWeekdayIso()]);
   const [delegateId, setDelegateId] = useState("");
   const [leaveReason, setLeaveReason] = useState("");
@@ -114,22 +132,112 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
 
   // Item request state
   const [itemName, setItemName] = useState("");
-  const [itemCategory, setItemCategory] = useState(ITEM_CATEGORIES[0]);
+  const [itemCategory, setItemCategory] = useState(ITEM_CATEGORIES[0].value);
   const [itemQty, setItemQty] = useState("1");
-  const [itemUnit, setItemUnit] = useState("Unit");
-  const [itemUrgency, setItemUrgency] = useState("Penting");
+  const [itemUnit, setItemUnit] = useState(ITEM_UNITS[0].value);
+  const [itemUrgency, setItemUrgency] = useState(ITEM_URGENCY[1].value);
   const [itemPrice, setItemPrice] = useState("");
   const [itemLink, setItemLink] = useState("");
   const [itemReason, setItemReason] = useState("");
 
   // Reimbursement state
   const [reimbTitle, setReimbTitle] = useState("");
-  const [reimbCategory, setReimbCategory] = useState(REIMBURSE_CATEGORIES[0]);
+  const [reimbCategory, setReimbCategory] = useState(REIMBURSE_CATEGORIES[0].value);
   const [reimbAmount, setReimbAmount] = useState("");
   const [reimbDate, setReimbDate] = useState(todayIso);
   const [reimbReason, setReimbReason] = useState("");
   const [reimbFiles, setReimbFiles] = useState([]);
   const [uploadingFiles, setUploadingFiles] = useState(false);
+
+  const approvalDraftValue = useMemo(
+    () => ({
+      formType,
+      approverIds,
+      leaveCategory,
+      leaveDates,
+      delegateId,
+      leaveReason,
+      itemName,
+      itemCategory,
+      itemQty,
+      itemUnit,
+      itemUrgency,
+      itemPrice,
+      itemLink,
+      itemReason,
+      reimbTitle,
+      reimbCategory,
+      reimbAmount,
+      reimbDate,
+      reimbReason,
+      reimbFiles,
+    }),
+    [
+      formType,
+      approverIds,
+      leaveCategory,
+      leaveDates,
+      delegateId,
+      leaveReason,
+      itemName,
+      itemCategory,
+      itemQty,
+      itemUnit,
+      itemUrgency,
+      itemPrice,
+      itemLink,
+      itemReason,
+      reimbTitle,
+      reimbCategory,
+      reimbAmount,
+      reimbDate,
+      reimbReason,
+      reimbFiles,
+    ]
+  );
+
+  const { clearDraft: clearApprovalDraft } = useDraftPersistence({
+    scopeKey: conv?.id ? `approval:create:${conv.id}` : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && conv?.id && me?.user_id),
+    value: approvalDraftValue,
+    isDirty: (v) =>
+      Boolean(
+        String(v?.leaveReason || "").trim() ||
+          String(v?.itemName || "").trim() ||
+          String(v?.itemPrice || "").trim() ||
+          String(v?.itemLink || "").trim() ||
+          String(v?.itemReason || "").trim() ||
+          String(v?.reimbTitle || "").trim() ||
+          String(v?.reimbAmount || "").trim() ||
+          String(v?.reimbReason || "").trim() ||
+          (Array.isArray(v?.reimbFiles) && v.reimbFiles.length > 0)
+      ),
+    onRestore: (saved) => {
+      const v = saved?.value;
+      if (!v || typeof v !== "object") return;
+      if (v.formType) setFormType(v.formType);
+      if (Array.isArray(v.approverIds) && v.approverIds.length > 0) setApproverIds(v.approverIds);
+      if (typeof v.leaveCategory === "string") setLeaveCategory(v.leaveCategory);
+      if (Array.isArray(v.leaveDates) && v.leaveDates.length > 0) setLeaveDates(v.leaveDates);
+      if (typeof v.delegateId === "string") setDelegateId(v.delegateId);
+      if (typeof v.leaveReason === "string") setLeaveReason(v.leaveReason);
+      if (typeof v.itemName === "string") setItemName(v.itemName);
+      if (typeof v.itemCategory === "string") setItemCategory(v.itemCategory);
+      if (typeof v.itemQty === "string") setItemQty(v.itemQty);
+      if (typeof v.itemUnit === "string") setItemUnit(v.itemUnit);
+      if (typeof v.itemUrgency === "string") setItemUrgency(v.itemUrgency);
+      if (typeof v.itemPrice === "string") setItemPrice(v.itemPrice);
+      if (typeof v.itemLink === "string") setItemLink(v.itemLink);
+      if (typeof v.itemReason === "string") setItemReason(v.itemReason);
+      if (typeof v.reimbTitle === "string") setReimbTitle(v.reimbTitle);
+      if (typeof v.reimbCategory === "string") setReimbCategory(v.reimbCategory);
+      if (typeof v.reimbAmount === "string") setReimbAmount(v.reimbAmount);
+      if (typeof v.reimbDate === "string") setReimbDate(v.reimbDate);
+      if (typeof v.reimbReason === "string") setReimbReason(v.reimbReason);
+      if (Array.isArray(v.reimbFiles)) setReimbFiles(v.reimbFiles);
+    },
+  });
 
   const activeCandidates = useMemo(() => {
     const convMems = new Set(conv?.member_ids || conv?.members || []);
@@ -214,7 +322,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
     e.target.value = "";
     if (fileList.length === 0) return;
     if (reimbFiles.length + fileList.length > 6) {
-      toast.error("Maksimal 6 file lampiran per pengajuan.");
+      toast.error(tr("chat_appr_err_max_files", "Maksimal 6 file lampiran per pengajuan."));
       return;
     }
     setUploadingFiles(true);
@@ -222,7 +330,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       const uploaded = [];
       for (const file of fileList) {
         if (file.size > 10 * 1024 * 1024) {
-          toast.error(`File "${file.name}" melebihi batas maksimal 10 MB.`);
+          toast.error(`${tr("chat_appr_err_file_size_prefix", "File")} "${file.name}" ${tr("chat_appr_err_file_size_suffix", "melebihi batas maksimal 10 MB.")}`);
           continue;
         }
         const up = await uploadFile(file);
@@ -240,7 +348,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
         playSound("pop");
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah lampiran invoice"));
+      toast.error(errMsg(err, tr("chat_appr_err_upload", "Gagal mengunggah lampiran invoice")));
     } finally {
       setUploadingFiles(false);
     }
@@ -255,11 +363,11 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
 
   const handleSubmit = async () => {
     if (approverIds.length === 0) {
-      toast.error("Pilih minimal 1 orang tujuan approval");
+      toast.error(tr("chat_appr_err_no_approver", "Pilih minimal 1 orang tujuan approval"));
       return;
     }
     if (uploadingFiles) {
-      toast.info("Tunggu unggahan file selesai terlebih dahulu");
+      toast.info(tr("chat_appr_wait_upload", "Tunggu unggahan file selesai terlebih dahulu"));
       return;
     }
 
@@ -269,15 +377,15 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
 
     if (formType === "leave") {
       if (normalizedLeaveDates.length === 0) {
-        toast.error("Pilih minimal 1 tanggal hari kerja (Senin–Jumat) untuk izin/cuti.");
+        toast.error(tr("chat_appr_err_no_leave_date", "Pilih minimal 1 tanggal hari kerja (Senin–Jumat) untuk izin/cuti."));
         return;
       }
       if (!leaveReason.trim()) {
-        toast.error("Mohon isi alasan atau keterangan izin cuti");
+        toast.error(tr("chat_appr_err_no_leave_reason", "Mohon isi alasan atau keterangan izin cuti"));
         return;
       }
       const delegateUser = activeCandidates.find((u) => u.user_id === delegateId);
-      title = `${leaveCategory} (${leaveDurationDays} Hari Kerja)`;
+      title = `${leaveCategory} (${leaveDurationDays} ${tr("chat_appr_workdays_unit", "Hari Kerja")})`;
       fields = {
         category: leaveCategory,
         leave_category: leaveCategory,
@@ -292,11 +400,11 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       };
     } else if (formType === "item_request") {
       if (!itemName.trim()) {
-        toast.error("Nama barang atau perangkat wajib diisi");
+        toast.error(tr("chat_appr_err_no_item_name", "Nama barang atau perangkat wajib diisi"));
         return;
       }
       if (!itemReason.trim()) {
-        toast.error("Alasan kebutuhan barang wajib diisi");
+        toast.error(tr("chat_appr_err_no_item_reason", "Alasan kebutuhan barang wajib diisi"));
         return;
       }
       const formattedItemPrice = itemPrice ? `Rp ${formatIdrDigits(itemPrice)}` : null;
@@ -313,7 +421,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       };
     } else {
       if (!reimbTitle.trim() || !reimbAmount.trim()) {
-        toast.error("Judul klaim dan nominal wajib diisi");
+        toast.error(tr("chat_appr_err_no_reimb_fields", "Judul klaim dan nominal wajib diisi"));
         return;
       }
       const formattedReimbAmount = `Rp ${formatIdrDigits(reimbAmount)}`;
@@ -332,18 +440,19 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
     setBusy(true);
     try {
       const formMeta = APPROVAL_FORM_TYPES.find((f) => f.id === formType) || APPROVAL_FORM_TYPES[0];
+      const resolvedFormLabel = tr(formMeta.labelKey, formMeta.label);
       const tempId = `msg_appr_opt_${Date.now()}`;
       const nowIso = new Date().toISOString();
       const formApprovalObj = {
         id: `fappr_${Date.now()}`,
         form_type: formType,
-        form_label: formMeta.label,
+        form_label: resolvedFormLabel,
         title,
         fields,
         attachments,
         requester_id: me?.user_id || "user_admin1",
-        requester_name: me?.name || "Anggota",
-        requester_department: me?.department || "Umum",
+        requester_name: me?.name || tr("common_member", "Anggota"),
+        requester_department: me?.department || tr("common_general", "Umum"),
         requester_job_title: me?.job_title || "Employee",
         approver_ids: approverIds,
         approvals: [],
@@ -361,7 +470,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
         type: "form_approval",
         form_approval: formApprovalObj,
         mention_ids: approverIds,
-        text: `📋 ${formMeta.label}: ${title}`,
+        text: `📋 ${resolvedFormLabel}: ${title}`,
         created_at: nowIso,
         _optimistic: true,
       };
@@ -372,7 +481,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
 
       const { data } = await api.post(`/conversations/${conv.id}/form-approvals`, {
         form_type: formType,
-        form_label: formMeta.label,
+        form_label: resolvedFormLabel,
         title,
         fields,
         attachments,
@@ -382,7 +491,9 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       if (data?.message) {
         onCreated?.(data.message, tempId);
       }
-      toast.success(`${formMeta.label} berhasil dikirim ke obrolan!`);
+      toast.success(`${resolvedFormLabel} ${tr("chat_appr_sent_suffix", "berhasil dikirim ke obrolan!")}`);
+
+      clearApprovalDraft();
 
       // Reset fields
       setLeaveReason("");
@@ -395,7 +506,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
       setReimbReason("");
       setReimbFiles([]);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengirim Approval Card"));
+      toast.error(errMsg(err, tr("chat_appr_send_err", "Gagal mengirim Approval Card")));
     } finally {
       setBusy(false);
     }
@@ -410,7 +521,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-500/15 text-brand">
                 <ClipboardCheck size={19} />
               </span>
-              <span>Buat Approval Card</span>
+              <span>{tr("chat_appr_create_title", "Buat Approval Card")}</span>
             </DialogTitle>
 
             {/* Horizontal Segmented Form Type Switcher */}
@@ -434,7 +545,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                     data-testid={`approval-type-tab-${ft.id}`}
                   >
                     <Icon size={14} className="shrink-0" />
-                    <span className="truncate">{ft.shortLabel}</span>
+                    <span className="truncate">{tr(ft.shortLabelKey, ft.shortLabel)}</span>
                   </button>
                 );
               })}
@@ -451,7 +562,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
               <div className="flex-1 space-y-3 rounded-2xl border bg-surface2/40 p-4" data-testid="approval-form-leave">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Kategori Izin / Cuti</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_leave_cat_label", "Kategori Izin / Cuti")}</label>
                     <AppSelect
                       value={leaveCategory}
                       onChange={(e) => setLeaveCategory(e.target.value)}
@@ -459,22 +570,22 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                       data-testid="leave-category-select"
                     >
                       {LEAVE_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>{c}</option>
+                        <option key={c.value} value={c.value}>{tr(c.labelKey, c.value)}</option>
                       ))}
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Delegasi / Backup (Opsional)</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_delegate_label", "Delegasi / Backup (Opsional)")}</label>
                     <AppSelect
                       value={delegateId}
                       onChange={(e) => setDelegateId(e.target.value)}
                       className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium text-ink"
                       data-testid="leave-delegate-select"
                     >
-                      <option value="">— Tanpa delegasi khusus —</option>
+                      <option value="">{tr("chat_appr_delegate_none", "— Tanpa delegasi khusus —")}</option>
                       {activeCandidates.map((u) => (
                         <option key={u.user_id} value={u.user_id}>
-                          {u.name} — {u.department || u.job_title || "Tim"}
+                          {u.name} — {u.department || u.job_title || tr("common_team", "Tim")}
                         </option>
                       ))}
                     </AppSelect>
@@ -490,8 +601,8 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                     >
                       <Users size={14} className="mt-0.5 shrink-0 text-sky-600 dark:text-sky-400" />
                       <span>
-                        Saat pengajuan ini disetujui, seluruh tugas aktif Anda yang belum selesai akan otomatis dialihkan ke{" "}
-                        <b className="font-bold">{selDel?.name || "delegasi terpilih"}</b> beserta notifikasinya, dan dapat dikembalikan kapan saja setelah masuk kembali.
+                        {tr("chat_appr_del_hint_1", "Saat pengajuan ini disetujui, seluruh tugas aktif Anda yang belum selesai akan otomatis dialihkan ke")}{" "}
+                        <b className="font-bold">{selDel?.name || tr("chat_appr_del_selected", "delegasi terpilih")}</b> {tr("chat_appr_del_hint_2", "beserta notifikasinya, dan dapat dikembalikan kapan saja setelah masuk kembali.")}
                       </span>
                     </div>
                   );
@@ -500,17 +611,17 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                 <div>
                   <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                     <label className="text-xs font-semibold text-sub">
-                      Tanggal Izin / Cuti <span className="font-normal">(Senin–Jumat)</span>
+                      {tr("chat_appr_leave_dates_label", "Tanggal Izin / Cuti")} <span className="font-normal">({tr("chat_appr_weekdays_hint", "Senin–Jumat")})</span>
                     </label>
                     <span className="text-xs font-bold text-brand tabular-nums">
-                      {leaveDurationDays} Hari Kerja
+                      {leaveDurationDays} {tr("chat_appr_workdays_unit", "Hari Kerja")}
                     </span>
                   </div>
                   <MultiDatePicker
                     values={normalizedLeaveDates}
                     onChange={setLeaveDates}
                     disableWeekends
-                    placeholder="Pilih satu atau beberapa hari kerja"
+                    placeholder={tr("chat_appr_leave_dates_ph", "Pilih satu atau beberapa hari kerja")}
                     className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
                     data-testid="leave-multi-date"
                   />
@@ -521,7 +632,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                           key={d}
                           type="button"
                           onClick={() => setLeaveDates((prev) => prev.filter((x) => x !== d))}
-                          title="Klik untuk hapus tanggal ini"
+                          title={tr("chat_appr_remove_date_title", "Klik untuk hapus tanggal ini")}
                           className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-ink hover:border-rose-300 hover:bg-rose-50/70 hover:text-rose-600 dark:hover:bg-rose-950/30 transition-colors cursor-pointer tabular-nums whitespace-nowrap shrink-0"
                         >
                           <span>{formatWeekdayShortChip(d)}</span>
@@ -549,15 +660,15 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                         data-testid="leave-balance-banner"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-1 font-bold">
-                          <span>Jatah Cuti Tahunan HR ({leaveBalance.year})</span>
+                          <span>{tr("chat_appr_leave_quota_title", "Jatah Cuti Tahunan HR")} ({leaveBalance.year})</span>
                           <span className="tabular-nums">
-                            Sisa {remaining} / {effQuota} hari
+                            {tr("chat_appr_leave_remaining", "Sisa")} {remaining} / {effQuota} {tr("common_days", "hari")}
                           </span>
                         </div>
                         <p className="mt-0.5 text-[11px] opacity-90">
                           {exceeds
-                            ? `Pengajuan ${leaveDurationDays} hari melebihi sisa jatah cuti tahunan Anda saat ini (terpakai ${used} hari).`
-                            : `Setelah disetujui, pengajuan ini otomatis memotong ${leaveDurationDays} hari jatah cuti di HR (menjadi sisa ${afterApproval} hari).`}
+                            ? `${tr("chat_appr_leave_exceeds_1", "Pengajuan")} ${leaveDurationDays} ${tr("chat_appr_leave_exceeds_2", "hari melebihi sisa jatah cuti tahunan Anda saat ini (terpakai")} ${used} ${tr("common_days", "hari")}).`
+                            : `${tr("chat_appr_leave_deduct_1", "Setelah disetujui, pengajuan ini otomatis memotong")} ${leaveDurationDays} ${tr("chat_appr_leave_deduct_2", "hari jatah cuti di HR (menjadi sisa")} ${afterApproval} ${tr("common_days", "hari")}).`}
                         </p>
                       </div>
                     );
@@ -565,12 +676,12 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                 )}
 
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Alasan / Keterangan Cuti</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_leave_reason_label", "Alasan / Keterangan Cuti")}</label>
                   <textarea
                     rows={4}
                     value={leaveReason}
                     onChange={(e) => setLeaveReason(e.target.value)}
-                    placeholder="Tuliskan alasan pengajuan izin/cuti dan catatan serah terima tugas..."
+                    placeholder={tr("chat_appr_leave_reason_ph", "Tuliskan alasan pengajuan izin/cuti dan catatan serah terima tugas...")}
                     className="w-full rounded-xl border bg-surface p-2.5 text-sm text-ink outline-none focus:border-brand resize-none"
                     data-testid="leave-reason-input"
                   />
@@ -583,18 +694,18 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
               <div className="flex-1 space-y-3 rounded-2xl border bg-surface2/40 p-4" data-testid="approval-form-item">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-sub mb-1">Nama Barang / Spesifikasi</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_name_label", "Nama Barang / Spesifikasi")}</label>
                     <input
                       value={itemName}
                       onChange={(e) => setItemName(e.target.value)}
-                      placeholder="Contoh: Mouse Logitech MX Master 3S / SSD External 2TB"
+                      placeholder={tr("chat_appr_item_name_ph", "Contoh: Mouse Logitech MX Master 3S / SSD External 2TB")}
                       className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-semibold text-ink outline-none focus:border-brand"
                       data-testid="item-name-input"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Kategori Barang</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_cat_label", "Kategori Barang")}</label>
                     <AppSelect
                       value={itemCategory}
                       onChange={(e) => setItemCategory(e.target.value)}
@@ -602,13 +713,13 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                       data-testid="item-category-select"
                     >
                       {ITEM_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>{c}</option>
+                        <option key={c.value} value={c.value}>{tr(c.labelKey, c.value)}</option>
                       ))}
                     </AppSelect>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Prioritas Kebutuhan</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_prio_label", "Prioritas Kebutuhan")}</label>
                     <AppSelect
                       value={itemUrgency}
                       onChange={(e) => setItemUrgency(e.target.value)}
@@ -616,7 +727,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                       data-testid="item-urgency-select"
                     >
                       {ITEM_URGENCY.map((u) => (
-                        <option key={u} value={u}>{u}</option>
+                        <option key={u.value} value={u.value}>{tr(u.labelKey, u.value)}</option>
                       ))}
                     </AppSelect>
                   </div>
@@ -624,7 +735,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
 
                 <div className="grid grid-cols-3 gap-2.5">
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Jumlah</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_qty_label", "Jumlah")}</label>
                     <input
                       type="number"
                       min={1}
@@ -635,7 +746,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Satuan</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_unit_label", "Satuan")}</label>
                     <AppSelect
                       value={itemUnit}
                       onChange={(e) => setItemUnit(e.target.value)}
@@ -643,16 +754,16 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                       data-testid="item-unit-select"
                     >
                       {ITEM_UNITS.map((u) => (
-                        <option key={u} value={u}>{u}</option>
+                        <option key={u.value} value={u.value}>{tr(u.labelKey, u.value)}</option>
                       ))}
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Estimasi Harga (Rp)</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_price_label", "Estimasi Harga (Rp)")}</label>
                     <IdrCurrencyInput
                       value={itemPrice}
                       onValueChange={setItemPrice}
-                      placeholder="1.500.000"
+                      placeholder={tr("chat_appr_item_price_ph", "1.500.000")}
                       className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold tabular-nums text-ink outline-none focus:border-brand"
                       data-testid="item-price-input"
                     />
@@ -660,23 +771,23 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Link Referensi / Toko (Opsional)</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_link_label", "Link Referensi / Toko (Opsional)")}</label>
                   <input
                     value={itemLink}
                     onChange={(e) => setItemLink(e.target.value)}
-                    placeholder="https://tokopedia.com/... atau link katalog"
+                    placeholder={tr("chat_appr_item_link_ph", "https://tokopedia.com/... atau link katalog")}
                     className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm text-ink outline-none focus:border-brand"
                     data-testid="item-link-input"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Alasan Kebutuhan & Kegunaan</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_item_reason_label", "Alasan Kebutuhan & Kegunaan")}</label>
                   <textarea
                     rows={2}
                     value={itemReason}
                     onChange={(e) => setItemReason(e.target.value)}
-                    placeholder="Jelaskan kebutuhan penggunaan barang ini untuk tim/proyek..."
+                    placeholder={tr("chat_appr_item_reason_ph", "Jelaskan kebutuhan penggunaan barang ini untuk tim/proyek...")}
                     className="w-full rounded-xl border bg-surface p-2.5 text-sm text-ink outline-none focus:border-brand resize-none"
                     data-testid="item-reason-input"
                   />
@@ -689,58 +800,58 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
               <div className="flex-1 space-y-3 rounded-2xl border bg-surface2/40 p-4" data-testid="approval-form-reimbursement">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-sub mb-1">Judul / Keperluan Klaim</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_reimb_title_label", "Judul / Keperluan Klaim")}</label>
                     <input
                       value={reimbTitle}
                       onChange={(e) => setReimbTitle(e.target.value)}
-                      placeholder="Contoh: Biaya Operasional Shooting Klien"
+                      placeholder={tr("chat_appr_reimb_title_ph", "Contoh: Biaya Operasional Shooting Klien")}
                       className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-semibold text-ink outline-none focus:border-brand"
                       data-testid="reimb-title-input"
                     />
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Kategori Klaim</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_reimb_cat_label", "Kategori Klaim")}</label>
                     <AppSelect
                       value={reimbCategory}
                       onChange={(e) => setReimbCategory(e.target.value)}
                       className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-semibold text-ink"
                     >
                       {REIMBURSE_CATEGORIES.map((c) => (
-                        <option key={c} value={c}>{c}</option>
+                        <option key={c.value} value={c.value}>{tr(c.labelKey, c.value)}</option>
                       ))}
                     </AppSelect>
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold text-sub mb-1">Nominal Klaim (Rp)</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_reimb_amount_label", "Nominal Klaim (Rp)")}</label>
                     <IdrCurrencyInput
                       value={reimbAmount}
                       onValueChange={setReimbAmount}
-                      placeholder="750.000"
+                      placeholder={tr("chat_appr_reimb_amount_ph", "750.000")}
                       className="h-10 w-full rounded-xl border bg-surface px-3 text-sm font-bold tabular-nums text-ink outline-none focus:border-brand"
                       data-testid="reimb-amount-input"
                     />
                   </div>
 
                   <div className="sm:col-span-2">
-                    <label className="block text-xs font-semibold text-sub mb-1">Tanggal Transaksi</label>
+                    <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_reimb_date_label", "Tanggal Transaksi")}</label>
                     <DatePicker
                       value={reimbDate}
                       onChange={setReimbDate}
-                      placeholder="Pilih tanggal transaksi"
+                      placeholder={tr("chat_appr_reimb_date_ph", "Pilih tanggal transaksi")}
                       className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-medium"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Rincian & Catatan Rekening</label>
+                  <label className="block text-xs font-semibold text-sub mb-1">{tr("chat_appr_reimb_reason_label", "Rincian & Catatan Rekening")}</label>
                   <textarea
                     rows={2}
                     value={reimbReason}
                     onChange={(e) => setReimbReason(e.target.value)}
-                    placeholder="Tuliskan rincian pengeluaran dan nomor rekening tujuan..."
+                    placeholder={tr("chat_appr_reimb_reason_ph", "Tuliskan rincian pengeluaran dan nomor rekening tujuan...")}
                     className="w-full rounded-xl border bg-surface p-2.5 text-sm text-ink outline-none focus:border-brand resize-none"
                     data-testid="reimb-reason-input"
                   />
@@ -749,7 +860,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                 {/* Lampiran Invoice / Bukti Pembayaran */}
                 <div>
                   <label className="block text-xs font-semibold text-sub mb-1.5">
-                    Lampiran Invoice / Struk (Gambar, PDF, Dokumen)
+                    {tr("chat_appr_reimb_attach_label", "Lampiran Invoice / Struk (Gambar, PDF, Dokumen)")}
                   </label>
                   <input
                     ref={reimbFileInputRef}
@@ -791,7 +902,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                               type="button"
                               onClick={() => removeReimbFile(f.id)}
                               className="rounded-full p-0.5 text-sub hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer shrink-0"
-                              title="Hapus lampiran"
+                              title={tr("chat_appr_remove_attach", "Hapus lampiran")}
                             >
                               <X size={13} />
                             </button>
@@ -810,7 +921,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                         ) : (
                           <Plus size={12} />
                         )}
-                        <span>{uploadingFiles ? "Mengunggah..." : "Tambah"}</span>
+                        <span>{uploadingFiles ? tr("common_uploading", "Mengunggah...") : tr("common_add", "Tambah")}</span>
                       </button>
                     </div>
                   ) : (
@@ -828,8 +939,8 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                       )}
                       <span>
                         {uploadingFiles
-                          ? "Mengunggah lampiran..."
-                          : "Klik untuk melampirkan nota, invoice PDF, foto struk, atau dokumen pendukung"}
+                          ? tr("chat_appr_uploading_attach", "Mengunggah lampiran...")
+                          : tr("chat_appr_attach_cta", "Klik untuk melampirkan nota, invoice PDF, foto struk, atau dokumen pendukung")}
                       </span>
                     </button>
                   )}
@@ -844,10 +955,10 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
               <div>
                 <label className="text-xs font-bold text-ink flex items-center gap-1.5">
                   <Users size={14} className="text-brand shrink-0" />
-                  <span>Tujuan Approval ({approverIds.length} Orang)</span>
+                  <span>{tr("chat_appr_target_label", "Tujuan Approval")} ({approverIds.length} {tr("common_people", "Orang")})</span>
                 </label>
                 <p className="text-[11px] text-sub mt-0.5">
-                  Progress bar otomatis mengikuti jumlah approver yang menyetujui.
+                  {tr("chat_appr_target_hint", "Progress bar otomatis mengikuti jumlah approver yang menyetujui.")}
                 </p>
               </div>
 
@@ -864,11 +975,11 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                 className="h-10 w-full rounded-xl border bg-surface px-3 text-xs sm:text-sm font-semibold text-ink"
                 data-testid="add-approver-select"
               >
-                <option value="">+ Tambah Pihak Approver...</option>
+                <option value="">{tr("chat_appr_add_approver_ph", "+ Tambah Pihak Approver...")}</option>
                 {activeCandidates.map((u) => (
                   <option key={u.user_id} value={u.user_id}>
                     {approverIds.includes(u.user_id) ? "✓ " : ""}
-                    {u.name} — {u.job_title || u.department || "Tim"}
+                    {u.name} — {u.job_title || u.department || tr("common_team", "Tim")}
                   </option>
                 ))}
               </AppSelect>
@@ -890,7 +1001,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                           type="button"
                           onClick={() => toggleApprover(uid)}
                           className="rounded-full p-0.5 text-sub hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
-                          title="Hapus dari daftar approver"
+                          title={tr("chat_appr_remove_approver_title", "Hapus dari daftar approver")}
                         >
                           <X size={12} />
                         </button>
@@ -900,7 +1011,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                 </div>
               ) : (
                 <p className="text-xs text-rose-500 font-semibold">
-                  Pilih minimal 1 orang approver.
+                  {tr("chat_appr_pick_min_one", "Pilih minimal 1 orang approver.")}
                 </p>
               )}
 
@@ -908,7 +1019,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
               {activeCandidates.length > 0 && (
                 <div>
                   <span className="block text-[10px] font-bold uppercase tracking-wider text-sub mb-1.5">
-                    Pilih Cepat:
+                    {tr("chat_appr_quick_pick", "Pilih Cepat:")}
                   </span>
                   <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto p-0.5 scroll-thin">
                     {activeCandidates.slice(0, 10).map((u) => {
@@ -941,7 +1052,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
               {approverIds.length > 0 && (
                 <div className="rounded-xl border bg-surface p-2.5 space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] font-bold gap-2">
-                    <span className="text-sub">Simulasi Progress</span>
+                    <span className="text-sub">{tr("chat_appr_sim_progress", "Simulasi Progress")}</span>
                     <span className="text-emerald-600 tabular-nums">
                       1/{approverIds.length} = {stepPct}%
                     </span>
@@ -962,7 +1073,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                 className="btn-accent w-full h-11 text-sm font-bold shadow-sm disabled:opacity-50 cursor-pointer"
                 data-testid="submit-approval-card-btn"
               >
-                {busy ? "Mengirim Approval Card..." : "Kirim Approval Card"}
+                {busy ? tr("chat_appr_submitting", "Mengirim Approval Card...") : tr("chat_appr_submit_btn", "Kirim Approval Card")}
               </button>
             </div>
           </div>

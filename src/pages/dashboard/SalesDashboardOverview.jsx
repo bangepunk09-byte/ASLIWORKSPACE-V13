@@ -25,12 +25,11 @@ import { Avatar } from "../../components/common";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 const SalesDealDrawer = lazy(() => import("../sales/SalesDealDrawer"));
 import {
-  SALES_STAGES,
-  STAGE_MAP,
+  getLocalizedSalesStages,
+  getLocalizedLegalStatusOptions,
+  getLocalizedLegalPositionOptions,
+  getLocalizedInvoiceStatusOptions,
   isLateStageDeal,
-  LEGAL_STATUS_MAP,
-  LEGAL_POSITION_MAP,
-  INVOICE_STATUS_MAP,
   formatIdrCurrency,
   formatCompactIdr,
   formatShortDateId,
@@ -205,6 +204,30 @@ export default function SalesDashboardOverview({
     [deals, selectedDealId]
   );
 
+  const localizedStages = useMemo(() => getLocalizedSalesStages(t), [t]);
+  const localizedStageMap = useMemo(
+    () => Object.fromEntries(localizedStages.map((s) => [s.key, s])),
+    [localizedStages]
+  );
+  const localizedLegalStatusMap = useMemo(
+    () => Object.fromEntries(getLocalizedLegalStatusOptions(t).map((s) => [s.key, s])),
+    [t]
+  );
+  const localizedLegalPosMap = useMemo(
+    () => Object.fromEntries(getLocalizedLegalPositionOptions(t).map((s) => [s.key, s])),
+    [t]
+  );
+  const localizedInvoiceStatusMap = useMemo(() => {
+    const base = Object.fromEntries(getLocalizedInvoiceStatusOptions(t).map((s) => [s.key, s]));
+    return {
+      ...base,
+      received_by_client: base.sent,
+      received: base.sent,
+      processing: base.sent,
+      partial: base.sent,
+    };
+  }, [t]);
+
   const computed = useMemo(() => {
     const activeDeals = deals.filter(
       (d) => d.stage !== "closed_won" && d.stage !== "closed_lost"
@@ -243,7 +266,7 @@ export default function SalesDashboardOverview({
     const coveragePct =
       activeDeals.length > 0 ? Math.round((withNextAction / activeDeals.length) * 100) : 100;
 
-    const funnelStages = SALES_STAGES.map((st) => {
+    const funnelStages = localizedStages.map((st) => {
       const stageDeals = deals
         .filter((d) => d.stage === st.key)
         .sort((a, b) => Number(b.deal_value || 0) - Number(a.deal_value || 0));
@@ -378,7 +401,7 @@ export default function SalesDashboardOverview({
       picRows,
       lifecycleDeals,
     };
-  }, [deals, userMap]);
+  }, [deals, userMap, localizedStages]);
 
   const density = layout?.density || "spacious";
   const padCard =
@@ -449,9 +472,9 @@ export default function SalesDashboardOverview({
             {formatCompactIdr(computed.totalPipelineValue)}
           </p>
           <div className="mt-1 sm:mt-1.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] sm:text-xs text-sub tabular-nums">
-            <span className="whitespace-nowrap">{computed.activeDeals.length} deal aktif</span>
+            <span className="whitespace-nowrap">{computed.activeDeals.length} {t("sales_kpi_active_unit", "deal aktif")}</span>
             <span>·</span>
-            <span className="whitespace-nowrap">Rata-rata {computed.avgDaysInStage}h/proses</span>
+            <span className="whitespace-nowrap">{t("sales_kpi_avg_prefix", "Rata-rata")} {computed.avgDaysInStage}{t("sales_kpi_avg_suffix", "h/proses")}</span>
           </div>
         </button>
 
@@ -502,7 +525,7 @@ export default function SalesDashboardOverview({
           </p>
           <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
             {computed.stalledDeals.length > 0
-              ? `Nilai tertahan ${formatCompactIdr(computed.stalledValue)}`
+              ? `${t("sales_kpi_stalled_value_prefix", "Nilai tertahan")} ${formatCompactIdr(computed.stalledValue)}`
               : t("sales_kpi_stalled_empty", "Seluruh deal berjalan sesuai SLA")}
           </p>
         </button>
@@ -527,7 +550,7 @@ export default function SalesDashboardOverview({
             {computed.coveragePct}%
           </p>
           <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
-            Target 95% · {urgentFollowups} agenda prioritas hari ini
+            {t("sales_kpi_followup_target", "Target 95%")} · {urgentFollowups} {t("sales_kpi_followup_today_unit", "agenda prioritas hari ini")}
           </p>
         </button>
       </section>
@@ -658,14 +681,14 @@ export default function SalesDashboardOverview({
                 {t("sales_dash_stalled_title", "Deal Tertahan Melewati SLA")}
               </h3>
               <p className="text-xs text-sub mt-0.5 tabular-nums">
-                {computed.stalledDeals.length} deal memerlukan perhatian segera
+                {computed.stalledDeals.length} {t("sales_dash_stalled_sub_suffix", "deal memerlukan perhatian segera")}
               </p>
             </div>
             <Link
               to="/sales?quick=stalled"
               className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-rose-600 hover:underline whitespace-nowrap"
             >
-              Semua <ChevronRight size={14} />
+              {t("sales_dash_all_short", "Semua")} <ChevronRight size={14} />
             </Link>
           </div>
 
@@ -680,7 +703,7 @@ export default function SalesDashboardOverview({
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {computed.stalledDeals.slice(0, 5).map((d) => {
-                const st = STAGE_MAP[d.stage];
+                const st = localizedStageMap[d.stage];
                 return (
                   <button
                     key={d.id}
@@ -703,7 +726,7 @@ export default function SalesDashboardOverview({
                     </div>
                     <div className="text-right shrink-0 tabular-nums">
                       <p className="text-xs font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap">
-                        {d.days_in_stage}h · batas {d.stage_max_days}h
+                        {d.days_in_stage}h · {t("sales_dash_limit_prefix", "batas")} {d.stage_max_days}h
                       </p>
                       <p className="text-[11px] font-semibold text-sub mt-0.5 whitespace-nowrap">
                         {formatCompactIdr(d.deal_value)}
@@ -777,11 +800,11 @@ export default function SalesDashboardOverview({
                     <span className="text-xs text-sub">{d.client_pic_name || "-"}</span>
                     <span className="text-xs text-sub">·</span>
                     <span className="text-xs font-semibold text-sub">
-                      {STAGE_MAP[d.stage]?.shortLabel || d.stage_label}
+                      {localizedStageMap[d.stage]?.shortLabel || d.stage_label}
                     </span>
                   </div>
                   <p className="text-xs text-ink/90 mt-1 line-clamp-1">
-                    {d.next_action || "Belum ada rencana follow-up"}
+                    {d.next_action || t("sales_dash_no_next_action", "Belum ada rencana follow-up")}
                   </p>
                 </div>
 
@@ -798,9 +821,10 @@ export default function SalesDashboardOverview({
                     >
                       {d.next_action_date
                         ? `${formatShortDateId(d.next_action_date)} · ${formatRelativeDayLabel(
-                            d.next_action_days_from_today ?? daysUntilIso(d.next_action_date)
+                            d.next_action_days_from_today ?? daysUntilIso(d.next_action_date),
+                            t
                           )}`
-                        : "Belum dijadwalkan"}
+                        : t("sales_rel_unscheduled", "Belum dijadwalkan")}
                     </p>
                     <p className="text-[11px] text-sub">PIC {d.sales_owner_name || "-"}</p>
                   </div>
@@ -813,14 +837,14 @@ export default function SalesDashboardOverview({
                       href={waUrl}
                       target="_blank"
                       rel="noopener noreferrer"
-                      title="Hubungi via WhatsApp"
+                      title={t("sales_btn_contact_wa", "Hubungi via WhatsApp")}
                       className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                     >
                       <MessageCircle size={14} />
                     </a>
                     <a
                       href={mailUrl}
-                      title="Kirim Email"
+                      title={t("sales_btn_send_email", "Kirim Email")}
                       className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40"
                     >
                       <Mail size={14} />
@@ -856,7 +880,7 @@ export default function SalesDashboardOverview({
             to="/sales?tab=legal_invoice"
             className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-indigo-600 hover:underline whitespace-nowrap"
           >
-            Kelola <ChevronRight size={14} />
+            {t("sales_dash_manage", "Kelola")} <ChevronRight size={14} />
           </Link>
         </div>
 
@@ -886,13 +910,13 @@ export default function SalesDashboardOverview({
                       {d.company_name}
                     </p>
                     <p className="text-xs text-sub mt-0.5 truncate">
-                      {docType} {ver || "v1.0"} · {LEGAL_STATUS_MAP[statusKey]?.label || statusKey} ·{" "}
-                      {LEGAL_POSITION_MAP[posKey]?.label || "Di Internal"}
+                      {docType} {ver || "v1.0"} · {localizedLegalStatusMap[statusKey]?.label || statusKey} ·{" "}
+                      {localizedLegalPosMap[posKey]?.label || t("sales_legal_pos_us", "Di Internal")}
                     </p>
                   </div>
                   <div className="text-right shrink-0 tabular-nums">
                     <p className="text-xs font-bold text-indigo-600 dark:text-indigo-400">
-                      {d.days_in_stage} hari
+                      {d.days_in_stage} {t("common_day_unit", "hari")}
                     </p>
                     <p className="text-[11px] text-sub">
                       {d.legal_pic_name || "Tim Legal"}
@@ -920,7 +944,7 @@ export default function SalesDashboardOverview({
             to="/sales?tab=legal_invoice"
             className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-amber-600 hover:underline whitespace-nowrap"
           >
-            Kelola <ChevronRight size={14} />
+            {t("sales_dash_manage", "Kelola")} <ChevronRight size={14} />
           </Link>
         </div>
 
@@ -943,7 +967,7 @@ export default function SalesDashboardOverview({
                   </p>
                   <p className="text-xs text-sub mt-0.5 truncate">
                     {d.invoice_number || "Invoice"} ·{" "}
-                    {INVOICE_STATUS_MAP[d.invoice_status]?.label || d.invoice_status} · PIC{" "}
+                    {localizedInvoiceStatusMap[d.invoice_status]?.label || d.invoice_status} · PIC{" "}
                     {d.finance_pic_name || "Finance"}
                   </p>
                 </div>
@@ -959,8 +983,8 @@ export default function SalesDashboardOverview({
                   </p>
                   <p className="text-[11px] text-sub">
                     {d.invoice_due_date
-                      ? `Tempo ${formatShortDateId(d.invoice_due_date)}`
-                      : "Tanpa jatuh tempo"}
+                      ? `${t("sales_inv_due_short", "Tempo")} ${formatShortDateId(d.invoice_due_date)}`
+                      : t("sales_inv_no_due", "Tanpa jatuh tempo")}
                   </p>
                 </div>
               </button>
@@ -1100,20 +1124,20 @@ export default function SalesDashboardOverview({
 
                 <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5 text-[11px] tabular-nums">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sub">Check-in 30 Hari</span>
+                    <span className="text-sub">{t("sales_cycle_checkin_30", "Check-in 30 Hari")}</span>
                     <span className="font-semibold text-ink">
                       {d.checkin_30d_date ? formatShortDateId(d.checkin_30d_date) : "-"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sub">Peluang Upsell 60 Hari</span>
+                    <span className="text-sub">{t("sales_cycle_upsell_60", "Peluang Upsell 60 Hari")}</span>
                     <span className="font-semibold text-ink">
                       {d.upsell_60d_date ? formatShortDateId(d.upsell_60d_date) : "-"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-sub flex items-center gap-1">
-                      <Clock size={11} /> Kontrak Berakhir
+                      <Clock size={11} /> {t("sales_cycle_contract_end", "Kontrak Berakhir")}
                     </span>
                     <span
                       className={`font-bold ${
@@ -1125,7 +1149,7 @@ export default function SalesDashboardOverview({
                       {d.contract_end_date
                         ? `${formatShortDateId(d.contract_end_date)}${
                             typeof d.contractDaysLeft === "number"
-                              ? ` · ${d.contractDaysLeft}h lagi`
+                              ? ` · ${d.contractDaysLeft}h`
                               : ""
                           }`
                         : "-"}
@@ -1155,10 +1179,10 @@ export default function SalesDashboardOverview({
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center bg-white/70 dark:bg-slate-900/60">
           <LayoutGrid size={28} className="mx-auto text-sub mb-2.5" />
           <h3 className="font-bold text-ink text-base">
-            Semua widget Sales Pipeline disembunyikan
+            {t("sales_dash_hidden_all_title", "Semua widget Sales Pipeline disembunyikan")}
           </h3>
           <p className="text-sub text-xs mt-1 max-w-md mx-auto">
-            Aktifkan kembali widget yang ingin Anda pantau melalui tombol Atur Tata Letak di pojok kanan atas.
+            {t("sales_dash_hidden_all_desc", "Aktifkan kembali widget yang ingin Anda pantau melalui tombol Atur Tata Letak di pojok kanan atas.")}
           </p>
           {onResetLayout && (
             <button
@@ -1166,7 +1190,7 @@ export default function SalesDashboardOverview({
               onClick={onResetLayout}
               className="btn-accent mt-4 px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <RotateCcw size={14} /> Reset ke Tampilan Standar
+              <RotateCcw size={14} /> {t("sales_dash_reset_layout", "Reset ke Tampilan Standar")}
             </button>
           )}
         </div>

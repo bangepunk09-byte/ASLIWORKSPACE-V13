@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   UserPlus,
   Pencil,
@@ -24,15 +24,15 @@ import {
   normalizeWeekdayLeaveDates,
 } from "../../lib/leaveDates";
 import {
-  EMPLOYMENT_OPTIONS,
   WORK_MODE_OPTIONS,
-  LEAVE_CATEGORIES,
+  getLocalizedEmploymentOptions,
+  getLocalizedLeaveCategories,
   getHrRoleLabel,
   isContractOrProbation,
   getContractPeriodLabel,
   validateContractDatesClient,
-  formatShortDateId,
 } from "../../lib/hrUtils";
+import { useDraftPersistence, mergeRestoredForm } from "../../hooks/useDraft";
 
 const inp =
   "h-10 w-full rounded-xl border border-border bg-surface2/70 px-3 text-sm text-ink outline-none focus:border-brand";
@@ -48,49 +48,16 @@ export default function EmployeeHrDrawer({
   onSaved,
   onViewProfile,
 }) {
-  const { me } = useApp();
+  const { me, t } = useApp();
   const canEditRole = me?.role === "super_admin" || me?.role === "workspace_admin";
   const [tab, setTab] = useState("profile"); // "profile" | "leave"
   const [saving, setSaving] = useState(false);
+  const employmentOptions = useMemo(() => getLocalizedEmploymentOptions(t), [t]);
+  const leaveCategories = useMemo(() => getLocalizedLeaveCategories(t), [t]);
 
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    phone: "",
-    employee_id: "",
-    role: "employee",
-    job_title: "",
-    department: divisions[0] || "",
-    team: "",
-    org_level: "Staff",
-    employment_status: "",
-    contract_start: "",
-    contract_end: "",
-    join_date: new Date().toISOString().slice(0, 10),
-    work_mode: "",
-    city: "",
-    office: "",
-    custom_location: "",
-    manager_id: "",
-    annual_leave_quota: 12,
-    annual_leave_adjustment: 0,
-    hr_notes: "",
-  });
-
-  // Manual leave/izin record form (weekday multi-date)
-  const [leaveForm, setLeaveForm] = useState(() => ({
-    leave_category: "Cuti Tahunan",
-    selected_dates: [getNearestWeekdayIso()],
-    reason: "",
-  }));
-  const [addingLeave, setAddingLeave] = useState(false);
-  const [deletingLeaveId, setDeletingLeaveId] = useState(null);
-
-  useEffect(() => {
-    if (!open) return;
-    setTab(mode === "detail" ? "leave" : "profile");
+  const baselineEmpForm = useMemo(() => {
     if (employee && mode !== "add") {
-      setForm({
+      return {
         name: employee.name || "",
         email: employee.email || "",
         phone: employee.phone || "",
@@ -112,46 +79,103 @@ export default function EmployeeHrDrawer({
         annual_leave_quota: Number(employee.annual_leave_quota ?? 12),
         annual_leave_adjustment: Number(employee.leave_stats?.annual_leave_adjustment ?? 0),
         hr_notes: employee.hr_notes || "",
-      });
-    } else {
-      setForm({
-        name: "",
-        email: "",
-        phone: "",
-        employee_id: "",
-        role: "employee",
-        job_title: "",
-        department: divisions[0] || "",
-        team: "",
-        org_level: "Staff",
-        employment_status: "Probation",
-        contract_start: new Date().toISOString().slice(0, 10),
-        contract_end: "",
-        join_date: new Date().toISOString().slice(0, 10),
-        work_mode: "On-site",
-        city: "",
-        office: "",
-        custom_location: "",
-        manager_id: "",
-        annual_leave_quota: 12,
-        annual_leave_adjustment: 0,
-        hr_notes: "",
-      });
+      };
     }
-  }, [open, mode, employee, divisions, activeYear]);
+    return {
+      name: "",
+      email: "",
+      phone: "",
+      employee_id: "",
+      role: "employee",
+      job_title: "",
+      department: divisions[0] || "",
+      team: "",
+      org_level: "Staff",
+      employment_status: "Probation",
+      contract_start: new Date().toISOString().slice(0, 10),
+      contract_end: "",
+      join_date: new Date().toISOString().slice(0, 10),
+      work_mode: "On-site",
+      city: "",
+      office: "",
+      custom_location: "",
+      manager_id: "",
+      annual_leave_quota: 12,
+      annual_leave_adjustment: 0,
+      hr_notes: "",
+    };
+  }, [employee, mode, divisions, activeYear]);
+
+  const [form, setForm] = useState(() => baselineEmpForm);
+
+  // Manual leave/izin record form (weekday multi-date)
+  const defaultLeaveForm = useMemo(
+    () => ({
+      leave_category: "Cuti Tahunan",
+      selected_dates: [getNearestWeekdayIso()],
+      reason: "",
+    }),
+    []
+  );
+  const [leaveForm, setLeaveForm] = useState(() => defaultLeaveForm);
+  const [addingLeave, setAddingLeave] = useState(false);
+  const [deletingLeaveId, setDeletingLeaveId] = useState(null);
+
+  const empScopeKey = open
+    ? mode === "add"
+      ? "hr:emp:add"
+      : employee?.user_id
+      ? `hr:emp:${employee.user_id}`
+      : null
+    : null;
+
+  const { clearDraft: clearEmpDraft } = useDraftPersistence({
+    scopeKey: empScopeKey,
+    userId: me?.user_id,
+    enabled: Boolean(empScopeKey && me?.user_id),
+    value: form,
+    baselineValue: baselineEmpForm,
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setForm(mergeRestoredForm(baselineEmpForm, saved.value));
+      } else {
+        setForm(baselineEmpForm);
+      }
+    },
+  });
+
+  const { clearDraft: clearLeaveDraft } = useDraftPersistence({
+    scopeKey: open && employee?.user_id && mode !== "add" ? `hr:emp-leave:${employee.user_id}` : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && employee?.user_id && mode !== "add" && me?.user_id),
+    value: leaveForm,
+    baselineValue: defaultLeaveForm,
+    isDirty: (v) => Boolean(String(v?.reason || "").trim()),
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        setLeaveForm(mergeRestoredForm(defaultLeaveForm, saved.value));
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setTab(mode === "detail" ? "leave" : "profile");
+  }, [open, mode]);
 
   const needsContractPeriod = isContractOrProbation(form.employment_status);
 
   const handleSaveEmployee = async (e) => {
     if (e) e.preventDefault();
-    if (!form.name.trim()) return toast.error("Nama karyawan wajib diisi.");
+    if (!form.name.trim()) return toast.error(t("hr_emp_err_name", "Nama karyawan wajib diisi."));
     if (mode === "add" && (!form.email.trim() || !form.email.includes("@"))) {
-      return toast.error("Email karyawan yang valid wajib diisi.");
+      return toast.error(t("hr_emp_err_email", "Email karyawan yang valid wajib diisi."));
     }
     const contractErr = validateContractDatesClient(
       form.employment_status,
       form.contract_start,
-      form.contract_end
+      form.contract_end,
+      t
     );
     if (contractErr) return toast.error(contractErr);
 
@@ -176,16 +200,17 @@ export default function EmployeeHrDrawer({
       if (mode === "add") {
         const res = await api.post("/hr/employees", payload);
         savedUser = res?.data || null;
-        toast.success("Karyawan baru berhasil ditambahkan & tersinkron ke profil.");
+        toast.success(t("hr_emp_toast_added", "Karyawan baru berhasil ditambahkan & tersinkron ke profil."));
       } else if (employee?.user_id) {
         const res = await api.patch(`/hr/employees/${employee.user_id}`, payload);
         savedUser = res?.data || null;
-        toast.success("Data HR & profil karyawan berhasil disinkronkan.");
+        toast.success(t("hr_emp_toast_updated", "Data HR & profil karyawan berhasil disinkronkan."));
       }
+      clearEmpDraft();
       onSaved?.(savedUser);
       onOpenChange(false);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan data karyawan."));
+      toast.error(errMsg(err, t("hr_emp_err_save", "Gagal menyimpan data karyawan.")));
     } finally {
       setSaving(false);
     }
@@ -195,7 +220,7 @@ export default function EmployeeHrDrawer({
     e.preventDefault();
     if (!employee?.user_id) return;
     const picked = normalizeWeekdayLeaveDates(leaveForm.selected_dates);
-    if (picked.length === 0) return toast.error("Pilih minimal 1 tanggal hari kerja (Senin–Jumat).");
+    if (picked.length === 0) return toast.error(t("hr_leave_err_min_date", "Pilih minimal 1 tanggal hari kerja (Senin–Jumat)."));
     setAddingLeave(true);
     try {
       await api.post(`/hr/employees/${employee.user_id}/leave-records`, {
@@ -206,11 +231,12 @@ export default function EmployeeHrDrawer({
         days: picked.length,
         reason: leaveForm.reason.trim(),
       });
-      toast.success("Catatan cuti/izin berhasil ditambahkan.");
+      toast.success(t("hr_leave_toast_added", "Catatan cuti/izin berhasil ditambahkan."));
+      clearLeaveDraft();
       setLeaveForm((prev) => ({ ...prev, reason: "" }));
       onSaved?.();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menambahkan catatan cuti/izin."));
+      toast.error(errMsg(err, t("hr_leave_err_add", "Gagal menambahkan catatan cuti/izin.")));
     } finally {
       setAddingLeave(false);
     }
@@ -221,10 +247,10 @@ export default function EmployeeHrDrawer({
     setDeletingLeaveId(recordId);
     try {
       await api.delete(`/hr/leave-records/${recordId}`);
-      toast.success("Catatan cuti/izin manual dihapus.");
+      toast.success(t("hr_leave_toast_deleted", "Catatan cuti/izin manual dihapus."));
       onSaved?.();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menghapus catatan."));
+      toast.error(errMsg(err, t("hr_leave_err_delete", "Gagal menghapus catatan.")));
     } finally {
       setDeletingLeaveId(null);
     }
@@ -253,12 +279,12 @@ export default function EmployeeHrDrawer({
             <div className="min-w-0">
               <SheetTitle className="text-base font-bold text-ink flex items-center gap-2">
                 {mode === "add" ? <UserPlus size={17} className="text-brand" /> : <Pencil size={16} className="text-brand" />}
-                <span className="truncate">{mode === "add" ? "Tambah Karyawan Baru" : employee?.name || "Detail Karyawan"}</span>
+                <span className="truncate">{mode === "add" ? t("hr_emp_drawer_add_title", "Tambah Karyawan Baru") : employee?.name || t("hr_emp_drawer_detail_title", "Detail Karyawan")}</span>
               </SheetTitle>
               <SheetDescription className="text-xs text-sub mt-0.5">
                 {mode === "add"
-                  ? "Input data kepegawaian, masa kontrak/probation, dan jatah cuti tahunan langsung dari sheet."
-                  : `${employee?.job_title || "Karyawan"} · ${employee?.department || "Umum"} · ${getHrRoleLabel(employee?.role)}`}
+                  ? t("hr_emp_drawer_add_desc", "Input data kepegawaian, masa kontrak/probation, dan jatah cuti tahunan langsung dari sheet.")
+                  : `${employee?.job_title || t("hr_emp_default_job", "Karyawan")} · ${employee?.department || "Umum"} · ${getHrRoleLabel(employee?.role, t)}`}
               </SheetDescription>
             </div>
             {mode !== "add" && employee?.user_id && onViewProfile && (
@@ -271,13 +297,13 @@ export default function EmployeeHrDrawer({
                 className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface2/70 px-2.5 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer whitespace-nowrap"
               >
                 <ExternalLink size={12} />
-                <span>Profil</span>
+                <span>{t("hr_emp_btn_profile", "Profil")}</span>
               </button>
             )}
           </div>
           <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-sub">
             <Link2 size={11} className="text-brand shrink-0" />
-            <span>Sinkron dua arah secara langsung dengan Profil Karyawan & Pengaturan Admin.</span>
+            <span>{t("hr_emp_sync_note", "Sinkron dua arah secara langsung dengan Profil Karyawan & Pengaturan Admin.")}</span>
           </p>
 
           {mode !== "add" && employee && (
@@ -289,7 +315,7 @@ export default function EmployeeHrDrawer({
                   tab === "profile" ? "bg-brand text-white" : "bg-surface2 text-sub hover:text-ink"
                 }`}
               >
-                Data Kepegawaian & Profil
+                {t("hr_emp_tab_profile", "Data Kepegawaian & Profil")}
               </button>
               <button
                 type="button"
@@ -298,7 +324,7 @@ export default function EmployeeHrDrawer({
                   tab === "leave" ? "bg-brand text-white" : "bg-surface2 text-sub hover:text-ink"
                 }`}
               >
-                Cuti & Riwayat Izin ({records.length})
+                {t("hr_emp_tab_leave", "Cuti & Riwayat Izin")} ({records.length})
               </button>
             </div>
           )}
@@ -310,59 +336,59 @@ export default function EmployeeHrDrawer({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">
-                    Nama Lengkap <span className="text-rose-500">*</span>
+                    {t("hr_emp_field_name", "Nama Lengkap")} <span className="text-rose-500">*</span>
                   </label>
                   <input
                     value={form.name}
                     onChange={(e) => setForm((p) => ({ ...p, name: e.target.value }))}
-                    placeholder="Nama lengkap karyawan"
+                    placeholder={t("hr_emp_field_name_ph", "Nama lengkap karyawan")}
                     className={inp}
                     data-testid="hr-emp-name-input"
                   />
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">
-                    Email Kerja {mode === "add" && <span className="text-rose-500">*</span>}
+                    {t("hr_emp_field_email", "Email Kerja")} {mode === "add" && <span className="text-rose-500">*</span>}
                   </label>
                   <input
                     type="email"
                     disabled={mode !== "add"}
                     value={form.email}
                     onChange={(e) => setForm((p) => ({ ...p, email: e.target.value }))}
-                    placeholder="nama@perusahaan.id"
+                    placeholder={t("hr_emp_field_email_ph", "nama@perusahaan.id")}
                     className={`${inp} disabled:opacity-60`}
                     data-testid="hr-emp-email-input"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">ID Karyawan</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_emp_id", "ID Karyawan")}</label>
                   <input
                     value={form.employee_id}
                     onChange={(e) => setForm((p) => ({ ...p, employee_id: e.target.value }))}
-                    placeholder="mis. EMP-012"
+                    placeholder={t("hr_emp_field_emp_id_ph", "mis. EMP-012")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">No. HP</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_phone", "No. HP")}</label>
                   <input
                     value={form.phone}
                     onChange={(e) => setForm((p) => ({ ...p, phone: e.target.value }))}
-                    placeholder="08xx"
+                    placeholder={t("hr_emp_field_phone_ph", "08xx")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Jabatan</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_job_title", "Jabatan")}</label>
                   <input
                     value={form.job_title}
                     onChange={(e) => setForm((p) => ({ ...p, job_title: e.target.value }))}
-                    placeholder="mis. Product Specialist"
+                    placeholder={t("hr_emp_field_job_title_ph", "mis. Product Specialist")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Divisi</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_division", "Divisi")}</label>
                   <AppSelect
                     value={form.department}
                     onChange={(e) => setForm((p) => ({ ...p, department: e.target.value }))}
@@ -374,7 +400,7 @@ export default function EmployeeHrDrawer({
                   </AppSelect>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Role Akun</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_role", "Role Akun")}</label>
                   {canEditRole ? (
                     <AppSelect
                       value={
@@ -392,29 +418,29 @@ export default function EmployeeHrDrawer({
                       {ROLE_OPTIONS.filter(
                         ([k]) => k !== "super_admin" || me?.role === "super_admin" || employee?.role === "super_admin"
                       ).map(([k, l]) => (
-                        <option key={k} value={k}>{l}</option>
+                        <option key={k} value={k}>{getHrRoleLabel(k, t) || l}</option>
                       ))}
                     </AppSelect>
                   ) : (
                     <input
                       disabled
-                      value={getHrRoleLabel(form.role)}
+                      value={getHrRoleLabel(form.role, t)}
                       className={`${inp} disabled:opacity-70`}
-                      title="Role akses dikelola oleh Admin Workspace / Super Admin"
+                      title={t("hr_emp_role_readonly_tip", "Role akses dikelola oleh Admin Workspace / Super Admin")}
                     />
                   )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Tim</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_team", "Tim")}</label>
                   <input
                     value={form.team}
                     onChange={(e) => setForm((p) => ({ ...p, team: e.target.value }))}
-                    placeholder="mis. Creative, Growth"
+                    placeholder={t("hr_emp_field_team_ph", "mis. Creative, Growth")}
                     className={inp}
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Level</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_level", "Level")}</label>
                   <AppSelect
                     value={form.org_level}
                     onChange={(e) => setForm((p) => ({ ...p, org_level: e.target.value }))}
@@ -426,14 +452,14 @@ export default function EmployeeHrDrawer({
                   </AppSelect>
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-sub">Reporting Line</label>
+                  <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_reporting_line", "Reporting Line")}</label>
                   <AppSelect
                     value={form.manager_id || ""}
                     onChange={(e) => setForm((p) => ({ ...p, manager_id: e.target.value }))}
-                    placeholder="Tidak ada"
+                    placeholder={t("hr_emp_reporting_none", "Tidak ada")}
                     className={inp}
                   >
-                    <option value="">Tidak ada</option>
+                    <option value="">{t("hr_emp_reporting_none", "Tidak ada")}</option>
                     {managers
                       .filter((m) => m.user_id !== employee?.user_id)
                       .map((m) => (
@@ -446,31 +472,31 @@ export default function EmployeeHrDrawer({
               {/* Employment Status & Mandatory Contract/Probation Dates */}
               <div className="border-t border-border pt-4 space-y-3">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                  Status & Masa Kepegawaian
+                  {t("hr_emp_sec_status", "Status & Masa Kepegawaian")}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Status Kepegawaian</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_status", "Status Kepegawaian")}</label>
                     <AppSelect
                       value={form.employment_status}
                       onChange={(e) => setForm((p) => ({ ...p, employment_status: e.target.value }))}
-                      placeholder="Belum diatur"
+                      placeholder={t("hr_emp_not_set", "Belum diatur")}
                       className={inp}
                       data-testid="hr-emp-status-select"
                     >
-                      <option value="">Belum diatur</option>
-                      {EMPLOYMENT_OPTIONS.map(([v, l]) => (
+                      <option value="">{t("hr_emp_not_set", "Belum diatur")}</option>
+                      {employmentOptions.map(([v, l]) => (
                         <option key={v} value={v}>{l}</option>
                       ))}
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Tanggal Bergabung</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_join_date", "Tanggal Bergabung")}</label>
                     <DatePicker
                       showQuickPresets={false}
                       value={form.join_date}
                       onChange={(val) => setForm((p) => ({ ...p, join_date: val }))}
-                      placeholder="Pilih tanggal bergabung"
+                      placeholder={t("hr_emp_field_join_date_ph", "Pilih tanggal bergabung")}
                       className={inp}
                     />
                   </div>
@@ -478,28 +504,28 @@ export default function EmployeeHrDrawer({
                     <>
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-sub">
-                          Mulai {getContractPeriodLabel(form.employment_status)}{" "}
+                          {t("hr_emp_field_contract_start", "Mulai")} {getContractPeriodLabel(form.employment_status, t)}{" "}
                           <span className="text-rose-500">*</span>
                         </label>
                         <DatePicker
                           showQuickPresets={false}
                           value={form.contract_start}
                           onChange={(val) => setForm((p) => ({ ...p, contract_start: val }))}
-                          placeholder="Wajib diisi"
+                          placeholder={t("hr_emp_required_ph", "Wajib diisi")}
                           className={inp}
                           data-testid="hr-emp-contract-start"
                         />
                       </div>
                       <div>
                         <label className="mb-1 block text-xs font-semibold text-sub">
-                          Akhir {getContractPeriodLabel(form.employment_status)}{" "}
+                          {t("hr_emp_field_contract_end", "Akhir")} {getContractPeriodLabel(form.employment_status, t)}{" "}
                           <span className="text-rose-500">*</span>
                         </label>
                         <DatePicker
                           showQuickPresets={false}
                           value={form.contract_end}
                           onChange={(val) => setForm((p) => ({ ...p, contract_end: val }))}
-                          placeholder="Wajib diisi"
+                          placeholder={t("hr_emp_required_ph", "Wajib diisi")}
                           className={inp}
                           data-testid="hr-emp-contract-end"
                         />
@@ -512,11 +538,11 @@ export default function EmployeeHrDrawer({
               {/* Annual Leave Quota Settings */}
               <div className="border-t border-border pt-4 space-y-3">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                  Kuota Cuti Tahunan & Lokasi Kerja
+                  {t("hr_emp_sec_leave_loc", "Kuota Cuti Tahunan & Lokasi Kerja")}
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Jatah Cuti Tahunan (Hari/Thn)</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_leave_quota", "Jatah Cuti Tahunan (Hari/Thn)")}</label>
                     <input
                       type="number"
                       min={0}
@@ -529,7 +555,7 @@ export default function EmployeeHrDrawer({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Penyesuaian Tahun {activeYear} (+/- Hari)
+                      {t("hr_emp_field_leave_adj_prefix", "Penyesuaian Tahun")} {activeYear} {t("hr_emp_field_leave_adj_suffix", "(+/- Hari)")}
                     </label>
                     <input
                       type="number"
@@ -541,63 +567,63 @@ export default function EmployeeHrDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Mode Kerja</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_work_mode", "Mode Kerja")}</label>
                     <AppSelect
                       value={form.work_mode}
                       onChange={(e) => setForm((p) => ({ ...p, work_mode: e.target.value }))}
-                      placeholder="Pilih mode kerja"
+                      placeholder={t("hr_emp_field_work_mode_ph", "Pilih mode kerja")}
                       className={inp}
                       data-testid="hr-emp-workmode-select"
                     >
-                      <option value="">Belum diatur</option>
+                      <option value="">{t("hr_emp_not_set", "Belum diatur")}</option>
                       {WORK_MODE_OPTIONS.map((m) => (
                         <option key={m} value={m}>{m}</option>
                       ))}
                     </AppSelect>
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Kantor</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_office", "Kantor")}</label>
                     <input
                       value={form.office}
                       onChange={(e) => setForm((p) => ({ ...p, office: e.target.value }))}
-                      placeholder="mis. BBC / HQ Jakarta"
+                      placeholder={t("hr_emp_field_office_ph", "mis. BBC / HQ Jakarta")}
                       className={inp}
                       data-testid="hr-emp-office-input"
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Kota</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_city", "Kota")}</label>
                     <input
                       value={form.city}
                       onChange={(e) => setForm((p) => ({ ...p, city: e.target.value }))}
-                      placeholder="mis. Jakarta Selatan"
+                      placeholder={t("hr_emp_field_city_ph", "mis. Jakarta Selatan")}
                       className={inp}
                     />
                   </div>
                   {(form.work_mode === "Kustom" || form.work_mode === "Custom") && (
                     <div>
-                      <label className="mb-1 block text-xs font-semibold text-sub">Lokasi Kustom</label>
+                      <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_custom_loc", "Lokasi Kustom")}</label>
                       <input
                         value={form.custom_location}
                         onChange={(e) => setForm((p) => ({ ...p, custom_location: e.target.value }))}
-                        placeholder="Lokasi kerja khusus"
+                        placeholder={t("hr_emp_field_custom_loc_ph", "Lokasi kerja khusus")}
                         className={inp}
                       />
                     </div>
                   )}
                 </div>
                 <p className="text-[11px] text-sub">
-                  Hanya kategori <strong>Cuti Tahunan</strong> yang mengurangi sisa jatah cuti di atas. Izin Sakit, Keperluan Keluarga, dan WFH tercatat pada statistik izin tahunan tanpa memotong cuti. Jatah cuti tahunan <strong>selalu reset otomatis ke kuota awal setiap tanggal 1 Januari</strong> tanpa carry-over dari tahun sebelumnya.
+                  {t("hr_emp_leave_quota_note", "Hanya kategori Cuti Tahunan yang mengurangi sisa jatah cuti di atas. Izin Sakit, Keperluan Keluarga, dan WFH tercatat pada statistik izin tahunan tanpa memotong cuti. Jatah cuti tahunan selalu reset otomatis ke kuota awal setiap tanggal 1 Januari tanpa carry-over dari tahun sebelumnya.")}
                 </p>
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">Catatan Internal HR</label>
+                <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_notes", "Catatan Internal HR")}</label>
                 <textarea
                   rows={2}
                   value={form.hr_notes}
                   onChange={(e) => setForm((p) => ({ ...p, hr_notes: e.target.value }))}
-                  placeholder="Catatan evaluasi, perpanjangan kontrak, dll..."
+                  placeholder={t("hr_emp_field_notes_ph", "Catatan evaluasi, perpanjangan kontrak, dll...")}
                   className="w-full rounded-xl border border-border bg-surface2/70 p-3 text-xs text-ink outline-none focus:border-brand resize-none"
                 />
               </div>
@@ -609,7 +635,7 @@ export default function EmployeeHrDrawer({
                 onClick={() => onOpenChange(false)}
                 className="h-10 rounded-xl border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
               >
-                Batal
+                {t("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
@@ -618,7 +644,7 @@ export default function EmployeeHrDrawer({
                 data-testid="hr-emp-save-btn"
               >
                 {saving && <Loader2 size={14} className="animate-spin" />}
-                <span>{mode === "add" ? "Simpan Karyawan" : "Simpan Perubahan"}</span>
+                <span>{mode === "add" ? t("hr_emp_save_add_btn", "Simpan Karyawan") : t("hr_emp_save_edit_btn", "Simpan Perubahan")}</span>
               </button>
             </div>
           </form>
@@ -628,27 +654,27 @@ export default function EmployeeHrDrawer({
             {stats && (
               <div className="grid grid-cols-3 gap-2.5">
                 <div className="rounded-xl border border-border bg-surface2/50 p-3">
-                  <p className="text-[11px] text-sub">Sisa Cuti</p>
+                  <p className="text-[11px] text-sub">{t("hr_emp_leave_remaining", "Sisa Cuti")}</p>
                   <p className="mt-1 text-xl font-extrabold text-ink tabular-nums">
                     {stats.annual_leave_remaining}
-                    <span className="text-xs font-medium text-sub"> / {stats.annual_leave_effective_quota} hr</span>
+                    <span className="text-xs font-medium text-sub"> / {stats.annual_leave_effective_quota} {t("hr_emp_day_short", "hr")}</span>
                   </p>
                   <p className="text-[10px] text-sub mt-0.5 tabular-nums">
-                    Terpakai {stats.annual_leave_used} hr · Reset 1 Jan
+                    {t("hr_emp_leave_used_prefix", "Terpakai")} {stats.annual_leave_used} {t("hr_emp_day_short", "hr")} · {t("hr_emp_leave_reset_note", "Reset 1 Jan")}
                   </p>
                 </div>
                 <div className="rounded-xl border border-border bg-surface2/50 p-3">
-                  <p className="text-[11px] text-sub">Izin Non-Cuti</p>
+                  <p className="text-[11px] text-sub">{t("hr_emp_perm_non_leave", "Izin Non-Cuti")}</p>
                   <p className="mt-1 text-xl font-extrabold text-ink tabular-nums">
                     {stats.yearly_permission_count}
-                    <span className="text-xs font-medium text-sub"> kali</span>
+                    <span className="text-xs font-medium text-sub"> {t("hr_emp_times_unit", "kali")}</span>
                   </p>
-                  <p className="text-[10px] text-sub mt-0.5 tabular-nums">Total {stats.yearly_permission_days} hari</p>
+                  <p className="text-[10px] text-sub mt-0.5 tabular-nums">{t("hr_emp_total_prefix", "Total")} {stats.yearly_permission_days} {t("common_day_unit", "hari")}</p>
                 </div>
                 <div className="rounded-xl border border-border bg-surface2/50 p-3">
-                  <p className="text-[11px] text-sub">Rincian Izin</p>
+                  <p className="text-[11px] text-sub">{t("hr_emp_perm_breakdown", "Rincian Izin")}</p>
                   <p className="mt-1 text-xs font-semibold text-ink tabular-nums leading-relaxed">
-                    Sakit {stats.breakdown?.sick_count || 0} · Mendesak {stats.breakdown?.urgent_count || 0} · WFH{" "}
+                    {t("hr_emp_perm_sick_lbl", "Sakit")} {stats.breakdown?.sick_count || 0} · {t("hr_emp_perm_urgent_lbl", "Mendesak")} {stats.breakdown?.urgent_count || 0} · WFH{" "}
                     {stats.breakdown?.wfh_count || 0}
                   </p>
                 </div>
@@ -659,23 +685,23 @@ export default function EmployeeHrDrawer({
             <form onSubmit={handleAddLeaveRecord} className="rounded-xl border border-border bg-surface2/40 p-4 space-y-3">
               <p className="text-xs font-bold text-ink flex items-center gap-1.5">
                 <Plus size={14} className="text-brand" />
-                <span>Catat Cuti / Izin Manual (HR)</span>
+                <span>{t("hr_emp_manual_leave_title", "Catat Cuti / Izin Manual (HR)")}</span>
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] font-semibold text-sub">Kategori</label>
+                  <label className="mb-1 block text-[11px] font-semibold text-sub">{t("hr_emp_leave_cat_lbl", "Kategori")}</label>
                   <AppSelect
                     value={leaveForm.leave_category}
                     onChange={(e) => setLeaveForm((p) => ({ ...p, leave_category: e.target.value }))}
                     className="h-9 w-full rounded-lg border border-border bg-surface px-2.5 text-xs text-ink"
                   >
-                    {LEAVE_CATEGORIES.map((c) => {
+                    {leaveCategories.map((c) => {
                       const val = typeof c === "string" ? c : c.value;
                       const lbl = typeof c === "string" ? c : c.label;
                       const deducts = val === "Cuti Tahunan";
                       return (
                         <option key={val} value={val}>
-                          {lbl} {deducts ? "(Potong Cuti Tahunan)" : "(Tidak Potong Cuti)"}
+                          {lbl} {deducts ? t("hr_emp_leave_deducts_tag", "(Potong Cuti Tahunan)") : t("hr_emp_leave_nondeduct_tag", "(Tidak Potong Cuti)")}
                         </option>
                       );
                     })}
@@ -684,17 +710,17 @@ export default function EmployeeHrDrawer({
                 <div className="sm:col-span-2">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <label className="text-[11px] font-semibold text-sub">
-                      Tanggal Izin / Cuti (Hari Kerja Sen–Jum)
+                      {t("hr_emp_leave_dates_lbl", "Tanggal Izin / Cuti (Hari Kerja Sen–Jum)")}
                     </label>
                     <span className="text-[11px] font-bold text-brand tabular-nums">
-                      {normalizeWeekdayLeaveDates(leaveForm.selected_dates).length} Hari
+                      {normalizeWeekdayLeaveDates(leaveForm.selected_dates).length} {t("hr_emp_days_title_unit", "Hari")}
                     </span>
                   </div>
                   <MultiDatePicker
                     values={leaveForm.selected_dates}
                     onChange={(next) => setLeaveForm((p) => ({ ...p, selected_dates: next }))}
                     disableWeekends
-                    placeholder="Pilih tanggal hari kerja"
+                    placeholder={t("hr_emp_leave_dates_ph", "Pilih tanggal hari kerja")}
                     className="h-9 w-full rounded-lg border border-border bg-surface px-2.5 text-xs"
                   />
                   {normalizeWeekdayLeaveDates(leaveForm.selected_dates).length > 0 && (
@@ -722,7 +748,7 @@ export default function EmployeeHrDrawer({
                   <input
                     value={leaveForm.reason}
                     onChange={(e) => setLeaveForm((p) => ({ ...p, reason: e.target.value }))}
-                    placeholder="Keterangan singkat (opsional)"
+                    placeholder={t("hr_emp_leave_reason_ph", "Keterangan singkat (opsional)")}
                     className="h-9 w-full rounded-lg border border-border bg-surface px-3 text-xs text-ink outline-none focus:border-brand"
                   />
                 </div>
@@ -730,15 +756,15 @@ export default function EmployeeHrDrawer({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-sub">
                   {leaveForm.leave_category === "Cuti Tahunan"
-                    ? "Akan mengurangi sisa cuti tahunan karyawan."
-                    : "Masuk hitungan izin tahunan tanpa memotong sisa cuti."}
+                    ? t("hr_emp_leave_deduct_hint", "Akan mengurangi sisa cuti tahunan karyawan.")
+                    : t("hr_emp_leave_nondeduct_hint", "Masuk hitungan izin tahunan tanpa memotong sisa cuti.")}
                 </span>
                 <button
                   type="submit"
                   disabled={addingLeave}
                   className="btn-accent h-8 px-3.5 text-xs font-bold whitespace-nowrap shrink-0"
                 >
-                  {addingLeave ? "Menyimpan..." : "Catat"}
+                  {addingLeave ? t("hr_emp_leave_saving", "Menyimpan...") : t("hr_emp_leave_submit_btn", "Catat")}
                 </button>
               </div>
             </form>
@@ -746,11 +772,11 @@ export default function EmployeeHrDrawer({
             {/* Records List */}
             <div className="space-y-2">
               <p className="text-xs font-bold uppercase tracking-wider text-sub">
-                Riwayat Disetujui Tahun {activeYear}
+                {t("hr_emp_leave_history_title", "Riwayat Disetujui Tahun")} {activeYear}
               </p>
               {records.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-sub">
-                  Belum ada catatan cuti atau izin yang disetujui pada tahun {activeYear}.
+                  {t("hr_emp_leave_history_empty", "Belum ada catatan cuti atau izin yang disetujui pada tahun")} {activeYear}.
                 </div>
               ) : (
                 <div className="divide-y divide-border rounded-xl border border-border">
@@ -760,7 +786,7 @@ export default function EmployeeHrDrawer({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-ink">{rec.leave_category}</span>
                           <span className="text-sub">·</span>
-                          <span className="font-semibold tabular-nums text-ink">{rec.days} hari</span>
+                          <span className="font-semibold tabular-nums text-ink">{rec.days} {t("common_day_unit", "hari")}</span>
                           <span
                             className={`text-[10px] font-semibold ${
                               rec.deducts_annual_leave
@@ -768,7 +794,7 @@ export default function EmployeeHrDrawer({
                                 : "text-sub"
                             }`}
                           >
-                            {rec.deducts_annual_leave ? "Potong Cuti" : "Izin Non-Cuti"}
+                            {rec.deducts_annual_leave ? t("hr_emp_deducts_badge", "Potong Cuti") : t("hr_emp_nondeduct_badge", "Izin Non-Cuti")}
                           </span>
                         </div>
                         <p className="mt-0.5 text-[11px] text-sub tabular-nums">
@@ -782,7 +808,7 @@ export default function EmployeeHrDrawer({
                           disabled={deletingLeaveId === rec.id}
                           onClick={() => handleDeleteLeaveRecord(rec.id)}
                           className="shrink-0 p-1 text-sub hover:text-rose-600 cursor-pointer"
-                          title="Hapus catatan manual"
+                          title={t("hr_emp_leave_delete_tip", "Hapus catatan manual")}
                         >
                           <Trash2 size={14} />
                         </button>

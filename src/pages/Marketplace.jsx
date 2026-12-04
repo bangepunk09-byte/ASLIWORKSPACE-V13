@@ -42,6 +42,8 @@ import {
   resolveProductImage,
   resolveMarketplaceBannerImage,
   resolveMarketplaceBannerOverlay,
+  getMarketplaceCategoryLabel,
+  getProductConditionLabel,
   RupiahReceiptIcon,
 } from "./marketplace/catalogAssets";
 import {
@@ -63,11 +65,11 @@ import {
 } from "./marketplace/CartAndCheckout";
 
 const SORT_OPTIONS = [
-  { value: "newest", label: "Terbaru" },
-  { value: "popular", label: "Terlaris" },
-  { value: "rating", label: "Rating Tertinggi" },
-  { value: "price_asc", label: "Harga Termurah" },
-  { value: "price_desc", label: "Harga Termahal" },
+  { value: "newest", labelKey: "mkt_sort_newest", label: "Terbaru" },
+  { value: "popular", labelKey: "mkt_sort_popular", label: "Terlaris" },
+  { value: "rating", labelKey: "mkt_sort_rating", label: "Rating Tertinggi" },
+  { value: "price_asc", labelKey: "mkt_sort_price_asc", label: "Harga Termurah" },
+  { value: "price_desc", labelKey: "mkt_sort_price_desc", label: "Harga Termahal" },
 ];
 
 export default function Marketplace() {
@@ -316,7 +318,11 @@ export default function Marketplace() {
       const next = currentlyLiked ? cur.filter((x) => x !== id) : [id, ...cur];
       return { ...prev, wishlist: next };
     });
-    toast.success(!currentlyLiked ? "Disimpan ke Favorit" : "Dihapus dari Favorit");
+    toast.success(
+      !currentlyLiked
+        ? t("mkt_toast_wishlist_added", "Disimpan ke Favorit")
+        : t("mkt_toast_wishlist_removed", "Dihapus dari Favorit")
+    );
     try {
       const { data } = await api.post(`/marketplace/wishlist/${id}`);
       if (Array.isArray(data?.wishlist)) {
@@ -331,7 +337,7 @@ export default function Marketplace() {
   // 0ms optimistic Add to Cart
   const addToCart = async (item, variant, qty = 1) => {
     playSound("pop");
-    const chosenVariant = variant || item.variants?.[0] || "Standar";
+    const chosenVariant = variant || item.variants?.[0] || t("mkt_variant_standard", "Standar");
     const addQty = Math.max(1, Math.round(Number(qty || 1)));
     commitState((prev) => {
       const cart = Array.isArray(prev.cart) ? [...prev.cart] : [];
@@ -352,7 +358,7 @@ export default function Marketplace() {
       }
       return { ...prev, cart };
     });
-    toast.success(`"${item.title}" ditambahkan ke keranjang!`);
+    toast.success(`"${item.title}" ${t("mkt_toast_added_cart", "ditambahkan ke keranjang!")}`);
     try {
       const { data } = await api.post("/marketplace/cart/add", {
         listing_id: item.id,
@@ -413,12 +419,12 @@ export default function Marketplace() {
     if (selectedItem?.id === targetId) {
       setSelectedItem(null);
     }
-    toast.success("Produk berhasil dihapus dari Marketplace.");
+    toast.success(t("mkt_toast_deleted_listing", "Produk berhasil dihapus dari Marketplace."));
     setDeleteBusy(true);
     try {
       await api.delete(`/marketplace/listings/${targetId}`);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menghapus produk"));
+      toast.error(errMsg(err, t("mkt_err_delete_listing", "Gagal menghapus produk")));
     } finally {
       setDeleteBusy(false);
     }
@@ -432,28 +438,32 @@ export default function Marketplace() {
         if (ord.id !== orderId) return ord;
         let nextStatus = ord.status;
         let nextPayStatus = ord.payment_status;
-        let label = "Status pesanan diperbarui";
+        let label = t("mkt_order_hist_updated", "Status pesanan diperbarui");
         if (action === "approve_payment") {
           nextStatus = "paid_processing";
           nextPayStatus = "paid";
-          label = "Pembayaran diverifikasi penjual · Pesanan diproses";
+          label = t("mkt_order_hist_approved", "Pembayaran diverifikasi penjual · Pesanan diproses");
         } else if (action === "reject_payment") {
           nextStatus = "pending_payment";
           nextPayStatus = "unpaid";
-          label = note ? `Bukti pembayaran ditolak: ${note}` : "Bukti pembayaran ditolak";
+          label = note
+            ? `${t("mkt_order_hist_rejected_prefix", "Bukti pembayaran ditolak:")} ${note}`
+            : t("mkt_order_hist_rejected", "Bukti pembayaran ditolak");
         } else if (action === "mark_ready") {
           nextStatus = ord.delivery_method === "pickup_office" ? "ready_pickup" : "shipped";
           label =
             nextStatus === "ready_pickup"
-              ? "Pesanan siap diambil di titik temu kantor"
-              : "Pesanan sedang diantar ke lokasi tujuan";
+              ? t("mkt_order_hist_ready_pickup", "Pesanan siap diambil di titik temu kantor")
+              : t("mkt_order_hist_shipped", "Pesanan sedang diantar ke lokasi tujuan");
         } else if (action === "complete") {
           nextStatus = "completed";
           nextPayStatus = "paid";
-          label = "Pesanan selesai & diterima dengan baik";
+          label = t("mkt_order_hist_completed", "Pesanan selesai & diterima dengan baik");
         } else if (action === "cancel") {
           nextStatus = "cancelled";
-          label = note ? `Pesanan dibatalkan: ${note}` : "Pesanan dibatalkan & stok dikembalikan";
+          label = note
+            ? `${t("mkt_order_hist_cancelled_prefix", "Pesanan dibatalkan:")} ${note}`
+            : t("mkt_order_hist_cancelled", "Pesanan dibatalkan & stok dikembalikan");
         }
         return {
           ...ord,
@@ -461,7 +471,7 @@ export default function Marketplace() {
           payment_status: nextPayStatus,
           updated_at: now,
           history: [
-            { status: nextStatus, label, actor_name: me?.name || "Saya", at: now },
+            { status: nextStatus, label, actor_name: me?.name || t("mkt_actor_self", "Saya"), at: now },
             ...(ord.history || []),
           ],
         };
@@ -469,7 +479,7 @@ export default function Marketplace() {
       return { ...prev, orders: nextOrders };
     });
     playSound(action === "cancel" || action === "reject_payment" ? "click" : "success");
-    toast.success("Status pesanan berhasil diperbarui!");
+    toast.success(t("mkt_toast_order_updated", "Status pesanan berhasil diperbarui!"));
 
     try {
       const { data } = await api.post(`/marketplace/orders/${orderId}/status`, { action, note });
@@ -485,7 +495,7 @@ export default function Marketplace() {
         });
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal memperbarui status pesanan"));
+      toast.error(errMsg(err, t("mkt_err_order_update", "Gagal memperbarui status pesanan")));
       loadState(true);
     }
   };
@@ -619,7 +629,7 @@ export default function Marketplace() {
           },
           {
             id: "seller",
-            label: `${mc("tab_seller_label", "Toko Saya")}${sellerActionCount > 0 ? ` · ${sellerActionCount} perlu aksi` : ""}`,
+            label: `${mc("tab_seller_label", "Toko Saya")}${sellerActionCount > 0 ? ` · ${sellerActionCount} ${t("mkt_need_action", "perlu aksi")}` : ""}`,
             icon: Store,
           },
           {
@@ -752,7 +762,7 @@ export default function Marketplace() {
                 <SelectContent>
                   {SORT_OPTIONS.map((o) => (
                     <SelectItem key={o.value} value={o.value}>
-                      {o.label}
+                      {t(o.labelKey, o.label)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -776,7 +786,7 @@ export default function Marketplace() {
                   }`}
                   data-testid={`marketplace-cat-${cat}`}
                 >
-                  {cat}
+                  {getMarketplaceCategoryLabel(cat, t)}
                 </button>
               );
             })}
@@ -840,8 +850,8 @@ export default function Marketplace() {
                                 setDeletingItem(item);
                               }}
                               className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 dark:bg-slate-900/90 text-rose-600 shadow-xs hover:bg-rose-50 hover:scale-105 transition-all cursor-pointer"
-                              aria-label="Hapus produk"
-                              title="Hapus produk"
+                              aria-label={t("mkt_delete_product_btn", "Hapus produk")}
+                              title={t("mkt_delete_product_btn", "Hapus produk")}
                               data-testid={`delete-card-btn-${item.id}`}
                             >
                               <Trash2 size={15} />
@@ -854,7 +864,7 @@ export default function Marketplace() {
                               toggleWishlist(item.id);
                             }}
                             className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 dark:bg-slate-900/90 shadow-xs hover:scale-105 transition-transform cursor-pointer"
-                            aria-label="Favoritkan"
+                            aria-label={t("mkt_favorite_btn", "Favoritkan")}
                           >
                             <Heart
                               size={16}
@@ -869,7 +879,7 @@ export default function Marketplace() {
                         className="p-4 pb-2 space-y-1.5 cursor-pointer"
                       >
                         <p className="text-[10.5px] font-bold uppercase tracking-wider text-sub truncate">
-                          {item.category} · {item.condition} · {item.sold_count || 0} terjual
+                          {getMarketplaceCategoryLabel(item.category, t)} · {getProductConditionLabel(item.condition, t)} · {item.sold_count || 0} {t("mkt_sold_unit", "terjual")}
                         </p>
                         <h3 className="text-[15px] font-bold text-ink line-clamp-2 leading-snug pb-0.5">
                           {item.title}
@@ -950,6 +960,7 @@ export default function Marketplace() {
           ) : (
             buyerOrders.map((ord) => {
               const meta = ORDER_STATUS_META[ord.status] || { label: ord.status, tone: "text-sub" };
+              const statusLabel = meta.labelKey ? t(meta.labelKey, meta.label) : meta.label;
               return (
                 <div
                   key={ord.id}
@@ -963,16 +974,16 @@ export default function Marketplace() {
                           {ord.order_number}
                         </span>
                         <span className={`text-xs font-bold ${meta.tone}`}>
-                          · {meta.label}
+                          · {statusLabel}
                         </span>
                       </div>
                       <p className="text-xs text-sub mt-0.5">
-                        Penjual: <strong className="text-ink">{ord.seller_name}</strong> ({ord.seller_department}) · Pembayaran:{" "}
+                        {t("mkt_order_seller_prefix", "Penjual:")} <strong className="text-ink">{ord.seller_name}</strong> ({ord.seller_department}) · {t("mkt_order_payment_prefix", "Pembayaran:")}{" "}
                         <strong className="text-ink">{ord.payment_info?.channel || ord.payment_channel}</strong>
                       </p>
                     </div>
                     <div className="text-right">
-                      <p className="text-xs text-sub">Total Transaksi</p>
+                      <p className="text-xs text-sub">{t("mkt_order_total_label", "Total Transaksi")}</p>
                       <p className="text-base font-extrabold text-ink tabular-nums">
                         {formatIDR(ord.total_amount)}
                       </p>
@@ -1004,7 +1015,7 @@ export default function Marketplace() {
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t">
                     <div className="flex items-center gap-2 text-xs text-sub min-w-0">
                       <Clock size={14} className="shrink-0 text-brand" />
-                      <span className="truncate">{ord.history?.[0]?.label || meta.label}</span>
+                      <span className="truncate">{ord.history?.[0]?.label || statusLabel}</span>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 ml-auto">
@@ -1012,10 +1023,10 @@ export default function Marketplace() {
                         <>
                           <button
                             type="button"
-                            onClick={() => handleOrderAction(ord.id, "cancel", "Dibatalkan pembeli")}
+                            onClick={() => handleOrderAction(ord.id, "cancel", t("mkt_order_cancel_by_buyer", "Dibatalkan pembeli"))}
                             className="h-9 rounded-xl border px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                           >
-                            Batalkan
+                            {t("mkt_order_cancel_btn", "Batalkan")}
                           </button>
                           <button
                             type="button"
@@ -1024,7 +1035,7 @@ export default function Marketplace() {
                             data-testid={`pay-order-btn-${ord.id}`}
                           >
                             <CreditCard size={14} />
-                            <span>Bayar Sekarang</span>
+                            <span>{t("mkt_order_pay_now_btn", "Bayar Sekarang")}</span>
                           </button>
                         </>
                       )}
@@ -1037,7 +1048,7 @@ export default function Marketplace() {
                           data-testid={`complete-order-btn-${ord.id}`}
                         >
                           <CheckCircle2 size={14} />
-                          <span>Pesanan Diterima</span>
+                          <span>{t("mkt_order_received_btn", "Pesanan Diterima")}</span>
                         </button>
                       )}
 
@@ -1048,13 +1059,13 @@ export default function Marketplace() {
                           className="h-9 rounded-xl border border-amber-300 bg-amber-50 dark:bg-amber-950/30 px-4 text-xs font-bold text-amber-700 dark:text-amber-300 inline-flex items-center gap-1.5 cursor-pointer"
                         >
                           <Star size={14} />
-                          <span>Beri Ulasan</span>
+                          <span>{t("mkt_order_give_review_btn", "Beri Ulasan")}</span>
                         </button>
                       )}
 
                       {ord.status === "completed" && ord.reviewed && (
                         <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-600">
-                          <CheckCircle2 size={14} /> Sudah Diulas
+                          <CheckCircle2 size={14} /> {t("mkt_order_reviewed_badge", "Sudah Diulas")}
                         </span>
                       )}
                     </div>
@@ -1105,6 +1116,7 @@ export default function Marketplace() {
             ) : (
               sellerOrders.map((ord) => {
                 const meta = ORDER_STATUS_META[ord.status] || { label: ord.status, tone: "text-sub" };
+                const statusLabel = meta.labelKey ? t(meta.labelKey, meta.label) : meta.label;
                 return (
                   <div
                     key={ord.id}
@@ -1115,10 +1127,10 @@ export default function Marketplace() {
                       <div>
                         <p className="font-mono text-xs font-extrabold text-ink">
                           {ord.order_number}{" "}
-                          <span className={`font-sans ${meta.tone}`}>· {meta.label}</span>
+                          <span className={`font-sans ${meta.tone}`}>· {statusLabel}</span>
                         </p>
                         <p className="text-xs text-sub mt-0.5">
-                          Pembeli: <strong className="text-ink">{ord.buyer_name}</strong> ({ord.buyer_location}) ·{" "}
+                          {t("mkt_seller_buyer_prefix", "Pembeli:")} <strong className="text-ink">{ord.buyer_name}</strong> ({ord.buyer_location}) ·{" "}
                           {ord.payment_info?.channel || ord.payment_channel}
                         </p>
                       </div>
@@ -1134,7 +1146,7 @@ export default function Marketplace() {
                         </p>
                       ))}
                       {ord.delivery_note && (
-                        <p className="italic text-ink/80">Catatan: "{ord.delivery_note}"</p>
+                        <p className="italic text-ink/80">{t("mkt_seller_note_prefix", "Catatan:")} "{ord.delivery_note}"</p>
                       )}
                       {ord.payment_proof_file_id && (
                         <a
@@ -1143,7 +1155,7 @@ export default function Marketplace() {
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 font-bold text-brand hover:underline pt-1"
                         >
-                          <ExternalLink size={12} /> Lihat Bukti Transfer Pembeli
+                          <ExternalLink size={12} /> {t("mkt_seller_view_proof_link", "Lihat Bukti Transfer Pembeli")}
                         </a>
                       )}
                     </div>
@@ -1153,17 +1165,17 @@ export default function Marketplace() {
                         <>
                           <button
                             type="button"
-                            onClick={() => handleOrderAction(ord.id, "reject_payment", "Bukti transfer belum valid")}
+                            onClick={() => handleOrderAction(ord.id, "reject_payment", t("mkt_seller_invalid_proof_note", "Bukti transfer belum valid"))}
                             className="h-9 rounded-xl border px-3 text-xs font-bold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1 cursor-pointer"
                           >
-                            <XCircle size={14} /> Tolak Bukti
+                            <XCircle size={14} /> {t("mkt_seller_reject_proof_btn", "Tolak Bukti")}
                           </button>
                           <button
                             type="button"
                             onClick={() => handleOrderAction(ord.id, "approve_payment")}
                             className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 text-xs font-bold text-white inline-flex items-center gap-1 cursor-pointer"
                           >
-                            <CheckCircle2 size={14} /> Verifikasi Pembayaran
+                            <CheckCircle2 size={14} /> {t("mkt_seller_verify_payment_btn", "Verifikasi Pembayaran")}
                           </button>
                         </>
                       )}
@@ -1177,8 +1189,8 @@ export default function Marketplace() {
                           <Truck size={14} />
                           <span>
                             {ord.delivery_method === "pickup_office"
-                              ? "Tandai Siap Diambil"
-                              : "Tandai Sedang Diantar"}
+                              ? t("mkt_seller_mark_ready_btn", "Tandai Siap Diambil")
+                              : t("mkt_seller_mark_shipped_btn", "Tandai Sedang Diantar")}
                           </span>
                         </button>
                       )}
@@ -1189,7 +1201,7 @@ export default function Marketplace() {
                           onClick={() => handleOrderAction(ord.id, "complete")}
                           className="h-9 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          <CheckCircle2 size={14} /> Selesaikan Pesanan
+                          <CheckCircle2 size={14} /> {t("mkt_seller_complete_order_btn", "Selesaikan Pesanan")}
                         </button>
                       )}
                     </div>
@@ -1249,7 +1261,7 @@ export default function Marketplace() {
                         {formatIDR(item.price)}
                       </p>
                       <p className="text-[11px] text-sub tabular-nums">
-                        Stok: {item.stock} · Terjual: {item.sold_count || 0}
+                        {t("mkt_stock_prefix", "Stok:")} {item.stock} · {t("mkt_sold_prefix", "Terjual:")} {item.sold_count || 0}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1260,8 +1272,8 @@ export default function Marketplace() {
                           setFormOpen(true);
                         }}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border bg-surface2 text-sub hover:text-ink cursor-pointer"
-                        aria-label="Edit produk"
-                        title="Edit produk"
+                        aria-label={t("mkt_edit_product_btn", "Edit produk")}
+                        title={t("mkt_edit_product_btn", "Edit produk")}
                       >
                         <Pencil size={14} />
                       </button>
@@ -1269,8 +1281,8 @@ export default function Marketplace() {
                         type="button"
                         onClick={() => setDeletingItem(item)}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 hover:bg-rose-100 cursor-pointer"
-                        aria-label="Hapus produk"
-                        title="Hapus produk"
+                        aria-label={t("mkt_delete_product_btn", "Hapus produk")}
+                        title={t("mkt_delete_product_btn", "Hapus produk")}
                         data-testid={`seller-delete-btn-${item.id}`}
                       >
                         <Trash2 size={14} />

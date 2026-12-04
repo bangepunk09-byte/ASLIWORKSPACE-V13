@@ -42,26 +42,26 @@ const ACCENT_PRESETS = [
 ];
 
 const MODE_OPTIONS = [
-  { id: "light", label: "Terang", desc: "Latar terang bersih", icon: Sun },
-  { id: "dark", label: "Gelap", desc: "Nyaman di cahaya rendah", icon: Moon },
-  { id: "system", label: "Sistem", desc: "Ikuti tema perangkat", icon: Monitor },
+  { id: "light", labelKey: "onb_setup_mode_light", label: "Terang", descKey: "onb_setup_mode_light_desc", desc: "Latar terang bersih", icon: Sun },
+  { id: "dark", labelKey: "onb_setup_mode_dark", label: "Gelap", descKey: "onb_setup_mode_dark_desc", desc: "Nyaman di cahaya rendah", icon: Moon },
+  { id: "system", labelKey: "onb_setup_mode_system", label: "Sistem", descKey: "onb_setup_mode_system_desc", desc: "Ikuti tema perangkat", icon: Monitor },
 ];
 
 const SHAPE_OPTIONS = [
-  { id: "pill", label: "Default (Kapsul)", radiusPx: 14, previewRadius: "9999px", desc: "Sudut kapsul lembut" },
-  { id: "rounded", label: "Membulat", radiusPx: 12, previewRadius: "12px", desc: "Sudut membulat modern" },
-  { id: "sharp", label: "Tegas (Sharp)", radiusPx: 6, previewRadius: "4px", desc: "Sudut tegas & presisi" },
+  { id: "pill", labelKey: "onb_setup_shape_pill", label: "Default (Kapsul)", radiusPx: 14, previewRadius: "9999px", descKey: "onb_setup_shape_pill_desc", desc: "Sudut kapsul lembut" },
+  { id: "rounded", labelKey: "onb_setup_shape_rounded", label: "Membulat", radiusPx: 12, previewRadius: "12px", descKey: "onb_setup_shape_rounded_desc", desc: "Sudut membulat modern" },
+  { id: "sharp", labelKey: "onb_setup_shape_sharp", label: "Tegas (Sharp)", radiusPx: 6, previewRadius: "4px", descKey: "onb_setup_shape_sharp_desc", desc: "Sudut tegas & presisi" },
 ];
 
 const BG_OPTIONS = [
-  { key: "plain", label: "Polos", type: "solid", value: null, previewCss: "var(--c-bg)" },
-  { key: "g1", label: "Blush", type: "gradient", value: "g1", previewCss: BG_PRESETS.gradient[0].css },
-  { key: "g2", label: "Mint", type: "gradient", value: "g2", previewCss: BG_PRESETS.gradient[1].css },
-  { key: "g3", label: "Sunrise", type: "gradient", value: "g3", previewCss: BG_PRESETS.gradient[2].css },
-  { key: "g4", label: "Night", type: "gradient", value: "g4", previewCss: BG_PRESETS.gradient[3].css },
-  { key: "a1", label: "Bubbles", type: "abstract", value: "a1", previewCss: BG_PRESETS.abstract[0].css },
-  { key: "p1", label: "Dots", type: "pattern", value: "p1", previewCss: BG_PRESETS.pattern[0].css },
-  { key: "p2", label: "Grid", type: "pattern", value: "p2", previewCss: BG_PRESETS.pattern[1].css },
+  { key: "plain", labelKey: "onb_setup_bg_plain", label: "Polos", type: "solid", value: null, previewCss: "var(--c-bg)" },
+  { key: "g1", labelKey: "onb_setup_bg_g1", label: "Blush", type: "gradient", value: "g1", previewCss: BG_PRESETS.gradient[0].css },
+  { key: "g2", labelKey: "onb_setup_bg_g2", label: "Mint", type: "gradient", value: "g2", previewCss: BG_PRESETS.gradient[1].css },
+  { key: "g3", labelKey: "onb_setup_bg_g3", label: "Sunrise", type: "gradient", value: "g3", previewCss: BG_PRESETS.gradient[2].css },
+  { key: "g4", labelKey: "onb_setup_bg_g4", label: "Night", type: "gradient", value: "g4", previewCss: BG_PRESETS.gradient[3].css },
+  { key: "a1", labelKey: "onb_setup_bg_a1", label: "Bubbles", type: "abstract", value: "a1", previewCss: BG_PRESETS.abstract[0].css },
+  { key: "p1", labelKey: "onb_setup_bg_p1", label: "Dots", type: "pattern", value: "p1", previewCss: BG_PRESETS.pattern[0].css },
+  { key: "p2", labelKey: "onb_setup_bg_p2", label: "Grid", type: "pattern", value: "p2", previewCss: BG_PRESETS.pattern[1].css },
 ];
 
 function darkenHex(hex, ratio = 0.14) {
@@ -75,7 +75,7 @@ function darkenHex(hex, ratio = 0.14) {
 export default function RoomSetupWizard() {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const { me, ws, prefs, setSession, setThemeDraft, savePrefs, currentRoomSlug } = useApp();
+  const { me, ws, prefs, setSession, setThemeDraft, savePrefs, currentRoomSlug, t: tr } = useApp();
   const seasonalTheme = useSeasonalTheme(me?.join_date);
   const cleanSlug = slug || currentRoomSlug || "asli-workspace";
   const dashboardUrl = `/w/${cleanSlug}`;
@@ -291,7 +291,7 @@ export default function RoomSetupWizard() {
       setThemeDraft(null);
       setStep("greeting");
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan pengaturan tampilan awal"));
+      toast.error(errMsg(err, tr("onb_setup_err_save", "Gagal menyimpan pengaturan tampilan awal")));
     } finally {
       setSaving(false);
     }
@@ -321,16 +321,16 @@ export default function RoomSetupWizard() {
             className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-ink leading-tight animate-oobe-welcome"
             data-testid="room-welcome-heading"
           >
-            Welcome to ASLIWORKSPACE{" "}
+            {tr("onb_setup_welcome_title", "Welcome to ASLIWORKSPACE")}{" "}
             <span className="inline-block" aria-hidden="true" title={seasonalTheme?.name || undefined}>
               {seasonalTheme?.emoji || "👋"}
             </span>
           </h1>
 
           <p className="mt-3 text-sm sm:text-base font-medium text-sub animate-oobe-sub">
-            Menyiapkan ruang kerja{" "}
-            <span className="font-bold text-ink">{ws?.name || "Workspace Baru"}</span>{" "}
-            sesuai tampilan pilihan Anda...
+            {tr("onb_setup_preparing_prefix", "Menyiapkan ruang kerja")}{" "}
+            <span className="font-bold text-ink">{ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}</span>{" "}
+            {tr("onb_setup_preparing_suffix", "sesuai tampilan pilihan Anda...")}
           </p>
 
           <div className="mt-8 w-56 sm:w-64 overflow-hidden rounded-full bg-surface2/90 border border-border/70 h-1.5 animate-oobe-sub">
@@ -351,7 +351,7 @@ export default function RoomSetupWizard() {
               className="btn-ghost h-9 px-4 text-xs font-semibold text-sub hover:text-ink inline-flex items-center gap-1.5 cursor-pointer"
               data-testid="greeting-enter-dashboard-btn"
             >
-              <span>Langsung ke Dashboard</span>
+              <span>{tr("onb_setup_go_dashboard", "Langsung ke Dashboard")}</span>
               <ArrowRight size={13} />
             </button>
           </div>
@@ -379,10 +379,10 @@ export default function RoomSetupWizard() {
           <Logo size={36} ws={ws} />
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-              ASLIWORKSPACE · {canConfigureWorkspaceModules ? "Setup Room Baru" : "Personalisasi Akun"}
+              ASLIWORKSPACE · {canConfigureWorkspaceModules ? tr("onb_setup_header_new_room", "Setup Room Baru") : tr("onb_setup_header_personal", "Personalisasi Akun")}
             </p>
             <p className="truncate text-sm font-extrabold text-ink">
-              {ws?.name || "Workspace Baru"}
+              {ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}
             </p>
           </div>
         </div>
@@ -403,7 +403,7 @@ export default function RoomSetupWizard() {
                 >
                   {step > 1 ? <Check size={10} strokeWidth={3} /> : "1"}
                 </span>
-                <span>Tema &amp; Tampilan</span>
+                <span>{tr("onb_setup_nav_theme", "Tema & Tampilan")}</span>
               </button>
               <span className="text-border">/</span>
               <button
@@ -419,7 +419,7 @@ export default function RoomSetupWizard() {
                 >
                   2
                 </span>
-                <span>Modul &amp; Asisten</span>
+                <span>{tr("onb_setup_nav_modules", "Modul & Asisten")}</span>
               </button>
             </div>
           )}
@@ -431,7 +431,7 @@ export default function RoomSetupWizard() {
             className="btn-ghost h-9 px-3.5 text-xs font-semibold text-sub hover:text-ink border border-border bg-surface/80 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
             data-testid="setup-skip-btn"
           >
-            Lewati
+            {tr("onb_setup_skip_btn", "Lewati")}
           </button>
         </div>
       </header>
@@ -447,19 +447,19 @@ export default function RoomSetupWizard() {
                     <Palette size={14} />
                     <span>
                       {canConfigureWorkspaceModules
-                        ? "Langkah 1 dari 2"
-                        : "Penyesuaian Tampilan Pribadi"}
+                        ? tr("onb_setup_step1_badge", "Langkah 1 dari 2")
+                        : tr("onb_setup_personal_badge", "Penyesuaian Tampilan Pribadi")}
                     </span>
                   </div>
                   <h1 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
                     {canConfigureWorkspaceModules
-                      ? "Sesuaikan Tampilan Workspace Anda"
-                      : "Sesuaikan Tampilan Akun Anda"}
+                      ? tr("onb_setup_step1_title_ws", "Sesuaikan Tampilan Workspace Anda")
+                      : tr("onb_setup_step1_title_acc", "Sesuaikan Tampilan Akun Anda")}
                   </h1>
                   <p className="mt-1 text-xs sm:text-sm text-sub">
                     {canConfigureWorkspaceModules
-                      ? "Pilih mode warna, warna aksen brand, gaya sudut komponen, dan latar belakang workspace."
-                      : "Atur mode warna, warna aksen, gaya sudut komponen, dan latar belakang khusus untuk tampilan akun Anda sendiri."}
+                      ? tr("onb_setup_step1_desc_ws", "Pilih mode warna, warna aksen brand, gaya sudut komponen, dan latar belakang workspace.")
+                      : tr("onb_setup_step1_desc_acc", "Atur mode warna, warna aksen, gaya sudut komponen, dan latar belakang khusus untuk tampilan akun Anda sendiri.")}
                   </p>
                 </div>
               </div>
@@ -469,7 +469,7 @@ export default function RoomSetupWizard() {
                 <div className="lg:col-span-7 space-y-5">
                   {/* 1. Mode Tampilan */}
                   <div>
-                    <label className="mb-2 block text-xs font-bold text-ink">Mode Tampilan</label>
+                    <label className="mb-2 block text-xs font-bold text-ink">{tr("onb_setup_mode_label", "Mode Tampilan")}</label>
                     <div className="grid grid-cols-3 gap-2.5">
                       {MODE_OPTIONS.map((m) => {
                         const Icon = m.icon;
@@ -490,8 +490,8 @@ export default function RoomSetupWizard() {
                               <Icon size={16} className={active ? "text-brand" : ""} />
                               {active && <Check size={14} className="text-brand" />}
                             </div>
-                            <span className="text-xs sm:text-sm font-extrabold text-ink mt-1">{m.label}</span>
-                            <span className="text-[11px] text-sub leading-tight">{m.desc}</span>
+                            <span className="text-xs sm:text-sm font-extrabold text-ink mt-1">{tr(m.labelKey, m.label)}</span>
+                            <span className="text-[11px] text-sub leading-tight">{tr(m.descKey, m.desc)}</span>
                           </button>
                         );
                       })}
@@ -502,7 +502,9 @@ export default function RoomSetupWizard() {
                   <div>
                     <div className="mb-2 flex items-center justify-between">
                       <label className="text-xs font-bold text-ink">
-                        {canConfigureWorkspaceModules ? "Warna Aksen Brand" : "Warna Aksen Pilihan"}
+                        {canConfigureWorkspaceModules
+                          ? tr("onb_setup_accent_brand", "Warna Aksen Brand")
+                          : tr("onb_setup_accent_personal", "Warna Aksen Pilihan")}
                       </label>
                       <span className="font-mono text-[11px] font-semibold text-sub uppercase">
                         {accentHex}
@@ -537,24 +539,24 @@ export default function RoomSetupWizard() {
 
                       <label
                         className="inline-flex items-center gap-2 rounded-xl border border-border bg-surface px-2.5 py-1.5 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
-                        title="Pilih warna kustom"
+                        title={tr("onb_setup_accent_custom_title", "Pilih warna kustom")}
                       >
                         <input
                           type="color"
                           value={isHex(accentHex) ? accentHex : "#FF5364"}
                           onChange={(e) => handleCustomAccentChange(e.target.value)}
                           className="h-5 w-5 cursor-pointer rounded border-0 bg-transparent p-0"
-                          aria-label="Warna aksen kustom"
+                          aria-label={tr("onb_setup_accent_custom_aria", "Warna aksen kustom")}
                           data-testid="setup-accent-custom"
                         />
-                        <span>Kustom</span>
+                        <span>{tr("onb_setup_accent_custom", "Kustom")}</span>
                       </label>
                     </div>
                   </div>
 
                   {/* 3. Bentuk Sudut UI */}
                   <div>
-                    <label className="mb-2 block text-xs font-bold text-ink">Bentuk Sudut Komponen UI</label>
+                    <label className="mb-2 block text-xs font-bold text-ink">{tr("onb_setup_shape_label", "Bentuk Sudut Komponen UI")}</label>
                     <div className="grid grid-cols-3 gap-2.5">
                       {SHAPE_OPTIONS.map((s) => {
                         const active = shapeMode === s.id;
@@ -573,10 +575,10 @@ export default function RoomSetupWizard() {
                             data-testid={`setup-shape-${s.id}`}
                           >
                             <div className="flex w-full items-center justify-between gap-1">
-                              <span className="text-xs font-extrabold text-ink">{s.label}</span>
+                              <span className="text-xs font-extrabold text-ink">{tr(s.labelKey, s.label)}</span>
                               {active && <Check size={13} className="text-brand shrink-0" />}
                             </div>
-                            <span className="text-[11px] text-sub leading-tight">{s.desc}</span>
+                            <span className="text-[11px] text-sub leading-tight">{tr(s.descKey, s.desc)}</span>
                           </button>
                         );
                       })}
@@ -585,7 +587,7 @@ export default function RoomSetupWizard() {
 
                   {/* 4. Latar Belakang Workspace */}
                   <div>
-                    <label className="mb-2 block text-xs font-bold text-ink">Latar Belakang Workspace</label>
+                    <label className="mb-2 block text-xs font-bold text-ink">{tr("onb_setup_bg_label", "Latar Belakang Workspace")}</label>
                     <div className="grid grid-cols-4 sm:grid-cols-8 gap-2">
                       {BG_OPTIONS.map((opt) => {
                         const active = selectedBgKey === opt.key;
@@ -612,7 +614,7 @@ export default function RoomSetupWizard() {
                               )}
                             </div>
                             <span className="text-[10px] font-semibold text-ink truncate w-full text-center">
-                              {opt.label}
+                              {tr(opt.labelKey, opt.label)}
                             </span>
                           </button>
                         );
@@ -626,10 +628,10 @@ export default function RoomSetupWizard() {
                   <div className="rounded-2xl border border-border bg-surface2/55 p-4 space-y-3.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                        Pratinjau Langsung
+                        {tr("onb_setup_preview_title", "Pratinjau Langsung")}
                       </span>
                       <span className="text-[11px] font-semibold text-sub">
-                        {resolvedMode === "dark" ? "Mode Gelap" : "Mode Terang"}
+                        {resolvedMode === "dark" ? tr("onb_setup_preview_dark", "Mode Gelap") : tr("onb_setup_preview_light", "Mode Terang")}
                       </span>
                     </div>
 
@@ -644,9 +646,9 @@ export default function RoomSetupWizard() {
                             <Logo size={28} ws={ws} />
                             <div className="min-w-0">
                               <p className="truncate text-xs font-extrabold text-ink">
-                                {ws?.name || "Workspace Baru"}
+                                {ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}
                               </p>
-                              <p className="text-[10px] text-sub">Dashboard Utama</p>
+                              <p className="text-[10px] text-sub">{tr("onb_setup_preview_dash", "Dashboard Utama")}</p>
                             </div>
                           </div>
                           <span
@@ -657,17 +659,17 @@ export default function RoomSetupWizard() {
                               borderRadius: "var(--btn-radius)",
                             }}
                           >
-                            + Tugas Baru
+                            {tr("onb_setup_preview_new_task", "+ Tugas Baru")}
                           </span>
                         </div>
 
                         <div className="grid grid-cols-2 gap-2">
                           <div className="rounded-lg border border-border bg-surface2/70 p-2.5">
-                            <p className="text-[10px] font-semibold text-sub">Tugas Aktif</p>
+                            <p className="text-[10px] font-semibold text-sub">{tr("onb_setup_preview_active_tasks", "Tugas Aktif")}</p>
                             <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">0</p>
                           </div>
                           <div className="rounded-lg border border-border bg-surface2/70 p-2.5">
-                            <p className="text-[10px] font-semibold text-sub">Rapat Hari Ini</p>
+                            <p className="text-[10px] font-semibold text-sub">{tr("onb_setup_preview_meetings", "Rapat Hari Ini")}</p>
                             <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">0</p>
                           </div>
                         </div>
@@ -684,7 +686,7 @@ export default function RoomSetupWizard() {
                               {(me?.name || "A").slice(0, 1).toUpperCase()}
                             </div>
                             <span className="truncate text-[11px] font-medium text-sub">
-                              {me?.name || "Akun Anda"} · Siap bekerja
+                              {me?.name || tr("onb_setup_preview_account_fallback", "Akun Anda")} · {tr("onb_setup_preview_ready", "Siap bekerja")}
                             </span>
                           </div>
                           <span
@@ -697,9 +699,9 @@ export default function RoomSetupWizard() {
 
                     <p className="text-[11px] text-sub leading-relaxed">
                       {canConfigureWorkspaceModules ? (
-                        <>Anda maupun tim tetap dapat mengubah tampilan kapan saja di menu <b className="text-ink">Pengaturan</b>.</>
+                        <>{tr("onb_setup_preview_note_ws_prefix", "Anda maupun tim tetap dapat mengubah tampilan kapan saja di menu")} <b className="text-ink">{tr("nav_settings", "Pengaturan")}</b>.</>
                       ) : (
-                        <>Pengaturan ini hanya berlaku untuk akun Anda pribadi dan bisa diubah kapan saja di <b className="text-ink">Pengaturan</b>.</>
+                        <>{tr("onb_setup_preview_note_acc_prefix", "Pengaturan ini hanya berlaku untuk akun Anda pribadi dan bisa diubah kapan saja di")} <b className="text-ink">{tr("nav_settings", "Pengaturan")}</b>.</>
                       )}
                     </p>
                   </div>
@@ -714,13 +716,13 @@ export default function RoomSetupWizard() {
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand">
                     <Sparkles size={14} />
-                    <span>Langkah 2 dari 2</span>
+                    <span>{tr("onb_setup_step2_badge", "Langkah 2 dari 2")}</span>
                   </div>
                   <h1 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-ink">
-                    Aktifkan Modul &amp; Asisten AI
+                    {tr("onb_setup_step2_title", "Aktifkan Modul & Asisten AI")}
                   </h1>
                   <p className="mt-1 text-xs sm:text-sm text-sub">
-                    Tentukan modul fitur yang ingin langsung tersedia dan sesuaikan nama Asisten AI untuk tim Anda.
+                    {tr("onb_setup_step2_desc", "Tentukan modul fitur yang ingin langsung tersedia dan sesuaikan nama Asisten AI untuk tim Anda.")}
                   </p>
                 </div>
               </div>
@@ -734,9 +736,9 @@ export default function RoomSetupWizard() {
                         <Users size={18} />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-ink">Modul HR Hub</p>
+                        <p className="text-sm font-extrabold text-ink">{tr("onb_setup_mod_hr_title", "Modul HR Hub")}</p>
                         <p className="text-xs text-sub mt-0.5 leading-relaxed">
-                          Kelola data karyawan, rekrutmen kandidat, offering letter, cuti tahunan &amp; pengingat kontrak.
+                          {tr("onb_setup_mod_hr_desc", "Kelola data karyawan, rekrutmen kandidat, offering letter, cuti tahunan & pengingat kontrak.")}
                         </p>
                       </div>
                     </div>
@@ -753,9 +755,9 @@ export default function RoomSetupWizard() {
                         <TrendingUp size={18} />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-ink">Modul Sales Pipeline</p>
+                        <p className="text-sm font-extrabold text-ink">{tr("onb_setup_mod_sales_title", "Modul Sales Pipeline")}</p>
                         <p className="text-xs text-sub mt-0.5 leading-relaxed">
-                          Tracker deal B2B, review NDA/PKS Legal &amp; Finance, follow-up penjualan, serta tab Sales di Dashboard.
+                          {tr("onb_setup_mod_sales_desc", "Tracker deal B2B, review NDA/PKS Legal & Finance, follow-up penjualan, serta tab Sales di Dashboard.")}
                         </p>
                       </div>
                     </div>
@@ -772,9 +774,9 @@ export default function RoomSetupWizard() {
                         <ShoppingBag size={18} />
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-extrabold text-ink">Modul Marketplace Internal</p>
+                        <p className="text-sm font-extrabold text-ink">{tr("onb_setup_mod_mkt_title", "Modul Marketplace Internal")}</p>
                         <p className="text-xs text-sub mt-0.5 leading-relaxed">
-                          Katalog produk &amp; transaksi internal khusus antar anggota di dalam workspace perusahaan.
+                          {tr("onb_setup_mod_mkt_desc", "Katalog produk & transaksi internal khusus antar anggota di dalam workspace perusahaan.")}
                         </p>
                       </div>
                     </div>
@@ -794,8 +796,8 @@ export default function RoomSetupWizard() {
                         <Bot size={18} />
                       </div>
                       <div>
-                        <p className="text-sm font-extrabold text-ink">Nama Asisten AI Workspace</p>
-                        <p className="text-[11px] text-sub">Muncul di obrolan, @mention &amp; pengingat otomatis</p>
+                        <p className="text-sm font-extrabold text-ink">{tr("onb_setup_ai_title", "Nama Asisten AI Workspace")}</p>
+                        <p className="text-[11px] text-sub">{tr("onb_setup_ai_sub", "Muncul di obrolan, @mention & pengingat otomatis")}</p>
                       </div>
                     </div>
 
@@ -803,7 +805,7 @@ export default function RoomSetupWizard() {
                       type="text"
                       value={assistantName}
                       onChange={(e) => setAssistantName(e.target.value)}
-                      placeholder="Contoh: Asli, Nova, Aura"
+                      placeholder={tr("onb_setup_ai_ph", "Contoh: Asli, Nova, Aura")}
                       maxLength={60}
                       className="h-11 w-full rounded-full border border-border bg-surface px-4 text-sm font-semibold text-ink outline-none focus:border-[var(--c-accent)]"
                       data-testid="setup-assistant-name-input"
@@ -811,23 +813,27 @@ export default function RoomSetupWizard() {
 
                     <div className="rounded-xl border border-border bg-surface p-3 text-xs text-sub leading-relaxed">
                       <span className="font-bold text-ink">{assistantName.trim() || "Asli"}:</span>{" "}
-                      &ldquo;Halo {me?.name?.split(" ")[0] || "Admin"}! Workspace{" "}
-                      <span className="font-semibold text-ink">{ws?.name}</span> siap digunakan dalam kondisi bersih.&rdquo;
+                      &ldquo;{tr("onb_setup_ai_hello", "Halo")} {me?.name?.split(" ")[0] || tr("onb_setup_ai_admin_fallback", "Admin")}! {tr("onb_setup_ai_ws_word", "Workspace")}{" "}
+                      <span className="font-semibold text-ink">{ws?.name}</span> {tr("onb_setup_ai_ready_suffix", "siap digunakan dalam kondisi bersih.")}&rdquo;
                     </div>
                   </div>
 
                   <div className="rounded-2xl border border-border bg-surface p-4 text-xs text-sub space-y-1.5">
-                    <p className="font-extrabold text-ink">Ringkasan Konfigurasi Room</p>
+                    <p className="font-extrabold text-ink">{tr("onb_setup_summary_title", "Ringkasan Konfigurasi Room")}</p>
                     <p>
-                      Mode: <span className="font-semibold text-ink">{MODE_OPTIONS.find((m) => m.id === themeMode)?.label}</span> ·
-                      Sudut UI: <span className="font-semibold text-ink">{SHAPE_OPTIONS.find((s) => s.id === shapeMode)?.label}</span>
+                      {tr("onb_setup_summary_mode", "Mode:")} <span className="font-semibold text-ink">{(() => { const m = MODE_OPTIONS.find((x) => x.id === themeMode); return m ? tr(m.labelKey, m.label) : ""; })()}</span> ·{" "}
+                      {tr("onb_setup_summary_shape", "Sudut UI:")} <span className="font-semibold text-ink">{(() => { const s = SHAPE_OPTIONS.find((x) => x.id === shapeMode); return s ? tr(s.labelKey, s.label) : ""; })()}</span>
                     </p>
                     <p>
-                      Modul aktif:{" "}
+                      {tr("onb_setup_summary_modules", "Modul aktif:")}{" "}
                       <span className="font-semibold text-ink">
-                        {[hrEnabled && "HR Hub", salesEnabled && "Sales Pipeline", marketplaceEnabled && "Marketplace"]
+                        {[
+                          hrEnabled && tr("onb_setup_mod_hr_short", "HR Hub"),
+                          salesEnabled && tr("onb_setup_mod_sales_short", "Sales Pipeline"),
+                          marketplaceEnabled && tr("onb_setup_mod_mkt_short", "Marketplace"),
+                        ]
                           .filter(Boolean)
-                          .join(", ") || "Kolaborasi Dasar"}
+                          .join(", ") || tr("onb_setup_mod_basic", "Kolaborasi Dasar")}
                       </span>
                     </p>
                   </div>
@@ -847,13 +853,13 @@ export default function RoomSetupWizard() {
                 data-testid="setup-back-btn"
               >
                 <ArrowLeft size={15} />
-                <span>Kembali</span>
+                <span>{tr("common_back", "Kembali")}</span>
               </button>
             ) : (
               <p className="text-xs text-sub hidden sm:block">
                 {canConfigureWorkspaceModules
-                  ? "Room baru dimulai dalam kondisi kosong tanpa data room lain."
-                  : "Pengaturan tampilan ini berlaku pribadi hanya untuk akun Anda."}
+                  ? tr("onb_setup_footer_note_ws", "Room baru dimulai dalam kondisi kosong tanpa data room lain.")
+                  : tr("onb_setup_footer_note_acc", "Pengaturan tampilan ini berlaku pribadi hanya untuk akun Anda.")}
               </p>
             )}
 
@@ -865,7 +871,7 @@ export default function RoomSetupWizard() {
                   className="btn-accent h-11 px-6 text-xs sm:text-sm font-extrabold shadow-sm inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   data-testid="setup-next-btn"
                 >
-                  <span>Lanjutkan</span>
+                  <span>{tr("common_next", "Lanjutkan")}</span>
                   <ArrowRight size={15} />
                 </button>
               ) : (
@@ -876,7 +882,7 @@ export default function RoomSetupWizard() {
                   className="btn-accent h-11 px-6 text-xs sm:text-sm font-extrabold shadow-md inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
                   data-testid="setup-finish-btn"
                 >
-                  <span>{saving ? "Menyimpan Pengaturan..." : "Selesaikan & Masuk Dashboard"}</span>
+                  <span>{saving ? tr("onb_setup_saving_btn", "Menyimpan Pengaturan...") : tr("onb_setup_finish_btn", "Selesaikan & Masuk Dashboard")}</span>
                   <ArrowRight size={15} />
                 </button>
               )}

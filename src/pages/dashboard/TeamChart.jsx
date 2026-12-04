@@ -1,7 +1,29 @@
 import { memo, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useApp } from "../../context/AppContext";
 
-const WD_FULL = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
-const MON = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+const WD_FULL_KEYS = [
+  ["dash_chart_day_mon", "Senin"],
+  ["dash_chart_day_tue", "Selasa"],
+  ["dash_chart_day_wed", "Rabu"],
+  ["dash_chart_day_thu", "Kamis"],
+  ["dash_chart_day_fri", "Jumat"],
+  ["dash_chart_day_sat", "Sabtu"],
+  ["dash_chart_day_sun", "Minggu"],
+];
+const MON_KEYS = [
+  ["dash_chart_mon_jan", "Jan"],
+  ["dash_chart_mon_feb", "Feb"],
+  ["dash_chart_mon_mar", "Mar"],
+  ["dash_chart_mon_apr", "Apr"],
+  ["dash_chart_mon_may", "Mei"],
+  ["dash_chart_mon_jun", "Jun"],
+  ["dash_chart_mon_jul", "Jul"],
+  ["dash_chart_mon_aug", "Agu"],
+  ["dash_chart_mon_sep", "Sep"],
+  ["dash_chart_mon_oct", "Okt"],
+  ["dash_chart_mon_nov", "Nov"],
+  ["dash_chart_mon_dec", "Des"],
+];
 const GREEN = "#4CB782";
 const RED = "#E5484D";
 
@@ -144,6 +166,7 @@ function buildTopRoundedBarPath(x, baselineY, width, height, radius = 6) {
 }
 
 const TeamChart = memo(function TeamChart({ data, type }) {
+  const { t: tr } = useApp();
   const uid = useId().replace(/:/g, "");
   const doneGradId = `team-area-done-${uid}`;
   const overdueGradId = `team-area-overdue-${uid}`;
@@ -151,6 +174,15 @@ const TeamChart = memo(function TeamChart({ data, type }) {
   const [hoverIdx, setHoverIdx] = useState(null);
   const containerRef = useRef(null);
   const [size, setSize] = useState({ w: 880, h: 320 });
+
+  const wdFull = useMemo(
+    () => WD_FULL_KEYS.map(([k, fb]) => tr(k, fb)),
+    [tr]
+  );
+  const monLabels = useMemo(
+    () => MON_KEYS.map(([k, fb]) => tr(k, fb)),
+    [tr]
+  );
 
   useLayoutEffect(() => {
     const el = containerRef.current;
@@ -184,17 +216,17 @@ const TeamChart = memo(function TeamChart({ data, type }) {
         return {
           name:
             safeData.range === "4w"
-              ? `${d.getDate()} ${MON[d.getMonth()]}`
-              : WD_FULL[i] || s.name || s.start,
+              ? `${d.getDate()} ${monLabels[d.getMonth()]}`
+              : wdFull[i] || s.name || s.start,
           shortName:
             safeData.range === "4w"
-              ? `${d.getDate()} ${MON[d.getMonth()]}`
-              : (WD_FULL[i] || s.name || s.start).slice(0, 3),
+              ? `${d.getDate()} ${monLabels[d.getMonth()]}`
+              : (wdFull[i] || s.name || s.start).slice(0, 3),
           Selesai: future ? null : (s.done ?? s.Selesai ?? 0),
           Overdue: future ? null : (s.overdue ?? s.Overdue ?? 0),
         };
       }),
-    [safeData.series, safeData.today, safeData.range]
+    [safeData.series, safeData.today, safeData.range, wdFull, monLabels]
   );
 
   const { maxVal, ticks } = useMemo(() => {
@@ -279,7 +311,7 @@ const TeamChart = memo(function TeamChart({ data, type }) {
         height="100%"
         className="block h-full w-full overflow-visible"
         role="img"
-        aria-label="Grafik Performa Tim"
+        aria-label={tr("dash_chart_aria", "Grafik Performa Tim")}
       >
         <defs>
           <linearGradient id={doneGradId} x1="0" y1="0" x2="0" y2="1">
@@ -557,7 +589,7 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           <div className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-sub">
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: GREEN }} />
-              Selesai
+              {tr("dash_chart_done", "Selesai")}
             </span>
             <span className="font-bold tabular-nums text-ink">
               {hoveredRow.Selesai == null ? "—" : hoveredRow.Selesai}
@@ -566,7 +598,7 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           <div className="mt-0.5 flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-sub">
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: RED }} />
-              Overdue
+              {tr("dash_chart_overdue", "Overdue")}
             </span>
             <span className="font-bold tabular-nums text-ink">
               {hoveredRow.Overdue == null ? "—" : hoveredRow.Overdue}

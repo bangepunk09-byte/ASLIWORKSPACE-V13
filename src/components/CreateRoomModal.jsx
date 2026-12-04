@@ -14,7 +14,7 @@ const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
 
 export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = null, lockGoogleEmail = false, onCreated }) {
   const navigate = useNavigate();
-  const { enterRoomSession } = useApp();
+  const { enterRoomSession, t: tr } = useApp();
 
   const [workspaceName, setWorkspaceName] = useState("");
   const [slug, setSlug] = useState("");
@@ -61,7 +61,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
     e.target.value = "";
     if (!file) return;
     if (!file.type.startsWith("image/") && !/\.(png|jpg|jpeg|webp|svg|ico)$/i.test(file.name || "")) {
-      toast.error("Pilih file gambar (PNG, JPG, WebP, SVG, atau ICO).");
+      toast.error(tr("admin_room_err_img_type", "Pilih file gambar (PNG, JPG, WebP, SVG, atau ICO)."));
       return;
     }
     setUploadingSlot(slot);
@@ -89,10 +89,10 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
         if (slot === "logo") setLogoFileId(data.id);
         if (slot === "favicon") setFaviconFileId(data.id);
         if (slot === "login") setLoginImageFileId(data.id);
-        toast.success("Aset branding berhasil diunggah!");
+        toast.success(tr("admin_room_toast_branding_uploaded", "Aset branding berhasil diunggah!"));
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah aset branding"));
+      toast.error(errMsg(err, tr("admin_room_err_branding_upload", "Gagal mengunggah aset branding")));
     } finally {
       setUploadingSlot("");
     }
@@ -105,24 +105,24 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
     setLogoFileId("");
     setFaviconFileId("");
     setLoginImageFileId("");
-    toast.info("Pengaturan awal room dikembalikan ke kondisi kosong & bersih.");
+    toast.info(tr("admin_room_toast_reset_defaults", "Pengaturan awal room dikembalikan ke kondisi kosong & bersih."));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     if (!workspaceName.trim()) {
-      return toast.error("Nama Workspace wajib diisi.");
+      return toast.error(tr("admin_room_err_name_required", "Nama Workspace wajib diisi."));
     }
     const cleanSlug = slugifyWorkspaceName(slug || workspaceName);
     if (!cleanSlug) {
-      return toast.error("Slug URL Workspace tidak valid.");
+      return toast.error(tr("admin_room_err_slug_invalid", "Slug URL Workspace tidak valid."));
     }
     if (!superAdminName.trim()) {
-      return toast.error("Nama Lengkap Super Admin wajib diisi.");
+      return toast.error(tr("admin_room_err_admin_name_required", "Nama Lengkap Super Admin wajib diisi."));
     }
     const cleanEmail = superAdminEmail.trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes("@")) {
-      return toast.error("Email Google Super Admin yang valid wajib diisi.");
+      return toast.error(tr("admin_room_err_admin_email_invalid", "Email Google Super Admin yang valid wajib diisi."));
     }
 
     setBusy(true);
@@ -148,7 +148,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
       });
 
       enterRoomSession(data.slug, data);
-      toast.success(`Room "${workspaceName.trim()}" berhasil dibuat! Lanjutkan penyesuaian awal workspace.`);
+      toast.success(`${tr("admin_room_toast_created_prefix", "Room")} "${workspaceName.trim()}" ${tr("admin_room_toast_created_suffix", "berhasil dibuat! Lanjutkan penyesuaian awal workspace.")}`);
       onOpenChange(false);
       if (onCreated) {
         onCreated(data);
@@ -156,7 +156,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
         navigate(`/w/${data.slug}/setup`, { replace: true });
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal membuat room workspace baru"));
+      toast.error(errMsg(err, tr("admin_room_err_create", "Gagal membuat room workspace baru")));
     } finally {
       setBusy(false);
     }
@@ -181,10 +181,10 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-lg sm:text-xl font-extrabold tracking-tight text-ink">
-                Buat Room Workspace Baru
+                {tr("admin_room_dialog_title", "Buat Room Workspace Baru")}
               </DialogTitle>
               <DialogDescription className="text-xs sm:text-[13px] text-sub mt-0.5 leading-relaxed">
-                Setiap room memiliki database, file unggahan, kode undangan, domain khusus, dan autentikasi Google terpisah.
+                {tr("admin_room_dialog_desc", "Setiap room memiliki database, file unggahan, kode undangan, domain khusus, dan autentikasi Google terpisah.")}
               </DialogDescription>
             </div>
           </div>
@@ -196,14 +196,14 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-extrabold text-ink">
                 <Building2 size={16} className="text-brand shrink-0" />
-                <span>1. Identitas &amp; Branding Workspace</span>
+                <span>{tr("admin_room_sec1_title", "1. Identitas & Branding Workspace")}</span>
               </div>
               <button
                 type="button"
                 onClick={resetDefaults}
                 className="text-xs font-bold text-brand hover:underline cursor-pointer"
               >
-                Sama seperti Identitas Workspace
+                {tr("admin_room_reset_identity_btn", "Sama seperti Identitas Workspace")}
               </button>
             </div>
 
@@ -214,17 +214,17 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
                 <div className="flex items-center gap-2.5">
                   <img
                     src={logoSrc}
-                    alt="Logo Workspace"
+                    alt={tr("admin_room_logo_title", "Logo Workspace")}
                     className="h-11 w-11 rounded-full object-cover border border-border shrink-0"
                   />
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-ink leading-tight">Logo Workspace</p>
-                    <p className="text-[11px] text-sub leading-snug mt-0.5">Header sidebar &amp; room</p>
+                    <p className="text-xs font-extrabold text-ink leading-tight">{tr("admin_room_logo_title", "Logo Workspace")}</p>
+                    <p className="text-[11px] text-sub leading-snug mt-0.5">{tr("admin_room_logo_sub", "Header sidebar & room")}</p>
                   </div>
                 </div>
                 <label className="btn-accent h-9 w-full rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
                   <Upload size={13} />
-                  <span>{uploadingSlot === "logo" ? "Mengunggah..." : "Unggah Logo"}</span>
+                  <span>{uploadingSlot === "logo" ? tr("common_uploading", "Mengunggah...") : tr("admin_room_upload_logo", "Unggah Logo")}</span>
                   <input type="file" accept="image/*" hidden onChange={(e) => handleUploadBranding("logo", e)} />
                 </label>
               </div>
@@ -233,16 +233,16 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               <div className="rounded-2xl border border-border bg-surface2/40 p-3 flex flex-col justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <div className="h-11 w-11 rounded-2xl border border-border bg-surface flex items-center justify-center p-1.5 shrink-0">
-                    <img src={faviconSrc} alt="Icon Website" className="h-8 w-8 rounded-lg object-contain" />
+                    <img src={faviconSrc} alt={tr("admin_room_icon_title", "Icon Website")} className="h-8 w-8 rounded-lg object-contain" />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-ink leading-tight">Icon Website</p>
-                    <p className="text-[11px] text-sub leading-snug mt-0.5">Browser Tab &amp; PWA</p>
+                    <p className="text-xs font-extrabold text-ink leading-tight">{tr("admin_room_icon_title", "Icon Website")}</p>
+                    <p className="text-[11px] text-sub leading-snug mt-0.5">{tr("admin_room_icon_sub", "Browser Tab & PWA")}</p>
                   </div>
                 </div>
                 <label className="btn-accent h-9 w-full rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
                   <Upload size={13} />
-                  <span>{uploadingSlot === "favicon" ? "Mengunggah..." : "Unggah Icon"}</span>
+                  <span>{uploadingSlot === "favicon" ? tr("common_uploading", "Mengunggah...") : tr("admin_room_upload_icon", "Unggah Icon")}</span>
                   <input type="file" accept="image/*,.ico,.svg" hidden onChange={(e) => handleUploadBranding("favicon", e)} />
                 </label>
               </div>
@@ -252,18 +252,18 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
                 <div className="flex items-center gap-2.5">
                   <img
                     src={loginImgSrc}
-                    alt="Gambar Login"
+                    alt={tr("admin_room_login_img_title", "Gambar Login")}
                     onError={(e) => { e.currentTarget.src = DEFAULT_LOGIN_IMG; }}
                     className="h-11 w-14 rounded-xl object-cover border border-border shrink-0"
                   />
                   <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-ink leading-tight">Gambar Login</p>
-                    <p className="text-[11px] text-sub leading-snug mt-0.5">Banner sisi kiri masuk</p>
+                    <p className="text-xs font-extrabold text-ink leading-tight">{tr("admin_room_login_img_title", "Gambar Login")}</p>
+                    <p className="text-[11px] text-sub leading-snug mt-0.5">{tr("admin_room_login_img_sub", "Banner sisi kiri masuk")}</p>
                   </div>
                 </div>
                 <label className="btn-accent h-9 w-full rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
                   <ImageIcon size={13} />
-                  <span>{uploadingSlot === "login" ? "Mengunggah..." : "Unggah Foto"}</span>
+                  <span>{uploadingSlot === "login" ? tr("common_uploading", "Mengunggah...") : tr("admin_room_upload_photo", "Unggah Foto")}</span>
                   <input type="file" accept="image/*" hidden onChange={(e) => handleUploadBranding("login", e)} />
                 </label>
               </div>
@@ -272,9 +272,9 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-sub">Nama Aplikasi *</label>
+                  <label className="text-xs font-bold text-sub">{tr("admin_room_app_name_label", "Nama Aplikasi *")}</label>
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sub">
-                    <Lock size={11} /> Terkunci
+                    <Lock size={11} /> {tr("admin_room_locked_badge", "Terkunci")}
                   </span>
                 </div>
                 <input
@@ -286,19 +286,19 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Nama Workspace *</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_ws_name_label", "Nama Workspace *")}</label>
                 <input
                   required
                   value={workspaceName}
                   onChange={(e) => handleWorkspaceNameChange(e.target.value)}
-                  placeholder="Contoh: PT Acme Nusantara"
+                  placeholder={tr("admin_room_ws_name_ph", "Contoh: PT Acme Nusantara")}
                   className="h-11 w-full rounded-full border border-border bg-surface px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand"
                   data-testid="create-room-workspace-name"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Tagline</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_tagline_label", "Tagline")}</label>
                 <input
                   value={tagline}
                   onChange={(e) => setTagline(e.target.value)}
@@ -308,17 +308,17 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Deskripsi</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_desc_label", "Deskripsi")}</label>
                 <input
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Portal kolaborasi resmi perusahaan"
+                  placeholder={tr("admin_room_desc_ph", "Portal kolaborasi resmi perusahaan")}
                   className="h-11 w-full rounded-full border border-border bg-surface px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Level Organisasi</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_org_levels_label", "Level Organisasi")}</label>
                 <input
                   value={orgLevels}
                   onChange={(e) => setOrgLevels(e.target.value)}
@@ -328,11 +328,11 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Divisi Awal (opsional, kosongkan untuk mulai kosong)</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_divisions_label", "Divisi Awal (opsional, kosongkan untuk mulai kosong)")}</label>
                 <input
                   value={divisions}
                   onChange={(e) => setDivisions(e.target.value)}
-                  placeholder="Kosongkan untuk bangun struktur organisasi dari awal"
+                  placeholder={tr("admin_room_divisions_ph", "Kosongkan untuk bangun struktur organisasi dari awal")}
                   className="h-11 w-full rounded-full border border-border bg-surface px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand"
                 />
               </div>
@@ -343,12 +343,12 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
           <section className="rounded-3xl border border-border bg-surface p-4 sm:p-5 space-y-4">
             <div className="flex items-center gap-2 text-sm font-extrabold text-ink">
               <Globe size={16} className="text-brand shrink-0" />
-              <span>2. Subdomain, Domain Khusus &amp; Kebijakan Akses</span>
+              <span>{tr("admin_room_sec2_title", "2. Subdomain, Domain Khusus & Kebijakan Akses")}</span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-end">
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Slug URL Workspace *</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_slug_label", "Slug URL Workspace *")}</label>
                 <div className="flex h-11 w-full items-center overflow-hidden rounded-full border border-border bg-surface focus-within:border-brand">
                   <span className="flex h-full items-center border-r border-border bg-surface2/80 px-3.5 text-xs font-semibold text-sub shrink-0">
                     /w/
@@ -359,7 +359,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
                       setSlugEditedManually(true);
                       setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-"));
                     }}
-                    placeholder="nama-perusahaan"
+                    placeholder={tr("admin_room_slug_ph", "nama-perusahaan")}
                     className="h-full w-full bg-transparent px-3 text-xs sm:text-sm text-ink outline-none !border-0 !rounded-none"
                     data-testid="create-room-slug"
                   />
@@ -368,12 +368,12 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
 
               <div>
                 <label className="mb-1.5 block text-xs font-bold text-sub leading-snug">
-                  Domain Khusus (Custom Domain / CNAME Opsional)
+                  {tr("admin_room_custom_domain_label", "Domain Khusus (Custom Domain / CNAME Opsional)")}
                 </label>
                 <input
                   value={customDomain}
                   onChange={(e) => setCustomDomain(e.target.value)}
-                  placeholder="mis. portal.perusahaananda.co.id"
+                  placeholder={tr("admin_room_custom_domain_ph", "mis. portal.perusahaananda.co.id")}
                   className="h-11 w-full rounded-full border border-border bg-surface px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand"
                 />
               </div>
@@ -382,7 +382,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
             <div className="rounded-2xl border border-border bg-surface2/40 px-4 py-3">
               <p className="flex items-center gap-1.5 text-xs font-semibold text-sub">
                 <Link2 size={13} className="text-brand shrink-0" />
-                <span>Alamat Portal Room:</span>
+                <span>{tr("admin_room_portal_addr_label", "Alamat Portal Room:")}</span>
               </p>
               <p className="mt-1 text-xs sm:text-sm font-extrabold text-ink break-all">
                 {origin}/w/{previewSlug}
@@ -391,12 +391,12 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
 
             <div>
               <label className="mb-1.5 block text-xs font-bold text-sub">
-                Domain Email Perusahaan yang Diizinkan (pisahkan koma, opsional)
+                {tr("admin_room_allowed_domains_label", "Domain Email Perusahaan yang Diizinkan (pisahkan koma, opsional)")}
               </label>
               <input
                 value={allowedDomains}
                 onChange={(e) => setAllowedDomains(e.target.value)}
-                placeholder="mis. acmecorp.co.id, acme.id"
+                placeholder={tr("admin_room_allowed_domains_ph", "mis. acmecorp.co.id, acme.id")}
                 className="h-11 w-full rounded-full border border-border bg-surface px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand"
               />
             </div>
@@ -404,16 +404,16 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-3.5 cursor-pointer">
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-ink">Auto-join domain email</p>
-                  <p className="text-[11px] text-sub mt-0.5">Karyawan berdomain sama langsung aktif</p>
+                  <p className="text-xs font-extrabold text-ink">{tr("admin_room_autojoin_title", "Auto-join domain email")}</p>
+                  <p className="text-[11px] text-sub mt-0.5">{tr("admin_room_autojoin_desc", "Karyawan berdomain sama langsung aktif")}</p>
                 </div>
                 <Switch checked={autoJoinDomain} onCheckedChange={setAutoJoinDomain} />
               </label>
 
               <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface p-3.5 cursor-pointer">
                 <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-ink">Approval Admin domain luar</p>
-                  <p className="text-[11px] text-sub mt-0.5">Akun eksternal perlu approval admin</p>
+                  <p className="text-xs font-extrabold text-ink">{tr("admin_room_approval_title", "Approval Admin domain luar")}</p>
+                  <p className="text-[11px] text-sub mt-0.5">{tr("admin_room_approval_desc", "Akun eksternal perlu approval admin")}</p>
                 </div>
                 <Switch checked={requireApproval} onCheckedChange={setRequireApproval} />
               </label>
@@ -425,28 +425,28 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
             <div>
               <div className="flex items-center gap-2 text-sm font-extrabold text-ink">
                 <ShieldCheck size={16} className="text-brand shrink-0" />
-                <span>3. Akun Google Super Admin Room</span>
+                <span>{tr("admin_room_sec3_title", "3. Akun Google Super Admin Room")}</span>
               </div>
               <p className="text-xs text-sub mt-1 leading-relaxed">
-                Super Admin masuk menggunakan akun Google di bawah ini (tanpa password terpisah). Data room terisolasi penuh dari room lain.
+                {tr("admin_room_sec3_desc", "Super Admin masuk menggunakan akun Google di bawah ini (tanpa password terpisah). Data room terisolasi penuh dari room lain.")}
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Nama Lengkap Super Admin *</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_admin_name_label", "Nama Lengkap Super Admin *")}</label>
                 <input
                   required
                   value={superAdminName}
                   onChange={(e) => setSuperAdminName(e.target.value)}
-                  placeholder="Contoh: Budi Santoso"
+                  placeholder={tr("admin_room_admin_name_ph", "Contoh: Budi Santoso")}
                   className="h-11 w-full rounded-full border border-border bg-surface px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand"
                   data-testid="create-room-admin-name"
                 />
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-bold text-sub">Email Google Super Admin *</label>
+                <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_admin_email_label", "Email Google Super Admin *")}</label>
                 <input
                   required
                   type="email"
@@ -456,7 +456,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
                     if (lockGoogleEmail && prefillGoogle?.email) return;
                     setSuperAdminEmail(e.target.value);
                   }}
-                  placeholder="admin@perusahaananda.co.id"
+                  placeholder={tr("admin_room_admin_email_ph", "admin@perusahaananda.co.id")}
                   className={`h-11 w-full rounded-full border border-border px-4 text-xs sm:text-sm text-ink outline-none focus:border-brand ${
                     lockGoogleEmail && prefillGoogle?.email ? "bg-surface2/70 text-sub cursor-not-allowed" : "bg-surface"
                   }`}
@@ -464,7 +464,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
                 />
                 {lockGoogleEmail && prefillGoogle?.email && (
                   <p className="mt-1 text-[11px] text-sub">
-                    Terikat ke akun Google yang sedang login (1 akun untuk 1 workspace).
+                    {tr("admin_room_google_bound_hint", "Terikat ke akun Google yang sedang login (1 akun untuk 1 workspace).")}
                   </p>
                 )}
               </div>
@@ -478,7 +478,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               onClick={() => onOpenChange(false)}
               className="h-11 rounded-full border border-border bg-surface px-6 text-xs sm:text-sm font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
             >
-              Batal
+              {tr("common_cancel", "Batal")}
             </button>
             <button
               type="submit"
@@ -486,7 +486,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               className="btn-accent h-11 rounded-full px-6 text-xs sm:text-sm font-extrabold shadow-md hover:shadow-lg transition-all flex items-center gap-2 cursor-pointer disabled:opacity-50"
               data-testid="create-room-submit-btn"
             >
-              <span>{busy ? "Membuat Room..." : "Buat Room & Lanjut Setup"}</span>
+              <span>{busy ? tr("admin_room_creating_btn", "Membuat Room...") : tr("admin_room_submit_btn", "Buat Room & Lanjut Setup")}</span>
               <ArrowRight size={15} />
             </button>
           </div>

@@ -12,11 +12,11 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 
 const NAV_BY_ID = new Map(DEFAULT_SIDEBAR_NAV.map((item) => [item.id, item]));
 
-const ACCESS_HINT_BY_ID = {
-  hr: "Khusus akses HR",
-  sales: "Khusus akses Sales",
-  archives: "Khusus akses Arsip",
-  marketplace: "Saat Marketplace aktif",
+const ACCESS_HINT_KEYS = {
+  hr: ["nav_order_hint_hr", "Khusus akses HR"],
+  sales: ["nav_order_hint_sales", "Khusus akses Sales"],
+  archives: ["nav_order_hint_archives", "Khusus akses Arsip"],
+  marketplace: ["nav_order_hint_marketplace", "Saat Marketplace aktif"],
 };
 
 export function SidebarOrderListEditor({ onSaved, compact = false }) {
@@ -85,7 +85,7 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
       toast.success(successMsg);
       onSaved?.(cleanOrder);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan urutan menu sidebar"));
+      toast.error(errMsg(err, t("nav_order_err_save", "Gagal menyimpan urutan menu sidebar")));
     } finally {
       setSaving(false);
     }
@@ -93,7 +93,7 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
 
   const handleReset = () => {
     setOrder([...DEFAULT_SIDEBAR_ORDER]);
-    saveOrder(DEFAULT_SIDEBAR_ORDER, "Urutan menu sidebar dikembalikan ke default!");
+    saveOrder(DEFAULT_SIDEBAR_ORDER, t("nav_order_reset_ok", "Urutan menu sidebar dikembalikan ke default!"));
   };
 
   return (
@@ -101,7 +101,7 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/20 bg-brand/5 px-3 py-2 text-xs text-sub">
         <span className="flex items-center gap-2 text-ink font-medium">
           <ShieldCheck size={15} className="text-brand shrink-0" />
-          <span>Seret baris menu atau gunakan tombol panah untuk mengatur urutan menu sidebar bagi seluruh anggota workspace.</span>
+          <span>{t("nav_order_drag_hint", "Seret baris menu atau gunakan tombol panah untuk mengatur urutan menu sidebar bagi seluruh anggota workspace.")}</span>
         </span>
       </div>
 
@@ -115,7 +115,8 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
           if (!item) return null;
           const Icon = item.icon;
           const label = t(`nav_${item.id}`, item.label);
-          const hint = ACCESS_HINT_BY_ID[item.id];
+          const hintDef = ACCESS_HINT_KEYS[item.id];
+          const hint = hintDef ? t(hintDef[0], hintDef[1]) : null;
           const isDragging = dragId === id;
           const isOver = dragOverId === id && dragId !== id;
 
@@ -157,7 +158,7 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <span
                   className="cursor-grab active:cursor-grabbing text-sub/70 hover:text-ink shrink-0 p-0.5"
-                  title="Seret untuk memindahkan posisi"
+                  title={t("nav_order_drag_title", "Seret untuk memindahkan posisi")}
                 >
                   <GripVertical size={15} />
                 </span>
@@ -179,7 +180,7 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
                   disabled={idx === 0 || saving}
                   onClick={() => moveItem(idx, -1)}
                   className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 dark:border-slate-700 bg-surface text-sub hover:bg-surface2 hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                  title="Naikkan posisi"
+                  title={t("nav_order_move_up", "Naikkan posisi")}
                   data-testid={`sidebar-order-up-${id}`}
                 >
                   <ArrowUp size={14} />
@@ -189,7 +190,7 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
                   disabled={idx === order.length - 1 || saving}
                   onClick={() => moveItem(idx, 1)}
                   className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200/80 dark:border-slate-700 bg-surface text-sub hover:bg-surface2 hover:text-ink disabled:opacity-35 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                  title="Turunkan posisi"
+                  title={t("nav_order_move_down", "Turunkan posisi")}
                   data-testid={`sidebar-order-down-${id}`}
                 >
                   <ArrowDown size={14} />
@@ -209,18 +210,18 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
           data-testid="sidebar-order-reset-btn"
         >
           <RotateCcw size={13} />
-          <span>Reset Default</span>
+          <span>{t("nav_order_reset_btn", "Reset Default")}</span>
         </button>
 
         <button
           type="button"
           disabled={saving || !isDirty}
-          onClick={() => saveOrder(order, "Urutan menu sidebar berhasil diperbarui untuk seluruh workspace!")}
+          onClick={() => saveOrder(order, t("nav_order_save_ok", "Urutan menu sidebar berhasil diperbarui untuk seluruh workspace!"))}
           className="btn-accent inline-flex h-9 items-center gap-1.5 px-4 text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           data-testid="sidebar-order-save-btn"
         >
           <Save size={13} />
-          <span>{saving ? "Menyimpan..." : "Simpan Urutan"}</span>
+          <span>{saving ? t("common_saving", "Menyimpan...") : t("nav_order_save_btn", "Simpan Urutan")}</span>
         </button>
       </div>
     </div>
@@ -228,12 +229,13 @@ export function SidebarOrderListEditor({ onSaved, compact = false }) {
 }
 
 export function SidebarOrderDialog({ open, onOpenChange }) {
+  const { t } = useApp();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg rounded-3xl p-5 sm:p-6">
         <DialogHeader className="mb-2 text-left">
           <DialogTitle className="text-base sm:text-lg font-extrabold text-ink">
-            Atur Urutan Menu Sidebar
+            {t("nav_order_dialog_title", "Atur Urutan Menu Sidebar")}
           </DialogTitle>
         </DialogHeader>
         <SidebarOrderListEditor compact onSaved={() => onOpenChange(false)} />

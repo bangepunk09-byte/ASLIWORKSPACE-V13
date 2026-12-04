@@ -133,19 +133,19 @@ function areMessagesEquivalent(a, b) {
 }
 
 const CIRCLE_QUICK_PROMPTS = [
-  { label: "Sisa Cuti Saya", prompt: "/cuti" },
-  { label: "Morning Brief", prompt: "/morning-brief" },
-  { label: "KPI & Scorecard", prompt: "/kpi" },
-  { label: "Rebalance Beban", prompt: "/rebalance" },
-  { label: "Kendala & Bottleneck", prompt: "/blockers" },
-  { label: "Mode Fokus Top 3", prompt: "/focus" },
-  { label: "Daily Standup", prompt: "/standup" },
-  { label: "Kesehatan Proyek", prompt: "/project-health" },
-  { label: "Agenda Hari Ini", prompt: "/schedule-today" },
-  { label: "Risiko Deadline", prompt: "/risk" },
-  { label: "Kepatuhan SLA", prompt: "/sla" },
-  { label: "Leaderboard Tim", prompt: "/leaderboard" },
-  { label: "Ringkasan Workspace", prompt: "Ringkasan semua data workspace" }
+  { labelKey: "chat_qp_cuti", label: "Sisa Cuti Saya", prompt: "/cuti" },
+  { labelKey: "chat_qp_morning", label: "Morning Brief", prompt: "/morning-brief" },
+  { labelKey: "chat_qp_kpi", label: "KPI & Scorecard", prompt: "/kpi" },
+  { labelKey: "chat_qp_rebalance", label: "Rebalance Beban", prompt: "/rebalance" },
+  { labelKey: "chat_qp_blockers", label: "Kendala & Bottleneck", prompt: "/blockers" },
+  { labelKey: "chat_qp_focus", label: "Mode Fokus Top 3", prompt: "/focus" },
+  { labelKey: "chat_qp_standup", label: "Daily Standup", prompt: "/standup" },
+  { labelKey: "chat_qp_project_health", label: "Kesehatan Proyek", prompt: "/project-health" },
+  { labelKey: "chat_qp_schedule_today", label: "Agenda Hari Ini", prompt: "/schedule-today" },
+  { labelKey: "chat_qp_risk", label: "Risiko Deadline", prompt: "/risk" },
+  { labelKey: "chat_qp_sla", label: "Kepatuhan SLA", prompt: "/sla" },
+  { labelKey: "chat_qp_leaderboard", label: "Leaderboard Tim", prompt: "/leaderboard" },
+  { labelKey: "chat_qp_summary", label: "Ringkasan Workspace", prompt: "Ringkasan semua data workspace" }
 ];
 
 function Panel({ conv, reload, onClose, onLeft }) {
@@ -190,7 +190,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
       toast.success(tr("groups_left_toast", "Keluar dari grup"));
       navigate("/messages", { replace: true });
     } catch (e) {
-      toast.error(errMsg(e, "Gagal keluar dari grup"));
+      toast.error(errMsg(e, tr("chat_leave_group_err", "Gagal keluar dari grup")));
     } finally {
       setBusyAction(false);
     }
@@ -203,7 +203,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
       playSound("pop");
       savePrefs({ muted_conversations: muted ? (prefs.muted_conversations || []).filter((x) => x !== conv.id) : [...(prefs.muted_conversations || []), conv.id] });
     } catch (e) {
-      toast.error(errMsg(e, "Gagal mengubah pengaturan notifikasi"));
+      toast.error(errMsg(e, tr("chat_mute_err", "Gagal mengubah pengaturan notifikasi")));
     } finally {
       setBusyAction(false);
     }
@@ -261,7 +261,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        onClick={run(() => api.post(`/groups/${conv.id}/join-requests/${req.user_id}/approve`), `${ru.name} di-approve masuk grup`)}
+                        onClick={run(() => api.post(`/groups/${conv.id}/join-requests/${req.user_id}/approve`), `${ru.name} ${tr("chat_join_approved_suffix", "di-approve masuk grup")}`)}
                         className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-2 py-1 text-[10px] font-bold text-white cursor-pointer"
                         data-testid={`approve-join-${req.user_id}`}
                       >
@@ -269,7 +269,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
                       </button>
                       <button
                         type="button"
-                        onClick={run(() => api.post(`/groups/${conv.id}/join-requests/${req.user_id}/reject`), `Permintaan ${ru.name} ditolak`)}
+                        onClick={run(() => api.post(`/groups/${conv.id}/join-requests/${req.user_id}/reject`), `${tr("chat_join_rejected_prefix", "Permintaan")} ${ru.name} ${tr("chat_join_rejected_suffix", "ditolak")}`)}
                         className="rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-100 cursor-pointer"
                         data-testid={`reject-join-${req.user_id}`}
                       >
@@ -299,7 +299,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
                     </button>
                     <button
                       type="button"
-                      onClick={run(() => api.delete(`/groups/${conv.id}/invitations/${inv.user_id}`), `Undangan untuk ${iu.name} dibatalkan`)}
+                      onClick={run(() => api.delete(`/groups/${conv.id}/invitations/${inv.user_id}`), `${tr("chat_invite_cancelled_prefix", "Undangan untuk")} ${iu.name} ${tr("chat_invite_cancelled_suffix", "dibatalkan")}`)}
                       className="rounded-lg border border-rose-200 bg-rose-50 dark:bg-rose-950/30 px-2 py-1 text-[10px] font-bold text-rose-600 hover:bg-rose-100 cursor-pointer shrink-0"
                       data-testid={`cancel-invite-${inv.user_id}`}
                     >
@@ -341,7 +341,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
               {canActOnMember && (
                 <span className="hidden gap-1 group-hover:flex shrink-0">
                   <button onClick={run(() => api.post(`/groups/${conv.id}/members`, { admin_id: id, make_admin: !adm }))} className="text-[10px] font-semibold text-sub hover:text-ink cursor-pointer" data-testid={`toggle-admin-${id}`}>{adm ? tr("groups_revoke_co_admin", "Cabut Co-Admin") : tr("groups_make_co_admin", "Jadikan Co-Admin")}</button>
-                  <button onClick={run(() => api.post(`/groups/${conv.id}/members`, { remove: [id] }), "Dikeluarkan")} className="text-[10px] font-semibold text-rose-500 cursor-pointer" data-testid={`remove-member-${id}`}>{tr("chat_remove_member_btn", "Keluarkan")}</button>
+                  <button onClick={run(() => api.post(`/groups/${conv.id}/members`, { remove: [id] }), tr("chat_member_removed_toast", "Dikeluarkan"))} className="text-[10px] font-semibold text-rose-500 cursor-pointer" data-testid={`remove-member-${id}`}>{tr("chat_remove_member_btn", "Keluarkan")}</button>
                 </span>
               )}
             </div>); })}
@@ -370,7 +370,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
       {conv.type === "group" && amAdmin && !conv.is_default && canDeleteOfficial && (
         <div className="border-t bg-surface px-3 pt-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4">
           <div className="flex h-[54px] items-center gap-2">
-            <button onClick={run(() => api.patch(`/groups/${conv.id}`, { archived: !conv.archived }), conv.archived ? "Dipulihkan" : "Diarsipkan", "archive")} className="btn-ghost flex h-10 flex-1 items-center justify-center gap-1 border text-xs font-semibold" data-testid="archive-group-btn"><Archive size={13} />{conv.archived ? tr("chat_restore_btn", "Pulihkan") : tr("chat_archive_btn", "Arsipkan")}</button>
+            <button onClick={run(() => api.patch(`/groups/${conv.id}`, { archived: !conv.archived }), conv.archived ? tr("chat_group_restored_toast", "Dipulihkan") : tr("chat_group_archived_toast", "Diarsipkan"), "archive")} className="btn-ghost flex h-10 flex-1 items-center justify-center gap-1 border text-xs font-semibold" data-testid="archive-group-btn"><Archive size={13} />{conv.archived ? tr("chat_restore_btn", "Pulihkan") : tr("chat_archive_btn", "Arsipkan")}</button>
             <button onClick={() => { playSound("click"); setConfirmDeleteGroup(true); }} className="flex h-10 flex-1 items-center justify-center gap-1 rounded-full border border-rose-200 text-xs font-semibold text-rose-600" data-testid="delete-group-btn"><Trash2 size={13} />{tr("chat_delete_group_btn", "Hapus")}</button>
           </div>
         </div>
@@ -437,7 +437,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
                 try {
                   await api.delete(`/groups/${conv.id}`);
                   playSound("trash");
-                  toast.success("Grup dihapus");
+                  toast.success(tr("chat_group_deleted_toast", "Grup dihapus"));
                   navigate("/messages");
                 } catch (e) {
                   toast.error(errMsg(e));
@@ -465,8 +465,8 @@ function Panel({ conv, reload, onClose, onLeft }) {
             submitLabel={isOfficialOrDept ? tr("groups_invite_submit", "Kirim Undangan") : tr("groups_member_picker_default_submit", "Tambah")}
             onPick={(ids) =>
               isOfficialOrDept
-                ? run(() => api.post(`/groups/${conv.id}/invite`, { user_ids: ids }), "Undangan terkirim ke rekan tim")()
-                : run(() => api.post(`/groups/${conv.id}/members`, { add: ids }), "Anggota ditambahkan")()
+                ? run(() => api.post(`/groups/${conv.id}/invite`, { user_ids: ids }), tr("chat_invite_sent_toast", "Undangan terkirim ke rekan tim"))()
+                : run(() => api.post(`/groups/${conv.id}/members`, { add: ids }), tr("chat_members_added_toast", "Anggota ditambahkan"))()
             }
           />
         </Suspense>
@@ -634,7 +634,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       const next = { ...(conv || {}), ...(data || {}), is_member: true, has_invitation: false };
       setConv(next);
       upsertConversationInCache(next, me?.user_id);
-      toast.success(`Undangan diterima! Bergabung dengan ${conv?.name || "grup"}`);
+      toast.success(`${tr("chat_invite_accepted_prefix", "Undangan diterima! Bergabung dengan")} ${conv?.name || tr("common_group", "grup")}`);
       api.get(`/conversations/${cid}/messages`).then((r) => {
         const arr = Array.isArray(r.data) ? r.data : [];
         setMsgs(arr);
@@ -648,7 +648,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     try {
       await api.post(`/groups/${cid}/decline-invite`);
       setConv((prev) => ({ ...(prev || {}), has_invitation: false }));
-      toast.info(`Undangan ke grup "${conv?.name || "grup"}" ditolak.`);
+      toast.info(`${tr("chat_invite_declined_prefix", "Undangan ke grup")} "${conv?.name || tr("common_group", "grup")}" ${tr("chat_invite_declined_suffix", "ditolak.")}`);
       navigate("/groups");
     } catch (e) {
       toast.error(errMsg(e));
@@ -659,7 +659,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     const isDeptGroup = conv?.group_type === "department" || String(cid || "").startsWith("group_official_");
     if (isDeptGroup) {
       if (conv?.has_invitation) return acceptInvite();
-      toast.error(`Grup divisi "${conv?.name || "grup"}" hanya dapat dimasuki melalui undangan resmi.`);
+      toast.error(`${tr("chat_dept_invite_only_err_1", "Grup divisi")} "${conv?.name || tr("common_group", "grup")}" ${tr("chat_dept_invite_only_err_2", "hanya dapat dimasuki melalui undangan resmi.")}`);
       return;
     }
 
@@ -669,11 +669,11 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
         const { data } = await api.post(`/groups/${cid}/join`);
         if (data?.pending || data?.request_status === "pending") {
           setConv((prev) => ({ ...(prev || {}), has_pending_request: true, is_member: false }));
-          toast.success(`Permintaan izin bergabung ke "${conv?.name || "grup"}" telah dikirim ke pembuat/admin grup`);
+          toast.success(`${tr("chat_join_req_sent_1", "Permintaan izin bergabung ke")} "${conv?.name || tr("common_group", "grup")}" ${tr("chat_join_req_sent_2", "telah dikirim ke pembuat/admin grup")}`);
         } else if (data?.id) {
           setConv((prev) => ({ ...prev, ...data, is_member: true, has_pending_request: false }));
           upsertConversationInCache({ ...conv, ...data, is_member: true }, me?.user_id);
-          toast.success(`Bergabung dengan ${conv?.name || "grup"}`);
+          toast.success(`${tr("chat_joined_group_prefix", "Bergabung dengan")} ${conv?.name || tr("common_group", "grup")}`);
           api.get(`/conversations/${cid}/messages`).then((r) => {
             const arr = Array.isArray(r.data) ? r.data : [];
             setMsgs(arr);
@@ -689,7 +689,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     const optimistic = { ...conv, is_member: true, member_ids: nextMems, members: nextMems };
     setConv(optimistic);
     upsertConversationInCache(optimistic, me?.user_id);
-    toast.success(`Bergabung dengan ${conv?.name || "grup"}`);
+    toast.success(`${tr("chat_joined_group_prefix", "Bergabung dengan")} ${conv?.name || tr("common_group", "grup")}`);
     try {
       const { data } = await api.post(`/groups/${cid}/join`);
       if (data && data.id) {
@@ -1287,8 +1287,8 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
                 {isDeptLocked ? (
                   <p className="mt-1.5 text-xs text-sub leading-relaxed">
                     {activeConv.has_invitation
-                      ? `Anda memiliki undangan resmi untuk bergabung ke grup divisi ${activeConv.name}. Klik Terima Undangan di bawah untuk masuk.`
-                      : `Hanya anggota divisi ${activeConv.name} atau rekan tim yang menerima undangan resmi yang dapat mengakses obrolan di sini.`}
+                      ? `${tr("chat_dept_has_invite_1", "Anda memiliki undangan resmi untuk bergabung ke grup divisi")} ${activeConv.name}. ${tr("chat_dept_has_invite_2", "Klik Terima Undangan di bawah untuk masuk.")}`
+                      : `${tr("chat_dept_no_invite_1", "Hanya anggota divisi")} ${activeConv.name} ${tr("chat_dept_no_invite_2", "atau rekan tim yang menerima undangan resmi yang dapat mengakses obrolan di sini.")}`}
                   </p>
                 ) : (activeConv.group_type === "private" || activeConv.group_type === "project") && activeConv.is_member === false ? (
                   <p className="mt-1.5 text-xs text-sub leading-relaxed">
@@ -1323,7 +1323,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
                   onClick={() => askCircleQuick(q.prompt)}
                   className="shrink-0 rounded-xl border border-slate-200 dark:border-slate-700 bg-surface2/70 px-2.5 py-1 text-xs font-medium text-ink hover:border-brand hover:text-brand transition-colors"
                 >
-                  {q.label}
+                  {tr(q.labelKey, q.label)}
                 </button>
               ))}
             </div>
@@ -1354,7 +1354,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
               </button>
             )}
           </div>
-        ) : <Composer ref={composerRef} conv={activeConv} reply={reply} onCancelReply={() => setReply(null)} onPoll={() => setPoll(true)} onApproval={() => setApprovalOpen(true)} onSent={handleSent} isCircleConv={isCircleAssistantConv} onOpenFeatureHub={() => setFeatureHubOpen(true)} />}
+        ) : <Composer ref={composerRef} conv={activeConv} reply={reply} onCancelReply={() => setReply(null)} onRestoreReply={(r) => setReply(r || null)} onPoll={() => setPoll(true)} onApproval={() => setApprovalOpen(true)} onSent={handleSent} isCircleConv={isCircleAssistantConv} onOpenFeatureHub={() => setFeatureHubOpen(true)} />}
       </div>
       {panel && <aside className="hidden w-[320px] shrink-0 border-l bg-surface xl:block"><Panel conv={activeConv} reload={() => { loadConv(); onChange(); }} onClose={() => setPanel(false)} onLeft={onLeft} /></aside>}
       <Sheet open={mobilePanel} onOpenChange={setMobilePanel}><SheetContent className="w-full bg-surface p-0 sm:max-w-sm"><SheetHeader className="sr-only"><SheetTitle>{tr("chat_detail_title", "Detail")}</SheetTitle></SheetHeader><Panel conv={activeConv} reload={() => { loadConv(); onChange(); }} onClose={() => setMobilePanel(false)} onLeft={onLeft} /></SheetContent></Sheet>
@@ -1370,7 +1370,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       )}
       {Boolean(taskFrom) && (
         <Suspense fallback={null}>
-          <TaskCreate open={!!taskFrom} onOpenChange={(v) => !v && setTaskFrom(null)} preset={taskFrom ? { title: (taskFrom.text || "Tugas dari pesan").slice(0, 120), description: `<p>${(taskFrom.text || "").replace(/</g, "&lt;")}</p><p><i>Dari obrolan: ${title}</i></p>`, conversation_id: cid, message_id: taskFrom.id } : null} onCreated={(t) => { setTaskFrom(null); api.post(`/tasks/${t.id}/share`, { conversation_id: cid }).catch(() => {}); loadConv(); }} />
+          <TaskCreate open={!!taskFrom} onOpenChange={(v) => !v && setTaskFrom(null)} preset={taskFrom ? { title: (taskFrom.text || tr("chat_task_from_msg_default", "Tugas dari pesan")).slice(0, 120), description: `<p>${(taskFrom.text || "").replace(/</g, "&lt;")}</p><p><i>${tr("chat_task_from_conv_prefix", "Dari obrolan:")} ${title}</i></p>`, conversation_id: cid, message_id: taskFrom.id } : null} onCreated={(t) => { setTaskFrom(null); api.post(`/tasks/${t.id}/share`, { conversation_id: cid }).catch(() => {}); loadConv(); }} />
         </Suspense>
       )}
       {featureHubOpen && (

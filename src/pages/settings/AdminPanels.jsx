@@ -271,7 +271,7 @@ export function prefetchAdminAccessData(isTopAdmin = false) {
 }
 
 export function AdminOverview() {
-  const { userMap, users: appUsers, tasks: appTasks, ws, currentRoomSlug } = useApp();
+  const { userMap, users: appUsers, tasks: appTasks, ws, currentRoomSlug, t: tr } = useApp();
   const rid = currentRoomSlug || ensureAdminCacheRoom();
   const isDefaultRoom = rid === DEFAULT_ROOM_SLUG;
   const [s, setS] = useState(() => {
@@ -320,14 +320,14 @@ export function AdminOverview() {
   }, [rid]);
 
   const stats = s ? [
-    ["Total Employee", s.total_employees],
-    ["Aktif", s.active_employees],
-    ["Menunggu Approval", s.pending_employees],
-    ["Divisi", s.departments],
-    ["Grup", s.groups],
-    ["Proyek Aktif", s.active_projects],
-    ["Tugas Terbuka", s.open_tasks],
-    ["Tugas Overdue", s.overdue_tasks]
+    [tr("admin_stat_total_emp", "Total Employee"), s.total_employees],
+    [tr("admin_stat_active", "Aktif"), s.active_employees],
+    [tr("admin_stat_pending", "Menunggu Approval"), s.pending_employees],
+    [tr("admin_stat_divisions", "Divisi"), s.departments],
+    [tr("admin_stat_groups", "Grup"), s.groups],
+    [tr("admin_stat_projects", "Proyek Aktif"), s.active_projects],
+    [tr("admin_stat_open_tasks", "Tugas Terbuka"), s.open_tasks],
+    [tr("admin_stat_overdue", "Tugas Overdue"), s.overdue_tasks]
   ] : [];
 
   return (
@@ -346,7 +346,7 @@ export function AdminOverview() {
         ))}
       </div>
 
-      <Card title="Aktivitas Workspace Terbaru" testid="audit-log">
+      <Card title={tr("admin_audit_title", "Aktivitas Workspace Terbaru")} testid="audit-log">
         <ul className="max-h-96 space-y-2 overflow-y-auto px-2 py-1 -mx-1">
           {logs.map((l) => {
             const displayActor = resolveActorName(l.actor_id, l.actor_name, userMap);
@@ -364,7 +364,7 @@ export function AdminOverview() {
               </li>
             );
           })}
-          {!logs.length && <li className="text-sm text-sub">Belum ada aktivitas workspace.</li>}
+          {!logs.length && <li className="text-sm text-sub">{tr("admin_audit_empty", "Belum ada aktivitas workspace.")}</li>}
         </ul>
       </Card>
     </div>
@@ -372,7 +372,7 @@ export function AdminOverview() {
 }
 
 export function PeopleAccess() {
-  const { me, ws, users: appUsers, setSession, reloadWs, reloadUsers, subscribe, currentRoomSlug } = useApp();
+  const { me, ws, users: appUsers, setSession, reloadWs, reloadUsers, subscribe, currentRoomSlug, t: tr } = useApp();
   const rid = currentRoomSlug || ensureAdminCacheRoom();
   const [users, setUsers] = useState(() => (Array.isArray(appUsers) && appUsers.length > 0 ? appUsers : USERS_CACHE || []));
   const [invites, setInvites] = useState(() => INVITES_CACHE || []);
@@ -416,7 +416,7 @@ export function PeopleAccess() {
 
   const handleDeleteClick = (userToDelete) => {
     if (userToDelete.user_id === me?.user_id) {
-      toast.error("Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif.");
+      toast.error(tr("admin_err_delete_self", "Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif."));
       return;
     }
     setDeleteTargetUser(userToDelete);
@@ -433,10 +433,10 @@ export function PeopleAccess() {
           (me?.department === deleteTargetUser.department || me?.department === "General"));
       if (res.data?.pending_approval) {
         if (!selfIsApprover) {
-          toast.success(res.data.detail || `Permohonan hapus ${deleteTargetUser.name} diajukan ke Manajer Divisi.`);
+          toast.success(res.data.detail || `${tr("admin_msg_delete_pending", "Permohonan hapus diajukan ke Manajer Divisi:")} ${deleteTargetUser.name}`);
         }
       } else {
-        toast.success(res.data?.message || `Employee ${deleteTargetUser.name} berhasil dihapus.`);
+        toast.success(res.data?.message || `${tr("admin_msg_delete_ok", "Employee berhasil dihapus:")} ${deleteTargetUser.name}`);
       }
       setDeleteTargetUser(null);
       load();
@@ -516,7 +516,7 @@ export function PeopleAccess() {
     });
   }, [subscribe]);
 
-  const upd = async (uid, body, customMsg = "Data anggota diperbarui") => {
+  const upd = async (uid, body, customMsg = tr("admin_msg_user_updated", "Data anggota diperbarui")) => {
     setUsers((prev) =>
       prev.map((u) => (u && u.user_id === uid ? { ...u, ...body } : u))
     );
@@ -540,10 +540,10 @@ export function PeopleAccess() {
       );
       toast.success(
         reqType === "password_reset"
-          ? "Permintaan reset password di-approve! Password baru sekarang aktif."
+          ? tr("admin_msg_req_pw_approved", "Permintaan reset password di-approve! Password baru sekarang aktif.")
           : reqType === "delete_user"
-          ? "Permohonan hapus employee di-approve."
-          : "Permintaan akses berhasil di-approve! Akun sekarang aktif."
+          ? tr("admin_msg_req_del_approved", "Permohonan hapus employee di-approve.")
+          : tr("admin_msg_req_access_approved", "Permintaan akses berhasil di-approve! Akun sekarang aktif.")
       );
       load();
       reloadUsers();
@@ -558,7 +558,7 @@ export function PeopleAccess() {
     setBusyAction(id);
     try {
       await api.post(`/admin/access-requests/${id}/reject`);
-      toast.info("Permintaan telah ditolak.");
+      toast.info(tr("admin_msg_req_rejected", "Permintaan telah ditolak."));
       load();
     } catch (e) {
       toast.error(errMsg(e));
@@ -583,20 +583,20 @@ export function PeopleAccess() {
     if (e) e.preventDefault();
     if (!resetPwUser) return;
     if (!resetPwValue || resetPwValue.length < 6) {
-      return toast.error("Password baru minimal 6 karakter.");
+      return toast.error(tr("admin_err_pw_min6", "Password baru minimal 6 karakter."));
     }
     setBusyResetPw(true);
     try {
       const { data } = await api.post(`/admin/users/${resetPwUser.user_id}/reset-password`, {
         new_password: resetPwValue
       });
-      toast.success(data?.detail || `Password untuk ${resetPwUser.name} berhasil direset!`);
+      toast.success(data?.detail || `${tr("admin_msg_pw_reset_ok", "Password berhasil direset untuk")} ${resetPwUser.name}`);
       setResetPwUser(null);
       setResetPwValue("");
       load();
       reloadUsers();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mereset password"));
+      toast.error(errMsg(err, tr("admin_err_pw_reset", "Gagal mereset password")));
     } finally {
       setBusyResetPw(false);
     }
@@ -607,10 +607,10 @@ export function PeopleAccess() {
     try {
       await navigator.clipboard.writeText(recoveryKey);
       setCopiedRecoveryKey(true);
-      toast.success("Kode Pemulihan Workspace disalin!");
+      toast.success(tr("admin_msg_rec_key_copied", "Kode Pemulihan Workspace disalin!"));
       setTimeout(() => setCopiedRecoveryKey(false), 2000);
     } catch {
-      toast.info(`Kode Pemulihan: ${recoveryKey}`);
+      toast.info(`${tr("admin_msg_rec_key_info", "Kode Pemulihan:")} ${recoveryKey}`);
     }
   };
 
@@ -620,9 +620,9 @@ export function PeopleAccess() {
       const { data } = await api.post("/admin/recovery-key/regenerate");
       if (data?.recovery_key) setRecoveryKey(data.recovery_key);
       setShowRecoveryKey(true);
-      toast.success(data?.detail || "Kode Pemulihan baru berhasil dibuat!");
+      toast.success(data?.detail || tr("admin_msg_rec_key_regen", "Kode Pemulihan baru berhasil dibuat!"));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal membuat ulang kode pemulihan"));
+      toast.error(errMsg(err, tr("admin_err_rec_key_regen", "Gagal membuat ulang kode pemulihan")));
     } finally {
       setBusyRecoveryKey(false);
     }
@@ -639,11 +639,11 @@ export function PeopleAccess() {
   return (
     <div className="space-y-5 animate-crossfade">
       {/* 1. Access Requests & Password Resets from "Circle" Assistant */}
-      <Card title="Permintaan Akses & Reset Password" testid="access-requests-card">
+      <Card title={tr("admin_req_title", "Permintaan Akses & Reset Password")} testid="access-requests-card">
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
             <p className="text-xs text-sub leading-relaxed max-w-md">
-              Permintaan akses masuk employee baru dan permohonan <b>reset lupa password</b> diteruskan melalui Asisten <b className="text-ink">"Asli"</b> berupa Approval Card.
+              {tr("admin_req_desc", "Permintaan akses masuk employee baru dan permohonan reset lupa password diteruskan melalui Asisten \"Asli\" berupa Approval Card.")}
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -653,7 +653,7 @@ export function PeopleAccess() {
                   reqFilter === "all" ? "bg-brand text-white shadow-xs" : "bg-surface2 text-ink hover:bg-surface2/70"
                 }`}
               >
-                Semua · {accessRequests.length}
+                {tr("admin_filter_all", "Semua")} · {accessRequests.length}
               </button>
               <button
                 type="button"
@@ -662,7 +662,7 @@ export function PeopleAccess() {
                   reqFilter === "pending" ? "bg-amber-500 text-white shadow-xs" : "bg-surface2 text-ink hover:bg-surface2/70"
                 }`}
               >
-                Menunggu · {pendingCount}
+                {tr("admin_filter_pending", "Menunggu")} · {pendingCount}
               </button>
               <button
                 type="button"
@@ -671,7 +671,7 @@ export function PeopleAccess() {
                   reqFilter === "approved" ? "bg-emerald-600 text-white shadow-xs" : "bg-surface2 text-ink hover:bg-surface2/70"
                 }`}
               >
-                Approved
+                {tr("admin_filter_approved", "Approved")}
               </button>
               <button
                 type="button"
@@ -680,7 +680,7 @@ export function PeopleAccess() {
                   reqFilter === "rejected" ? "bg-rose-500 text-white shadow-xs" : "bg-surface2 text-ink hover:bg-surface2/70"
                 }`}
               >
-                Ditolak
+                {tr("admin_filter_rejected", "Ditolak")}
               </button>
             </div>
           </div>
@@ -688,8 +688,8 @@ export function PeopleAccess() {
           {filteredRequests.length === 0 ? (
             <div className="py-6 text-center text-xs text-sub">
               {reqFilter === "pending"
-                ? "Tidak ada permintaan akses yang sedang menunggu approval."
-                : "Belum ada riwayat permohonan akses masuk."}
+                ? tr("admin_req_empty_pending", "Tidak ada permintaan akses yang sedang menunggu approval.")
+                : tr("admin_req_empty_all", "Belum ada riwayat permohonan akses masuk.")}
             </div>
           ) : (
             <div className="divide-y">
@@ -704,12 +704,12 @@ export function PeopleAccess() {
                         <span className="font-bold text-sm text-ink">{r.name}</span>
                         {r.type === "password_reset" && (
                           <span className="rounded-full bg-indigo-100 text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 px-2 py-0.5 text-[10px] font-bold">
-                            🔑 Reset Password
+                            🔑 {tr("admin_req_badge_pw_reset", "Reset Password")}
                           </span>
                         )}
                         {r.type === "delete_user" && (
                           <span className="rounded-full bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300 px-2 py-0.5 text-[10px] font-bold">
-                            Hapus Akun
+                            {tr("admin_req_badge_delete_user", "Hapus Akun")}
                           </span>
                         )}
                         <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -719,14 +719,18 @@ export function PeopleAccess() {
                             ? "bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
                             : "bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300"
                         }`}>
-                          {isApproved ? "Approved" : isRejected ? "Ditolak" : "Menunggu"}
+                          {isApproved
+                            ? tr("admin_filter_approved", "Approved")
+                            : isRejected
+                            ? tr("admin_filter_rejected", "Ditolak")
+                            : tr("admin_filter_pending", "Menunggu")}
                         </span>
                       </div>
                       <p className="text-sub truncate">{r.email}</p>
                       <div className="flex flex-wrap items-center gap-2 text-[11px] text-sub pt-0.5">
-                        <span className="font-medium text-ink">Divisi: <b className="text-brand">{r.department}</b></span>
+                        <span className="font-medium text-ink">{tr("admin_label_division", "Divisi:")} <b className="text-brand">{r.department}</b></span>
                         <span>·</span>
-                        <span>Jabatan: {r.job_title}</span>
+                        <span>{tr("admin_label_job_title", "Jabatan:")} {r.job_title}</span>
                         {r.note && r.note !== "-" && (
                           <>
                             <span>·</span>
@@ -747,7 +751,7 @@ export function PeopleAccess() {
                             }`}
                             data-testid={`admin-approve-req-${r.id}`}
                           >
-                            {r.type === "password_reset" ? "Approve Reset" : "Approve"}
+                            {r.type === "password_reset" ? tr("admin_btn_approve_reset", "Approve Reset") : tr("admin_btn_approve", "Approve")}
                           </button>
                           <button
                             disabled={busyAction === r.id}
@@ -755,12 +759,14 @@ export function PeopleAccess() {
                             className="rounded-full border border-rose-300 bg-rose-50 px-3 py-1.5 font-bold text-rose-700 hover:bg-rose-100 dark:bg-rose-950/40 dark:text-rose-300 transition-colors disabled:opacity-50"
                             data-testid={`admin-reject-req-${r.id}`}
                           >
-                            Tolak
+                            {tr("admin_btn_reject", "Tolak")}
                           </button>
                         </>
                       ) : (
                         <div className="text-[11px] text-sub text-right">
-                          {isApproved ? `Approved oleh ${r.approved_by || "Admin"}` : `Ditolak oleh ${r.rejected_by || "Admin"}`}
+                          {isApproved
+                            ? `${tr("admin_approved_by", "Approved oleh")} ${r.approved_by || tr("admin_role_admin", "Admin")}`
+                            : `${tr("admin_rejected_by", "Ditolak oleh")} ${r.rejected_by || tr("admin_role_admin", "Admin")}`}
                         </div>
                       )}
                     </div>
@@ -772,29 +778,33 @@ export function PeopleAccess() {
         </div>
       </Card>
 
-      <Card title="Akses Masuk Workspace" testid="access-settings">
+      <Card title={tr("admin_access_card_title", "Akses Masuk Workspace")} testid="access-settings">
         <label className="block text-xs font-semibold text-sub">
-          Domain email perusahaan (otomatis masuk tanpa approval, pisahkan dengan koma)
+          {tr("admin_allowed_domains_label", "Domain email perusahaan (otomatis masuk tanpa approval, pisahkan dengan koma)")}
           <input
             value={domains}
             onChange={(e) => setDomains(e.target.value)}
-            placeholder={rid === DEFAULT_ROOM_SLUG ? "Contoh: asliri.id, company.co.id" : "Contoh: perusahaananda.com"}
+            placeholder={
+              rid === DEFAULT_ROOM_SLUG
+                ? tr("admin_domains_ph_default", "Contoh: asliri.id, company.co.id")
+                : tr("admin_domains_ph_custom", "Contoh: perusahaananda.com")
+            }
             className={`${inp} mt-1 w-full`}
             data-testid="allowed-domains-input"
           />
         </label>
-        <label className="mt-3 flex items-center justify-between text-sm">Akun dengan domain perusahaan otomatis bergabung<Switch checked={ws.auto_join_domain !== false} onCheckedChange={(v) => run(() => api.patch("/workspace", { auto_join_domain: v })).then(reloadWs)} data-testid="auto-join-switch" /></label>
-        <label className="mt-3 flex items-center justify-between text-sm">Akun di luar domain masuk antrean approval<Switch checked={ws.require_approval !== false} onCheckedChange={(v) => run(() => api.patch("/workspace", { require_approval: v })).then(reloadWs)} data-testid="require-approval-switch" /></label>
-        <button type="button" onClick={() => run(() => api.patch("/workspace", { allowed_domains: String(domains || "").split(",").map((x) => x.trim().replace(/^@/, "")).filter(Boolean) }), "Domain berhasil disimpan!").then(reloadWs)} className="btn-accent mt-3 h-10 px-4 text-sm font-semibold" data-testid="save-domains-btn">Simpan Domain</button>
+        <label className="mt-3 flex items-center justify-between text-sm">{tr("admin_auto_join_label", "Akun dengan domain perusahaan otomatis bergabung")}<Switch checked={ws.auto_join_domain !== false} onCheckedChange={(v) => run(() => api.patch("/workspace", { auto_join_domain: v })).then(reloadWs)} data-testid="auto-join-switch" /></label>
+        <label className="mt-3 flex items-center justify-between text-sm">{tr("admin_require_approval_label", "Akun di luar domain masuk antrean approval")}<Switch checked={ws.require_approval !== false} onCheckedChange={(v) => run(() => api.patch("/workspace", { require_approval: v })).then(reloadWs)} data-testid="require-approval-switch" /></label>
+        <button type="button" onClick={() => run(() => api.patch("/workspace", { allowed_domains: String(domains || "").split(",").map((x) => x.trim().replace(/^@/, "")).filter(Boolean) }), tr("admin_msg_domains_saved", "Domain berhasil disimpan!")).then(reloadWs)} className="btn-accent mt-3 h-10 px-4 text-sm font-semibold" data-testid="save-domains-btn">{tr("admin_btn_save_domains", "Simpan Domain")}</button>
       </Card>
 
-      <Card title="Undang Anggota Baru" testid="invite-card">
+      <Card title={tr("admin_invite_card_title", "Undang Anggota Baru")} testid="invite-card">
         <div className="mb-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-surface2/50 p-3.5 sm:p-4 space-y-2.5" data-testid="room-unique-invite-box">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-bold text-ink">Kode Undangan Unik Room</p>
+                <p className="text-xs font-bold text-ink">{tr("admin_invite_code_title", "Kode Undangan Unik Room")}</p>
                 <p className="text-[11px] text-sub">
-                  Bagikan kode ini ke rekan tim yang belum memiliki workspace (1 akun Google hanya untuk 1 workspace).
+                  {tr("admin_invite_code_desc", "Bagikan kode ini ke rekan tim yang belum memiliki workspace (1 akun Google hanya untuk 1 workspace).")}
                 </p>
               </div>
               <div className="font-sans text-base font-extrabold tracking-wide text-brand tabular-nums sm:text-right" data-testid="room-invite-code-value">
@@ -811,14 +821,14 @@ export function PeopleAccess() {
                     await navigator.clipboard.writeText(roomInviteCode);
                     setCopiedInviteCode(true);
                     setTimeout(() => setCopiedInviteCode(false), 1800);
-                    toast.success("Kode undangan room berhasil disalin!");
+                    toast.success(tr("admin_msg_invite_code_copied", "Kode undangan room berhasil disalin!"));
                   } catch {}
                 }}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
                 data-testid="copy-room-invite-code-btn"
               >
                 {copiedInviteCode ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                <span>{copiedInviteCode ? "Kode Disalin" : "Salin Kode"}</span>
+                <span>{copiedInviteCode ? tr("admin_btn_code_copied", "Kode Disalin") : tr("admin_btn_copy_code", "Salin Kode")}</span>
               </button>
               {isTopAdmin && (
                 <>
@@ -833,7 +843,7 @@ export function PeopleAccess() {
                     data-testid="custom-room-invite-code-btn"
                   >
                     <Pencil size={12} />
-                    <span>Custom Kode</span>
+                    <span>{tr("admin_btn_custom_code", "Custom Kode")}</span>
                   </button>
                   <button
                     type="button"
@@ -847,10 +857,10 @@ export function PeopleAccess() {
                           try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code"), r.data.invite_code); } catch {}
                           setRoomInviteCode(r.data.invite_code);
                           setEditingInviteCode(false);
-                          toast.success(`Kode undangan unik diperbarui: ${r.data.invite_code}`);
+                          toast.success(`${tr("admin_msg_invite_code_regen", "Kode undangan unik diperbarui:")} ${r.data.invite_code}`);
                         }
                       } catch (err) {
-                        toast.error(errMsg(err, "Gagal memperbarui kode undangan room"));
+                        toast.error(errMsg(err, tr("admin_err_invite_code_regen", "Gagal memperbarui kode undangan room")));
                       } finally {
                         setBusyRegenInviteCode(false);
                       }
@@ -859,7 +869,7 @@ export function PeopleAccess() {
                     data-testid="regen-room-invite-code-btn"
                   >
                     <RefreshCw size={12} className={busyRegenInviteCode ? "animate-spin" : ""} />
-                    <span>Acak Kode</span>
+                    <span>{tr("admin_btn_regen_code", "Acak Kode")}</span>
                   </button>
                 </>
               )}
@@ -883,10 +893,10 @@ export function PeopleAccess() {
                           try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code"), r.data.invite_code); } catch {}
                           setRoomInviteCode(r.data.invite_code);
                           setEditingInviteCode(false);
-                          toast.success(`Kode undangan custom disimpan: ${r.data.invite_code}`);
+                          toast.success(`${tr("admin_msg_invite_code_saved", "Kode undangan custom disimpan:")} ${r.data.invite_code}`);
                         }
                     } catch (err) {
-                      toast.error(errMsg(err, "Gagal menyimpan kode undangan custom"));
+                      toast.error(errMsg(err, tr("admin_err_invite_code_save", "Gagal menyimpan kode undangan custom")));
                     } finally {
                       setBusySaveInviteCode(false);
                     }
@@ -899,7 +909,7 @@ export function PeopleAccess() {
                       type="text"
                       value={customInviteInput}
                       onChange={(e) => setCustomInviteInput(e.target.value.replace(/\s+/g, "").toUpperCase())}
-                      placeholder="Contoh: ASLI-TIM#2026"
+                      placeholder={tr("admin_custom_invite_ph", "Contoh: ASLI-TIM#2026")}
                       maxLength={32}
                       className={`${inp} h-9 flex-1 min-w-[200px] font-sans font-bold uppercase tracking-wide placeholder:normal-case placeholder:font-normal placeholder:tracking-normal text-xs tabular-nums`}
                       data-testid="custom-room-invite-input"
@@ -910,36 +920,36 @@ export function PeopleAccess() {
                       className="btn-accent h-9 px-3.5 text-xs font-bold disabled:opacity-50"
                       data-testid="save-custom-invite-code-btn"
                     >
-                      {busySaveInviteCode ? "Menyimpan..." : "Simpan Kode"}
+                      {busySaveInviteCode ? tr("common_saving", "Menyimpan...") : tr("admin_btn_save_code", "Simpan Kode")}
                     </button>
                     <button
                       type="button"
                       onClick={() => setEditingInviteCode(false)}
                       className="inline-flex h-9 items-center rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
                     >
-                      Batal
+                      {tr("common_cancel", "Batal")}
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-medium">
                     <span className={hasMinLen ? "text-emerald-600 font-semibold" : "text-sub"}>
-                      {hasMinLen ? "✓" : "•"} Minimal 9 karakter (tanpa spasi)
+                      {hasMinLen ? "✓" : "•"} {tr("admin_invite_rule_len", "Minimal 9 karakter (tanpa spasi)")}
                     </span>
                     <span className={hasDigit ? "text-emerald-600 font-semibold" : "text-sub"}>
-                      {hasDigit ? "✓" : "•"} Wajib ada angka (0-9)
+                      {hasDigit ? "✓" : "•"} {tr("admin_invite_rule_digit", "Wajib ada angka (0-9)")}
                     </span>
                     <span className={hasSymbol ? "text-emerald-600 font-semibold" : "text-sub"}>
-                      {hasSymbol ? "✓" : "•"} Wajib ada simbol (-, #, @, !, _)
+                      {hasSymbol ? "✓" : "•"} {tr("admin_invite_rule_symbol", "Wajib ada simbol (-, #, @, !, _)")}
                     </span>
                   </div>
                 </form>
               );
             })()}
           </div>
-        <p className="mb-2 text-xs font-semibold text-sub">Undang langsung via Email Google</p>
-        <div className="flex flex-wrap gap-2"><input value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} placeholder="nama@perusahaan.com" className={`${inp} min-w-[200px] flex-1`} data-testid="invite-email-input" />
+        <p className="mb-2 text-xs font-semibold text-sub">{tr("admin_invite_google_label", "Undang langsung via Email Google")}</p>
+        <div className="flex flex-wrap gap-2"><input value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} placeholder={tr("admin_invite_email_ph", "nama@perusahaan.com")} className={`${inp} min-w-[200px] flex-1`} data-testid="invite-email-input" />
           <AppSelect value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })} className={`${inp} font-medium`} data-testid="invite-role-select">{ROLE_OPTIONS.filter(([k]) => k !== "super_admin" || me?.role === "super_admin").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</AppSelect>
-          <button onClick={() => run(() => api.post("/admin/invitations", inv), "Undangan tersimpan — rekan tim dapat langsung masuk dengan Google").then((ok) => { if (ok) { setInv({ email: "", role: "employee" }); load(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="invite-submit-btn">Undang</button></div>
-        <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? "bergabung" : "menunggu"}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label="Hapus undangan"><Trash2 size={14} /></button></li>)}</ul>
+          <button onClick={() => run(() => api.post("/admin/invitations", inv), tr("admin_msg_invite_sent", "Undangan tersimpan — rekan tim dapat langsung masuk dengan Google")).then((ok) => { if (ok) { setInv({ email: "", role: "employee" }); load(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="invite-submit-btn">{tr("admin_btn_invite", "Undang")}</button></div>
+        <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? tr("admin_invite_used", "bergabung") : tr("admin_invite_waiting", "menunggu")}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label={tr("admin_aria_delete_invite", "Hapus undangan")}><Trash2 size={14} /></button></li>)}</ul>
       </Card>
 
       {/* Hak Akses Fitur Khusus: HR & Sales Pipeline */}
@@ -965,24 +975,28 @@ export function PeopleAccess() {
         });
 
         const personaLabelMap = {
-          admin: "Admin",
-          atasan_sales: "Pimpinan Sales",
-          atasan: "Pimpinan",
-          sales: "PIC Sales",
-          legal: "Legal",
-          finance: "Finance",
-          none: "Nonaktif",
+          admin: tr("admin_feat_persona_admin", "Admin"),
+          atasan_sales: tr("admin_feat_persona_atasan_sales", "Pimpinan Sales"),
+          atasan: tr("admin_feat_persona_atasan", "Pimpinan"),
+          sales: tr("admin_feat_persona_sales", "PIC Sales"),
+          legal: tr("admin_feat_persona_legal", "Legal"),
+          finance: tr("admin_feat_persona_finance", "Finance"),
+          none: tr("admin_feat_persona_none", "Nonaktif"),
         };
 
         const hrModuleOn = ws?.hr_enabled !== false;
         const salesModuleOn = ws?.sales_enabled !== false;
         const toggleWorkspaceModule = async (field, nextVal, label) => {
           if (me?.role !== "super_admin") {
-            toast.error("Hanya Super Admin yang dapat mengubah status modul workspace.");
+            toast.error(tr("admin_feat_err_super_only", "Hanya Super Admin yang dapat mengubah status modul workspace."));
             return;
           }
           setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: Boolean(nextVal) } } : s));
-          toast.success(nextVal ? `Modul ${label} diaktifkan.` : `Modul ${label} dinonaktifkan.`);
+          toast.success(
+            nextVal
+              ? tr("admin_feat_mod_enabled", `Modul ${label} diaktifkan.`).replace("{label}", label)
+              : tr("admin_feat_mod_disabled", `Modul ${label} dinonaktifkan.`).replace("{label}", label)
+          );
           try {
             const { data } = await api.patch("/workspace", { [field]: Boolean(nextVal) });
             if (data && typeof data === "object") {
@@ -991,34 +1005,34 @@ export function PeopleAccess() {
             syncWorkspaceMirror(api, true).catch(() => {});
           } catch (err) {
             setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: !nextVal } } : s));
-            toast.error(errMsg(err, `Gagal mengubah status modul ${label}`));
+            toast.error(errMsg(err, tr("admin_feat_mod_err", `Gagal mengubah status modul ${label}`).replace("{label}", label)));
           }
         };
 
         return (
-          <Card title="Hak Akses Fitur HR & Sales Pipeline" testid="feature-access-admin">
+          <Card title={tr("admin_feat_title", "Hak Akses Fitur HR & Sales Pipeline")} testid="feature-access-admin">
             <div className="space-y-4">
               {me?.role === "super_admin" && (
                 <div className="grid gap-3 sm:grid-cols-2 rounded-2xl border border-border bg-surface2/50 p-3.5" data-testid="workspace-hr-sales-module-toggles">
                   <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 cursor-pointer">
                     <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-ink">Modul HR &amp; Karyawan</p>
-                      <p className="text-[11px] text-sub mt-0.5">Tampilkan menu HR Hub di workspace ini</p>
+                      <p className="text-xs font-extrabold text-ink">{tr("admin_feat_mod_hr_title", "Modul HR & Karyawan")}</p>
+                      <p className="text-[11px] text-sub mt-0.5">{tr("admin_feat_mod_hr_desc", "Tampilkan menu HR Hub di workspace ini")}</p>
                     </div>
                     <Switch
                       checked={hrModuleOn}
-                      onCheckedChange={(v) => toggleWorkspaceModule("hr_enabled", v, "HR & Karyawan")}
+                      onCheckedChange={(v) => toggleWorkspaceModule("hr_enabled", v, tr("admin_feat_mod_hr_short", "HR & Karyawan"))}
                       data-testid="toggle-workspace-hr-enabled"
                     />
                   </label>
                   <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 cursor-pointer">
                     <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-ink">Modul Sales Pipeline</p>
-                      <p className="text-[11px] text-sub mt-0.5">Tampilkan tracker Sales Pipeline &amp; tab Dashboard</p>
+                      <p className="text-xs font-extrabold text-ink">{tr("admin_feat_mod_sales_title", "Modul Sales Pipeline")}</p>
+                      <p className="text-[11px] text-sub mt-0.5">{tr("admin_feat_mod_sales_desc", "Tampilkan tracker Sales Pipeline & tab Dashboard")}</p>
                     </div>
                     <Switch
                       checked={salesModuleOn}
-                      onCheckedChange={(v) => toggleWorkspaceModule("sales_enabled", v, "Sales Pipeline")}
+                      onCheckedChange={(v) => toggleWorkspaceModule("sales_enabled", v, tr("admin_feat_mod_sales_short", "Sales Pipeline"))}
                       data-testid="toggle-workspace-sales-enabled"
                     />
                   </label>
@@ -1026,7 +1040,7 @@ export function PeopleAccess() {
               )}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
                 <p className="text-xs text-sub leading-relaxed max-w-xl">
-                  Atur siapa saja yang di-assign untuk mengakses fitur khusus <b className="text-ink">HR & Karyawan</b> dan <b className="text-ink">Sales Pipeline</b>. Anggota baru (termasuk saat onboarding) tidak memiliki akses ke kedua fitur ini sebelum diaktifkan di sini.
+                  {tr("admin_feat_desc", "Atur siapa saja yang di-assign untuk mengakses fitur khusus HR & Karyawan dan Sales Pipeline. Anggota baru (termasuk saat onboarding) tidak memiliki akses ke kedua fitur ini sebelum diaktifkan di sini.")}
                 </p>
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
@@ -1039,7 +1053,7 @@ export function PeopleAccess() {
                     }`}
                     data-testid="feature-access-filter-all"
                   >
-                    Semua · {humanUsers.length}
+                    {tr("admin_feat_filter_all", "Semua")} · {humanUsers.length}
                   </button>
                   <button
                     type="button"
@@ -1051,7 +1065,7 @@ export function PeopleAccess() {
                     }`}
                     data-testid="feature-access-filter-hr"
                   >
-                    Akses HR · {hrUsersCount}
+                    {tr("admin_feat_filter_hr", "Akses HR")} · {hrUsersCount}
                   </button>
                   <button
                     type="button"
@@ -1063,7 +1077,7 @@ export function PeopleAccess() {
                     }`}
                     data-testid="feature-access-filter-sales"
                   >
-                    Akses Sales · {salesUsersCount}
+                    {tr("admin_feat_filter_sales", "Akses Sales")} · {salesUsersCount}
                   </button>
                 </div>
               </div>
@@ -1073,16 +1087,16 @@ export function PeopleAccess() {
                   type="text"
                   value={featureAccessSearch}
                   onChange={(e) => setFeatureAccessSearch(e.target.value)}
-                  placeholder="Cari nama anggota, jabatan, atau divisi..."
+                  placeholder={tr("admin_feat_search_ph", "Cari nama anggota, jabatan, atau divisi...")}
                   className={`${inp} h-9 flex-1 min-w-[220px] text-xs`}
                   data-testid="feature-access-search"
                 />
                 <div className="flex items-center gap-2 text-[11px] text-sub">
                   <span className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
-                    HR Aktif: <b>{hrUsersCount}</b>
+                    {tr("admin_feat_hr_active", "HR Aktif:")} <b>{hrUsersCount}</b>
                   </span>
                   <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                    Sales Aktif: <b>{salesUsersCount}</b>
+                    {tr("admin_feat_sales_active", "Sales Aktif:")} <b>{salesUsersCount}</b>
                   </span>
                 </div>
               </div>
@@ -1094,6 +1108,7 @@ export function PeopleAccess() {
                   const hasHr = canAccessHrHub(u);
                   const hasSales = canAccessSalesPipeline(u);
                   const salesPersona = getUserSalesPersona(u);
+                  const salesTeamBucket = getUserSalesTeamBucket(u);
                   const lvl = inferUserOrgLevel(u, DEFAULT_ORG_LEVELS);
 
                   return (
@@ -1108,11 +1123,11 @@ export function PeopleAccess() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-bold text-sm text-ink truncate">{u.name}</span>
                             <span className="rounded-md bg-surface2 px-2 py-0.5 text-[10.5px] font-semibold text-sub">
-                              {u.department || "General"} · {lvl}
+                              {u.department || tr("common_general", "General")} · {lvl}
                             </span>
                             {isSuper && (
                               <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10.5px] font-bold text-brand">
-                                Super Admin
+                                {tr("admin_role_super_admin", "Super Admin")}
                               </span>
                             )}
                           </div>
@@ -1127,10 +1142,10 @@ export function PeopleAccess() {
                         <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-surface2/40 px-3 py-2">
                           <div>
                             <span className="block text-[11px] font-bold text-ink leading-tight">
-                              Fitur HR
+                              {tr("admin_feat_hr_label", "Fitur HR")}
                             </span>
                             <span className="block text-[10px] text-sub leading-tight mt-0.5">
-                              {isSuper ? "Super Admin" : hasHr ? "Di-assign" : "Tidak Di-assign"}
+                              {isSuper ? tr("admin_role_super_admin", "Super Admin") : hasHr ? tr("admin_feat_assigned", "Di-assign") : tr("admin_feat_unassigned", "Tidak Di-assign")}
                             </span>
                           </div>
                           <Switch
@@ -1140,7 +1155,9 @@ export function PeopleAccess() {
                               upd(
                                 u.user_id,
                                 { can_access_hr: checked },
-                                `Akses HR untuk ${u.name} ${checked ? "diaktifkan" : "dinonaktifkan"}`
+                                checked
+                                  ? tr("admin_feat_hr_toggled_on", `Akses HR untuk ${u.name} diaktifkan`).replace("{name}", u.name)
+                                  : tr("admin_feat_hr_toggled_off", `Akses HR untuk ${u.name} dinonaktifkan`).replace("{name}", u.name)
                               )
                             }
                             data-testid={`toggle-hr-access-${u.user_id}`}
@@ -1151,12 +1168,16 @@ export function PeopleAccess() {
                         <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-surface2/40 px-3 py-2">
                           <div>
                             <span className="block text-[11px] font-bold text-ink leading-tight">
-                              Sales Pipeline
+                              {tr("admin_feat_sales_label", "Sales Pipeline")}
                             </span>
                             <span className="block text-[10px] text-sub leading-tight mt-0.5">
                               {hasSales
-                                ? `${personaLabelMap[salesPersona] || "Aktif"} · ${isSuper ? "Super Admin" : "Di-assign"}`
-                                : "Tidak Di-assign"}
+                                ? `${personaLabelMap[salesPersona] || tr("admin_feat_active", "Aktif")} · ${isSuper ? tr("admin_role_super_admin", "Super Admin") : tr("admin_feat_assigned", "Di-assign")}`
+                                : salesTeamBucket === "legal"
+                                ? tr("admin_feat_legal_task_only", "Tim Legal · Nonaktif (Via Tugas)")
+                                : salesTeamBucket === "finance"
+                                ? tr("admin_feat_finance_task_only", "Tim Finance · Nonaktif (Via Tugas)")
+                                : tr("admin_feat_unassigned", "Tidak Di-assign")}
                             </span>
                           </div>
                           {!isSuper && canManageTarget && (
@@ -1164,35 +1185,46 @@ export function PeopleAccess() {
                               value={u.sales_team_role || "auto"}
                               onValueChange={(val) => {
                                 const nextRole = val === "auto" ? null : val;
+                                const isTaskOnlyTeam = nextRole === "legal" || nextRole === "finance";
                                 const payload = nextRole
-                                  ? { sales_team_role: nextRole, can_access_sales: true }
+                                  ? isTaskOnlyTeam
+                                    ? { sales_team_role: nextRole, can_access_sales: false }
+                                    : { sales_team_role: nextRole, can_access_sales: true }
                                   : { sales_team_role: null };
                                 const roleLabel =
-                                  SALES_TEAM_ROLE_OPTIONS.find((o) => o.value === val)?.label || "Sesuai Profil";
+                                  SALES_TEAM_ROLE_OPTIONS.find((o) => o.value === val)?.label || tr("admin_feat_role_auto", "Sesuai Profil");
                                 upd(
                                   u.user_id,
                                   payload,
-                                  `Peran tim Sales Pipeline ${u.name} diatur ke ${roleLabel}`
+                                  isTaskOnlyTeam
+                                    ? `Peran ${u.name} diatur ke ${roleLabel} (menu Sales Pipeline nonaktif — tugas dikirim ke menu Tugas)`
+                                    : `Peran tim Sales Pipeline ${u.name} diatur ke ${roleLabel}`
                                 );
                               }}
                               className="h-8 w-[132px] shrink-0 rounded-lg border-slate-200 dark:border-slate-700 bg-surface px-2.5 text-[11px] font-semibold"
                               options={SALES_TEAM_ROLE_OPTIONS}
                               data-testid={`sales-team-role-${u.user_id}`}
-                              title="Atur tim Sales, Legal, atau Finance secara manual"
+                              title={tr("admin_feat_role_tooltip", "Atur tim Sales, Legal, atau Finance secara manual")}
                             />
                           )}
                           <Switch
                             checked={hasSales}
                             disabled={!canManageTarget || isSuper}
-                            onCheckedChange={(checked) =>
+                            onCheckedChange={(checked) => {
+                              const keepTaskOnlyRole =
+                                u.sales_team_role === "legal" || u.sales_team_role === "finance";
                               upd(
                                 u.user_id,
                                 checked
                                   ? { can_access_sales: true }
+                                  : keepTaskOnlyRole
+                                  ? { can_access_sales: false }
                                   : { can_access_sales: false, sales_team_role: null },
-                                `Akses Sales Pipeline untuk ${u.name} ${checked ? "diaktifkan" : "dinonaktifkan"}`
-                              )
-                            }
+                                checked
+                                  ? tr("admin_feat_sales_toggled_on", `Akses Sales Pipeline untuk ${u.name} diaktifkan`).replace("{name}", u.name)
+                                  : tr("admin_feat_sales_toggled_off", `Akses Sales Pipeline untuk ${u.name} dinonaktifkan`).replace("{name}", u.name)
+                              );
+                            }}
                             data-testid={`toggle-sales-access-${u.user_id}`}
                           />
                         </div>
@@ -1206,7 +1238,7 @@ export function PeopleAccess() {
         );
       })()}
 
-      <Card title="Tim, Divisi & Akses" testid="users-admin">
+      <Card title={tr("admin_users_title", "Tim, Divisi & Akses")} testid="users-admin">
         <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
           {(() => {
             const sortedAdminUsers = sortUsersAlpha(
@@ -1242,7 +1274,7 @@ export function PeopleAccess() {
                       </span>
                       {teamBucket !== "other" && (
                         <span className="text-[11px] font-medium text-sub block truncate">
-                          {teamBucket === "sales" ? "Tim Sales" : teamBucket === "legal" ? "Tim Legal" : "Tim Finance"}
+                          {teamBucket === "sales" ? tr("admin_users_team_sales", "Tim Sales") : teamBucket === "legal" ? tr("admin_users_team_legal", "Tim Legal") : tr("admin_users_team_finance", "Tim Finance")}
                         </span>
                       )}
                     </div>
@@ -1254,7 +1286,7 @@ export function PeopleAccess() {
                       disabled={!canManageTarget}
                     >
                       <SelectTrigger className="h-9 w-[152px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`dept-select-${u.user_id}`}>
-                        <SelectValue placeholder="Pilih divisi" />
+                        <SelectValue placeholder={tr("admin_users_select_div_ph", "Pilih divisi")} />
                       </SelectTrigger>
                       <SelectContent>
                         {allDivs.map((d) => (
@@ -1300,8 +1332,8 @@ export function PeopleAccess() {
                       disabled={!canManageTarget}
                       onClick={() => canManageTarget && openResetPwModal(u)}
                       className="h-9 w-9 shrink-0 rounded-xl flex items-center justify-center text-sub hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-transparent hover:border-indigo-200 dark:hover:border-indigo-900/50 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      aria-label={`Reset password untuk ${u.name}`}
-                      title={canManageTarget ? `Reset password untuk ${u.name}` : "Hanya Super Admin yang dapat mengelola akun Super Admin"}
+                      aria-label={tr("admin_users_reset_pw_aria", `Reset password untuk ${u.name}`).replace("{name}", u.name)}
+                      title={canManageTarget ? tr("admin_users_reset_pw_aria", `Reset password untuk ${u.name}`).replace("{name}", u.name) : tr("admin_users_super_only_tooltip", "Hanya Super Admin yang dapat mengelola akun Super Admin")}
                       data-testid={`reset-pw-user-${u.user_id}`}
                     >
                       <KeyRound size={15} />
@@ -1318,10 +1350,10 @@ export function PeopleAccess() {
                       }`}
                       title={
                         u.user_id === me?.user_id
-                          ? "Tidak dapat menghapus akun sendiri"
+                          ? tr("admin_users_cant_delete_self", "Tidak dapat menghapus akun sendiri")
                           : !canManageTarget
-                          ? "Hanya Super Admin yang dapat mengelola akun Super Admin"
-                          : `Hapus ${u.name}`
+                          ? tr("admin_users_super_only_tooltip", "Hanya Super Admin yang dapat mengelola akun Super Admin")
+                          : `${tr("common_delete", "Hapus")} ${u.name}`
                       }
                       data-testid={`delete-user-${u.user_id}`}
                     >
@@ -1344,8 +1376,8 @@ export function PeopleAccess() {
                 <Trash2 size={20} />
               </div>
               <div className="text-left">
-                <DialogTitle className="text-base font-bold text-ink">Hapus Employee</DialogTitle>
-                <DialogDescription className="text-xs text-sub">Memerlukan approval Manajer Divisi</DialogDescription>
+                <DialogTitle className="text-base font-bold text-ink">{tr("admin_del_emp_title", "Hapus Employee")}</DialogTitle>
+                <DialogDescription className="text-xs text-sub">{tr("admin_del_emp_subtitle", "Memerlukan approval Manajer Divisi")}</DialogDescription>
               </div>
             </div>
           </DialogHeader>
@@ -1359,7 +1391,7 @@ export function PeopleAccess() {
                   <p className="text-xs text-sub truncate">{deleteTargetUser.email}</p>
                   <div className="mt-1 flex items-center gap-1.5 flex-wrap">
                     <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-brand/10 text-brand">
-                      Divisi: {deleteTargetUser.department || "General"}
+                      {tr("admin_del_emp_div_prefix", "Divisi:")} {deleteTargetUser.department || tr("common_general", "General")}
                     </span>
                   </div>
                 </div>
@@ -1367,10 +1399,10 @@ export function PeopleAccess() {
 
               <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 dark:border-amber-900/40 dark:bg-amber-950/30 p-3.5 text-xs text-amber-900 dark:text-amber-200 leading-relaxed text-left">
                 <p className="font-bold mb-1 flex items-center gap-1.5 text-amber-800 dark:text-amber-300">
-                  <span>⚠️</span> Approval Manajer Divisi
+                  <span>⚠️</span> {tr("admin_del_emp_warn_title", "Approval Manajer Divisi")}
                 </p>
                 <p className="text-[11.5px] opacity-90">
-                  Penghapusan akun <b>{deleteTargetUser.name}</b> akan diajukan ke <b>Manajer Divisi {deleteTargetUser.department || "General"}</b> melalui Asisten <b>"Asli"</b> berupa kartu approval (approval card). Akun akan dihapus permanen setelah di-approve.
+                  {tr("admin_del_emp_warn_desc", `Penghapusan akun ${deleteTargetUser.name} akan diajukan ke Manajer Divisi ${deleteTargetUser.department || "General"} melalui Asisten berupa kartu approval. Akun akan dihapus permanen setelah di-approve.`).replace("{name}", deleteTargetUser.name).replace("{division}", deleteTargetUser.department || "General")}
                 </p>
               </div>
             </div>
@@ -1383,7 +1415,7 @@ export function PeopleAccess() {
               onClick={() => setDeleteTargetUser(null)}
               className="h-10 px-4 rounded-xl border bg-surface hover:bg-surface2 text-xs font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
             >
-              Batal
+              {tr("common_cancel", "Batal")}
             </button>
             <button
               type="button"
@@ -1393,7 +1425,7 @@ export function PeopleAccess() {
               data-testid="confirm-delete-user-btn"
             >
               <Trash2 size={14} />
-              {isDeleting ? "Memproses..." : "Ajukan Hapus ke Manajer Divisi"}
+              {isDeleting ? tr("common_processing", "Memproses...") : tr("admin_del_emp_confirm_btn", "Ajukan Hapus ke Manajer Divisi")}
             </button>
           </DialogFooter>
         </DialogContent>
@@ -1401,17 +1433,17 @@ export function PeopleAccess() {
 
       {/* Workspace Recovery Key (Super Admin / Workspace Admin Only) */}
       {isTopAdmin && (
-        <Card title="Kode Pemulihan Password Darurat (Super Admin)" testid="workspace-recovery-key-card">
+        <Card title={tr("admin_recovery_title", "Kode Pemulihan Password Darurat (Super Admin)")} testid="workspace-recovery-key-card">
           <div className="space-y-3">
             <p className="text-xs text-sub leading-relaxed">
-              Gunakan kode ini pada menu <b>"Lupa password? → Kode Pemulihan"</b> di halaman Login untuk mereset password secara instan (termasuk jika Super Admin lupa password dan tidak ada admin lain yang sedang online).
+              {tr("admin_recovery_desc", 'Gunakan kode ini pada menu "Lupa password? → Kode Pemulihan" di halaman Login untuk mereset password secara instan (termasuk jika Super Admin lupa password dan tidak ada admin lain yang sedang online).')}
             </p>
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border bg-surface2/60 p-3">
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-600">
                 <KeyRound size={17} />
               </div>
               <div className="min-w-0 flex-1 font-mono text-sm font-bold tracking-wider text-ink">
-                {showRecoveryKey ? (recoveryKey || "Memuat...") : "CRCL-••••-••••"}
+                {showRecoveryKey ? (recoveryKey || tr("common_loading", "Memuat...")) : "CRCL-••••-••••"}
               </div>
               <button
                 type="button"
@@ -1420,7 +1452,7 @@ export function PeopleAccess() {
                 data-testid="toggle-recovery-key-btn"
               >
                 {showRecoveryKey ? <EyeOff size={14} /> : <Eye size={14} />}
-                <span>{showRecoveryKey ? "Sembunyikan" : "Tampilkan"}</span>
+                <span>{showRecoveryKey ? tr("common_hide", "Sembunyikan") : tr("common_show", "Tampilkan")}</span>
               </button>
               <button
                 type="button"
@@ -1430,7 +1462,7 @@ export function PeopleAccess() {
                 data-testid="copy-recovery-key-btn"
               >
                 {copiedRecoveryKey ? <Check size={14} className="text-emerald-600" /> : <Copy size={14} />}
-                <span>{copiedRecoveryKey ? "Disalin" : "Salin"}</span>
+                <span>{copiedRecoveryKey ? tr("common_copied", "Disalin") : tr("common_copy", "Salin")}</span>
               </button>
               <button
                 type="button"
@@ -1440,7 +1472,7 @@ export function PeopleAccess() {
                 data-testid="regenerate-recovery-key-btn"
               >
                 <RefreshCw size={13} className={busyRecoveryKey ? "animate-spin" : ""} />
-                <span>Buat Kode Baru</span>
+                <span>{tr("admin_recovery_btn_new", "Buat Kode Baru")}</span>
               </button>
             </div>
           </div>
@@ -1456,8 +1488,8 @@ export function PeopleAccess() {
                 <KeyRound size={20} />
               </div>
               <div className="text-left">
-                <DialogTitle className="text-base font-bold text-ink">Reset Password Employee</DialogTitle>
-                <DialogDescription className="text-xs text-sub">Atur ulang password login untuk akun anggota</DialogDescription>
+                <DialogTitle className="text-base font-bold text-ink">{tr("admin_reset_pw_title", "Reset Password Employee")}</DialogTitle>
+                <DialogDescription className="text-xs text-sub">{tr("admin_reset_pw_desc", "Atur ulang password login untuk akun anggota")}</DialogDescription>
               </div>
             </div>
           </DialogHeader>
@@ -1474,14 +1506,14 @@ export function PeopleAccess() {
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-semibold text-sub">Password Baru *</label>
+                  <label className="text-xs font-semibold text-sub">{tr("admin_reset_pw_new_label", "Password Baru *")}</label>
                   <button
                     type="button"
                     onClick={generateRandomPassword}
                     className="text-[11px] font-bold text-indigo-600 hover:underline flex items-center gap-1 cursor-pointer"
                     data-testid="generate-random-pw-btn"
                   >
-                    <RefreshCw size={11} /> Generate Acak
+                    <RefreshCw size={11} /> {tr("admin_reset_pw_gen_btn", "Generate Acak")}
                   </button>
                 </div>
                 <div className="relative flex items-center">
@@ -1491,7 +1523,7 @@ export function PeopleAccess() {
                     autoFocus
                     value={resetPwValue}
                     onChange={(e) => setResetPwValue(e.target.value)}
-                    placeholder="Minimal 6 karakter"
+                    placeholder={tr("admin_reset_pw_ph", "Minimal 6 karakter")}
                     className="h-10 w-full rounded-xl border bg-surface2 pl-3 pr-10 text-xs text-ink outline-none focus:border-brand font-mono"
                     data-testid="admin-reset-pw-input"
                   />
@@ -1513,7 +1545,7 @@ export function PeopleAccess() {
                   onClick={() => setResetPwUser(null)}
                   className="h-10 px-4 rounded-xl border bg-surface hover:bg-surface2 text-xs font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
                 >
-                  Batal
+                  {tr("common_cancel", "Batal")}
                 </button>
                 <button
                   type="submit"
@@ -1522,7 +1554,7 @@ export function PeopleAccess() {
                   data-testid="confirm-reset-pw-btn"
                 >
                   <KeyRound size={14} />
-                  {busyResetPw ? "Menyimpan..." : "Simpan Password Baru"}
+                  {busyResetPw ? tr("common_saving", "Menyimpan...") : tr("admin_reset_pw_save_btn", "Simpan Password Baru")}
                 </button>
               </DialogFooter>
             </form>
@@ -1534,7 +1566,7 @@ export function PeopleAccess() {
 }
 
 export function WeeklyReportCard() {
-  const { ws, users = [], reloadWs } = useApp();
+  const { ws, users = [], reloadWs, t: tr } = useApp();
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const normalizeReportRoles = (arr) =>
@@ -1576,8 +1608,8 @@ export function WeeklyReportCard() {
 
   const addCustomEmail = () => {
     const clean = newEmail.trim().toLowerCase();
-    if (!clean || !clean.includes("@")) return toast.error("Masukkan alamat email yang valid");
-    if (customEmails.includes(clean)) return toast.error("Email sudah ada di daftar penerima");
+    if (!clean || !clean.includes("@")) return toast.error(tr("admin_report_err_invalid_email", "Masukkan alamat email yang valid"));
+    if (customEmails.includes(clean)) return toast.error(tr("admin_report_err_duplicate_email", "Email sudah ada di daftar penerima"));
     setCustomEmails((prev) => [...prev, clean]);
     setNewEmail("");
   };
@@ -1595,9 +1627,9 @@ export function WeeklyReportCard() {
         report_custom_emails: customEmails,
       });
       await reloadWs();
-      toast.success("Daftar penerima laporan berhasil disimpan!");
+      toast.success(tr("admin_report_save_success", "Daftar penerima laporan berhasil disimpan!"));
     } catch (e) {
-      toast.error(errMsg(e, "Gagal menyimpan penerima laporan"));
+      toast.error(errMsg(e, tr("admin_report_save_err", "Gagal menyimpan penerima laporan")));
     } finally {
       setSaving(false);
     }
@@ -1635,7 +1667,7 @@ export function WeeklyReportCard() {
         } catch (authErr) {
           const code = authErr?.code || "";
           if (code === "auth/popup-closed-by-user") {
-            toast.info("Popup otorisasi Gmail ditutup.");
+            toast.info(tr("admin_report_gmail_popup_closed", "Popup otorisasi Gmail ditutup."));
             setBusy(false);
             return;
           }
@@ -1669,11 +1701,11 @@ export function WeeklyReportCard() {
 
       await reloadWs();
       if (data?.email_delivered) {
-        toast.success(`Email Laporan Progres Mingguan berhasil terkirim ke inbox: ${data.sent_to}`);
+        toast.success(`${tr("admin_report_sent_email_prefix", "Email Laporan Progres Mingguan berhasil terkirim ke inbox:")} ${data.sent_to}`);
       } else if (data?.email_error) {
-        toast.warning(`Laporan terkirim ke chat Asli (${data.sent_to}), namun pengiriman Gmail gagal: ${data.email_error}`);
+        toast.warning(`${tr("admin_report_sent_chat_err_prefix", "Laporan terkirim ke chat Asli")} (${data.sent_to}), ${tr("admin_report_sent_chat_err_mid", "namun pengiriman Gmail gagal:")} ${data.email_error}`);
       } else {
-        toast.info(`Laporan terkirim ke chat Asli (${data.sent_to}). Izinkan popup Google Gmail agar masuk ke kotak masuk email.`);
+        toast.info(`${tr("admin_report_sent_chat_err_prefix", "Laporan terkirim ke chat Asli")} (${data.sent_to}). ${tr("admin_report_allow_gmail_note", "Izinkan popup Google Gmail agar masuk ke kotak masuk email.")}`);
       }
     } catch (e) {
       toast.error(errMsg(e));
@@ -1683,14 +1715,14 @@ export function WeeklyReportCard() {
   };
 
   return (
-    <Card title="Laporan Progres Mingguan" testid="weekly-report-card">
+    <Card title={tr("admin_report_title", "Laporan Progres Mingguan")} testid="weekly-report-card">
       <p className="text-xs text-sub leading-relaxed">
-        Atur penerima laporan progres mingguan, ringkasan checkpoint, dan kendala tugas di seluruh board workspace.
+        {tr("admin_report_desc", "Atur penerima laporan progres mingguan, ringkasan checkpoint, dan kendala tugas di seluruh board workspace.")}
       </p>
 
       {/* 1. Filter by Role */}
       <div className="mt-4">
-        <p className="text-xs font-bold text-ink mb-2">Role Penerima Otomatis</p>
+        <p className="text-xs font-bold text-ink mb-2">{tr("admin_report_roles_label", "Role Penerima Otomatis")}</p>
         <div className="flex flex-wrap gap-2">
           {ROLE_OPTIONS.map(([roleKey, roleLabel]) => {
             const active = selectedRoles.includes(roleKey);
@@ -1716,14 +1748,14 @@ export function WeeklyReportCard() {
       {/* 2. Specific Team Members */}
       <div className="mt-4">
         <div className="flex items-center justify-between mb-2">
-          <p className="text-xs font-bold text-ink">Pilih Anggota Tim Tertentu</p>
+          <p className="text-xs font-bold text-ink">{tr("admin_report_members_label", "Pilih Anggota Tim Tertentu")}</p>
           <div className="flex items-center gap-2 text-[11px]">
             <button
               type="button"
               onClick={() => setSelectedUserIds(humanUsers.map((u) => u.user_id))}
               className="font-semibold text-brand hover:underline cursor-pointer"
             >
-              Pilih Semua
+              {tr("admin_report_select_all_btn", "Pilih Semua")}
             </button>
             <span className="text-sub">·</span>
             <button
@@ -1731,7 +1763,7 @@ export function WeeklyReportCard() {
               onClick={() => setSelectedUserIds([])}
               className="font-medium text-sub hover:text-ink cursor-pointer"
             >
-              Reset Pilihan
+              {tr("admin_report_reset_selection_btn", "Reset Pilihan")}
             </button>
           </div>
         </div>
@@ -1773,14 +1805,14 @@ export function WeeklyReportCard() {
 
       {/* 3. Additional Custom Emails */}
       <div className="mt-4">
-        <p className="text-xs font-bold text-ink mb-1.5">Email Penerima Tambahan</p>
+        <p className="text-xs font-bold text-ink mb-1.5">{tr("admin_report_extra_emails_label", "Email Penerima Tambahan")}</p>
         <div className="flex items-center gap-2">
           <input
             type="email"
             value={newEmail}
             onChange={(e) => setNewEmail(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addCustomEmail())}
-            placeholder="Tambahkan email eksternal / manajemen..."
+            placeholder={tr("admin_report_extra_email_ph", "Tambahkan email eksternal / manajemen...")}
             className={`${inp} flex-1 text-xs`}
             data-testid="report-custom-email-input"
           />
@@ -1790,7 +1822,7 @@ export function WeeklyReportCard() {
             className="btn-ghost h-10 border bg-surface px-4 text-xs font-semibold text-ink shrink-0 cursor-pointer"
             data-testid="report-add-email-btn"
           >
-            + Tambah Email
+            {tr("admin_report_add_email_btn", "+ Tambah Email")}
           </button>
         </div>
         {customEmails.length > 0 && (
@@ -1816,7 +1848,7 @@ export function WeeklyReportCard() {
 
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3">
         <span className="text-xs text-sub">
-          Total penerima aktif: <b className="text-ink">{activeRecipientUsers.length + customEmails.length} orang</b>
+          {tr("admin_report_total_recipients_prefix", "Total penerima aktif:")} <b className="text-ink">{activeRecipientUsers.length + customEmails.length} {tr("admin_report_people_unit", "orang")}</b>
         </span>
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -1826,7 +1858,7 @@ export function WeeklyReportCard() {
             className="btn-accent h-10 px-5 text-xs font-bold disabled:opacity-50 cursor-pointer"
             data-testid="save-report-recipients-btn"
           >
-            {saving ? "Menyimpan..." : "Simpan Penerima Laporan"}
+            {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_report_save_btn", "Simpan Penerima Laporan")}
           </button>
           <button
             type="button"
@@ -1835,7 +1867,7 @@ export function WeeklyReportCard() {
             className="btn-ghost h-10 border bg-surface px-5 text-xs font-semibold text-ink disabled:opacity-50 cursor-pointer"
             data-testid="weekly-report-test-btn"
           >
-            {busy ? "Mengirim ke Email…" : "Kirim Laporan Sekarang"}
+            {busy ? tr("admin_report_sending_btn", "Mengirim ke Email…") : tr("admin_report_send_now_btn", "Kirim Laporan Sekarang")}
           </button>
         </div>
       </div>
@@ -1844,10 +1876,10 @@ export function WeeklyReportCard() {
         <DialogContent className="max-w-md rounded-3xl bg-surface p-6 shadow-xl" data-testid="weekly-report-confirm-dialog">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-ink">
-              Kirim Email Laporan Progres Mingguan?
+              {tr("admin_report_confirm_title", "Kirim Email Laporan Progres Mingguan?")}
             </DialogTitle>
             <DialogDescription className="text-xs text-sub leading-relaxed pt-1">
-              Laporan progres mingguan beserta ringkasan tugas per divisi/board akan dikirim langsung ke kotak masuk email penerima melalui akun Gmail Anda:
+              {tr("admin_report_confirm_desc", "Laporan progres mingguan beserta ringkasan tugas per divisi/board akan dikirim langsung ke kotak masuk email penerima melalui akun Gmail Anda:")}
             </DialogDescription>
           </DialogHeader>
           <div className="my-2 max-h-36 overflow-y-auto rounded-2xl border bg-surface2/60 p-3 text-xs text-ink space-y-1">
@@ -1860,7 +1892,7 @@ export function WeeklyReportCard() {
               ))
             ) : (
               <p className="text-sub">
-                Belum ada email eksternal/anggota yang dipilih (tambahkan email anggota atau alamat tujuan di daftar penerima).
+                {tr("admin_report_confirm_empty", "Belum ada email eksternal/anggota yang dipilih (tambahkan email anggota atau alamat tujuan di daftar penerima).")}
               </p>
             )}
           </div>
@@ -1870,7 +1902,7 @@ export function WeeklyReportCard() {
               onClick={() => setConfirmSendOpen(false)}
               className="btn-ghost h-10 rounded-xl border px-4 text-xs font-semibold cursor-pointer"
             >
-              Batal
+              {tr("admin_cancel_btn", "Batal")}
             </button>
             <button
               type="button"
@@ -1878,7 +1910,7 @@ export function WeeklyReportCard() {
               className="btn-accent h-10 rounded-xl px-4 text-xs font-bold cursor-pointer"
               data-testid="confirm-send-weekly-report-btn"
             >
-              Ya, Kirim Email Sekarang
+              {tr("admin_report_confirm_send_btn", "Ya, Kirim Email Sekarang")}
             </button>
           </DialogFooter>
         </DialogContent>
@@ -1888,7 +1920,7 @@ export function WeeklyReportCard() {
 }
 
 export function WorkspaceBranding() {
-  const { ws, reloadWs, setSession, savePrefs } = useApp();
+  const { ws, reloadWs, setSession, savePrefs, t: tr } = useApp();
   const formatOrgLevels = (val) => Array.isArray(val) ? val.join(", ") : String(val || "");
   const [f, setF] = useState({
     brand_name: ws?.brand_name || ws?.name || "",
@@ -1959,9 +1991,9 @@ export function WorkspaceBranding() {
       }
       await savePrefs?.({ custom_copywriting: mergedCopy });
       syncWorkspaceMirror(api, true).catch(() => {});
-      toast.success("Identitas Workspace & teks halaman login berhasil disimpan!");
+      toast.success(tr("admin_branding_save_success", "Identitas Workspace & teks halaman login berhasil disimpan!"));
     } catch (er) {
-      toast.error(errMsg(er, "Gagal menyimpan pengaturan workspace"));
+      toast.error(errMsg(er, tr("admin_branding_save_err", "Gagal menyimpan pengaturan workspace")));
     } finally {
       setSavingLoginTexts(false);
     }
@@ -1981,9 +2013,9 @@ export function WorkspaceBranding() {
       }
       await savePrefs?.({ custom_copywriting: mergedCopy });
       syncWorkspaceMirror(api, true).catch(() => {});
-      toast.success("Seluruh teks halaman login dikembalikan ke default!");
+      toast.success(tr("admin_branding_reset_login_success", "Seluruh teks halaman login dikembalikan ke default!"));
     } catch (er) {
-      toast.error(errMsg(er, "Gagal mereset teks halaman login"));
+      toast.error(errMsg(er, tr("admin_branding_reset_login_err", "Gagal mereset teks halaman login")));
     } finally {
       setSavingLoginTexts(false);
     }
@@ -2000,10 +2032,10 @@ export function WorkspaceBranding() {
         preservePngThresholdBytes: 512 * 1024,
       });
       await api.patch("/workspace", { logo_file_id: up.id });
-      toast.success("Foto profil workspace berhasil diperbarui!");
+      toast.success(tr("admin_branding_logo_success", "Foto profil workspace berhasil diperbarui!"));
       reloadWs();
     } catch (er) {
-      toast.error(errMsg(er, "Gagal mengupload logo workspace"));
+      toast.error(errMsg(er, tr("admin_branding_logo_err", "Gagal mengupload logo workspace")));
     }
   };
   const favicon = async (e) => {
@@ -2016,16 +2048,16 @@ export function WorkspaceBranding() {
         quality: 0.95,
       });
       await api.patch("/workspace", { favicon_file_id: up.id });
-      toast.success("Icon website berhasil diperbarui!");
+      toast.success(tr("admin_branding_favicon_success", "Icon website berhasil diperbarui!"));
       reloadWs();
     } catch (er) {
-      toast.error(errMsg(er, "Gagal mengupload favicon website"));
+      toast.error(errMsg(er, tr("admin_branding_favicon_err", "Gagal mengupload favicon website")));
     }
   };
   const loginImg = async (e) => {
     const fl = e.target.files[0];
     if (!fl) return;
-    if (!fl.type.startsWith("image/")) return toast.error("Pilih file gambar");
+    if (!fl.type.startsWith("image/")) return toast.error(tr("admin_branding_err_image_only", "Pilih file gambar"));
     try {
       const up = await uploadFile(fl, {
         maxDim: 2880,
@@ -2034,27 +2066,27 @@ export function WorkspaceBranding() {
         preservePngThresholdBytes: 2 * 1024 * 1024,
       });
       await api.patch("/workspace", { login_image_file_id: up.id });
-      toast.success("Gambar halaman login berhasil diperbarui!");
+      toast.success(tr("admin_branding_login_img_success", "Gambar halaman login berhasil diperbarui!"));
       reloadWs();
     } catch (er) {
-      toast.error(errMsg(er, "Gagal mengupload gambar login"));
+      toast.error(errMsg(er, tr("admin_branding_login_img_err", "Gagal mengupload gambar login")));
     }
   };
   return (
-    <Card title="Identitas & Branding Workspace" testid="workspace-branding">
+    <Card title={tr("admin_branding_title", "Identitas & Branding Workspace")} testid="workspace-branding">
       <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border bg-surface2/50 p-4">
         <Logo ws={ws} size={56} />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold">Foto Profil / Logo Workspace</p>
-          <p className="text-xs text-sub">Tampil di header sidebar, login, dan seluruh workspace ASLI.</p>
+          <p className="text-sm font-bold">{tr("admin_branding_logo_title", "Foto Profil / Logo Workspace")}</p>
+          <p className="text-xs text-sub">{tr("admin_branding_logo_desc", "Tampil di header sidebar, login, dan seluruh workspace ASLI.")}</p>
           <div className="mt-2 flex items-center gap-3">
             <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
-              Ubah Foto Profil Workspace
+              {tr("admin_branding_logo_change_btn", "Ubah Foto Profil Workspace")}
               <input type="file" accept="image/*" hidden onChange={logo} data-testid="logo-upload-input" />
             </label>
             {ws.logo_file_id && (
-              <button onClick={() => run(() => api.patch("/workspace", { logo_file_id: null }), "Logo dihapus").then(reloadWs)} className="text-xs text-rose-500 hover:underline">
-                Hapus Logo Kustom
+              <button onClick={() => run(() => api.patch("/workspace", { logo_file_id: null }), tr("admin_branding_logo_deleted", "Logo dihapus")).then(reloadWs)} className="text-xs text-rose-500 hover:underline">
+                {tr("admin_branding_logo_delete_btn", "Hapus Logo Kustom")}
               </button>
             )}
           </div>
@@ -2082,27 +2114,27 @@ export function WorkspaceBranding() {
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <p className="text-sm font-bold">Icon Website</p>
+            <p className="text-sm font-bold">{tr("admin_branding_favicon_title", "Icon Website")}</p>
             <span className="rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 px-2 py-0.5 text-[10px] font-bold">
-              Browser Tab & PWA
+              {tr("admin_branding_favicon_badge", "Browser Tab & PWA")}
             </span>
           </div>
           <p className="text-xs text-sub mt-0.5">
-            Icon kecil yang muncul di tab browser, bookmark bar, dan shortcut home screen aplikasi. Format disarankan: PNG, SVG, atau ICO.
+            {tr("admin_branding_favicon_desc", "Icon kecil yang muncul di tab browser, bookmark bar, dan shortcut home screen aplikasi. Format disarankan: PNG, SVG, atau ICO.")}
           </p>
           <div className="mt-2 flex items-center gap-3">
             <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
-              Ubah Icon Website
+              {tr("admin_branding_favicon_change_btn", "Ubah Icon Website")}
               <input type="file" accept="image/*,.ico,.svg" hidden onChange={favicon} data-testid="favicon-upload-input" />
             </label>
             {ws.favicon_file_id && (
               <button
                 type="button"
-                onClick={() => run(() => api.patch("/workspace", { favicon_file_id: null }), "Favicon kustom dihapus, memakai logo default").then(reloadWs)}
+                onClick={() => run(() => api.patch("/workspace", { favicon_file_id: null }), tr("admin_branding_favicon_reset_msg", "Favicon kustom dihapus, memakai logo default")).then(reloadWs)}
                 className="text-xs text-sub hover:underline"
                 data-testid="favicon-reset-btn"
               >
-                Gunakan Logo Workspace
+                {tr("admin_branding_favicon_reset_btn", "Gunakan Logo Workspace")}
               </button>
             )}
           </div>
@@ -2118,16 +2150,16 @@ export function WorkspaceBranding() {
           data-testid="login-image-preview"
         />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold">Gambar Halaman Login</p>
-          <p className="text-xs text-sub">Background ilustrasi di sisi kiri halaman masuk (kompresi optimal hingga 2K/Retina agar detail tetap tajam).</p>
+          <p className="text-sm font-bold">{tr("admin_branding_login_img_title", "Gambar Halaman Login")}</p>
+          <p className="text-xs text-sub">{tr("admin_branding_login_img_desc", "Background ilustrasi di sisi kiri halaman masuk (kompresi optimal hingga 2K/Retina agar detail tetap tajam).")}</p>
           <div className="mt-2 flex items-center gap-3">
             <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
-              Ubah Gambar Login
+              {tr("admin_branding_login_img_change_btn", "Ubah Gambar Login")}
               <input type="file" accept="image/*" hidden onChange={loginImg} data-testid="login-image-upload-input" />
             </label>
             {ws.login_image_file_id && (
-              <button onClick={() => run(() => api.patch("/workspace", { login_image_file_id: null }), "Kembali ke gambar default").then(reloadWs)} className="text-xs text-sub hover:underline" data-testid="login-image-reset">
-                Pakai Default
+              <button onClick={() => run(() => api.patch("/workspace", { login_image_file_id: null }), tr("admin_branding_login_img_reset_msg", "Kembali ke gambar default")).then(reloadWs)} className="text-xs text-sub hover:underline" data-testid="login-image-reset">
+                {tr("admin_branding_use_default_btn", "Pakai Default")}
               </button>
             )}
           </div>
@@ -2137,9 +2169,9 @@ export function WorkspaceBranding() {
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-semibold text-sub">
           <span className="flex items-center justify-between gap-2">
-            <span>Nama Aplikasi</span>
+            <span>{tr("admin_branding_app_name_label", "Nama Aplikasi")}</span>
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sub">
-              <Lock size={11} /> Terkunci
+              <Lock size={11} /> {tr("admin_branding_locked_badge", "Terkunci")}
             </span>
           </span>
           <input
@@ -2150,16 +2182,21 @@ export function WorkspaceBranding() {
             data-testid="ws-app-name-locked"
           />
         </label>
-        {[["name", "Nama Workspace"], ["tagline", "Tagline"], ["description", "Deskripsi"], ["org_levels", "Level Organisasi"]].map(([k, l]) => <label key={k} className="text-xs font-semibold text-sub">{l}<input value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} className={`${inp} mt-1 w-full`} data-testid={`ws-${k}-input`} /></label>)}
+        {[
+          ["name", tr("admin_branding_field_name", "Nama Workspace")],
+          ["tagline", tr("admin_branding_field_tagline", "Tagline")],
+          ["description", tr("admin_branding_field_desc", "Deskripsi")],
+          ["org_levels", tr("admin_branding_field_org_levels", "Level Organisasi")],
+        ].map(([k, l]) => <label key={k} className="text-xs font-semibold text-sub">{l}<input value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} className={`${inp} mt-1 w-full`} data-testid={`ws-${k}-input`} /></label>)}
       </div>
 
       {/* Pengaturan Teks Halaman Login & Pendaftaran */}
       <div className="mt-6 rounded-2xl border bg-surface2/40 p-4 sm:p-5" data-testid="login-page-text-settings">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-3.5">
           <div>
-            <h4 className="text-sm font-bold text-ink">Pengaturan Teks Halaman Login & Pendaftaran</h4>
+            <h4 className="text-sm font-bold text-ink">{tr("admin_branding_login_texts_title", "Pengaturan Teks Halaman Login & Pendaftaran")}</h4>
             <p className="text-xs text-sub mt-0.5">
-              Ubah seluruh teks, judul hero, tab, label input, placeholder, tombol, hingga pesan di halaman masuk & pendaftaran akun.
+              {tr("admin_branding_login_texts_desc", "Ubah seluruh teks, judul hero, tab, label input, placeholder, tombol, hingga pesan di halaman masuk & pendaftaran akun.")}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -2170,7 +2207,7 @@ export function WorkspaceBranding() {
               className="inline-flex h-8 items-center gap-1.5 rounded-xl border bg-surface px-3 text-xs font-semibold text-sub hover:text-rose-600 hover:border-rose-300 transition-colors cursor-pointer"
               data-testid="reset-login-texts-btn"
             >
-              <RotateCcw size={12} /> Reset Default
+              <RotateCcw size={12} /> {tr("admin_branding_reset_default_btn", "Reset Default")}
             </button>
             <button
               type="button"
@@ -2179,7 +2216,7 @@ export function WorkspaceBranding() {
               className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-semibold text-white shadow-xs hover:opacity-90 transition-opacity cursor-pointer"
               data-testid="save-login-texts-btn"
             >
-              <Check size={13} /> {savingLoginTexts ? "Menyimpan..." : "Simpan Teks Login"}
+              <Check size={13} /> {savingLoginTexts ? tr("admin_saving_short", "Menyimpan...") : tr("admin_branding_save_login_texts_btn", "Simpan Teks Login")}
             </button>
           </div>
         </div>
@@ -2227,9 +2264,9 @@ export function WorkspaceBranding() {
                           type="button"
                           onClick={() => setLoginTexts((prev) => ({ ...prev, [key]: defVal }))}
                           className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-500 hover:underline cursor-pointer"
-                          title="Kembalikan ke teks default"
+                          title={tr("admin_branding_restore_default_tooltip", "Kembalikan ke teks default")}
                         >
-                          <RotateCcw size={10} /> Default
+                          <RotateCcw size={10} /> {tr("admin_branding_default_chip", "Default")}
                         </button>
                       )}
                     </div>
@@ -2266,14 +2303,14 @@ export function WorkspaceBranding() {
         className="btn-accent mt-5 h-10 px-5 text-sm font-semibold cursor-pointer disabled:opacity-50"
         data-testid="ws-save-btn"
       >
-        {savingLoginTexts ? "Menyimpan..." : "Simpan"}
+        {savingLoginTexts ? tr("admin_saving_short", "Menyimpan...") : tr("admin_save_btn", "Simpan")}
       </button>
     </Card>
   );
 }
 
 export function DivisionsAdmin() {
-  const { ws, reloadWs, currentRoomSlug } = useApp();
+  const { ws, reloadWs, currentRoomSlug, t: tr } = useApp();
   const rid = currentRoomSlug || ensureAdminCacheRoom();
   const [list, setList] = useState(() => {
     ensureAdminCacheRoom();
@@ -2302,7 +2339,7 @@ export function DivisionsAdmin() {
     }
   }, [ws?.divisions]);
 
-  const save = async (nextList, msg = "Daftar divisi, struktur organisasi & grup berhasil diselaraskan!") => {
+  const save = async (nextList, msg = tr("admin_divisions_saved", "Daftar divisi, struktur organisasi & grup berhasil diselaraskan!")) => {
     const cleaned = Array.from(
       new Set(nextList.map((d) => String(d || "").trim()).filter(Boolean))
     );
@@ -2336,11 +2373,11 @@ export function DivisionsAdmin() {
     const clean = n.trim();
     if (!clean) return;
     if (list.some((x) => x.toLowerCase() === clean.toLowerCase())) {
-      return toast.error("Divisi tersebut sudah ada");
+      return toast.error(tr("admin_divisions_duplicate", "Divisi tersebut sudah ada"));
     }
     const next = [...list, clean];
     setN("");
-    save(next, `Divisi "${clean}" ditambahkan & diselaraskan ke Struktur Organisasi dan Grup!`);
+    save(next, `${tr("admin_divisions_added_prefix", "Divisi")} "${clean}" ${tr("admin_divisions_added_suffix", "ditambahkan & diselaraskan ke Struktur Organisasi dan Grup!")}`);
   };
 
   const move = (idx, dir) => {
@@ -2358,16 +2395,16 @@ export function DivisionsAdmin() {
   };
 
   return (
-    <Card title="Daftar Divisi & Penyelarasan Struktur Organisasi" testid="divisions-admin">
+    <Card title={tr("admin_divisions_title", "Daftar Divisi & Penyelarasan Struktur Organisasi")} testid="divisions-admin">
       <p className="mb-3 text-xs text-sub">
-        Kelola daftar divisi resmi perusahaan. Setiap perubahan divisi di sini otomatis tersinkronisasi dengan halaman <b>Struktur Organisasi</b>, <b>Grup</b>, <b>Employee</b>, dan <b>Direktori Drive</b>.
+        {tr("admin_divisions_desc", "Kelola daftar divisi resmi perusahaan. Setiap perubahan divisi di sini otomatis tersinkronisasi dengan halaman Struktur Organisasi, Grup, Employee, dan Direktori Drive.")}
       </p>
       <div className="flex items-center gap-2">
         <input
           value={n}
           onChange={(e) => setN(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && add()}
-          placeholder="Tambah nama divisi baru..."
+          placeholder={tr("admin_divisions_placeholder", "Tambah nama divisi baru...")}
           className={`${inp} flex-1 min-w-0`}
           data-testid="division-name-input"
         />
@@ -2379,7 +2416,7 @@ export function DivisionsAdmin() {
           data-testid="division-add-btn"
         >
           <Plus size={14} className="shrink-0" />
-          <span>Tambah</span>
+          <span>{tr("admin_add_btn", "Tambah")}</span>
         </button>
       </div>
 
@@ -2401,7 +2438,7 @@ export function DivisionsAdmin() {
               disabled={i === 0}
               onClick={() => move(i, -1)}
               className="text-sub hover:text-ink disabled:opacity-30 p-1 cursor-pointer"
-              title="Geser ke atas"
+              title={tr("admin_move_up", "Geser ke atas")}
             >
               <ArrowUp size={14} />
             </button>
@@ -2410,22 +2447,22 @@ export function DivisionsAdmin() {
               disabled={i === list.length - 1}
               onClick={() => move(i, 1)}
               className="text-sub hover:text-ink disabled:opacity-30 p-1 cursor-pointer"
-              title="Geser ke bawah"
+              title={tr("admin_move_down", "Geser ke bawah")}
             >
               <ArrowDown size={14} />
             </button>
             <button
               type="button"
-              onClick={() => save(list.filter((_, idx) => idx !== i), `Divisi "${d}" berhasil dihapus & diselaraskan`)}
+              onClick={() => save(list.filter((_, idx) => idx !== i), `${tr("admin_divisions_added_prefix", "Divisi")} "${d}" ${tr("admin_divisions_removed_suffix", "berhasil dihapus & diselaraskan")}`)}
               className="text-sub hover:text-rose-500 p-1 cursor-pointer"
-              aria-label={`Hapus ${d}`}
+              aria-label={`${tr("admin_delete_prefix", "Hapus")} ${d}`}
               data-testid={`division-remove-${String(d).replace(/\s/g, "-")}`}
             >
               <Trash2 size={14} />
             </button>
           </div>
         ))}
-        {!list.length && <p className="text-sm text-sub py-2">Belum ada divisi.</p>}
+        {!list.length && <p className="text-sm text-sub py-2">{tr("admin_divisions_empty", "Belum ada divisi.")}</p>}
       </div>
 
       <div className="mt-4 flex justify-end border-t pt-3">
@@ -2436,7 +2473,7 @@ export function DivisionsAdmin() {
           className="btn-accent h-10 px-5 text-sm font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
           data-testid="divisions-save-btn"
         >
-          {saving ? "Menyimpan..." : "Simpan & Selaraskan Divisi"}
+          {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_divisions_save_btn", "Simpan & Selaraskan Divisi")}
         </button>
       </div>
     </Card>
@@ -2444,7 +2481,7 @@ export function DivisionsAdmin() {
 }
 
 export function BoardsNameAdmin() {
-  const { boards: ctxBoards, reloadTasks } = useApp();
+  const { boards: ctxBoards, reloadTasks, t: tr } = useApp();
   const [boards, setBoards] = useState(() => (Array.isArray(ctxBoards) ? ctxBoards : []));
   const [drafts, setDrafts] = useState({});
   const [loading, setLoading] = useState(() => !Array.isArray(ctxBoards) || ctxBoards.length === 0);
@@ -2481,7 +2518,7 @@ export function BoardsNameAdmin() {
       setBoards(list);
       syncDraftsFromList(list);
     } catch (e) {
-      toast.error(errMsg(e, "Gagal memuat daftar board."));
+      toast.error(errMsg(e, tr("admin_boards_load_err", "Gagal memuat daftar board.")));
     } finally {
       setLoading(false);
     }
@@ -2508,7 +2545,7 @@ export function BoardsNameAdmin() {
   const handleSaveName = async (b) => {
     const nextName = String(drafts[b.id] ?? "").trim();
     if (!nextName) {
-      toast.error("Nama board tidak boleh kosong.");
+      toast.error(tr("admin_boards_empty_err", "Nama board tidak boleh kosong."));
       return;
     }
     if (nextName === String(b.name || "").trim()) return;
@@ -2517,10 +2554,10 @@ export function BoardsNameAdmin() {
       const { data } = await api.patch(`/boards/${b.id}`, { name: nextName });
       setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...(data || {}), name: nextName } : x)));
       setDrafts((prev) => ({ ...prev, [b.id]: nextName }));
-      toast.success(`Nama board diubah menjadi "${nextName}"`);
+      toast.success(`${tr("admin_boards_renamed_prefix", "Nama board diubah menjadi")} "${nextName}"`);
       reloadTasks?.({ silent: true });
     } catch (e) {
-      toast.error(errMsg(e, "Gagal mengubah nama board."));
+      toast.error(errMsg(e, tr("admin_boards_rename_err", "Gagal mengubah nama board.")));
     } finally {
       setSavingId(null);
     }
@@ -2533,10 +2570,10 @@ export function BoardsNameAdmin() {
       const resetName = data?.name || b.department || b.name;
       setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...(data || {}), name: resetName, custom_name_set: false } : x)));
       setDrafts((prev) => ({ ...prev, [b.id]: resetName }));
-      toast.success(`Nama board dikembalikan ke "${resetName}"`);
+      toast.success(`${tr("admin_boards_reset_prefix", "Nama board dikembalikan ke")} "${resetName}"`);
       reloadTasks?.({ silent: true });
     } catch (e) {
-      toast.error(errMsg(e, "Gagal mereset nama board."));
+      toast.error(errMsg(e, tr("admin_boards_reset_err", "Gagal mereset nama board.")));
     } finally {
       setSavingId(null);
     }
@@ -2569,7 +2606,7 @@ export function BoardsNameAdmin() {
                 handleSaveName(b);
               }
             }}
-            placeholder="Nama board..."
+            placeholder={tr("admin_boards_name_placeholder", "Nama board...")}
             className="h-8 flex-1 min-w-0 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink outline-none focus:border-brand"
             data-testid={`board-name-input-${b.id}`}
           />
@@ -2577,16 +2614,16 @@ export function BoardsNameAdmin() {
         <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
           {isDiv ? (
             <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">
-              Divisi: {b.department || "Umum"}
+              {tr("admin_boards_div_badge", "Divisi:")} {b.department || tr("admin_boards_div_general", "Umum")}
             </span>
           ) : isProtected ? (
             <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
               <Lock size={10} />
-              Bawaan Sales Pipeline
+              {tr("admin_boards_sales_badge", "Bawaan Sales Pipeline")}
             </span>
           ) : (
             <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">
-              Proyek & Kolaborasi
+              {tr("admin_boards_project_badge", "Proyek & Kolaborasi")}
             </span>
           )}
           {canReset && (
@@ -2595,11 +2632,11 @@ export function BoardsNameAdmin() {
               disabled={busy}
               onClick={() => handleResetDivisionName(b)}
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2 text-[11px] font-semibold text-sub hover:text-ink disabled:opacity-50 cursor-pointer"
-              title={`Kembalikan ke nama divisi (${b.department})`}
+              title={`${tr("admin_boards_reset_tooltip", "Kembalikan ke nama divisi")} (${b.department})`}
               data-testid={`board-name-reset-${b.id}`}
             >
               <RotateCcw size={12} />
-              <span className="hidden sm:inline">Reset</span>
+              <span className="hidden sm:inline">{tr("admin_reset_btn", "Reset")}</span>
             </button>
           )}
           <button
@@ -2614,7 +2651,7 @@ export function BoardsNameAdmin() {
             data-testid={`board-name-save-${b.id}`}
           >
             <Check size={12} />
-            <span>{busy ? "Menyimpan..." : "Simpan"}</span>
+            <span>{busy ? tr("admin_saving_short", "Menyimpan...") : tr("admin_save_btn", "Simpan")}</span>
           </button>
         </div>
       </div>
@@ -2622,10 +2659,10 @@ export function BoardsNameAdmin() {
   };
 
   return (
-    <Card title="Pengaturan Nama Board" testid="boards-name-admin">
+    <Card title={tr("admin_boards_title", "Pengaturan Nama Board")} testid="boards-name-admin">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-sub">
-          Atur nama tampilan untuk setiap board divisi maupun board proyek/kolaborasi. Nama proyek yang terhubung otomatis ikut diperbarui.
+          {tr("admin_boards_desc", "Atur nama tampilan untuk setiap board divisi maupun board proyek/kolaborasi. Nama proyek yang terhubung otomatis ikut diperbarui.")}
         </p>
         <button
           type="button"
@@ -2633,36 +2670,36 @@ export function BoardsNameAdmin() {
           className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer"
         >
           <RefreshCw size={12} />
-          <span>Muat Ulang</span>
+          <span>{tr("admin_reload_btn", "Muat Ulang")}</span>
         </button>
       </div>
 
       {loading ? (
-        <div className="py-6 text-center text-xs text-sub">Memuat daftar board...</div>
+        <div className="py-6 text-center text-xs text-sub">{tr("admin_boards_loading", "Memuat daftar board...")}</div>
       ) : (
         <div className="space-y-5">
           <div>
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-sub">
-              Board Divisi ({divisionBoards.length})
+              {tr("admin_boards_div_section", "Board Divisi")} ({divisionBoards.length})
             </p>
             <div className="space-y-2">
               {divisionBoards.length > 0 ? (
                 divisionBoards.map((b) => renderRow(b, true))
               ) : (
-                <p className="text-xs text-sub py-2">Belum ada board divisi.</p>
+                <p className="text-xs text-sub py-2">{tr("admin_boards_div_empty", "Belum ada board divisi.")}</p>
               )}
             </div>
           </div>
 
           <div className="border-t border-border pt-4">
             <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-sub">
-              Board Proyek & Kolaborasi ({projectBoards.length})
+              {tr("admin_boards_proj_section", "Board Proyek & Kolaborasi")} ({projectBoards.length})
             </p>
             <div className="space-y-2">
               {projectBoards.length > 0 ? (
                 projectBoards.map((b) => renderRow(b, false))
               ) : (
-                <p className="text-xs text-sub py-2">Belum ada board proyek atau kolaborasi.</p>
+                <p className="text-xs text-sub py-2">{tr("admin_boards_proj_empty", "Belum ada board proyek atau kolaborasi.")}</p>
               )}
             </div>
           </div>
@@ -2673,15 +2710,16 @@ export function BoardsNameAdmin() {
 }
 
 function ColorSwatch({ value, onSave, testid }) {
+  const { t: tr } = useApp();
   const [c, setC] = useState(value);
   const timer = useRef(null);
   useEffect(() => { setC(value); }, [value]);
   const change = (v) => { setC(v); clearTimeout(timer.current); timer.current = setTimeout(() => v.toLowerCase() !== value.toLowerCase() && onSave(v), 200); };
-  return <input type="color" value={c} onChange={(e) => change(e.target.value)} className="h-8 w-8" aria-label="Warna item" data-testid={testid} />;
+  return <input type="color" value={c} onChange={(e) => change(e.target.value)} className="h-8 w-8" aria-label={tr("admin_item_color_aria", "Warna item")} data-testid={testid} />;
 }
 
 export function ItemTypesAdmin() {
-  const { ws, reloadWs } = useApp();
+  const { ws, reloadWs, t: tr } = useApp();
   const [n, setN] = useState("");
   const [color, setColor] = useState("#2563EB");
   const rawList = Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured) ? ws.item_types : DEFAULT_ITEM_TYPES;
@@ -2701,26 +2739,26 @@ export function ItemTypesAdmin() {
         text_color: isDark ? "#FFFFFF" : "#1E293B",
         border_color: color
       }),
-      "Item ditambahkan"
+      tr("admin_item_added", "Item ditambahkan")
     ).then(() => { setN(""); reloadWs(); });
   };
   return (
-    <Card title="Jenis Item Tugas" testid="item-types-admin">
+    <Card title={tr("admin_item_types_title", "Jenis Item Tugas")} testid="item-types-admin">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-sub">Daftar jenis item resmi dan kustom untuk tugas. Anda dapat menambah jenis item baru, mengatur warna, atau menghapusnya.</p>
+        <p className="text-xs text-sub">{tr("admin_item_types_desc", "Daftar jenis item resmi dan kustom untuk tugas. Anda dapat menambah jenis item baru, mengatur warna, atau menghapusnya.")}</p>
         <button
           type="button"
-          onClick={() => save(DEFAULT_ITEM_TYPES, "Daftar jenis item direset ke 13 standar")}
+          onClick={() => save(DEFAULT_ITEM_TYPES, tr("admin_item_types_reset_msg", "Daftar jenis item direset ke 13 standar"))}
           className="rounded-full border px-3 py-1 text-[11px] font-semibold text-sub hover:border-brand hover:text-brand transition-colors cursor-pointer"
           data-testid="item-type-reset-btn"
         >
-          Reset Default (13 Item)
+          {tr("admin_item_types_reset_btn", "Reset Default (13 Item)")}
         </button>
       </div>
       <div className="flex items-center gap-2">
-        <input value={n} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="Nama item baru..." className={`${inp} flex-1 min-w-0`} data-testid="item-type-name-input" />
-        <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="h-10 w-10 shrink-0 cursor-pointer rounded-lg border p-1" title="Pilih warna item" />
-        <button type="button" onClick={add} className="btn-accent h-10 px-5 text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer" data-testid="item-type-add-btn"><Plus size={14} className="shrink-0" /><span>Tambah</span></button>
+        <input value={n} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder={tr("admin_item_name_placeholder", "Nama item baru...")} className={`${inp} flex-1 min-w-0`} data-testid="item-type-name-input" />
+        <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="h-10 w-10 shrink-0 cursor-pointer rounded-lg border p-1" title={tr("admin_item_color_pick", "Pilih warna item")} />
+        <button type="button" onClick={add} className="btn-accent h-10 px-5 text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer" data-testid="item-type-add-btn"><Plus size={14} className="shrink-0" /><span>{tr("admin_add_btn", "Tambah")}</span></button>
       </div>
       <div className="mt-3 divide-y max-h-96 overflow-y-auto pr-1">{list.map((it, i) => (
         <div key={it.name} className="flex items-center gap-3 py-2" data-testid={`item-type-row-${it.name.replace(/\s/g, "-")}`}>
@@ -2728,38 +2766,38 @@ export function ItemTypesAdmin() {
             value={it.color}
             onSave={(c) => save(
               list.map((x, j) => (j === i ? { ...x, color: c, text_color: isDarkHex(c) ? "#FFFFFF" : "#1E293B", border_color: c } : x)),
-              "Warna disimpan"
+              tr("admin_color_saved", "Warna disimpan")
             )}
             testid={`item-type-color-${it.name.replace(/\s/g, "-")}`}
           />
           <span className="flex-1"><ItemChip name={it.name} /></span>
-          <button onClick={() => save(list.filter((_, j) => j !== i), "Item dihapus")} className="text-sub hover:text-rose-500 cursor-pointer" aria-label={`Hapus ${it.name}`} data-testid={`item-type-remove-${it.name.replace(/\s/g, "-")}`}><Trash2 size={14} /></button>
+          <button onClick={() => save(list.filter((_, j) => j !== i), tr("admin_item_deleted", "Item dihapus"))} className="text-sub hover:text-rose-500 cursor-pointer" aria-label={`${tr("admin_delete_prefix", "Hapus")} ${it.name}`} data-testid={`item-type-remove-${it.name.replace(/\s/g, "-")}`}><Trash2 size={14} /></button>
         </div>))}</div>
     </Card>
   );
 }
 
 export function LabelsAdmin() {
-  const { labels, reloadLabels, isManager } = useApp();
+  const { labels, reloadLabels, isManager, t: tr } = useApp();
   const [n, setN] = useState({ name: "", color: "#2F7DE1", description: "" });
   return (
-    <Card title="Brand & Label" testid="labels-admin">
-      <div className="mb-4 flex flex-wrap gap-2"><input value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} placeholder="Nama label" className={`${inp} flex-1`} data-testid="label-name-input" /><input type="color" value={n.color} onChange={(e) => setN({ ...n, color: e.target.value })} className="h-10 w-12" aria-label="Warna" /><input value={n.description} onChange={(e) => setN({ ...n, description: e.target.value })} placeholder="Deskripsi" className={`${inp} flex-1`} />
-        <button onClick={() => run(() => api.post("/labels", n), "Label berhasil dibuat").then((ok) => { if (ok) { setN({ name: "", color: "#2F7DE1", description: "" }); reloadLabels(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="label-create-btn"><Plus size={14} /></button></div>
+    <Card title={tr("admin_labels_title", "Brand & Label")} testid="labels-admin">
+      <div className="mb-4 flex flex-wrap gap-2"><input value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} placeholder={tr("admin_labels_name_placeholder", "Nama label")} className={`${inp} flex-1`} data-testid="label-name-input" /><input type="color" value={n.color} onChange={(e) => setN({ ...n, color: e.target.value })} className="h-10 w-12" aria-label={tr("admin_color_aria", "Warna")} /><input value={n.description} onChange={(e) => setN({ ...n, description: e.target.value })} placeholder={tr("admin_labels_desc_placeholder", "Deskripsi")} className={`${inp} flex-1`} />
+        <button onClick={() => run(() => api.post("/labels", n), tr("admin_labels_created", "Label berhasil dibuat")).then((ok) => { if (ok) { setN({ name: "", color: "#2F7DE1", description: "" }); reloadLabels(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="label-create-btn"><Plus size={14} /></button></div>
       <div className="divide-y">{labels.map((l) => (
         <div key={l.id} className="flex flex-wrap items-center gap-2 py-2" data-testid={`label-row-${l.id}`}>
-          <input type="color" value={l.color} disabled={!isManager} onChange={(e) => run(() => api.patch(`/labels/${l.id}`, { color: e.target.value })).then(reloadLabels)} className="h-8 w-8" aria-label="Warna label" data-testid={`label-color-${l.id}`} />
-          <input defaultValue={l.name} disabled={!isManager} onBlur={(e) => e.target.value !== l.name && run(() => api.patch(`/labels/${l.id}`, { name: e.target.value }), "Nama label diperbarui").then(reloadLabels)} className="h-9 w-40 rounded-lg border bg-surface2 px-3 text-sm" data-testid={`label-name-${l.id}`} />
+          <input type="color" value={l.color} disabled={!isManager} onChange={(e) => run(() => api.patch(`/labels/${l.id}`, { color: e.target.value })).then(reloadLabels)} className="h-8 w-8" aria-label={tr("admin_labels_color_aria", "Warna label")} data-testid={`label-color-${l.id}`} />
+          <input defaultValue={l.name} disabled={!isManager} onBlur={(e) => e.target.value !== l.name && run(() => api.patch(`/labels/${l.id}`, { name: e.target.value }), tr("admin_labels_updated", "Nama label diperbarui")).then(reloadLabels)} className="h-9 w-40 rounded-lg border bg-surface2 px-3 text-sm" data-testid={`label-name-${l.id}`} />
           <LabelChip label={l} small /><span className="flex-1 truncate text-xs text-sub">{l.description}</span>
-          {isManager && <><button onClick={() => run(() => api.patch(`/labels/${l.id}`, { archived: !l.archived }), l.archived ? "Label dipulihkan" : "Label diarsipkan").then(reloadLabels)} className="text-xs font-semibold text-sub" data-testid={`label-archive-${l.id}`}>{l.archived ? "Pulihkan" : "Arsipkan"}</button>
-            <button onClick={() => run(() => api.delete(`/labels/${l.id}`), "Label dihapus").then(reloadLabels)} className="text-rose-500" aria-label="Hapus label" data-testid={`label-delete-${l.id}`}><Trash2 size={14} /></button></>}
+          {isManager && <><button onClick={() => run(() => api.patch(`/labels/${l.id}`, { archived: !l.archived }), l.archived ? tr("admin_labels_restored", "Label dipulihkan") : tr("admin_labels_archived", "Label diarsipkan")).then(reloadLabels)} className="text-xs font-semibold text-sub" data-testid={`label-archive-${l.id}`}>{l.archived ? tr("admin_labels_restore_btn", "Pulihkan") : tr("admin_labels_archive_btn", "Arsipkan")}</button>
+            <button onClick={() => run(() => api.delete(`/labels/${l.id}`), tr("admin_labels_deleted", "Label dihapus")).then(reloadLabels)} className="text-rose-500" aria-label={tr("admin_labels_delete_aria", "Hapus label")} data-testid={`label-delete-${l.id}`}><Trash2 size={14} /></button></>}
         </div>))}</div>
     </Card>
   );
 }
 
 export function StatusesAdmin() {
-  const { me, ws, users, boards, reloadWs } = useApp();
+  const { me, ws, users, boards, reloadWs, t: tr } = useApp();
   const isSuperAdmin = me?.role === "super_admin";
   const myDivision = String(me?.department || "").trim();
 
@@ -2806,12 +2844,12 @@ export function StatusesAdmin() {
 
   const handleSave = async () => {
     if (list.length === 0) {
-      toast.error("Minimal harus ada 1 status tugas.");
+      toast.error(tr("admin_statuses_min_err", "Minimal harus ada 1 status tugas."));
       return;
     }
     const invalid = list.some((s) => !String(s.name || "").trim());
     if (invalid) {
-      toast.error("Nama status tidak boleh kosong.");
+      toast.error(tr("admin_statuses_empty_name_err", "Nama status tidak boleh kosong."));
       return;
     }
     setSaving(true);
@@ -2823,11 +2861,11 @@ export function StatusesAdmin() {
       await reloadWs();
       toast.success(
         isDefaultScope
-          ? "Status default workspace berhasil disimpan!"
-          : `Status tugas divisi ${activeScope} berhasil disimpan!`
+          ? tr("admin_statuses_saved_default", "Status default workspace berhasil disimpan!")
+          : `${tr("admin_statuses_saved_div_prefix", "Status tugas divisi")} ${activeScope} ${tr("admin_statuses_saved_div_suffix", "berhasil disimpan!")}`
       );
     } catch (e) {
-      toast.error(errMsg(e, "Gagal menyimpan status tugas"));
+      toast.error(errMsg(e, tr("admin_statuses_save_err", "Gagal menyimpan status tugas")));
     } finally {
       setSaving(false);
     }
@@ -2839,9 +2877,9 @@ export function StatusesAdmin() {
     try {
       await api.put("/settings/task-config", { division: activeScope, reset_to_default: true });
       await reloadWs();
-      toast.success(`Status divisi ${activeScope} dikembalikan ke Default Workspace.`);
+      toast.success(`${tr("admin_statuses_reset_prefix", "Status divisi")} ${activeScope} ${tr("admin_statuses_reset_suffix", "dikembalikan ke Default Workspace.")}`);
     } catch (e) {
-      toast.error(errMsg(e, "Gagal mereset status divisi"));
+      toast.error(errMsg(e, tr("admin_statuses_reset_err", "Gagal mereset status divisi")));
     } finally {
       setSaving(false);
     }
@@ -2849,16 +2887,16 @@ export function StatusesAdmin() {
 
   if (!isSuperAdmin && !myDivision) {
     return (
-      <Card title="Status Tugas" testid="statuses-admin">
+      <Card title={tr("admin_statuses_title", "Status Tugas")} testid="statuses-admin">
         <div className="rounded-xl border border-border bg-surface2/60 p-4 text-sm text-sub">
-          Akun Anda belum memiliki divisi yang ditetapkan. Hubungi Super Admin untuk menetapkan divisi Anda terlebih dahulu.
+          {tr("admin_statuses_no_div_notice", "Akun Anda belum memiliki divisi yang ditetapkan. Hubungi Super Admin untuk menetapkan divisi Anda terlebih dahulu.")}
         </div>
       </Card>
     );
   }
 
   return (
-    <Card title="Status Tugas" testid="statuses-admin">
+    <Card title={tr("admin_statuses_title", "Status Tugas")} testid="statuses-admin">
       {/* Division Scope Header */}
       <div className="mb-4 rounded-2xl border border-border/80 bg-surface2/55 p-3.5">
         {isSuperAdmin ? (
@@ -2866,10 +2904,10 @@ export function StatusesAdmin() {
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
                 <Building2 size={14} className="text-brand shrink-0" />
-                <span>Pilih Divisi</span>
+                <span>{tr("admin_statuses_pick_div", "Pilih Divisi")}</span>
               </div>
               <p className="mt-0.5 text-[11px] text-sub">
-                Super Admin dapat mengatur status default maupun status khusus untuk masing-masing divisi.
+                {tr("admin_statuses_pick_div_desc", "Super Admin dapat mengatur status default maupun status khusus untuk masing-masing divisi.")}
               </p>
             </div>
             <div className="sm:w-64 shrink-0">
@@ -2879,12 +2917,12 @@ export function StatusesAdmin() {
                 className="h-10 w-full rounded-xl border border-border bg-surface px-3 text-xs sm:text-sm font-semibold text-ink"
                 data-testid="status-division-select"
               >
-                <option value="__default__">Default Workspace (Semua Divisi)</option>
+                <option value="__default__">{tr("admin_statuses_default_opt", "Default Workspace (Semua Divisi)")}</option>
                 {allDivisions.map((divName) => {
                   const isCustom = Boolean(findDivisionStatusEntry(ws?.division_task_statuses, divName));
                   return (
                     <option key={divName} value={divName}>
-                      Divisi {divName}{isCustom ? " (Kustom)" : " (Default)"}
+                      {tr("admin_statuses_div_prefix", "Divisi")} {divName}{isCustom ? ` (${tr("admin_statuses_tag_custom", "Kustom")})` : ` (${tr("admin_statuses_tag_default", "Default")})`}
                     </option>
                   );
                 })}
@@ -2899,13 +2937,13 @@ export function StatusesAdmin() {
               </span>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-bold text-ink">Divisi {myDivision}</span>
+                  <span className="text-xs font-bold text-ink">{tr("admin_statuses_div_prefix", "Divisi")} {myDivision}</span>
                   <span className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-1.5 py-0.5 text-[10px] font-semibold text-sub">
-                    <Lock size={10} /> Divisi Anda
+                    <Lock size={10} /> {tr("admin_statuses_your_div", "Divisi Anda")}
                   </span>
                 </div>
                 <p className="text-[11px] text-sub">
-                  Perubahan status tugas hanya berlaku untuk divisi Anda sendiri.
+                  {tr("admin_statuses_your_div_desc", "Perubahan status tugas hanya berlaku untuk divisi Anda sendiri.")}
                 </p>
               </div>
             </div>
@@ -2916,7 +2954,7 @@ export function StatusesAdmin() {
                   : "bg-surface text-sub border border-border"
               }`}
             >
-              {hasCustomForActive ? "Status Kustom Aktif" : "Mengikuti Default"}
+              {hasCustomForActive ? tr("admin_statuses_custom_active", "Status Kustom Aktif") : tr("admin_statuses_follow_default", "Mengikuti Default")}
             </span>
           </div>
         )}
@@ -2924,8 +2962,8 @@ export function StatusesAdmin() {
         {!isDefaultScope && activeScope && (
           <p className="mt-2.5 border-t border-border/60 pt-2 text-[11px] text-sub">
             {hasCustomForActive
-              ? `Divisi ${activeScope} sedang menggunakan status tugas kustom.`
-              : `Divisi ${activeScope} saat ini mengikuti status Default Workspace. Klik Simpan untuk menerapkan status khusus divisi ini.`}
+              ? `${tr("admin_statuses_div_prefix", "Divisi")} ${activeScope} ${tr("admin_statuses_using_custom_desc", "sedang menggunakan status tugas kustom.")}`
+              : `${tr("admin_statuses_div_prefix", "Divisi")} ${activeScope} ${tr("admin_statuses_using_default_desc", "saat ini mengikuti status Default Workspace. Klik Simpan untuk menerapkan status khusus divisi ini.")}`}
           </p>
         )}
       </div>
@@ -2939,7 +2977,7 @@ export function StatusesAdmin() {
               value={s.color || "#F0F4FA"}
               onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, color: e.target.value } : x)))}
               className="h-9 w-9 rounded-md cursor-pointer"
-              aria-label="Warna status"
+              aria-label={tr("admin_statuses_color_aria", "Warna status")}
             />
             <input
               value={s.name}
@@ -2954,14 +2992,14 @@ export function StatusesAdmin() {
                 onChange={(e) => setList(list.map((x, j) => (j === i ? { ...x, is_done: e.target.checked } : x)))}
                 className="accent-[var(--c-accent)]"
               />
-              Selesai
+              {tr("admin_statuses_done_label", "Selesai")}
             </label>
             <button
               type="button"
               disabled={!i}
               onClick={() => mv(i, -1)}
               className="text-sub hover:text-ink disabled:opacity-30 cursor-pointer"
-              aria-label="Geser ke atas"
+              aria-label={tr("admin_move_up", "Geser ke atas")}
             >
               <ArrowUp size={14} />
             </button>
@@ -2970,7 +3008,7 @@ export function StatusesAdmin() {
               disabled={i === list.length - 1}
               onClick={() => mv(i, 1)}
               className="text-sub hover:text-ink disabled:opacity-30 cursor-pointer"
-              aria-label="Geser ke bawah"
+              aria-label={tr("admin_move_down", "Geser ke bawah")}
             >
               <ArrowDown size={14} />
             </button>
@@ -2979,7 +3017,7 @@ export function StatusesAdmin() {
               disabled={list.length <= 1}
               onClick={() => setList(list.filter((_, j) => j !== i))}
               className="text-rose-500 hover:text-rose-600 disabled:opacity-30 cursor-pointer"
-              aria-label="Hapus status"
+              aria-label={tr("admin_statuses_delete_aria", "Hapus status")}
             >
               <Trash2 size={14} />
             </button>
@@ -2996,7 +3034,7 @@ export function StatusesAdmin() {
               ...list,
               {
                 key: `st_${Date.now().toString(36)}`,
-                name: "Status baru",
+                name: tr("admin_statuses_new_default_name", "Status baru"),
                 color: "#EEE6FF",
                 is_done: false,
               },
@@ -3005,7 +3043,7 @@ export function StatusesAdmin() {
           className="btn-ghost h-10 border px-4 text-sm font-semibold"
           data-testid="add-status-btn"
         >
-          Tambah Status
+          {tr("admin_statuses_add_btn", "Tambah Status")}
         </button>
         <button
           type="button"
@@ -3014,7 +3052,7 @@ export function StatusesAdmin() {
           className="btn-accent h-10 px-5 text-sm font-semibold disabled:opacity-60"
           data-testid="save-statuses-btn"
         >
-          {saving ? "Menyimpan..." : "Simpan"}
+          {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_save_btn", "Simpan")}
         </button>
         {!isDefaultScope && hasCustomForActive && (
           <button
@@ -3025,7 +3063,7 @@ export function StatusesAdmin() {
             data-testid="reset-division-statuses-btn"
           >
             <RotateCcw size={13} />
-            Reset ke Default
+            {tr("admin_statuses_reset_btn", "Reset ke Default")}
           </button>
         )}
       </div>
@@ -3036,7 +3074,7 @@ export function StatusesAdmin() {
 const TYPES = ["short_text", "long_text", "email", "phone", "date", "dropdown", "multi_select", "url", "boolean", "location"];
 const STD_FIELD_LABELS = { email: "Email", phone: "No. Telepon", employee_id: "ID Employee", employment_status: "Status Kepegawaian", join_date: "Tanggal Bergabung" };
 export function ProfileFieldsAdmin() {
-  const { ws, reloadWs } = useApp();
+  const { ws, reloadWs, t: tr } = useApp();
   const [fields, setFields] = useState(ws?.profile_fields || []);
   const [vis, setVis] = useState(ws?.field_visibility || {});
   useEffect(() => {
@@ -3045,29 +3083,30 @@ export function ProfileFieldsAdmin() {
   }, [ws?.profile_fields, ws?.field_visibility]);
   const upd = (i, p) => setFields(fields.map((f, j) => (j === i ? { ...f, ...p } : f)));
   const mv = (i, d) => { const l = [...fields]; [l[i], l[i + d]] = [l[i + d], l[i]]; setFields(l); };
-  const V = ({ value, onChange, testid }) => <AppSelect value={value} onChange={(e) => onChange(e.target.value)} className="h-9 rounded-xl border bg-surface2 px-3 text-xs font-medium" data-testid={testid}><option value="everyone">Semua Orang</option><option value="managers">Manajer</option><option value="admins">Hanya Admin</option></AppSelect>;
+  const stdFieldLabel = (k) => tr(`admin_profile_std_${k}`, STD_FIELD_LABELS[k] || k);
+  const V = ({ value, onChange, testid }) => <AppSelect value={value} onChange={(e) => onChange(e.target.value)} className="h-9 rounded-xl border bg-surface2 px-3 text-xs font-medium" data-testid={testid}><option value="everyone">{tr("admin_profile_vis_everyone", "Semua Orang")}</option><option value="managers">{tr("admin_profile_vis_managers", "Manajer")}</option><option value="admins">{tr("admin_profile_vis_admins", "Hanya Admin")}</option></AppSelect>;
   return (
-    <Card title="Kolom Profil Employee" testid="profile-fields-admin">
-      <p className="mb-2 text-xs font-semibold text-sub">Visibilitas kolom standar</p>
-      <div className="mb-5 grid gap-2 sm:grid-cols-2">{["email", "phone", "employee_id", "employment_status", "join_date"].map((k) => <div key={k} className="flex items-center justify-between rounded-xl bg-surface2 px-3 py-2 text-sm">{STD_FIELD_LABELS[k] || k}<V value={vis[k] || "everyone"} onChange={(v) => setVis({ ...vis, [k]: v })} testid={`vis-${k}`} /></div>)}</div>
-      <p className="mb-2 text-xs font-semibold text-sub">Kolom kustom</p>
+    <Card title={tr("admin_profile_fields_title", "Kolom Profil Employee")} testid="profile-fields-admin">
+      <p className="mb-2 text-xs font-semibold text-sub">{tr("admin_profile_std_heading", "Visibilitas kolom standar")}</p>
+      <div className="mb-5 grid gap-2 sm:grid-cols-2">{["email", "phone", "employee_id", "employment_status", "join_date"].map((k) => <div key={k} className="flex items-center justify-between rounded-xl bg-surface2 px-3 py-2 text-sm">{stdFieldLabel(k)}<V value={vis[k] || "everyone"} onChange={(v) => setVis({ ...vis, [k]: v })} testid={`vis-${k}`} /></div>)}</div>
+      <p className="mb-2 text-xs font-semibold text-sub">{tr("admin_profile_custom_heading", "Kolom kustom")}</p>
       <div className="space-y-2">{fields.map((f, i) => (
         <div key={f.key || i} className="flex flex-wrap items-center gap-2 rounded-xl border p-2">
           <input value={f.name} onChange={(e) => upd(i, { name: e.target.value })} className="h-9 flex-1 rounded-lg border bg-surface2 px-3 text-sm" data-testid={`cf-name-${i}`} />
           <AppSelect value={f.type} onChange={(e) => upd(i, { type: e.target.value })} className="h-9 rounded-xl border bg-surface2 px-3 text-xs font-medium">{TYPES.map((t) => <option key={t} value={t}>{t.replace("_", " ")}</option>)}</AppSelect>
-          {["dropdown", "multi_select"].includes(f.type) && <input defaultValue={(f.options || []).join(", ")} onBlur={(e) => upd(i, { options: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder="Opsi, pisahkan dengan koma" className="h-9 rounded-lg border bg-surface2 px-3 text-xs" />}
+          {["dropdown", "multi_select"].includes(f.type) && <input defaultValue={(f.options || []).join(", ")} onBlur={(e) => upd(i, { options: e.target.value.split(",").map((x) => x.trim()).filter(Boolean) })} placeholder={tr("admin_profile_options_placeholder", "Opsi, pisahkan dengan koma")} className="h-9 rounded-lg border bg-surface2 px-3 text-xs" />}
           <V value={f.visibility} onChange={(v) => upd(i, { visibility: v })} />
-          <button type="button" disabled={!i} onClick={() => mv(i, -1)} className="text-sub disabled:opacity-30" aria-label="Geser ke atas"><ArrowUp size={14} /></button>
-          <button type="button" onClick={() => setFields(fields.filter((_, j) => j !== i))} className="text-rose-500" aria-label="Hapus kolom"><Trash2 size={14} /></button>
+          <button type="button" disabled={!i} onClick={() => mv(i, -1)} className="text-sub disabled:opacity-30" aria-label={tr("admin_move_up", "Geser ke atas")}><ArrowUp size={14} /></button>
+          <button type="button" onClick={() => setFields(fields.filter((_, j) => j !== i))} className="text-rose-500" aria-label={tr("admin_profile_delete_aria", "Hapus kolom")}><Trash2 size={14} /></button>
         </div>))}</div>
-      <div className="mt-3 flex gap-2"><button type="button" onClick={() => setFields([...fields, { key: `cf_${Date.now()}`, name: "Kolom baru", type: "short_text", visibility: "everyone", options: [] }])} className="btn-ghost h-10 border px-4 text-sm font-semibold" data-testid="add-profile-field-btn">Tambah Kolom</button>
-        <button type="button" onClick={() => run(() => api.put("/settings/profile-fields", { fields, field_visibility: vis }), "Kolom profil berhasil disimpan!").then(reloadWs)} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="save-profile-fields-btn">Simpan</button></div>
+      <div className="mt-3 flex gap-2"><button type="button" onClick={() => setFields([...fields, { key: `cf_${Date.now()}`, name: tr("admin_profile_new_col_name", "Kolom baru"), type: "short_text", visibility: "everyone", options: [] }])} className="btn-ghost h-10 border px-4 text-sm font-semibold" data-testid="add-profile-field-btn">{tr("admin_profile_add_col_btn", "Tambah Kolom")}</button>
+        <button type="button" onClick={() => run(() => api.put("/settings/profile-fields", { fields, field_visibility: vis }), tr("admin_profile_saved", "Kolom profil berhasil disimpan!")).then(reloadWs)} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="save-profile-fields-btn">{tr("admin_save_btn", "Simpan")}</button></div>
     </Card>
   );
 }
 
 export function StickersAdmin() {
-  const { subscribe, currentRoomSlug } = useApp();
+  const { subscribe, currentRoomSlug, t: tr } = useApp();
   const [name, setName] = useState("");
   const [data, setData] = useState(() => {
     ensureAdminCacheRoom();
@@ -3090,10 +3129,10 @@ export function StickersAdmin() {
   }, [subscribe, currentRoomSlug]);
 
   const handleCreatePack = async () => {
-    if (!name.trim()) return toast.error("Ketik nama paket stiker");
+    if (!name.trim()) return toast.error(tr("admin_stickers_empty_err", "Ketik nama paket stiker"));
     try {
       await api.post("/sticker-packs", { name: name.trim(), category: name.trim() });
-      toast.success(`Paket stiker "${name.trim()}" berhasil dibuat`);
+      toast.success(`${tr("admin_stickers_created_prefix", "Paket stiker")} "${name.trim()}" ${tr("admin_stickers_created_suffix", "berhasil dibuat")}`);
       setName("");
       load();
     } catch (e) {
@@ -3104,7 +3143,7 @@ export function StickersAdmin() {
   const handleDeleteSticker = async (stkId) => {
     try {
       await api.delete(`/stickers/${stkId}`);
-      toast.success("Stiker berhasil dihapus");
+      toast.success(tr("admin_stickers_deleted", "Stiker berhasil dihapus"));
       load();
     } catch (e) {
       toast.error(errMsg(e));
@@ -3112,17 +3151,17 @@ export function StickersAdmin() {
   };
 
   return (
-    <Card title="Paket & Perpustakaan Stiker Workspace" testid="stickers-admin">
+    <Card title={tr("admin_stickers_title", "Paket & Perpustakaan Stiker Workspace")} testid="stickers-admin">
       <div className="space-y-4">
         <p className="text-xs text-sub leading-relaxed">
-          Kelola paket stiker dan perpustakaan stiker workspace ASLI. Anggota tim juga dapat membuat stiker custom sendiri secara langsung dari sticker picker di obrolan chat.
+          {tr("admin_stickers_desc", "Kelola paket stiker dan perpustakaan stiker workspace ASLI. Anggota tim juga dapat membuat stiker custom sendiri secara langsung dari sticker picker di obrolan chat.")}
         </p>
 
         <div className="flex gap-2">
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Nama paket stiker baru (mis. Marketing Memes, Squad Reactions)"
+            placeholder={tr("admin_stickers_placeholder", "Nama paket stiker baru (mis. Marketing Memes, Squad Reactions)")}
             className={`${inp} flex-1 text-xs`}
             data-testid="pack-name-input"
           />
@@ -3132,12 +3171,12 @@ export function StickersAdmin() {
             className="btn-accent h-10 px-4 text-xs font-bold shrink-0"
             data-testid="pack-create-btn"
           >
-            Buat Paket
+            {tr("admin_stickers_create_btn", "Buat Paket")}
           </button>
         </div>
 
         <div>
-          <h4 className="text-xs font-bold text-sub mb-2">Paket Stiker Aktif ({data?.packs?.length || 0}):</h4>
+          <h4 className="text-xs font-bold text-sub mb-2">{tr("admin_stickers_active_packs", "Paket Stiker Aktif")} ({data?.packs?.length || 0}):</h4>
           <ul className="grid gap-2 sm:grid-cols-2">
             {(data?.packs || []).map((p) => {
               const count = (data?.stickers || []).filter((s) => s.pack_id === p.id || s.category === p.category).length;
@@ -3145,10 +3184,10 @@ export function StickersAdmin() {
                 <li key={p.id} className="rounded-xl border bg-surface2 px-3 py-2 text-xs flex items-center justify-between">
                   <div>
                     <span className="font-bold text-ink">{p.name}</span>
-                    <span className="ml-1.5 text-[11px] text-sub">({count} stiker)</span>
+                    <span className="ml-1.5 text-[11px] text-sub">({count} {tr("admin_stickers_unit", "stiker")})</span>
                   </div>
                   <span className="text-[10px] font-semibold text-sub rounded-full bg-surface px-2 py-0.5 border">
-                    {p.workspace_id === "global" ? "Bawaan Sistem" : "Paket Custom"}
+                    {p.workspace_id === "global" ? tr("admin_stickers_system_pack", "Bawaan Sistem") : tr("admin_stickers_custom_pack", "Paket Custom")}
                   </span>
                 </li>
               );
@@ -3158,7 +3197,7 @@ export function StickersAdmin() {
 
         {/* Custom Stickers Section */}
         <div>
-          <h4 className="text-xs font-bold text-sub mb-2">Total Stiker Tersedia ({(data?.stickers || []).length}):</h4>
+          <h4 className="text-xs font-bold text-sub mb-2">{tr("admin_stickers_total_label", "Total Stiker Tersedia")} ({(data?.stickers || []).length}):</h4>
           <div className="flex flex-wrap gap-2 max-h-60 overflow-y-auto p-2 rounded-xl border bg-surface2/30">
             {(data?.stickers || []).map((s) => (
               <div key={s.id} className="relative group flex items-center justify-center p-1.5 rounded-xl border bg-surface shadow-2xs">
@@ -3173,7 +3212,7 @@ export function StickersAdmin() {
                     type="button"
                     onClick={() => handleDeleteSticker(s.id)}
                     className="ml-1 text-sub hover:text-rose-500 text-xs font-bold"
-                    title="Hapus stiker"
+                    title={tr("admin_stickers_delete_tooltip", "Hapus stiker")}
                   >
                     ×
                   </button>
@@ -3188,7 +3227,7 @@ export function StickersAdmin() {
 }
 
 export function AssistantBranding() {
-  const { ws, reloadWs, isAdmin } = useApp();
+  const { ws, reloadWs, isAdmin, t: tr } = useApp();
   const [name, setName] = useState(ws.assistant_name || "Asli");
   const [avatar, setAvatar] = useState(ws.assistant_avatar || "");
   const [uploading, setUploading] = useState(false);
@@ -3209,14 +3248,14 @@ export function AssistantBranding() {
     try {
       const res = await uploadFile(file);
       const fileId = res.id || res.file_id || res.data?.id;
-      if (!fileId) throw new Error("ID file tidak ditemukan.");
+      if (!fileId) throw new Error(tr("admin_assistant_file_id_err", "ID file tidak ditemukan."));
       const uploadedUrl = fileUrl(fileId);
       setAvatar(uploadedUrl);
       await api.patch("/workspace", { assistant_avatar: uploadedUrl });
-      toast.success("Foto profil chatbot berhasil diperbarui & disimpan!");
+      toast.success(tr("admin_assistant_avatar_saved", "Foto profil chatbot berhasil diperbarui & disimpan!"));
       reloadWs();
     } catch (e) {
-      toast.error(errMsg(e, "Gagal mengunggah foto"));
+      toast.error(errMsg(e, tr("admin_assistant_upload_err", "Gagal mengunggah foto")));
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -3227,10 +3266,10 @@ export function AssistantBranding() {
     setAvatar("");
     try {
       await api.patch("/workspace", { assistant_avatar: "" });
-      toast.success("Foto profil dikembalikan ke default");
+      toast.success(tr("admin_assistant_avatar_reset", "Foto profil dikembalikan ke default"));
       reloadWs();
     } catch (e) {
-      toast.error(errMsg(e, "Gagal mereset foto profil"));
+      toast.error(errMsg(e, tr("admin_assistant_reset_err", "Gagal mereset foto profil")));
     }
   };
 
@@ -3238,7 +3277,7 @@ export function AssistantBranding() {
     setSaving(true);
     try {
       await api.patch("/workspace", { assistant_name: name, assistant_avatar: avatar });
-      toast.success("Pengaturan Asisten ASLI berhasil disimpan!");
+      toast.success(tr("admin_assistant_saved", "Pengaturan Asisten ASLI berhasil disimpan!"));
       reloadWs();
     } catch (e) {
       toast.error(errMsg(e));
@@ -3251,7 +3290,7 @@ export function AssistantBranding() {
   const displayAvatar = avatar || defaultAvatar;
 
   return (
-    <Card title="Pengaturan Asisten ASLI" testid="assistant-branding-card">
+    <Card title={tr("admin_assistant_title", "Pengaturan Asisten ASLI")} testid="assistant-branding-card">
       {/* Bot Avatar Section - Matches Workspace Identity & Branding card style */}
       <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border bg-surface2/50 p-4">
         <img
@@ -3261,8 +3300,8 @@ export function AssistantBranding() {
           onError={(e) => { e.currentTarget.src = defaultAvatar; }}
         />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold">Foto Profil / Avatar Assistant</p>
-          <p className="text-xs text-sub">Foto profil asisten AI yang muncul pada obrolan pesan, notifikasi, dan tugas.</p>
+          <p className="text-sm font-bold">{tr("admin_assistant_avatar_title", "Foto Profil / Avatar Assistant")}</p>
+          <p className="text-xs text-sub">{tr("admin_assistant_avatar_desc", "Foto profil asisten AI yang muncul pada obrolan pesan, notifikasi, dan tugas.")}</p>
           <div className="mt-2 flex items-center gap-3">
             <input type="file" ref={fileInputRef} onChange={handleUpload} accept="image/*" className="hidden" />
             <button
@@ -3272,7 +3311,7 @@ export function AssistantBranding() {
               className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity disabled:opacity-50"
               data-testid="upload-bot-avatar-btn"
             >
-              {uploading ? "Mengunggah..." : "Ubah Foto Profil Bot"}
+              {uploading ? tr("admin_uploading", "Mengunggah...") : tr("admin_assistant_upload_btn", "Ubah Foto Profil Bot")}
             </button>
             {avatar && (
               <button
@@ -3281,7 +3320,7 @@ export function AssistantBranding() {
                 className="text-xs text-sub hover:underline"
                 data-testid="reset-bot-avatar-btn"
               >
-                Pakai Default
+                {tr("admin_assistant_use_default_btn", "Pakai Default")}
               </button>
             )}
           </div>
@@ -3291,11 +3330,11 @@ export function AssistantBranding() {
       {/* Bot Name & Save Settings */}
       <div className="space-y-4">
         <div>
-          <label className="mb-1 block text-xs font-semibold text-sub">Nama Asisten AI</label>
+          <label className="mb-1 block text-xs font-semibold text-sub">{tr("admin_assistant_name_label", "Nama Asisten AI")}</label>
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Mis. Asli, Assistant, Soni"
+            placeholder={tr("admin_assistant_name_placeholder", "Mis. Asli, Assistant, Soni")}
             className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none font-medium"
             data-testid="assistant-name-input"
           />
@@ -3307,7 +3346,7 @@ export function AssistantBranding() {
           className="btn-accent h-10 px-5 rounded-xl text-xs font-bold disabled:opacity-50"
           data-testid="assistant-save-btn"
         >
-          {saving ? "Menyimpan..." : "Simpan Perubahan Assistant"}
+          {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_assistant_save_btn", "Simpan Perubahan Assistant")}
         </button>
       </div>
     </Card>
@@ -3315,7 +3354,7 @@ export function AssistantBranding() {
 }
 
 export function MarketplaceSettingsCard({ compact = false }) {
-  const { me, ws, setSession, reloadWs, subscribe } = useApp();
+  const { me, ws, setSession, reloadWs, subscribe, t: tr } = useApp();
   const isSuperAdmin = me?.role === "super_admin";
   const enabled = ws?.marketplace_enabled !== false;
 
@@ -3406,8 +3445,8 @@ export function MarketplaceSettingsCard({ compact = false }) {
     reconcileMarketplaceEnabledCache(me?.user_id, boolVal);
     toast.success(
       boolVal
-        ? "Fitur Marketplace Employee diaktifkan untuk seluruh tim!"
-        : "Fitur Marketplace Employee dinonaktifkan sementara."
+        ? tr("admin_mkt_enabled_toast", "Fitur Marketplace Employee diaktifkan untuk seluruh tim!")
+        : tr("admin_mkt_disabled_toast", "Fitur Marketplace Employee dinonaktifkan sementara.")
     );
     try {
       const { data } = await api.patch("/workspace", { marketplace_enabled: boolVal });
@@ -3420,7 +3459,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
     } catch (e) {
       applyOptimisticWs({ marketplace_enabled: !boolVal });
       reconcileMarketplaceEnabledCache(me?.user_id, !boolVal);
-      toast.error(errMsg(e, "Gagal mengubah status Marketplace"));
+      toast.error(errMsg(e, tr("admin_mkt_toggle_err", "Gagal mengubah status Marketplace")));
     } finally {
       setTogglingEnabled(false);
     }
@@ -3447,7 +3486,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
       refreshStats();
       syncWorkspaceMirror(api, true).catch(() => {});
     } catch (err) {
-      toast.error(errMsg(err, "Gagal memperbarui konfigurasi Marketplace"));
+      toast.error(errMsg(err, tr("admin_mkt_config_err", "Gagal memperbarui konfigurasi Marketplace")));
     }
   };
 
@@ -3459,7 +3498,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast.error("Pilih file gambar (JPG, PNG, atau WebP).");
+      toast.error(tr("admin_mkt_banner_file_err", "Pilih file gambar (JPG, PNG, atau WebP)."));
       return;
     }
     setUploadingBanner(true);
@@ -3481,14 +3520,14 @@ export function MarketplaceSettingsCard({ compact = false }) {
         const uploaded = await uploadFile(file);
         const finalRef = uploaded?.id ? fileUrl(uploaded.id) : dataUrl;
         await handleInstantConfigField({ banner_image_url: finalRef });
-        toast.success("Gambar Hero Banner berhasil diperbarui!");
+        toast.success(tr("admin_mkt_banner_updated", "Gambar Hero Banner berhasil diperbarui!"));
       } catch {
         // Fallback to dataUrl if upload endpoint fails
         await handleInstantConfigField({ banner_image_url: dataUrl });
-        toast.success("Gambar Hero Banner berhasil diterapkan!");
+        toast.success(tr("admin_mkt_banner_applied", "Gambar Hero Banner berhasil diterapkan!"));
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah gambar banner"));
+      toast.error(errMsg(err, tr("admin_mkt_banner_upload_err", "Gagal mengunggah gambar banner")));
     } finally {
       setUploadingBanner(false);
       if (bannerFileRef.current) bannerFileRef.current.value = "";
@@ -3507,7 +3546,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
       banner_image_url: "",
       banner_overlay_style: "dark_slate",
     });
-    toast.success("Hero Banner dikembalikan ke tampilan default.");
+    toast.success(tr("admin_mkt_banner_reset_toast", "Hero Banner dikembalikan ke tampilan default."));
   };
 
   const handleResetAllMarketplaceCopywriting = async () => {
@@ -3528,11 +3567,11 @@ export function MarketplaceSettingsCard({ compact = false }) {
         setSession((s) => (s ? { ...s, workspace: data } : s));
         reconcileMarketplaceEnabledCache(me?.user_id, data.marketplace_enabled !== false, data.marketplace_config);
       }
-      toast.success("Seluruh copywriting Marketplace dikembalikan ke default.");
+      toast.success(tr("admin_mkt_copy_reset_toast", "Seluruh copywriting Marketplace dikembalikan ke default."));
       refreshStats();
       syncWorkspaceMirror(api, true).catch(() => {});
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mereset copywriting Marketplace"));
+      toast.error(errMsg(err, tr("admin_mkt_copy_reset_err", "Gagal mereset copywriting Marketplace")));
     }
   };
 
@@ -3566,11 +3605,11 @@ export function MarketplaceSettingsCard({ compact = false }) {
       } else {
         reloadWs();
       }
-      toast.success("Seluruh pengaturan & copywriting Marketplace berhasil disimpan!");
+      toast.success(tr("admin_mkt_saved_toast", "Seluruh pengaturan & copywriting Marketplace berhasil disimpan!"));
       refreshStats();
       syncWorkspaceMirror(api, true).catch(() => {});
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menyimpan pengaturan Marketplace"));
+      toast.error(errMsg(err, tr("admin_mkt_save_err", "Gagal menyimpan pengaturan Marketplace")));
     } finally {
       setSaving(false);
     }
@@ -3585,7 +3624,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
     try {
       await navigator.clipboard.writeText(webhookUrl);
       setCopiedWhUrl(true);
-      toast.success("URL Webhook Payment Gateway berhasil disalin!");
+      toast.success(tr("admin_mkt_wh_copied", "URL Webhook Payment Gateway berhasil disalin!"));
       setTimeout(() => setCopiedWhUrl(false), 1800);
     } catch {}
   };
@@ -3603,7 +3642,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
       gross_amount: 95000,
       status_code: "200",
       verified_signature: true,
-      message: `Simulasi Webhook ${provider.toUpperCase()} (${statusType.toUpperCase()}) berhasil diterima (200 OK).`,
+      message: `${tr("admin_mkt_wh_sim_msg_prefix", "Simulasi Webhook")} ${provider.toUpperCase()} (${statusType.toUpperCase()}) ${tr("admin_mkt_wh_sim_msg_suffix", "berhasil diterima (200 OK).")}`,
       created_at: now,
     };
 
@@ -3614,7 +3653,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
     };
     setGwInfo(nextGw);
     setCachedGatewayInfo(nextGw);
-    toast.success(`Webhook ${provider.toUpperCase()} (${statusType.toUpperCase()}) berhasil disimulasikan!`);
+    toast.success(`Webhook ${provider.toUpperCase()} (${statusType.toUpperCase()}) ${tr("admin_mkt_wh_sim_toast_suffix", "berhasil disimulasikan!")}`);
 
     setSimulatingWh(true);
     try {
@@ -3629,7 +3668,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
       }
       refreshStats();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal menjalankan simulasi webhook"));
+      toast.error(errMsg(err, tr("admin_mkt_wh_sim_err", "Gagal menjalankan simulasi webhook")));
     } finally {
       setSimulatingWh(false);
     }
@@ -3646,13 +3685,13 @@ export function MarketplaceSettingsCard({ compact = false }) {
       : false;
 
   return (
-    <Card title="Marketplace Employee (Kontrol Super Admin)" testid="marketplace-settings-card">
+    <Card title={tr("admin_mkt_card_title", "Marketplace Employee (Kontrol Super Admin)")} testid="marketplace-settings-card">
       <div className="space-y-4">
         {/* Primary On/Off Control */}
         <div className="flex items-center justify-between gap-4 rounded-2xl border bg-surface2/60 p-4">
           <div className="min-w-0 flex-1 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm font-extrabold text-ink">Status Fitur Marketplace</span>
+              <span className="text-sm font-extrabold text-ink">{tr("admin_mkt_status_heading", "Status Fitur Marketplace")}</span>
               <span
                 className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold whitespace-nowrap ${
                   enabled
@@ -3661,13 +3700,13 @@ export function MarketplaceSettingsCard({ compact = false }) {
                 }`}
                 data-testid="marketplace-status-badge"
               >
-                {enabled ? "Aktif (ON)" : "Nonaktif (OFF)"}
+                {enabled ? tr("admin_mkt_status_on", "Aktif (ON)") : tr("admin_mkt_status_off", "Nonaktif (OFF)")}
               </span>
             </div>
             <p className="text-xs text-sub leading-relaxed">
               {enabled
-                ? "Menu Marketplace tampil di sidebar seluruh employee dan transaksi jual-beli diizinkan."
-                : "Menu Marketplace disembunyikan dari sidebar employee dan akses transaksi ditutup sementara tanpa menghapus data."}
+                ? tr("admin_mkt_status_on_desc", "Menu Marketplace tampil di sidebar seluruh employee dan transaksi jual-beli diizinkan.")
+                : tr("admin_mkt_status_off_desc", "Menu Marketplace disembunyikan dari sidebar employee dan akses transaksi ditutup sementara tanpa menghapus data.")}
             </p>
           </div>
           <Switch
@@ -3681,19 +3720,19 @@ export function MarketplaceSettingsCard({ compact = false }) {
         {/* Instant 0ms Quick Stats */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           <div className="rounded-2xl border bg-surface2/40 p-3">
-            <p className="text-[11px] font-semibold text-sub">Produk Aktif</p>
+            <p className="text-[11px] font-semibold text-sub">{tr("admin_mkt_stat_active_products", "Produk Aktif")}</p>
             <p className="mt-1 text-xl font-extrabold text-ink tabular-nums">{stats?.active_listings ?? 4}</p>
           </div>
           <div className="rounded-2xl border bg-surface2/40 p-3">
-            <p className="text-[11px] font-semibold text-sub">Total Pesanan</p>
+            <p className="text-[11px] font-semibold text-sub">{tr("admin_mkt_stat_total_orders", "Total Pesanan")}</p>
             <p className="mt-1 text-xl font-extrabold text-ink tabular-nums">{stats?.total_orders ?? 0}</p>
           </div>
           <div className="rounded-2xl border bg-surface2/40 p-3">
-            <p className="text-[11px] font-semibold text-sub">Perlu Verifikasi</p>
+            <p className="text-[11px] font-semibold text-sub">{tr("admin_mkt_stat_pending_verify", "Perlu Verifikasi")}</p>
             <p className="mt-1 text-xl font-extrabold text-brand tabular-nums">{stats?.pending_verification ?? 0}</p>
           </div>
           <div className="rounded-2xl border bg-surface2/40 p-3">
-            <p className="text-[11px] font-semibold text-sub">Total Transaksi</p>
+            <p className="text-[11px] font-semibold text-sub">{tr("admin_mkt_stat_total_tx", "Total Transaksi")}</p>
             <p className="mt-1 text-lg font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums truncate">
               Rp {Math.round(Number(stats?.gmv || 0)).toLocaleString("id-ID")}
             </p>
@@ -3704,7 +3743,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
           <form onSubmit={handleSaveConfig} className="space-y-5 pt-2 border-t">
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="text-xs font-semibold text-sub">
-                Nama Etalase Marketplace
+                {tr("admin_mkt_store_name_label", "Nama Etalase Marketplace")}
                 <input
                   value={cfg.store_name}
                   onChange={(e) => setCfg({ ...cfg, store_name: e.target.value })}
@@ -3713,7 +3752,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                 />
               </label>
               <label className="text-xs font-semibold text-sub">
-                Biaya Admin / Platform (%)
+                {tr("admin_mkt_platform_fee_label", "Biaya Admin / Platform (%)")}
                 <input
                   type="number"
                   min={0}
@@ -3727,7 +3766,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
             </div>
 
             <label className="block text-xs font-semibold text-sub">
-              Tagline Marketplace
+              {tr("admin_mkt_tagline_label", "Tagline Marketplace")}
               <input
                 value={cfg.store_tagline}
                 onChange={(e) => setCfg({ ...cfg, store_tagline: e.target.value })}
@@ -3744,7 +3783,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-bold text-ink">
-                      Kustomisasi Hero Banner Marketplace
+                      {tr("admin_mkt_banner_title", "Kustomisasi Hero Banner Marketplace")}
                     </span>
                     <span
                       className={`rounded-md px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
@@ -3753,11 +3792,11 @@ export function MarketplaceSettingsCard({ compact = false }) {
                           : "bg-slate-200 text-slate-600 dark:bg-slate-800 dark:text-slate-400"
                       }`}
                     >
-                      {cfg.banner_enabled !== false ? "Tampil di Beranda" : "Disembunyikan"}
+                      {cfg.banner_enabled !== false ? tr("admin_mkt_banner_visible", "Tampil di Beranda") : tr("admin_mkt_banner_hidden", "Disembunyikan")}
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-sub">
-                    Sesuaikan gambar latar, teks utama, dan kode promo pada banner utama halaman Jelajahi Marketplace.
+                    {tr("admin_mkt_banner_desc", "Sesuaikan gambar latar, teks utama, dan kode promo pada banner utama halaman Jelajahi Marketplace.")}
                   </p>
                 </div>
                 <Switch
@@ -3773,7 +3812,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-bold uppercase tracking-wider text-sub">
-                        Live Preview Banner
+                        {tr("admin_mkt_banner_preview_label", "Live Preview Banner")}
                       </span>
                       <button
                         type="button"
@@ -3782,12 +3821,12 @@ export function MarketplaceSettingsCard({ compact = false }) {
                         data-testid="marketplace-banner-reset-btn"
                       >
                         <RefreshCw size={11} />
-                        <span>Reset Default</span>
+                        <span>{tr("admin_mkt_reset_default_btn", "Reset Default")}</span>
                       </button>
                     </div>
 
                     {(() => {
-                      const previewTitle = cfg.banner_title || "Temukan Produk Pilihan & Jasa Rekan Kantor";
+                      const previewTitle = cfg.banner_title || tr("mkt_banner_title", "Temukan Produk Pilihan & Jasa Rekan Kantor");
                       const titleHasExplicitBold = /(\*\*[^*]+\*\*|<b>[\s\S]+?<\/b>|<strong>[\s\S]+?<\/strong>)/.test(previewTitle);
                       return (
                         <div
@@ -3796,7 +3835,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                         >
                           <img
                             src={resolveMarketplaceBannerImage(cfg.banner_image_url)}
-                            alt="Preview Hero Banner Marketplace"
+                            alt={tr("admin_mkt_banner_preview_alt", "Preview Hero Banner Marketplace")}
                             className="absolute inset-0 h-full w-full object-cover opacity-80"
                           />
                           <div
@@ -3870,7 +3909,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   {/* Image Picker & Theme Overlay */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="text-xs font-semibold text-sub">
-                      Preset Gambar Latar
+                      {tr("admin_mkt_banner_preset_label", "Preset Gambar Latar")}
                       <AppSelect
                         value={
                           BANNER_IMAGE_PRESETS.some((p) => p.key === cfg.banner_image_url)
@@ -3891,18 +3930,18 @@ export function MarketplaceSettingsCard({ compact = false }) {
                       >
                         {BANNER_IMAGE_PRESETS.map((p) => (
                           <option key={p.key} value={p.key}>
-                            {p.label}
+                            {p.labelKey ? tr(p.labelKey, p.label) : p.label}
                           </option>
                         ))}
                         {cfg.banner_image_url &&
                           !BANNER_IMAGE_PRESETS.some((p) => p.key === cfg.banner_image_url) && (
-                            <option value="custom">Gambar Kustom (Diunggah)</option>
+                            <option value="custom">{tr("admin_mkt_banner_custom_img_opt", "Gambar Kustom (Diunggah)")}</option>
                           )}
                       </AppSelect>
                     </label>
 
                     <label className="text-xs font-semibold text-sub">
-                      Tema Gradasi Overlay
+                      {tr("admin_mkt_banner_overlay_label", "Tema Gradasi Overlay")}
                       <AppSelect
                         value={cfg.banner_overlay_style || "dark_slate"}
                         onChange={(e) =>
@@ -3913,7 +3952,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                       >
                         {BANNER_OVERLAY_STYLES.map((s) => (
                           <option key={s.id} value={s.id}>
-                            {s.label}
+                            {s.labelKey ? tr(s.labelKey, s.label) : s.label}
                           </option>
                         ))}
                       </AppSelect>
@@ -3923,9 +3962,9 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   {/* Upload Custom Image Bar */}
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-surface px-3 py-2">
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-ink">Unggah Foto Banner Kustom</p>
+                      <p className="text-xs font-bold text-ink">{tr("admin_mkt_banner_upload_title", "Unggah Foto Banner Kustom")}</p>
                       <p className="text-[11px] text-sub truncate">
-                        Rekomendasi rasio landscape 16:5 (JPG, PNG, atau WebP).
+                        {tr("admin_mkt_banner_upload_hint", "Rekomendasi rasio landscape 16:5 (JPG, PNG, atau WebP).")}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -3944,7 +3983,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                         data-testid="marketplace-banner-upload-btn"
                       >
                         <Upload size={13} />
-                        <span>{uploadingBanner ? "Mengunggah..." : "Upload Gambar"}</span>
+                        <span>{uploadingBanner ? tr("admin_uploading", "Mengunggah...") : tr("admin_mkt_banner_upload_btn", "Upload Gambar")}</span>
                       </button>
                     </div>
                   </div>
@@ -3952,66 +3991,66 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   {/* Text Customization Fields (Supports Enter Line Breaks & Bold Selection) */}
                   <div className="rounded-xl border border-brand/20 bg-brand/5 px-3 py-2 text-[11px] text-sub flex flex-wrap items-center justify-between gap-2">
                     <span>
-                      💡 <strong className="text-ink">Tips Edit Banner:</strong> Tekan <kbd className="rounded border bg-surface px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink">Enter</kbd> (atau klik <strong className="text-ink">↵</strong>) untuk mengatur penggalan baris baru, dan blok kata lalu klik <strong className="text-ink">B</strong> (<kbd className="rounded border bg-surface px-1 py-0.5 font-mono text-[10px]">Ctrl+B</kbd>) untuk memilih teks yang ingin di-<strong>Bold</strong>.
+                      {tr("admin_mkt_banner_tips", "Tips Edit Banner: Tekan Enter (atau klik ↵) untuk mengatur penggalan baris baru, dan blok kata lalu klik B (Ctrl+B) untuk memilih teks yang ingin di-Bold.")}
                     </span>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
                     <RichCopyField
-                      label="Label Atas (Kicker)"
+                      label={tr("admin_mkt_field_kicker", "Label Atas (Kicker)")}
                       singleLineLabel
                       value={cfg.banner_kicker}
                       onChange={(val) => setCfg({ ...cfg, banner_kicker: val })}
-                      placeholder="INTERNAL EMPLOYEE EXCHANGE"
+                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING.banner_kicker}
                       testid="marketplace-banner-kicker-input"
                     />
 
                     <RichCopyField
-                      label="Judul Utama Banner (Headline)"
+                      label={tr("admin_mkt_field_headline", "Judul Utama Banner (Headline)")}
                       singleLineLabel
                       value={cfg.banner_title}
                       onChange={(val) => setCfg({ ...cfg, banner_title: val })}
-                      placeholder="Temukan Produk Pilihan & Jasa Rekan Kantor"
+                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING.banner_title}
                       testid="marketplace-banner-title-input"
                     />
                   </div>
 
                   <RichCopyField
-                    label="Deskripsi / Subjudul Banner"
+                    label={tr("admin_mkt_field_subtitle", "Deskripsi / Subjudul Banner")}
                     value={cfg.banner_subtitle}
                     onChange={(val) => setCfg({ ...cfg, banner_subtitle: val })}
-                    placeholder="Dukung sesama tim lewat transaksi QRIS, Virtual Account, E-Wallet, atau COD antar-meja."
+                    placeholder={DEFAULT_MARKETPLACE_COPYWRITING.banner_subtitle}
                     minRows={2}
                     testid="marketplace-banner-subtitle-input"
                   />
 
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
                     <RichCopyField
-                      label="Teks Pengantar Promo"
+                      label={tr("admin_mkt_field_promo_prefix", "Teks Pengantar Promo")}
                       singleLineLabel
                       value={cfg.banner_promo_prefix}
                       onChange={(val) => setCfg({ ...cfg, banner_promo_prefix: val })}
-                      placeholder="Kode"
+                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING.banner_promo_prefix}
                       testid="marketplace-banner-promo-prefix-input"
                     />
 
                     <RichCopyField
-                      label="Highlight Kode Voucher"
+                      label={tr("admin_mkt_field_promo_code", "Highlight Kode Voucher")}
                       singleLineLabel
                       value={cfg.banner_promo_code}
                       onChange={(val) => setCfg({ ...cfg, banner_promo_code: val })}
-                      placeholder="TEMANKANTOR"
+                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING.banner_promo_code}
                       mono
                       uppercase
                       testid="marketplace-banner-promo-code-input"
                     />
 
                     <RichCopyField
-                      label="Keterangan Promo Voucher"
+                      label={tr("admin_mkt_field_promo_text", "Keterangan Promo Voucher")}
                       singleLineLabel
                       value={cfg.banner_promo_text}
                       onChange={(val) => setCfg({ ...cfg, banner_promo_text: val })}
-                      placeholder="diskon 10%."
+                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING.banner_promo_text}
                       testid="marketplace-banner-promo-text-input"
                     />
                   </div>
@@ -4028,14 +4067,14 @@ export function MarketplaceSettingsCard({ compact = false }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-bold text-ink">
-                      Kustomisasi Seluruh Copywriting Marketplace
+                      {tr("admin_mkt_copy_title", "Kustomisasi Seluruh Copywriting Marketplace")}
                     </span>
                     <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold text-brand whitespace-nowrap">
-                      Khusus Super Admin
+                      {tr("admin_mkt_copy_superadmin_badge", "Khusus Super Admin")}
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-sub">
-                    Ubah seluruh teks tombol, tab navigasi, placeholder pencarian, Toko Saya, keranjang, hingga pesan status kosong. Mendukung Enter (baris baru) &amp; Bold (<code className="font-mono">**teks**</code>).
+                    {tr("admin_mkt_copy_desc", "Ubah seluruh teks tombol, tab navigasi, placeholder pencarian, Toko Saya, keranjang, hingga pesan status kosong. Mendukung Enter (baris baru) & Bold (**teks**).")}
                   </p>
                 </div>
                 <button
@@ -4045,16 +4084,16 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   data-testid="marketplace-copywriting-reset-btn"
                 >
                   <RefreshCw size={11} />
-                  <span>Reset Default Teks</span>
+                  <span>{tr("admin_mkt_copy_reset_btn", "Reset Default Teks")}</span>
                 </button>
               </div>
 
               {/* Copywriting Category Sub-Tabs */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
                 {[
-                  { id: "header_nav", label: "Header, Tab & Tombol" },
-                  { id: "seller_cart", label: "Toko Saya & Keranjang" },
-                  { id: "empty_disabled", label: "Status Kosong & Nonaktif" },
+                  { id: "header_nav", label: tr("admin_mkt_copy_tab_header", "Header, Tab & Tombol") },
+                  { id: "seller_cart", label: tr("admin_mkt_copy_tab_seller", "Toko Saya & Keranjang") },
+                  { id: "empty_disabled", label: tr("admin_mkt_copy_tab_empty", "Status Kosong & Nonaktif") },
                 ].map((ct) => (
                   <button
                     key={ct.id}
@@ -4075,14 +4114,14 @@ export function MarketplaceSettingsCard({ compact = false }) {
               {copyTab === "header_nav" && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-start">
                   {[
-                    ["cart_btn_label", "Tombol Keranjang (Header)"],
-                    ["sell_btn_label", "Tombol Jual Barang / Jasa (Header)"],
-                    ["tab_explore_label", "Label Tab 1 (Jelajahi)"],
-                    ["tab_orders_label", "Label Tab 2 (Pesanan Saya)"],
-                    ["tab_seller_label", "Label Tab 3 (Toko Saya)"],
-                    ["tab_wishlist_label", "Label Tab 4 (Favorit)"],
-                    ["add_to_cart_label", "Tombol Tambah ke Keranjang (Kartu Produk)"],
-                    ["sold_out_label", "Badge Stok Habis (Kartu Produk)"],
+                    ["cart_btn_label", tr("admin_mkt_lbl_cart_btn", "Tombol Keranjang (Header)")],
+                    ["sell_btn_label", tr("admin_mkt_lbl_sell_btn", "Tombol Jual Barang / Jasa (Header)")],
+                    ["tab_explore_label", tr("admin_mkt_lbl_tab_explore", "Label Tab 1 (Jelajahi)")],
+                    ["tab_orders_label", tr("admin_mkt_lbl_tab_orders", "Label Tab 2 (Pesanan Saya)")],
+                    ["tab_seller_label", tr("admin_mkt_lbl_tab_seller", "Label Tab 3 (Toko Saya)")],
+                    ["tab_wishlist_label", tr("admin_mkt_lbl_tab_wishlist", "Label Tab 4 (Favorit)")],
+                    ["add_to_cart_label", tr("admin_mkt_lbl_add_cart", "Tombol Tambah ke Keranjang (Kartu Produk)")],
+                    ["sold_out_label", tr("admin_mkt_lbl_sold_out", "Badge Stok Habis (Kartu Produk)")],
                   ].map(([k, label]) => (
                     <RichCopyField
                       key={k}
@@ -4096,7 +4135,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   ))}
                   <RichCopyField
                     className="sm:col-span-2"
-                    label="Placeholder Kolom Pencarian Produk"
+                    label={tr("admin_mkt_lbl_search_placeholder", "Placeholder Kolom Pencarian Produk")}
                     value={cfg.search_placeholder ?? ""}
                     onChange={(val) => setCfg({ ...cfg, search_placeholder: val })}
                     placeholder={DEFAULT_MARKETPLACE_COPYWRITING.search_placeholder}
@@ -4108,14 +4147,14 @@ export function MarketplaceSettingsCard({ compact = false }) {
               {copyTab === "seller_cart" && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-start">
                   {[
-                    ["seller_kpi_products_label", "KPI 1 Toko Saya (Produk Saya)"],
-                    ["seller_kpi_pending_label", "KPI 2 Toko Saya (Pesanan Perlu Diproses)"],
-                    ["seller_kpi_revenue_label", "KPI 3 Toko Saya (Total Omzet Toko)"],
-                    ["seller_incoming_title", "Judul Seksi Pesanan Masuk"],
-                    ["seller_catalog_title", "Judul Seksi Etalase Produk Saya"],
-                    ["seller_add_product_btn", "Tombol Tambah Produk (Toko Saya)"],
-                    ["cart_drawer_title", "Judul Panel Keranjang Belanja"],
-                    ["cart_checkout_btn", "Tombol Lanjut ke Pembayaran (Keranjang)"],
+                    ["seller_kpi_products_label", tr("admin_mkt_lbl_kpi_products", "KPI 1 Toko Saya (Produk Saya)")],
+                    ["seller_kpi_pending_label", tr("admin_mkt_lbl_kpi_pending", "KPI 2 Toko Saya (Pesanan Perlu Diproses)")],
+                    ["seller_kpi_revenue_label", tr("admin_mkt_lbl_kpi_revenue", "KPI 3 Toko Saya (Total Omzet Toko)")],
+                    ["seller_incoming_title", tr("admin_mkt_lbl_incoming_title", "Judul Seksi Pesanan Masuk")],
+                    ["seller_catalog_title", tr("admin_mkt_lbl_catalog_title", "Judul Seksi Etalase Produk Saya")],
+                    ["seller_add_product_btn", tr("admin_mkt_lbl_add_product", "Tombol Tambah Produk (Toko Saya)")],
+                    ["cart_drawer_title", tr("admin_mkt_lbl_cart_drawer", "Judul Panel Keranjang Belanja")],
+                    ["cart_checkout_btn", tr("admin_mkt_lbl_cart_checkout", "Tombol Lanjut ke Pembayaran (Keranjang)")],
                   ].map(([k, label]) => (
                     <RichCopyField
                       key={k}
@@ -4133,18 +4172,18 @@ export function MarketplaceSettingsCard({ compact = false }) {
               {copyTab === "empty_disabled" && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-start">
                   {[
-                    ["empty_explore_title", "Judul Produk Tidak Ditemukan"],
-                    ["empty_wishlist_title", "Judul Favorit Kosong"],
-                    ["empty_explore_subtitle", "Subjudul Produk Tidak Ditemukan"],
-                    ["empty_orders_title", "Judul Pesanan Pembelian Kosong"],
-                    ["empty_orders_subtitle", "Subjudul Pesanan Pembelian Kosong"],
-                    ["empty_orders_cta", "Tombol Aksi Saat Pesanan Kosong"],
-                    ["seller_incoming_empty", "Teks Pesanan Masuk Kosong (Toko Saya)"],
-                    ["seller_catalog_empty_title", "Judul Etalase Produk Saya Kosong"],
-                    ["seller_catalog_empty_subtitle", "Subjudul Etalase Produk Saya Kosong"],
-                    ["cart_empty_title", "Judul Keranjang Kosong"],
-                    ["cart_empty_subtitle", "Subjudul Keranjang Kosong"],
-                    ["disabled_title", "Judul Saat Marketplace Dinonaktifkan"],
+                    ["empty_explore_title", tr("admin_mkt_lbl_empty_explore_title", "Judul Produk Tidak Ditemukan")],
+                    ["empty_wishlist_title", tr("admin_mkt_lbl_empty_wishlist_title", "Judul Favorit Kosong")],
+                    ["empty_explore_subtitle", tr("admin_mkt_lbl_empty_explore_sub", "Subjudul Produk Tidak Ditemukan")],
+                    ["empty_orders_title", tr("admin_mkt_lbl_empty_orders_title", "Judul Pesanan Pembelian Kosong")],
+                    ["empty_orders_subtitle", tr("admin_mkt_lbl_empty_orders_sub", "Subjudul Pesanan Pembelian Kosong")],
+                    ["empty_orders_cta", tr("admin_mkt_lbl_empty_orders_cta", "Tombol Aksi Saat Pesanan Kosong")],
+                    ["seller_incoming_empty", tr("admin_mkt_lbl_seller_incoming_empty", "Teks Pesanan Masuk Kosong (Toko Saya)")],
+                    ["seller_catalog_empty_title", tr("admin_mkt_lbl_seller_catalog_empty_title", "Judul Etalase Produk Saya Kosong")],
+                    ["seller_catalog_empty_subtitle", tr("admin_mkt_lbl_seller_catalog_empty_sub", "Subjudul Etalase Produk Saya Kosong")],
+                    ["cart_empty_title", tr("admin_mkt_lbl_cart_empty_title", "Judul Keranjang Kosong")],
+                    ["cart_empty_subtitle", tr("admin_mkt_lbl_cart_empty_sub", "Subjudul Keranjang Kosong")],
+                    ["disabled_title", tr("admin_mkt_lbl_disabled_title", "Judul Saat Marketplace Dinonaktifkan")],
                   ].map(([k, label]) => (
                     <RichCopyField
                       key={k}
@@ -4158,7 +4197,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   ))}
                   <RichCopyField
                     className="sm:col-span-2"
-                    label="Deskripsi Saat Marketplace Dinonaktifkan"
+                    label={tr("admin_mkt_lbl_disabled_subtitle", "Deskripsi Saat Marketplace Dinonaktifkan")}
                     value={cfg.disabled_subtitle ?? ""}
                     onChange={(val) => setCfg({ ...cfg, disabled_subtitle: val })}
                     placeholder={DEFAULT_MARKETPLACE_COPYWRITING.disabled_subtitle}
@@ -4175,7 +4214,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <ShieldCheck size={15} className="text-brand shrink-0" />
-                    <span className="text-sm font-bold text-ink">Payment Gateway</span>
+                    <span className="text-sm font-bold text-ink">{tr("admin_mkt_pg_title", "Payment Gateway")}</span>
                     <span
                       className={`rounded-md px-2 py-0.5 text-[10px] font-bold whitespace-nowrap ${
                         cfg.payment_gateway_enabled
@@ -4187,13 +4226,13 @@ export function MarketplaceSettingsCard({ compact = false }) {
                     >
                       {cfg.payment_gateway_enabled
                         ? isLiveKeyReady
-                          ? "Live API"
-                          : "Sandbox Simulator"
-                        : "Nonaktif"}
+                          ? tr("admin_mkt_pg_live", "Live API")
+                          : tr("admin_mkt_pg_sandbox", "Sandbox Simulator")
+                        : tr("admin_mkt_pg_off", "Nonaktif")}
                     </span>
                   </div>
                   <p className="mt-0.5 text-xs text-sub">
-                    Otomatis buat Snap Token, Virtual Account, QRIS dinamis, dan verifikasi pembayaran via Webhook.
+                    {tr("admin_mkt_pg_desc", "Otomatis buat Snap Token, Virtual Account, QRIS dinamis, dan verifikasi pembayaran via Webhook.")}
                   </p>
                 </div>
                 <Switch
@@ -4208,7 +4247,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   {/* 2x2 Grid so select labels never truncate */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <label className="text-xs font-semibold text-sub">
-                      Provider Gateway
+                      {tr("admin_mkt_pg_provider_label", "Provider Gateway")}
                       <AppSelect
                         value={cfg.payment_gateway_provider}
                         onChange={(e) =>
@@ -4220,12 +4259,12 @@ export function MarketplaceSettingsCard({ compact = false }) {
                         <option value="midtrans">Midtrans (Snap & Core API)</option>
                         <option value="xendit">Xendit Checkout</option>
                         <option value="doku">DOKU Jokul</option>
-                        <option value="manual">Internal Escrow / Manual</option>
+                        <option value="manual">{tr("admin_mkt_pg_provider_manual", "Internal Escrow / Manual")}</option>
                       </AppSelect>
                     </label>
 
                     <label className="text-xs font-semibold text-sub">
-                      Environment
+                      {tr("admin_mkt_pg_env_label", "Environment")}
                       <AppSelect
                         value={cfg.payment_gateway_env}
                         onChange={(e) =>
@@ -4234,13 +4273,13 @@ export function MarketplaceSettingsCard({ compact = false }) {
                         className={`${inp} mt-1 w-full text-xs font-semibold`}
                         data-testid="pg-env-select"
                       >
-                        <option value="sandbox">Sandbox (Testing)</option>
-                        <option value="production">Production (Live)</option>
+                        <option value="sandbox">{tr("admin_mkt_pg_env_sandbox", "Sandbox (Testing)")}</option>
+                        <option value="production">{tr("admin_mkt_pg_env_prod", "Production (Live)")}</option>
                       </AppSelect>
                     </label>
 
                     <label className="text-xs font-semibold text-sub">
-                      Mode Checkout
+                      {tr("admin_mkt_pg_mode_label", "Mode Checkout")}
                       <AppSelect
                         value={cfg.payment_gateway_mode}
                         onChange={(e) =>
@@ -4256,7 +4295,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                     </label>
 
                     <label className="text-xs font-semibold text-sub">
-                      Batas Waktu Bayar
+                      {tr("admin_mkt_pg_expiry_label", "Batas Waktu Bayar")}
                       <AppSelect
                         value={String(cfg.payment_expiry_minutes || 60)}
                         onChange={(e) =>
@@ -4266,10 +4305,10 @@ export function MarketplaceSettingsCard({ compact = false }) {
                         }
                         className={`${inp} mt-1 w-full text-xs font-semibold`}
                       >
-                        <option value="15">15 Menit</option>
-                        <option value="30">30 Menit</option>
-                        <option value="60">60 Menit (1 Jam)</option>
-                        <option value="1440">24 Jam</option>
+                        <option value="15">{tr("admin_mkt_pg_exp_15", "15 Menit")}</option>
+                        <option value="30">{tr("admin_mkt_pg_exp_30", "30 Menit")}</option>
+                        <option value="60">{tr("admin_mkt_pg_exp_60", "60 Menit (1 Jam)")}</option>
+                        <option value="1440">{tr("admin_mkt_pg_exp_1440", "24 Jam")}</option>
                       </AppSelect>
                     </label>
                   </div>
@@ -4277,9 +4316,9 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   {/* Auto-verify toggle (strictly single-row right-aligned switch) */}
                   <label className="flex items-center justify-between gap-4 rounded-xl border bg-surface px-3.5 py-2.5 cursor-pointer">
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs font-bold text-ink">Auto-Verifikasi Lunas via Webhook</p>
+                      <p className="text-xs font-bold text-ink">{tr("admin_mkt_pg_autoverify_title", "Auto-Verifikasi Lunas via Webhook")}</p>
                       <p className="text-[11px] text-sub truncate">
-                        Otomatis proses pesanan saat status <code className="font-mono">settlement</code> diterima.
+                        {tr("admin_mkt_pg_autoverify_desc", "Otomatis proses pesanan saat status settlement diterima.")}
                       </p>
                     </div>
                     <Switch
@@ -4294,7 +4333,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   {/* Compact Webhook URL Copy Bar */}
                   <div className="flex items-center gap-2 rounded-xl border bg-surface px-3 py-2">
                     <Webhook size={14} className="text-sub shrink-0" />
-                    <span className="text-[11px] font-semibold text-sub shrink-0">Webhook Gabungan:</span>
+                    <span className="text-[11px] font-semibold text-sub shrink-0">{tr("admin_mkt_wh_url_label", "Webhook Gabungan:")}</span>
                     <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink select-all">
                       {webhookUrl}
                     </code>
@@ -4305,7 +4344,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                       data-testid="copy-webhook-url-btn"
                     >
                       {copiedWhUrl ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-                      <span>{copiedWhUrl ? "Disalin" : "Salin URL"}</span>
+                      <span>{copiedWhUrl ? tr("admin_mkt_copied_btn", "Disalin") : tr("admin_mkt_copy_url_btn", "Salin URL")}</span>
                     </button>
                   </div>
 
@@ -4333,7 +4372,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                           data-testid="simulate-webhook-settlement-btn"
                         >
                           <Zap size={11} />
-                          <span>Tes Settlement</span>
+                          <span>{tr("admin_mkt_wh_test_settlement", "Tes Settlement")}</span>
                         </button>
                         <button
                           type="button"
@@ -4341,7 +4380,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
                           onClick={() => handleSimulateWebhook("expire")}
                           className="h-7 rounded-lg border bg-surface2 hover:bg-surface px-2.5 text-[11px] font-semibold text-sub hover:text-ink whitespace-nowrap cursor-pointer disabled:opacity-50"
                         >
-                          Tes Expire
+                          {tr("admin_mkt_wh_test_expire", "Tes Expire")}
                         </button>
                       </div>
                     </div>
@@ -4370,14 +4409,14 @@ export function MarketplaceSettingsCard({ compact = false }) {
             </div>
 
             <div className="space-y-2 pt-1">
-              <p className="text-xs font-bold text-ink">Metode Pembayaran yang Diizinkan</p>
+              <p className="text-xs font-bold text-ink">{tr("admin_mkt_pm_heading", "Metode Pembayaran yang Diizinkan")}</p>
               <div className="divide-y rounded-2xl border bg-surface2/30 px-3.5">
                 {[
-                  ["allow_qris", "QRIS Instan (Semua E-Wallet & Mobile Banking)"],
-                  ["allow_bank_transfer", "Transfer Bank / Virtual Account (BCA, Mandiri, BNI, BRI)"],
-                  ["allow_ewallet", "E-Wallet (GoPay, OVO, DANA, ShopeePay)"],
-                  ["allow_payroll", "Potong Gaji / Kasbon Employee (Payroll)"],
-                  ["allow_cod", "COD (Bayar di Tempat / Meja Kantor)"],
+                  ["allow_qris", tr("admin_mkt_pm_qris", "QRIS Instan (Semua E-Wallet & Mobile Banking)")],
+                  ["allow_bank_transfer", tr("admin_mkt_pm_bank", "Transfer Bank / Virtual Account (BCA, Mandiri, BNI, BRI)")],
+                  ["allow_ewallet", tr("admin_mkt_pm_ewallet", "E-Wallet (GoPay, OVO, DANA, ShopeePay)")],
+                  ["allow_payroll", tr("admin_mkt_pm_payroll", "Potong Gaji / Kasbon Employee (Payroll)")],
+                  ["allow_cod", tr("admin_mkt_pm_cod", "COD (Bayar di Tempat / Meja Kantor)")],
                 ].map(([key, label]) => (
                   <label key={key} className="flex items-center justify-between gap-3 py-2.5 text-xs sm:text-sm cursor-pointer">
                     <span className="font-medium text-ink">{label}</span>
@@ -4397,7 +4436,7 @@ export function MarketplaceSettingsCard({ compact = false }) {
               className="btn-accent h-10 px-5 rounded-xl text-xs font-bold disabled:opacity-50 cursor-pointer"
               data-testid="marketplace-config-save-btn"
             >
-              {saving ? "Menyimpan..." : "Simpan Pengaturan Marketplace"}
+              {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_mkt_save_btn", "Simpan Pengaturan Marketplace")}
             </button>
           </form>
         )}

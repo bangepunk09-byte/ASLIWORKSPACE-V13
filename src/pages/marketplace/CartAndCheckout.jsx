@@ -23,7 +23,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, uploadFile, fileUrl } from "../../lib/api";
+import { useApp } from "../../context/AppContext";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
+import { useDraftPersistence } from "../../hooks/useDraft";
 import {
   Dialog,
   DialogContent,
@@ -64,6 +66,7 @@ export function CartDrawer({
   onRemoveItem,
   onCheckout,
 }) {
+  const { t } = useApp();
   const resolved = useMemo(() => {
     return (cartItems || [])
       .map((c) => {
@@ -86,7 +89,7 @@ export function CartDrawer({
           <SheetTitle className="flex items-center gap-2 text-base font-extrabold text-ink">
             <ShoppingBag size={18} className="text-brand" />
             <span>
-              {config?.cart_drawer_title || "Keranjang Belanja"} ({resolved.reduce((s, r) => s + Number(r.qty), 0)})
+              {config?.cart_drawer_title || t("mkt_cart_drawer_title", "Keranjang Belanja")} ({resolved.reduce((s, r) => s + Number(r.qty), 0)})
             </span>
           </SheetTitle>
         </SheetHeader>
@@ -98,11 +101,11 @@ export function CartDrawer({
                 <ShoppingBag size={22} />
               </div>
               <p className="text-sm font-bold text-ink">
-                {config?.cart_empty_title || "Keranjang Anda masih kosong"}
+                {config?.cart_empty_title || t("mkt_cart_empty_title", "Keranjang Anda masih kosong")}
               </p>
               <p className="mt-1 text-xs text-sub">
                 {config?.cart_empty_subtitle ||
-                  "Tambahkan barang atau jasa dari rekan kantor ke keranjang untuk checkout lebih cepat."}
+                  t("mkt_cart_empty_subtitle", "Tambahkan barang atau jasa dari rekan kantor ke keranjang untuk checkout lebih cepat.")}
               </p>
             </div>
           ) : (
@@ -136,7 +139,7 @@ export function CartDrawer({
                           type="button"
                           onClick={() => onUpdateQty(entry.listing_id, entry.variant, entry.qty - 1)}
                           className="flex h-7 w-7 items-center justify-center rounded-md text-ink hover:bg-surface2 cursor-pointer"
-                          aria-label="Kurangi"
+                          aria-label={t("mkt_cart_dec_aria", "Kurangi")}
                         >
                           <Minus size={12} />
                         </button>
@@ -146,7 +149,7 @@ export function CartDrawer({
                           disabled={entry.qty >= Number(entry.listing.stock || 1)}
                           onClick={() => onUpdateQty(entry.listing_id, entry.variant, entry.qty + 1)}
                           className="flex h-7 w-7 items-center justify-center rounded-md text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
-                          aria-label="Tambah"
+                          aria-label={t("mkt_cart_inc_aria", "Tambah")}
                         >
                           <Plus size={12} />
                         </button>
@@ -155,7 +158,7 @@ export function CartDrawer({
                         type="button"
                         onClick={() => onRemoveItem(entry.listing_id, entry.variant)}
                         className="flex h-8 w-8 items-center justify-center rounded-lg text-sub hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                        aria-label="Hapus item"
+                        aria-label={t("mkt_cart_remove_aria", "Hapus item")}
                       >
                         <Trash2 size={14} />
                       </button>
@@ -170,7 +173,7 @@ export function CartDrawer({
         {resolved.length > 0 && (
           <div className="border-t bg-surface p-4 space-y-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <div className="flex items-center justify-between text-sm">
-              <span className="text-sub font-medium">Subtotal Produk</span>
+              <span className="text-sub font-medium">{t("mkt_cart_subtotal_label", "Subtotal Produk")}</span>
               <span className="text-lg font-extrabold text-ink tabular-nums">{formatIDR(subtotal)}</span>
             </div>
             <button
@@ -179,7 +182,7 @@ export function CartDrawer({
               className="w-full h-11 rounded-xl bg-brand text-white text-sm font-bold shadow-sm hover:opacity-95 flex items-center justify-center gap-2 cursor-pointer"
               data-testid="cart-checkout-btn"
             >
-              <span>{config?.cart_checkout_btn || "Lanjut ke Pembayaran"}</span>
+              <span>{config?.cart_checkout_btn || t("mkt_cart_checkout_btn", "Lanjut ke Pembayaran")}</span>
               <ArrowRight size={16} />
             </button>
           </div>
@@ -190,6 +193,7 @@ export function CartDrawer({
 }
 
 export function OrderPaymentModal({ order, onClose, onPaid }) {
+  const { t } = useApp();
   const [proofFileId, setProofFileId] = useState(null);
   const [senderName, setSenderName] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -228,11 +232,11 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
   const mins = String(Math.floor(secondsLeft / 60)).padStart(2, "0");
   const secs = String(secondsLeft % 60).padStart(2, "0");
 
-  const copyText = async (txt, label = "Nomor / kode") => {
+  const copyText = async (txt, label = t("mkt_pay_copy_default_lbl", "Nomor / kode")) => {
     try {
       await navigator.clipboard.writeText(txt);
       setCopied(true);
-      toast.success(`${label} berhasil disalin!`);
+      toast.success(`${label} ${t("mkt_pay_copied_suffix", "berhasil disalin!")}`);
       setTimeout(() => setCopied(false), 1800);
     } catch {}
   };
@@ -243,10 +247,10 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
       const { data } = await api.post(`/marketplace/orders/${order.id}/snap-token`);
       if (data?.payment_info?.snap_token) {
         setLocalSnapToken(data.payment_info.snap_token);
-        toast.success(`Token ${providerLabel} berhasil diperbarui!`);
+        toast.success(`${t("mkt_pay_token_refreshed_prefix", "Token")} ${providerLabel} ${t("mkt_pay_token_refreshed_suffix", "berhasil diperbarui!")}`);
       }
     } catch (err) {
-      toast.error(errMsg(err, "Gagal memperbarui token pembayaran"));
+      toast.error(errMsg(err, t("mkt_pay_token_err", "Gagal memperbarui token pembayaran")));
     } finally {
       setRefreshingSnap(false);
     }
@@ -259,11 +263,11 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
     try {
       const up = await uploadFile(file);
       const id = up?.id || up?.file_id || up?.data?.id;
-      if (!id) throw new Error("Gagal unggah");
+      if (!id) throw new Error(t("mkt_err_upload", "Gagal unggah"));
       setProofFileId(id);
-      toast.success("Bukti transfer siap dikirim!");
+      toast.success(t("mkt_pay_proof_ready", "Bukti transfer siap dikirim!"));
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengunggah bukti transfer"));
+      toast.error(errMsg(err, t("mkt_pay_proof_upload_err", "Gagal mengunggah bukti transfer")));
     } finally {
       setUploading(false);
       e.target.value = "";
@@ -282,9 +286,9 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
       });
       onPaid(data);
       onClose();
-      toast.success(`Pembayaran ${providerLabel} terverifikasi lunas!`);
+      toast.success(`${t("mkt_pay_prefix", "Pembayaran")} ${providerLabel} ${t("mkt_pay_verified_suffix", "terverifikasi lunas!")}`);
     } catch (err) {
-      toast.error(errMsg(err, "Pembayaran belum tercatat lunas di gateway."));
+      toast.error(errMsg(err, t("mkt_pay_not_settled_err", "Pembayaran belum tercatat lunas di gateway.")));
     } finally {
       setSubmitting(false);
     }
@@ -303,8 +307,8 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
     ) {
       window.snap.pay(snapToken, {
         onSuccess: () => verifyLivePaymentRequest(),
-        onPending: () => toast.info("Menunggu penyelesaian pembayaran di Midtrans."),
-        onError: () => toast.error("Pembayaran Midtrans gagal atau dibatalkan."),
+        onPending: () => toast.info(t("mkt_pay_midtrans_pending", "Menunggu penyelesaian pembayaran di Midtrans.")),
+        onError: () => toast.error(t("mkt_pay_midtrans_failed", "Pembayaran Midtrans gagal atau dibatalkan.")),
       });
       return;
     }
@@ -333,10 +337,10 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
         {
           status: isManualUpload ? "awaiting_verification" : "paid_processing",
           label: isManualUpload
-            ? `Bukti transfer diunggah (${senderName || order.buyer_name}) · Menunggu verifikasi penjual`
+            ? `${t("mkt_pay_hist_manual_prefix", "Bukti transfer diunggah")} (${senderName || order.buyer_name}) · ${t("mkt_pay_hist_awaiting", "Menunggu verifikasi penjual")}`
             : isGatewayActive
-            ? `Pembayaran ${order.payment_channel} terverifikasi otomatis via ${providerLabel} · Penjual menyiapkan pesanan`
-            : `Pembayaran ${order.payment_channel} berhasil terverifikasi · Penjual menyiapkan pesanan`,
+            ? `${t("mkt_pay_prefix", "Pembayaran")} ${order.payment_channel} ${t("mkt_pay_hist_gw_verified", "terverifikasi otomatis via")} ${providerLabel} · ${t("mkt_pay_hist_preparing", "Penjual menyiapkan pesanan")}`
+            : `${t("mkt_pay_prefix", "Pembayaran")} ${order.payment_channel} ${t("mkt_pay_hist_verified", "berhasil terverifikasi")} · ${t("mkt_pay_hist_preparing", "Penjual menyiapkan pesanan")}`,
           actor_name: isGatewayActive && instantSimulate ? providerLabel : order.buyer_name,
           at: now,
         },
@@ -351,9 +355,9 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
     toast.success(
       instantSimulate
         ? isGatewayActive
-          ? `Pembayaran ${providerLabel} berhasil diverifikasi otomatis!`
-          : "Pembayaran berhasil dikonfirmasi! Penjual akan menyiapkan pesanan Anda."
-        : "Bukti transfer berhasil dikirim! Menunggu verifikasi penjual."
+          ? `${t("mkt_pay_prefix", "Pembayaran")} ${providerLabel} ${t("mkt_pay_toast_gw_verified", "berhasil diverifikasi otomatis!")}`
+          : t("mkt_pay_toast_confirmed", "Pembayaran berhasil dikonfirmasi! Penjual akan menyiapkan pesanan Anda.")
+        : t("mkt_pay_toast_manual_sent", "Bukti transfer berhasil dikirim! Menunggu verifikasi penjual.")
     );
 
     setSubmitting(true);
@@ -368,7 +372,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
       onPaid(data);
     } catch (err) {
       onPaid(prevOrder);
-      toast.error(errMsg(err, "Gagal memproses pembayaran"));
+      toast.error(errMsg(err, t("mkt_pay_err_process", "Gagal memproses pembayaran")));
     } finally {
       setSubmitting(false);
     }
@@ -380,7 +384,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
         <DialogHeader className="px-5 pt-5 pb-3 border-b text-left">
           <div className="flex items-center justify-between gap-2 pr-6">
             <DialogTitle className="text-base font-extrabold text-ink">
-              Selesaikan Pembayaran
+              {t("mkt_pay_modal_title", "Selesaikan Pembayaran")}
             </DialogTitle>
             {isGatewayActive && (
               <span className="inline-flex items-center gap-1 rounded-md bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 text-[10px] font-extrabold text-indigo-600 dark:text-indigo-300">
@@ -390,7 +394,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
             )}
           </div>
           <DialogDescription className="text-xs text-sub">
-            Pesanan <strong className="text-ink">{order.order_number}</strong> · {info.channel || order.payment_channel}
+            {t("mkt_pay_order_prefix", "Pesanan")} <strong className="text-ink">{order.order_number}</strong> · {info.channel || order.payment_channel}
           </DialogDescription>
         </DialogHeader>
 
@@ -399,7 +403,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
           {isGatewayActive && (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-indigo-200/70 dark:border-indigo-900/50 bg-indigo-50/50 dark:bg-indigo-950/25 px-3 py-2 text-[11px]">
               <div className="min-w-0 flex-1">
-                <p className="font-semibold text-sub">Token Transaksi ({providerLabel})</p>
+                <p className="font-semibold text-sub">{t("mkt_pay_token_label", "Token Transaksi")} ({providerLabel})</p>
                 <p className="font-mono font-bold text-ink truncate" data-testid="snap-token-display">
                   {snapToken}
                 </p>
@@ -411,13 +415,13 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
                   className="inline-flex h-7 items-center gap-1 rounded-lg border bg-surface px-2 text-[10px] font-bold text-ink hover:bg-surface2 cursor-pointer"
                 >
                   <Copy size={11} />
-                  <span>Salin</span>
+                  <span>{t("mkt_copy_btn", "Salin")}</span>
                 </button>
                 <button
                   type="button"
                   disabled={refreshingSnap}
                   onClick={handleRefreshSnapToken}
-                  title="Perbarui Snap Token"
+                  title={t("mkt_pay_refresh_token_title", "Perbarui Snap Token")}
                   className="inline-flex h-7 w-7 items-center justify-center rounded-lg border bg-surface text-sub hover:text-ink cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw size={11} className={refreshingSnap ? "animate-spin" : ""} />
@@ -428,7 +432,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
 
           <div className="flex items-center justify-between rounded-2xl bg-surface2/70 border p-3.5">
             <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-sub">Total Tagihan</p>
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-sub">{t("mkt_pay_total_bill_label", "Total Tagihan")}</p>
               <p className="text-xl font-extrabold text-ink tabular-nums">{formatIDR(order.total_amount)}</p>
             </div>
             <div className="text-right text-xs font-semibold text-amber-600 dark:text-amber-400 flex items-center gap-1 tabular-nums">
@@ -445,7 +449,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
                   NMID · GPN
                 </span>
               </div>
-              <QrisCodeSvg seed={info.qris_payload || order.order_number} size={184} />
+              <QrisCodeSvg seed={info.qris_payload || order.order_number} size={184} ariaLabel={t("mkt_qris_aria", "Kode QRIS Pembayaran")} />
               <p className="mt-2 text-[11px] font-mono text-slate-500">{info.reference_code}</p>
             </div>
           )}
@@ -453,29 +457,29 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
           {order.payment_method === "bank_transfer" && (
             <div className="space-y-3 rounded-2xl border bg-surface2/40 p-4">
               <div>
-                <p className="text-[11px] font-semibold text-sub">Nomor Virtual Account ({info.channel})</p>
+                <p className="text-[11px] font-semibold text-sub">{t("mkt_pay_va_label", "Nomor Virtual Account")} ({info.channel})</p>
                 <div className="mt-1 flex items-center justify-between gap-2 rounded-xl border bg-surface px-3 py-2">
                   <span className="font-mono text-base font-extrabold tracking-wider text-ink tabular-nums">
                     {info.va_number}
                   </span>
                   <button
                     type="button"
-                    onClick={() => copyText(info.va_number, "Nomor VA")}
+                    onClick={() => copyText(info.va_number, t("mkt_pay_va_short", "Nomor VA"))}
                     className="inline-flex items-center gap-1 rounded-lg bg-surface2 px-2.5 py-1 text-xs font-bold text-ink cursor-pointer"
                   >
                     {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                    <span>{copied ? "Disalin" : "Salin"}</span>
+                    <span>{copied ? t("mkt_copied_btn", "Disalin") : t("mkt_copy_btn", "Salin")}</span>
                   </button>
                 </div>
               </div>
-              <p className="text-xs text-sub">Atas Nama: <strong className="text-ink">{info.account_name}</strong></p>
+              <p className="text-xs text-sub">{t("mkt_pay_account_holder", "Atas Nama:")} <strong className="text-ink">{info.account_name}</strong></p>
 
               <div className="pt-2 border-t space-y-2">
-                <p className="text-xs font-bold text-ink">Unggah Bukti Transfer (Opsional untuk verifikasi manual)</p>
+                <p className="text-xs font-bold text-ink">{t("mkt_pay_upload_proof_heading", "Unggah Bukti Transfer (Opsional untuk verifikasi manual)")}</p>
                 <div className="flex items-center gap-2">
                   <label className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-surface px-3 text-xs font-semibold text-ink cursor-pointer hover:bg-surface2">
                     <Upload size={13} />
-                    <span>{uploading ? "Mengunggah..." : proofFileId ? "Ganti Bukti Transfer" : "Pilih Foto Struk"}</span>
+                    <span>{uploading ? t("mkt_uploading", "Mengunggah...") : proofFileId ? t("mkt_pay_change_proof_btn", "Ganti Bukti Transfer") : t("mkt_pay_pick_proof_btn", "Pilih Foto Struk")}</span>
                     <input type="file" accept="image/*" hidden onChange={handleUploadProof} />
                   </label>
                   {proofFileId && (
@@ -485,7 +489,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
                       rel="noreferrer"
                       className="text-xs font-bold text-brand hover:underline"
                     >
-                      Lihat Foto
+                      {t("mkt_pay_view_photo", "Lihat Foto")}
                     </a>
                   )}
                 </div>
@@ -495,7 +499,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
 
           {order.payment_method === "ewallet" && (
             <div className="rounded-2xl border bg-surface2/40 p-4 space-y-2">
-              <p className="text-xs font-semibold text-sub">Kode / Deeplink Pembayaran {info.channel}</p>
+              <p className="text-xs font-semibold text-sub">{t("mkt_pay_ewallet_code_prefix", "Kode / Deeplink Pembayaran")} {info.channel}</p>
               <div className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2">
                 <span className="font-mono text-sm font-extrabold text-ink">{info.wallet_code || info.reference_code}</span>
                 <button
@@ -503,7 +507,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
                   onClick={() => copyText(info.wallet_code || info.reference_code)}
                   className="inline-flex items-center gap-1 rounded-lg bg-surface2 px-2.5 py-1 text-xs font-bold text-ink cursor-pointer"
                 >
-                  <Copy size={12} /> Salin
+                  <Copy size={12} /> {t("mkt_copy_btn", "Salin")}
                 </button>
               </div>
               <p className="text-xs text-sub">{info.instruction}</p>
@@ -512,10 +516,10 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
 
           {order.payment_method === "payroll" && (
             <div className="rounded-2xl border border-indigo-200 dark:border-indigo-900/50 bg-indigo-50/60 dark:bg-indigo-950/20 p-4 text-xs text-ink space-y-1">
-              <p className="font-bold">Konfirmasi Potong Gaji / Kasbon Employee</p>
+              <p className="font-bold">{t("mkt_pay_payroll_title", "Konfirmasi Potong Gaji / Kasbon Employee")}</p>
               <p className="text-sub">
-                Dengan menekan konfirmasi di bawah, Anda menyetujui pemotongan gaji bulan berjalan sebesar{" "}
-                <strong className="text-ink tabular-nums">{formatIDR(order.total_amount)}</strong> untuk pesanan {order.order_number}.
+                {t("mkt_pay_payroll_desc_prefix", "Dengan menekan konfirmasi di bawah, Anda menyetujui pemotongan gaji bulan berjalan sebesar")}{" "}
+                <strong className="text-ink tabular-nums">{formatIDR(order.total_amount)}</strong> {t("mkt_pay_payroll_desc_suffix", "untuk pesanan")} {order.order_number}.
               </p>
             </div>
           )}
@@ -531,7 +535,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
             onClick={onClose}
             className="h-10 rounded-xl border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
           >
-            Bayar Nanti
+            {t("mkt_pay_later_btn", "Bayar Nanti")}
           </button>
           {liveRedirectUrl && (
             <a
@@ -540,7 +544,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
               rel="noopener noreferrer"
               className="h-10 rounded-xl border border-indigo-300 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 px-4 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:opacity-90 inline-flex items-center justify-center gap-1.5"
             >
-              <span>Buka Link {providerLabel}</span>
+              <span>{t("mkt_pay_open_link_prefix", "Buka Link")} {providerLabel}</span>
               <ExternalLink size={13} />
             </a>
           )}
@@ -551,7 +555,7 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
               onClick={() => submitPayment(false)}
               className="h-10 rounded-xl border border-brand/30 bg-brand/5 px-4 text-xs font-bold text-brand hover:bg-brand/10 cursor-pointer"
             >
-              Kirim Bukti Manual
+              {t("mkt_pay_send_manual_proof_btn", "Kirim Bukti Manual")}
             </button>
           )}
           <button
@@ -564,12 +568,12 @@ export function OrderPaymentModal({ order, onClose, onPaid }) {
             <Zap size={14} />
             <span>
               {submitting
-                ? "Memverifikasi..."
+                ? t("mkt_pay_verifying", "Memverifikasi...")
                 : isLiveOrder
-                ? `Cek Status Pembayaran (${providerLabel})`
+                ? `${t("mkt_pay_check_status_prefix", "Cek Status Pembayaran")} (${providerLabel})`
                 : isGatewayActive
-                ? `Bayar & Verifikasi Otomatis (${providerLabel})`
-                : "Konfirmasi Pembayaran Sekarang"}
+                ? `${t("mkt_pay_auto_verify_prefix", "Bayar & Verifikasi Otomatis")} (${providerLabel})`
+                : t("mkt_pay_confirm_now_btn", "Konfirmasi Pembayaran Sekarang")}
             </span>
           </button>
         </DialogFooter>
@@ -588,6 +592,7 @@ export function CheckoutDialog({
   onClose,
   onSuccess,
 }) {
+  const { t } = useApp();
   const [deliveryMethod, setDeliveryMethod] = useState("pickup_office");
   const [buyerLocation, setBuyerLocation] = useState("");
   const [buyerPhone, setBuyerPhone] = useState("");
@@ -609,23 +614,23 @@ export function CheckoutDialog({
       ? "Xendit Checkout"
       : gwProvider === "doku"
       ? "DOKU Jokul"
-      : "Internal Escrow";
+      : t("mkt_gw_internal_escrow", "Internal Escrow");
 
   const availablePayments = useMemo(() => {
     const c = config || {};
     return [
       c.allow_qris !== false && {
         id: "qris",
-        label: gwEnabled ? `QRIS Instan (${gwProviderName})` : "QRIS Instan",
+        label: gwEnabled ? `${t("mkt_pm_qris_label", "QRIS Instan")} (${gwProviderName})` : t("mkt_pm_qris_label", "QRIS Instan"),
         desc: gwEnabled
-          ? "Scan QRIS dinamis · Verifikasi otomatis via Webhook"
-          : "Scan semua e-wallet & mobile banking",
+          ? t("mkt_pm_qris_desc_gw", "Scan QRIS dinamis · Verifikasi otomatis via Webhook")
+          : t("mkt_pm_qris_desc", "Scan semua e-wallet & mobile banking"),
         icon: QrCode,
       },
       c.allow_bank_transfer !== false && {
         id: "bank_transfer",
-        label: gwEnabled ? `Virtual Account (${gwProviderName})` : "Transfer Bank / VA",
-        desc: "BCA, Mandiri, BNI, BRI · Otomatis terverifikasi atau upload struk",
+        label: gwEnabled ? `Virtual Account (${gwProviderName})` : t("mkt_pm_bank_label", "Transfer Bank / VA"),
+        desc: t("mkt_pm_bank_desc", "BCA, Mandiri, BNI, BRI · Otomatis terverifikasi atau upload struk"),
         icon: Landmark,
       },
       c.allow_ewallet !== false && {
@@ -636,26 +641,54 @@ export function CheckoutDialog({
       },
       c.allow_payroll !== false && {
         id: "payroll",
-        label: "Potong Gaji / Kasbon",
-        desc: "Dipotong pada siklus payroll bulan berjalan",
+        label: t("mkt_pm_payroll_label", "Potong Gaji / Kasbon"),
+        desc: t("mkt_pm_payroll_desc", "Dipotong pada siklus payroll bulan berjalan"),
         icon: Wallet,
       },
       c.allow_cod !== false && {
         id: "cod",
-        label: "COD di Kantor",
-        desc: "Bayar langsung saat serah terima barang",
+        label: t("mkt_pm_cod_label", "COD di Kantor"),
+        desc: t("mkt_pm_cod_desc", "Bayar langsung saat serah terima barang"),
         icon: RupiahNoteIcon,
       },
     ].filter(Boolean);
-  }, [config, gwEnabled, gwProviderName]);
+  }, [config, gwEnabled, gwProviderName, t]);
 
-  const wasCheckoutOpenRef = useRef(false);
-  useEffect(() => {
-    if (open && !wasCheckoutOpenRef.current) {
-      setBuyerLocation(`Meja ${me?.department || "Kantor"}`);
-      setDeliveryMethod("pickup_office");
-      setDeliveryNote("");
-      setVoucherInput("");
+  const checkoutDraftValue = useMemo(
+    () => ({ deliveryMethod, buyerLocation, buyerPhone, deliveryNote, voucherInput }),
+    [deliveryMethod, buyerLocation, buyerPhone, deliveryNote, voucherInput]
+  );
+
+  const { clearDraft: clearCheckoutDraft } = useDraftPersistence({
+    scopeKey: open ? "marketplace:checkout" : null,
+    userId: me?.user_id,
+    enabled: Boolean(open && me?.user_id),
+    value: checkoutDraftValue,
+    isDirty: (v) =>
+      Boolean(
+        String(v?.buyerPhone || "").trim() ||
+          String(v?.deliveryNote || "").trim() ||
+          String(v?.voucherInput || "").trim() ||
+          (v?.buyerLocation && v.buyerLocation !== `Meja ${me?.department || "Kantor"}`)
+      ),
+    onRestore: (saved) => {
+      const v = saved?.value;
+      if (v && typeof v === "object") {
+        setDeliveryMethod(v.deliveryMethod || "pickup_office");
+        setBuyerLocation(
+          typeof v.buyerLocation === "string" && v.buyerLocation
+            ? v.buyerLocation
+            : `Meja ${me?.department || "Kantor"}`
+        );
+        setBuyerPhone(typeof v.buyerPhone === "string" ? v.buyerPhone : "");
+        setDeliveryNote(typeof v.deliveryNote === "string" ? v.deliveryNote : "");
+        setVoucherInput(typeof v.voucherInput === "string" ? v.voucherInput : "");
+      } else {
+        setBuyerLocation(`Meja ${me?.department || "Kantor"}`);
+        setDeliveryMethod("pickup_office");
+        setDeliveryNote("");
+        setVoucherInput("");
+      }
       setAppliedVoucher(null);
       setVoucherDiscount(0);
       if (availablePayments.length > 0) {
@@ -663,9 +696,8 @@ export function CheckoutDialog({
         setPaymentMethod(first);
         setPaymentChannel(first === "bank_transfer" ? "BCA" : first === "ewallet" ? "GoPay" : first.toUpperCase());
       }
-    }
-    wasCheckoutOpenRef.current = open;
-  }, [open, me?.department, availablePayments]);
+    },
+  });
 
   const resolvedItems = useMemo(() => {
     return (items || [])
@@ -686,7 +718,7 @@ export function CheckoutDialog({
   const handleApplyVoucher = (codeOverride) => {
     const code = (codeOverride ?? voucherInput).trim().toUpperCase();
     if (!code) return;
-    const res = evaluateVoucherInstant(code, subtotal);
+    const res = evaluateVoucherInstant(code, subtotal, [], t);
     if (res.error) {
       toast.error(res.error);
       setAppliedVoucher(null);
@@ -696,7 +728,7 @@ export function CheckoutDialog({
     setAppliedVoucher(res.voucher);
     setVoucherDiscount(res.discount);
     setVoucherInput(res.voucher.code);
-    toast.success(`Voucher ${res.voucher.code} dipakai: hemat ${formatIDR(res.discount)}!`);
+    toast.success(`${t("mkt_voucher_applied_prefix", "Voucher")} ${res.voucher.code} ${t("mkt_voucher_applied_mid", "dipakai: hemat")} ${formatIDR(res.discount)}!`);
   };
 
   const handleSubmitOrder = async (e) => {
@@ -715,10 +747,11 @@ export function CheckoutDialog({
         voucher_code: appliedVoucher?.code || "",
         clear_cart: !isBuyNow,
       });
-      toast.success("Pesanan berhasil dibuat!");
+      clearCheckoutDraft();
+      toast.success(t("mkt_checkout_created_toast", "Pesanan berhasil dibuat!"));
       onSuccess(data.orders || [], data.cart, data.updated_listings);
     } catch (err) {
-      toast.error(errMsg(err, "Gagal membuat pesanan"));
+      toast.error(errMsg(err, t("mkt_checkout_create_err", "Gagal membuat pesanan")));
     } finally {
       setSubmitting(false);
     }
@@ -729,16 +762,16 @@ export function CheckoutDialog({
       <DialogContent className="max-w-3xl p-0 bg-surface rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 max-h-[90dvh] flex flex-col gap-0 overflow-hidden">
         <DialogHeader className="px-5 pt-5 pb-3 border-b text-left pr-10">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <DialogTitle className="text-lg font-extrabold text-ink">Checkout & Pembayaran</DialogTitle>
+            <DialogTitle className="text-lg font-extrabold text-ink">{t("mkt_checkout_title", "Checkout & Pembayaran")}</DialogTitle>
             {gwEnabled && (
               <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
                 <ShieldCheck size={12} />
-                <span>Terhubung {gwProviderName} ({(config?.payment_gateway_env || "sandbox").toUpperCase()})</span>
+                <span>{t("mkt_checkout_connected_prefix", "Terhubung")} {gwProviderName} ({(config?.payment_gateway_env || "sandbox").toUpperCase()})</span>
               </span>
             )}
           </div>
           <DialogDescription className="text-xs text-sub">
-            Pilih pengantaran di kantor, gunakan promo rekan kerja, dan selesaikan pembayaran.
+            {t("mkt_checkout_subtitle", "Pilih pengantaran di kantor, gunakan promo rekan kerja, dan selesaikan pembayaran.")}
           </DialogDescription>
         </DialogHeader>
 
@@ -747,7 +780,7 @@ export function CheckoutDialog({
           <div className="md:col-span-3 space-y-5">
             {/* 1. Delivery */}
             <section className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-sub">1. Pengiriman / Serah Terima</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-sub">{t("mkt_checkout_step1", "1. Pengiriman / Serah Terima")}</p>
               <div className="space-y-2">
                 {DELIVERY_OPTIONS.map((opt) => (
                   <button
@@ -761,11 +794,11 @@ export function CheckoutDialog({
                     }`}
                   >
                     <div>
-                      <p className="text-xs font-bold text-ink">{opt.label}</p>
-                      <p className="text-[11px] text-sub mt-0.5">{opt.desc}</p>
+                      <p className="text-xs font-bold text-ink">{opt.labelKey ? t(opt.labelKey, opt.label) : opt.label}</p>
+                      <p className="text-[11px] text-sub mt-0.5">{opt.descKey ? t(opt.descKey, opt.desc) : opt.desc}</p>
                     </div>
                     <span className="text-xs font-bold tabular-nums text-ink shrink-0">
-                      {opt.fee === 0 ? "Gratis" : formatIDR(opt.fee)}
+                      {opt.fee === 0 ? t("mkt_free_label", "Gratis") : formatIDR(opt.fee)}
                     </span>
                   </button>
                 ))}
@@ -773,17 +806,17 @@ export function CheckoutDialog({
 
               <div className="grid sm:grid-cols-2 gap-2.5 pt-1">
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-sub">Lokasi Meja / Alamat *</label>
+                  <label className="mb-1 block text-[11px] font-bold text-sub">{t("mkt_checkout_location_label", "Lokasi Meja / Alamat *")}</label>
                   <input
                     required
                     value={buyerLocation}
                     onChange={(e) => setBuyerLocation(e.target.value)}
-                    placeholder="Contoh: Meja Finance Lt. 3"
+                    placeholder={t("mkt_checkout_location_placeholder", "Contoh: Meja Finance Lt. 3")}
                     className="h-9 w-full rounded-xl border bg-surface2 px-3 text-xs outline-none focus:border-brand"
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-sub">No. WhatsApp / Ekstensi</label>
+                  <label className="mb-1 block text-[11px] font-bold text-sub">{t("mkt_checkout_phone_label", "No. WhatsApp / Ekstensi")}</label>
                   <input
                     value={buyerPhone}
                     onChange={(e) => setBuyerPhone(e.target.value)}
@@ -795,14 +828,14 @@ export function CheckoutDialog({
               <input
                 value={deliveryNote}
                 onChange={(e) => setDeliveryNote(e.target.value)}
-                placeholder="Catatan untuk penjual (opsional, mis. jam istirahat siang)"
+                placeholder={t("mkt_checkout_note_placeholder", "Catatan untuk penjual (opsional, mis. jam istirahat siang)")}
                 className="h-9 w-full rounded-xl border bg-surface2 px-3 text-xs outline-none focus:border-brand"
               />
             </section>
 
             {/* 2. Payment Method */}
             <section className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-sub">2. Metode Pembayaran</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-sub">{t("mkt_checkout_step2", "2. Metode Pembayaran")}</p>
               <div className="space-y-2">
                 {availablePayments.map((pm) => {
                   const Icon = pm.icon;
@@ -877,7 +910,7 @@ export function CheckoutDialog({
           {/* Right Order Summary */}
           <div className="md:col-span-2 flex flex-col justify-between gap-4 rounded-2xl border bg-surface2/40 p-4 h-fit">
             <div className="space-y-3">
-              <p className="text-xs font-bold uppercase tracking-wider text-sub">Ringkasan Pesanan</p>
+              <p className="text-xs font-bold uppercase tracking-wider text-sub">{t("mkt_checkout_summary_title", "Ringkasan Pesanan")}</p>
               <div className="space-y-2 max-h-40 overflow-y-auto scroll-thin pr-1">
                 {resolvedItems.map((r) => (
                   <div key={`${r.listing_id}::${r.variant}`} className="flex items-center justify-between gap-2 text-xs">
@@ -902,7 +935,7 @@ export function CheckoutDialog({
                     <input
                       value={voucherInput}
                       onChange={(e) => setVoucherInput(e.target.value)}
-                      placeholder="Kode promo (TEMANKANTOR)"
+                      placeholder={t("mkt_checkout_voucher_placeholder", "Kode promo (TEMANKANTOR)")}
                       className="h-8 w-full rounded-xl border bg-surface pl-8 pr-2 text-xs uppercase outline-none"
                     />
                   </div>
@@ -912,7 +945,7 @@ export function CheckoutDialog({
                     onClick={() => handleApplyVoucher()}
                     className="h-8 rounded-xl border bg-surface px-3 text-xs font-bold text-brand hover:bg-surface2 cursor-pointer"
                   >
-                    Pakai
+                    {t("mkt_checkout_voucher_apply_btn", "Pakai")}
                   </button>
                 </div>
                 <div className="flex flex-wrap gap-1.5 text-[10px]">
@@ -931,29 +964,29 @@ export function CheckoutDialog({
 
               <div className="space-y-1.5 pt-2 border-t text-xs">
                 <div className="flex justify-between text-sub">
-                  <span>Subtotal</span>
+                  <span>{t("mkt_checkout_subtotal", "Subtotal")}</span>
                   <span className="tabular-nums text-ink font-medium">{formatIDR(subtotal)}</span>
                 </div>
                 <div className="flex justify-between text-sub">
-                  <span>Ongkos Kirim</span>
+                  <span>{t("mkt_checkout_shipping", "Ongkos Kirim")}</span>
                   <span className="tabular-nums text-ink font-medium">
-                    {deliveryFee === 0 ? "Gratis" : formatIDR(deliveryFee)}
+                    {deliveryFee === 0 ? t("mkt_free_label", "Gratis") : formatIDR(deliveryFee)}
                   </span>
                 </div>
                 {voucherDiscount > 0 && (
                   <div className="flex justify-between text-emerald-600 dark:text-emerald-400 font-semibold">
-                    <span>Diskon ({appliedVoucher?.code})</span>
+                    <span>{t("mkt_checkout_discount", "Diskon")} ({appliedVoucher?.code})</span>
                     <span className="tabular-nums">-{formatIDR(voucherDiscount)}</span>
                   </div>
                 )}
                 {platformFee > 0 && (
                   <div className="flex justify-between text-sub">
-                    <span>Biaya Layanan ({feePct}%)</span>
+                    <span>{t("mkt_checkout_service_fee", "Biaya Layanan")} ({feePct}%)</span>
                     <span className="tabular-nums text-ink font-medium">{formatIDR(platformFee)}</span>
                   </div>
                 )}
                 <div className="flex justify-between border-t pt-2 text-sm font-extrabold text-ink">
-                  <span>Total Bayar</span>
+                  <span>{t("mkt_checkout_total_pay", "Total Bayar")}</span>
                   <span className="tabular-nums text-brand">{formatIDR(totalAmount)}</span>
                 </div>
               </div>
@@ -965,7 +998,7 @@ export function CheckoutDialog({
               className="w-full h-11 rounded-xl bg-brand text-white text-xs sm:text-sm font-bold shadow-sm hover:opacity-95 disabled:opacity-50 cursor-pointer"
               data-testid="checkout-submit-btn"
             >
-              {submitting ? "Membuat Pesanan..." : paymentMethod === "cod" ? "Buat Pesanan COD" : "Lanjut Bayar Sekarang"}
+              {submitting ? t("mkt_checkout_creating", "Membuat Pesanan...") : paymentMethod === "cod" ? t("mkt_checkout_submit_cod", "Buat Pesanan COD") : t("mkt_checkout_submit_pay", "Lanjut Bayar Sekarang")}
             </button>
           </div>
         </form>
@@ -975,16 +1008,28 @@ export function CheckoutDialog({
 }
 
 export function OrderReviewModal({ order, onClose, onSubmitted }) {
+  const { t } = useApp();
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    if (order) {
-      setRating(5);
-      setComment("");
-    }
-  }, [order]);
+  const reviewDraftValue = useMemo(() => ({ rating, comment }), [rating, comment]);
+  const { clearDraft: clearReviewDraft } = useDraftPersistence({
+    scopeKey: order?.id ? `marketplace:review:${order.id}` : null,
+    enabled: Boolean(order?.id),
+    value: reviewDraftValue,
+    isDirty: (v) => Boolean(String(v?.comment || "").trim() || Number(v?.rating || 5) !== 5),
+    onRestore: (saved) => {
+      const v = saved?.value;
+      if (v && typeof v === "object") {
+        setRating(Number(v.rating || 5));
+        setComment(typeof v.comment === "string" ? v.comment : "");
+      } else {
+        setRating(5);
+        setComment("");
+      }
+    },
+  });
 
   if (!order) return null;
 
@@ -992,6 +1037,7 @@ export function OrderReviewModal({ order, onClose, onSubmitted }) {
     e.preventDefault();
     const cleanRating = Math.max(1, Math.min(5, Math.round(Number(rating || 5))));
     const cleanComment = String(comment || "").trim();
+    clearReviewDraft();
     // 0ms optimistic update
     onSubmitted?.({
       orderId: order.id,
@@ -999,14 +1045,14 @@ export function OrderReviewModal({ order, onClose, onSubmitted }) {
       comment: cleanComment,
     });
     onClose();
-    toast.success("Terima kasih atas ulasan Anda!");
+    toast.success(t("mkt_review_thanks_toast", "Terima kasih atas ulasan Anda!"));
 
     setSaving(true);
     try {
       await api.post(`/marketplace/orders/${order.id}/review`, { rating: cleanRating, comment: cleanComment });
       onSubmitted?.();
     } catch (err) {
-      toast.error(errMsg(err, "Gagal mengirim ulasan"));
+      toast.error(errMsg(err, t("mkt_review_err", "Gagal mengirim ulasan")));
     } finally {
       setSaving(false);
     }
@@ -1016,7 +1062,7 @@ export function OrderReviewModal({ order, onClose, onSubmitted }) {
     <Dialog open={Boolean(order)} onOpenChange={(v) => !v && onClose()}>
       <DialogContent className="max-w-md p-5 bg-surface rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800">
         <DialogHeader className="text-left">
-          <DialogTitle className="text-base font-extrabold text-ink">Beri Ulasan Pesanan</DialogTitle>
+          <DialogTitle className="text-base font-extrabold text-ink">{t("mkt_review_modal_title", "Beri Ulasan Pesanan")}</DialogTitle>
           <DialogDescription className="text-xs text-sub">
             {order.order_number} · {order.items?.[0]?.title}
           </DialogDescription>
@@ -1029,7 +1075,7 @@ export function OrderReviewModal({ order, onClose, onSubmitted }) {
                 type="button"
                 onClick={() => setRating(star)}
                 className="p-1 cursor-pointer transition-transform hover:scale-110"
-                aria-label={`${star} bintang`}
+                aria-label={`${star} ${t("mkt_review_star_aria", "bintang")}`}
               >
                 <Star
                   size={28}
@@ -1042,7 +1088,7 @@ export function OrderReviewModal({ order, onClose, onSubmitted }) {
             rows={3}
             value={comment}
             onChange={(e) => setComment(e.target.value)}
-            placeholder="Bagaimana kualitas barang atau pelayanan rekan Anda?"
+            placeholder={t("mkt_review_comment_placeholder", "Bagaimana kualitas barang atau pelayanan rekan Anda?")}
             className="w-full rounded-xl border bg-surface2 p-3 text-xs outline-none focus:border-brand resize-none"
           />
           <DialogFooter className="flex gap-2 justify-end">
@@ -1051,14 +1097,14 @@ export function OrderReviewModal({ order, onClose, onSubmitted }) {
               onClick={onClose}
               className="h-9 rounded-xl border bg-surface px-4 text-xs font-semibold text-sub"
             >
-              Batal
+              {t("mkt_cancel_btn", "Batal")}
             </button>
             <button
               type="submit"
               disabled={saving}
               className="h-9 rounded-xl bg-brand px-4 text-xs font-bold text-white cursor-pointer"
             >
-              {saving ? "Mengirim..." : "Kirim Ulasan"}
+              {saving ? t("mkt_sending", "Mengirim...") : t("mkt_review_submit_btn", "Kirim Ulasan")}
             </button>
           </DialogFooter>
         </form>

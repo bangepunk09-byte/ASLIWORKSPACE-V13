@@ -20,11 +20,11 @@ export default function CreatePollDialog({ open, onOpenChange, conversationId, o
     const cleanQ = q.trim();
     const cleanOpts = opts.map((x) => x.trim()).filter(Boolean);
     if (!cleanQ) {
-      toast.error("Pertanyaan polling wajib diisi");
+      toast.error(tr("poll_err_question", "Pertanyaan polling wajib diisi"));
       return;
     }
     if (cleanOpts.length < 2) {
-      toast.error("Masukkan minimal 2 pilihan jawaban");
+      toast.error(tr("poll_err_min_options", "Masukkan minimal 2 pilihan jawaban"));
       return;
     }
 
@@ -97,7 +97,7 @@ export default function CreatePollDialog({ open, onOpenChange, conversationId, o
         if (realMsg) {
           onCreated?.(realMsg, tempMsgId);
         }
-        toast.success("Polling berhasil dibuat");
+        toast.success(tr("poll_created_ok", "Polling berhasil dibuat"));
       }
     } catch (e) {
       toast.error(errMsg(e));

@@ -36,6 +36,8 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
+import { useDraftPersistence } from "../hooks/useDraft";
+import { readDraft } from "../lib/draftStorage";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, AvatarStack, PageHeader, Empty, AccentButton, GhostButton, ExpandWidthButton } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
@@ -84,6 +86,36 @@ export function DriveShortcutDialog({
   const [allowedUserIds, setAllowedUserIds] = useState([]);
   const [memberSearch, setMemberSearch] = useState("");
 
+  const dirScopeKey = initialData?.id ? `directory:edit:${initialData.id}` : "directory:create";
+  const dirDraftObj = useMemo(
+    () => ({ name, driveInput, description, category, customCategory, badge }),
+    [name, driveInput, description, category, customCategory, badge]
+  );
+
+  const { clearDraft: clearDirDraft } = useDraftPersistence({
+    scopeKey: open ? dirScopeKey : null,
+    userId: me?.user_id,
+    value: dirDraftObj,
+    enabled: Boolean(open && me?.user_id),
+    isDirty: (v) =>
+      isEdit
+        ? v.name !== (initialData?.name || "") ||
+          v.driveInput !== (initialData?.drive_url || initialData?.drive_folder_id || "") ||
+          v.description !== (initialData?.description || "") ||
+          v.badge !== (initialData?.badge || "Google Drive")
+        : Boolean(String(v.name || "").trim() || String(v.driveInput || "").trim() || String(v.description || "").trim()),
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        if (typeof saved.value.name === "string") setName(saved.value.name);
+        if (typeof saved.value.driveInput === "string") setDriveInput(saved.value.driveInput);
+        if (typeof saved.value.description === "string") setDescription(saved.value.description);
+        if (typeof saved.value.category === "string") setCategory(saved.value.category);
+        if (typeof saved.value.customCategory === "string") setCustomCategory(saved.value.customCategory);
+        if (typeof saved.value.badge === "string") setBadge(saved.value.badge);
+      }
+    },
+  });
+
   useEffect(() => {
     if (!open) return;
     if (initialData) {
@@ -128,8 +160,17 @@ export function DriveShortcutDialog({
       setAllowedDepartments(me?.department ? [me.department] : []);
       setAllowedUserIds(me?.user_id ? [me.user_id] : ["user_admin1"]);
     }
+    const saved = readDraft(dirScopeKey, { userId: me?.user_id });
+    if (saved?.value && typeof saved.value === "object") {
+      if (typeof saved.value.name === "string") setName(saved.value.name);
+      if (typeof saved.value.driveInput === "string") setDriveInput(saved.value.driveInput);
+      if (typeof saved.value.description === "string") setDescription(saved.value.description);
+      if (typeof saved.value.category === "string") setCategory(saved.value.category);
+      if (typeof saved.value.customCategory === "string") setCustomCategory(saved.value.customCategory);
+      if (typeof saved.value.badge === "string") setBadge(saved.value.badge);
+    }
     setMemberSearch("");
-  }, [open, initialData, me, divisions]);
+  }, [open, initialData, me, divisions, dirScopeKey]);
 
   const humanUsers = useMemo(
     () =>
@@ -200,6 +241,7 @@ export function DriveShortcutDialog({
       allowed_departments: allowedDepartments,
       allowed_user_ids: finalUserIds
     });
+    clearDirDraft();
     onOpenChange(false);
   };
 

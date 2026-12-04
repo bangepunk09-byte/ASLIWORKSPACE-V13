@@ -21,6 +21,7 @@ import {
   scheduleJsonStorageWrite,
   cancelScheduledStorageWrite,
 } from "../lib/workspaceCaches";
+import { setDraftActiveUserId, flushAllDrafts } from "../lib/draftStorage";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
 import { preloadAllRoutes } from "../lib/routePreload";
 import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
@@ -126,12 +127,14 @@ export function AppProvider({ children }) {
         const parsed = JSON.parse(cached);
         if (parsed && parsed.user?.user_id) {
           setAuthUserId(parsed.user.user_id);
+          setDraftActiveUserId(parsed.user.user_id);
           setAuthToken(parsed.token || null);
           return parsed;
         }
       }
     } catch {}
     setAuthUserId(null);
+    setDraftActiveUserId(null);
     setAuthToken(null);
     return null;
   });
@@ -180,6 +183,7 @@ export function AppProvider({ children }) {
     sessionRef.current = next;
     cancelScheduledStorageWrite(roomStorageKey("circle_session_cache", rid));
     setAuthUserId(nextUid);
+    setDraftActiveUserId(nextUid);
     setAuthToken(next?.token || null);
 
     try {
@@ -725,7 +729,7 @@ export function AppProvider({ children }) {
           scheduleJsonStorageWrite(roomStorageKey("circle_meetings_cache", rid), bootData.meetings);
         }
         if (Array.isArray(bootData.notes)) {
-          scheduleJsonStorageWrite(`circle_notes_cache_${currentUid}`, bootData.notes);
+          scheduleJsonStorageWrite(roomStorageKey(`circle_notes_cache_${currentUid || "anon"}`, rid), bootData.notes);
           scheduleJsonStorageWrite(roomStorageKey(`circle_sticky_notes_v1_${currentUid}`, rid), bootData.notes);
           scheduleJsonStorageWrite(roomStorageKey("circle_sticky_notes_v1", rid), bootData.notes);
         }
@@ -1986,6 +1990,7 @@ export function AppProvider({ children }) {
   }, [setSession]);
 
   const logout = useCallback(async () => {
+    flushAllDrafts();
     await api.post("/auth/logout").catch(() => {});
     clearChatCache();
     clearCachedSalesOverview();

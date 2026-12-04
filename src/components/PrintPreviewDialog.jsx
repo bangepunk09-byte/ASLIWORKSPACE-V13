@@ -17,7 +17,7 @@ export default function PrintPreviewDialog({
   mode = "list", // "list" | "detail"
   tasks = [],
   task = null,
-  boardName = "Semua Board",
+  boardName = "Board Tugas",
   view = "list",
   reportMode = "checkpoint",
   userMap = {},

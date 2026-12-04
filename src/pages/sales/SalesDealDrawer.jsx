@@ -55,18 +55,22 @@ import { playSound } from "../../lib/sound";
 import { getAccessToken } from "../../lib/auth";
 import { createEvent, extractMeetUrlFromEvent } from "../../lib/calendar";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
+import { useDraftPersistence, useDraftText } from "../../hooks/useDraft";
+import { readDraft } from "../../lib/draftStorage";
 import {
   SALES_STAGES,
   STAGE_MAP,
   BOTTLENECK_OPTIONS,
   BOTTLENECK_MAP,
   mergeBottleneckOptions,
-  LEGAL_STATUS_OPTIONS,
-  LEGAL_POSITION_OPTIONS,
-  INVOICE_STATUS_OPTIONS,
-  FOLLOWUP_QUICK_PRESETS,
-  REMIND_BEFORE_OPTIONS,
-  REPEAT_REMINDER_OPTIONS,
+  getLocalizedSalesStages,
+  getLocalizedBottleneckOptions,
+  getLocalizedLegalStatusOptions,
+  getLocalizedLegalPositionOptions,
+  getLocalizedInvoiceStatusOptions,
+  getLocalizedFollowupPresets,
+  getLocalizedRemindBeforeOptions,
+  getLocalizedRepeatReminderOptions,
   addDaysIsoDate,
   formatIdrCurrency,
   parseIdrDigits,
@@ -248,6 +252,7 @@ function SyncedTaskPreviewField({
   onCloseDrawer,
   isCreate,
 }) {
+  const { t: tr } = useApp();
   const safeUrl = normalizeExplicitLinkInput(previewUrl) || normalizeSafeHttpUrl(previewUrl);
   return (
     <div>
@@ -257,7 +262,7 @@ function SyncedTaskPreviewField({
           <Link
             to={`/tasks?task=${taskId}`}
             onClick={() => onCloseDrawer?.()}
-            title={`Buka card tugas ${taskKey}`}
+            title={tr("sales_drawer_open_task_tooltip", "Buka card tugas {key}").replace("{key}", taskKey)}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-bold text-sub transition hover:bg-surface2 hover:text-brand"
           >
             <span>{taskKey}</span>
@@ -275,7 +280,7 @@ function SyncedTaskPreviewField({
               rel="noopener noreferrer"
               className="inline-flex h-8 shrink-0 items-center gap-1 rounded-full border border-border bg-surface2/60 px-3 text-[11px] font-bold text-ink transition hover:border-brand/40 hover:text-brand"
             >
-              Buka Link
+              {tr("sales_drawer_btn_open_link", "Buka Link")}
               <ArrowUpRight className="h-3 w-3" />
             </a>
             {waDocUrl && (
@@ -284,8 +289,14 @@ function SyncedTaskPreviewField({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => onSendDocument?.("whatsapp", safeUrl)}
-                title={`Kirim ${docLabel} ke Klien via WhatsApp (otomatis ubah posisi ke Di Klien)`}
-                aria-label={`Kirim ${docLabel} ke Klien via WhatsApp`}
+                title={tr(
+                  "sales_drawer_send_wa_doc_tooltip",
+                  "Kirim {doc} ke Klien via WhatsApp (otomatis ubah posisi ke Di Klien)"
+                ).replace("{doc}", docLabel)}
+                aria-label={tr("sales_drawer_send_wa_doc_aria", "Kirim {doc} ke Klien via WhatsApp").replace(
+                  "{doc}",
+                  docLabel
+                )}
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-emerald-200 bg-emerald-50 text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-900/50"
               >
                 <MessageCircle className="h-4 w-4" />
@@ -295,8 +306,14 @@ function SyncedTaskPreviewField({
               <a
                 href={mailDocUrl}
                 onClick={() => onSendDocument?.("email", safeUrl)}
-                title={`Kirim ${docLabel} ke Klien via Email (otomatis ubah posisi ke Di Klien)`}
-                aria-label={`Kirim ${docLabel} ke Klien via Email`}
+                title={tr(
+                  "sales_drawer_send_email_doc_tooltip",
+                  "Kirim {doc} ke Klien via Email (otomatis ubah posisi ke Di Klien)"
+                ).replace("{doc}", docLabel)}
+                aria-label={tr("sales_drawer_send_email_doc_aria", "Kirim {doc} ke Klien via Email").replace(
+                  "{doc}",
+                  docLabel
+                )}
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-200 bg-sky-50 text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/60 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-900/50"
               >
                 <Mail className="h-4 w-4" />
@@ -309,10 +326,19 @@ function SyncedTaskPreviewField({
           <Link2 className="h-3.5 w-3.5 shrink-0 opacity-60" />
           <span>
             {taskId
-              ? `Belum ada link di bagian Preview card tugas ${teamLabel}`
+              ? tr(
+                  "sales_drawer_preview_empty_linked",
+                  "Belum ada link di bagian Preview card tugas {team}"
+                ).replace("{team}", teamLabel)
               : isCreate
-              ? `Otomatis tersinkronisasi dari Preview card tugas ${teamLabel} setelah deal dibuat`
-              : `Otomatis muncul saat ${teamLabel} menambahkan link di Preview card tugas`}
+              ? tr(
+                  "sales_drawer_preview_empty_create",
+                  "Otomatis tersinkronisasi dari Preview card tugas {team} setelah deal dibuat"
+                ).replace("{team}", teamLabel)
+              : tr(
+                  "sales_drawer_preview_empty_unlinked",
+                  "Otomatis muncul saat {team} menambahkan link di Preview card tugas"
+                ).replace("{team}", teamLabel)}
           </span>
         </div>
       )}
@@ -328,12 +354,21 @@ function AutoAssignedPicField({
   pendingCount = 0,
   isCreate = false,
 }) {
+  const { t: tr } = useApp();
   const pics = Array.isArray(acceptedPics) ? acceptedPics : [];
   const pendingText =
     pendingCount > 0
-      ? `Menunggu ${teamLabel} (${pendingCount} diundang)`
-      : `Menunggu konfirmasi ${teamLabel}`;
-  const emptyText = `Otomatis terisi saat ${teamLabel} terima tugas`;
+      ? tr("sales_drawer_pic_waiting_count", "Menunggu {team} ({count} diundang)")
+          .replace("{team}", teamLabel)
+          .replace("{count}", String(pendingCount))
+      : tr("sales_drawer_pic_waiting_confirm", "Menunggu konfirmasi {team}").replace(
+          "{team}",
+          teamLabel
+        );
+  const emptyText = tr("sales_drawer_pic_auto_fill", "Otomatis terisi saat {team} terima tugas").replace(
+    "{team}",
+    teamLabel
+  );
 
   return (
     <div>
@@ -351,7 +386,7 @@ function AutoAssignedPicField({
           ))}
           {pendingCount > 0 && (
             <span className="inline-flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-sub">
-              · {pendingCount} menunggu
+              · {pendingCount} {tr("sales_drawer_pic_waiting_suffix", "menunggu")}
             </span>
           )}
         </div>
@@ -404,8 +439,12 @@ function ReviewFeedbackComposer({
   onSend,
   onApprove,
   onCloseDrawer,
+  draftScopeKey = null,
 }) {
-  const [draft, setDraft] = useState("");
+  const { t: tr } = useApp();
+  const [draft, setDraft, clearFeedbackDraft] = useDraftText(draftScopeKey, "", {
+    enabled: Boolean(draftScopeKey && !isCreate),
+  });
   const textareaRef = useRef(null);
   const listEndRef = useRef(null);
 
@@ -429,6 +468,7 @@ function ReviewFeedbackComposer({
     if (!clean || sending || approving || isCreate) return;
     const ok = await onSend?.(clean);
     if (ok) {
+      clearFeedbackDraft();
       setDraft("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "84px";
@@ -444,6 +484,7 @@ function ReviewFeedbackComposer({
     const clean = draft.trim();
     const ok = await onApprove?.(clean);
     if (ok && clean) {
+      clearFeedbackDraft();
       setDraft("");
       if (textareaRef.current) {
         textareaRef.current.style.height = "84px";
@@ -457,7 +498,7 @@ function ReviewFeedbackComposer({
         <label className="text-xs font-semibold text-sub">{label}</label>
         {!isCreate && items.length > 0 && (
           <span className="text-[11px] font-semibold text-sub tabular-nums">
-            {items.length} feedback terkirim
+            {items.length} {tr("sales_drawer_feedback_count", "feedback terkirim")}
           </span>
         )}
       </div>
@@ -468,7 +509,9 @@ function ReviewFeedbackComposer({
           {hasLegacyOnly ? (
             <div className="rounded-lg border border-border/70 bg-surface2/45 px-3 py-2">
               <div className="mb-1 flex items-center justify-between gap-2">
-                <span className="text-[11px] font-bold text-sub">Catatan sebelumnya</span>
+                <span className="text-[11px] font-bold text-sub">
+                  {tr("sales_drawer_prev_note", "Catatan sebelumnya")}
+                </span>
               </div>
               <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-ink">
                 {legacyNote}
@@ -483,14 +526,17 @@ function ReviewFeedbackComposer({
                 <div className="mb-1 flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="truncate text-[11px] font-bold text-ink">
-                      {item.author_name || "Tim Sales"}
+                      {item.author_name || tr("sales_team_sales", "Tim Sales")}
                     </span>
                     {item.task_id && item.task_key && (
                       <Link
                         to={`/tasks?task=${item.task_id}`}
                         onClick={() => onCloseDrawer?.()}
                         className="inline-flex shrink-0 items-center gap-0.5 rounded bg-brand/10 px-1.5 py-0.5 text-[10px] font-bold text-brand hover:bg-brand/15"
-                        title={`Terkirim ke komentar ${item.task_key}`}
+                        title={tr("sales_drawer_feedback_sent_comment", "Terkirim ke komentar {key}").replace(
+                          "{key}",
+                          item.task_key
+                        )}
                       >
                         <span>{item.task_key}</span>
                         <ArrowUpRight className="h-2.5 w-2.5" />
@@ -538,10 +584,13 @@ function ReviewFeedbackComposer({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 bg-surface2/35 px-3 py-2">
           <span className="text-[11px] font-medium text-sub">
             {isCreate ? (
-              `Setelah deal disimpan, pesan bisa langsung dikirim ke komentar card & notifikasi ${teamLabel}`
+              tr(
+                "sales_drawer_feedback_create_hint",
+                "Setelah deal disimpan, pesan bisa langsung dikirim ke komentar card & notifikasi {team}"
+              ).replace("{team}", teamLabel)
             ) : taskKey ? (
               <>
-                Masuk ke komentar{" "}
+                {tr("sales_drawer_feedback_into_comment", "Masuk ke komentar")}{" "}
                 {taskId ? (
                   <Link
                     to={`/tasks?task=${taskId}`}
@@ -553,10 +602,18 @@ function ReviewFeedbackComposer({
                 ) : (
                   <span className="font-bold text-ink">{taskKey}</span>
                 )}{" "}
-                & notifikasi {teamLabel} · Ctrl+Enter revisi
+                & {tr("sales_drawer_feedback_notif_hint", "notifikasi {team} · Ctrl+Enter revisi").replace(
+                  "{team}",
+                  teamLabel
+                )}
               </>
             ) : (
-              `Kirim notifikasi ke ${teamLabel} (buat card ${docLabel} agar otomatis masuk komentar)`
+              tr(
+                "sales_drawer_feedback_unlinked_hint",
+                "Kirim notifikasi ke {team} (buat card {doc} agar otomatis masuk komentar)"
+              )
+                .replace("{team}", teamLabel)
+                .replace("{doc}", docLabel)
             )}
           </span>
           {!isCreate && (
@@ -568,7 +625,7 @@ function ReviewFeedbackComposer({
                 className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-bold text-white shadow-xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >
                 <Send className="h-3.5 w-3.5 shrink-0" />
-                <span>{sending ? "Mengirim..." : "Revisi"}</span>
+                <span>{sending ? tr("sales_drawer_sending", "Mengirim...") : tr("sales_drawer_btn_revision", "Revisi")}</span>
               </button>
               <button
                 type="button"
@@ -582,7 +639,11 @@ function ReviewFeedbackComposer({
               >
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                 <span>
-                  {approving ? "Menyimpan..." : isApproved ? "Approved" : "Approve"}
+                  {approving
+                    ? tr("common_saving", "Menyimpan...")
+                    : isApproved
+                    ? tr("sales_drawer_btn_approved", "Approved")
+                    : tr("sales_drawer_btn_approve", "Approve")}
                 </span>
               </button>
             </div>
@@ -646,11 +707,24 @@ export default function SalesDealDrawer({
   const [autoScheduleOnSave, setAutoScheduleOnSave] = useState(false);
   const [quickMeetingTouchedTitle, setQuickMeetingTouchedTitle] = useState(false);
 
+  const localizedStages = useMemo(() => getLocalizedSalesStages(tr), [tr]);
+  const localizedStageMap = useMemo(
+    () => Object.fromEntries(localizedStages.map((s) => [s.key, s])),
+    [localizedStages]
+  );
+  const localizedBaseBottlenecks = useMemo(() => getLocalizedBottleneckOptions(tr), [tr]);
+  const localizedLegalStatuses = useMemo(() => getLocalizedLegalStatusOptions(tr), [tr]);
+  const localizedLegalPositions = useMemo(() => getLocalizedLegalPositionOptions(tr), [tr]);
+  const localizedInvoiceStatuses = useMemo(() => getLocalizedInvoiceStatusOptions(tr), [tr]);
+  const localizedFollowupPresets = useMemo(() => getLocalizedFollowupPresets(tr), [tr]);
+  const localizedRemindBeforeOpts = useMemo(() => getLocalizedRemindBeforeOptions(tr), [tr]);
+  const localizedRepeatReminderOpts = useMemo(() => getLocalizedRepeatReminderOptions(tr), [tr]);
+
   const mergedBottleneckOptions = useMemo(() => {
-    const combined = mergeBottleneckOptions([
-      ...(Array.isArray(customBottlenecks) ? customBottlenecks : []),
-      ...localCustomBottlenecks,
-    ]);
+    const combined = mergeBottleneckOptions(
+      [...(Array.isArray(customBottlenecks) ? customBottlenecks : []), ...localCustomBottlenecks],
+      localizedBaseBottlenecks
+    );
     if (
       form.bottleneck_type &&
       form.bottleneck_type !== "none" &&
@@ -664,7 +738,13 @@ export default function SalesDealDrawer({
       });
     }
     return combined;
-  }, [customBottlenecks, localCustomBottlenecks, form.bottleneck_type, deal?.bottleneck_label]);
+  }, [
+    customBottlenecks,
+    localCustomBottlenecks,
+    localizedBaseBottlenecks,
+    form.bottleneck_type,
+    deal?.bottleneck_label,
+  ]);
 
   const mergedBottleneckMap = useMemo(
     () => ({
@@ -718,13 +798,16 @@ export default function SalesDealDrawer({
     }
     if (others.length > 0) {
       groups.push({
-        label: primaryTeam.length > 0 ? "Anggota Lainnya" : "Semua Anggota",
+        label:
+          primaryTeam.length > 0
+            ? tr("sales_drawer_group_others", "Anggota Lainnya")
+            : tr("sales_drawer_group_all", "Semua Anggota"),
         options: others.map(formatOpt),
       });
     }
     if (fallbackId && !allList.some((u) => u.user_id === fallbackId)) {
       groups.push({
-        label: "PIC Saat Ini",
+        label: tr("sales_drawer_group_current_pic", "PIC Saat Ini"),
         options: [{ value: fallbackId, label: fallbackName || fallbackId }],
       });
     }
@@ -735,37 +818,80 @@ export default function SalesDealDrawer({
     () =>
       buildPrioritizedGroups(
         salesTeam,
-        "Tim Sales",
+        tr("sales_team_sales", "Tim Sales"),
         allHumans,
         form.sales_owner_id,
         deal?.sales_owner_name
       ),
-    [salesTeam, allHumans, form.sales_owner_id, deal?.sales_owner_name]
+    [salesTeam, allHumans, form.sales_owner_id, deal?.sales_owner_name, tr]
   );
 
   const legalSelectGroups = useMemo(
     () =>
       buildPrioritizedGroups(
         legalTeam,
-        "Tim Legal",
+        tr("sales_team_legal", "Tim Legal"),
         allHumans,
         form.legal_pic_id,
         deal?.legal_pic_name
       ),
-    [legalTeam, allHumans, form.legal_pic_id, deal?.legal_pic_name]
+    [legalTeam, allHumans, form.legal_pic_id, deal?.legal_pic_name, tr]
   );
 
   const financeSelectGroups = useMemo(
     () =>
       buildPrioritizedGroups(
         financeTeam,
-        "Tim Finance",
+        tr("sales_team_finance", "Tim Finance"),
         allHumans,
         form.finance_pic_id,
         deal?.finance_pic_name
       ),
-    [financeTeam, allHumans, form.finance_pic_id, deal?.finance_pic_name]
+    [financeTeam, allHumans, form.finance_pic_id, deal?.finance_pic_name, tr]
   );
+
+  const dealDraftScope = deal?.id ? `sales:deal:edit:${deal.id}` : "sales:deal:new";
+  const dealFreshBaseline = useMemo(
+    () =>
+      deal?.id
+        ? buildDrawerFormFromDeal(deal, {
+            me,
+            salesTeam,
+            legalTeam,
+            financeTeam,
+            allHumans,
+          })
+        : null,
+    [deal, me, salesTeam, legalTeam, financeTeam, allHumans]
+  );
+
+  const { clearDraft: clearDealDraft } = useDraftPersistence({
+    scopeKey: open ? dealDraftScope : null,
+    userId: me?.user_id,
+    value: form,
+    enabled: Boolean(open && me?.user_id),
+    baselineValue: deal?.id ? dealFreshBaseline : undefined,
+    isDirty: (v) => {
+      if (!v || typeof v !== "object") return false;
+      if (deal?.id) return dirtyFieldsRef.current.size > 0;
+      return Boolean(
+        String(v.company_name || "").trim() ||
+          String(v.client_pic_name || "").trim() ||
+          String(v.client_pic_email || "").trim() ||
+          String(v.product_interest || "").trim() ||
+          String(v.client_message || "").trim() ||
+          String(v.next_action || "").trim() ||
+          String(v.notes || "").trim() ||
+          String(v.bottleneck_note || "").trim()
+      );
+    },
+    onRestore: (saved) => {
+      if (saved?.value && typeof saved.value === "object") {
+        Object.keys(saved.value).forEach((k) => dirtyFieldsRef.current.add(k));
+        setForm((prev) => ({ ...prev, ...saved.value }));
+      }
+    },
+  });
 
   useEffect(() => {
     if (!open) {
@@ -788,25 +914,34 @@ export default function SalesDealDrawer({
     if (isNewSession) {
       activeSessionRef.current = sessionKey;
       dirtyFieldsRef.current.clear();
+      const savedDraft = readDraft(dealDraftScope, { userId: me?.user_id });
+      const hydrated = savedDraft?.value && typeof savedDraft.value === "object"
+        ? { ...fresh, ...savedDraft.value }
+        : fresh;
+      if (savedDraft?.value && typeof savedDraft.value === "object") {
+        Object.keys(savedDraft.value).forEach((k) => {
+          if (savedDraft.value[k] !== fresh[k]) dirtyFieldsRef.current.add(k);
+        });
+      }
       setActiveTab(initialTab || "utama");
       setJustAssignedKinds({});
       setLocalApprovedTargets({});
       setLocalFeedbackLogs({ nda: null, pks: null, invoice: null });
-      setForm(fresh);
+      setForm(hydrated);
       setCreatedQuickMeeting(null);
       setQuickMeetingSearch("");
       setQuickMeetingTouchedTitle(false);
       setQuickMeeting({
-        title: fresh.company_name ? `Meeting Awal — ${fresh.company_name}` : "Meeting Awal Klien",
-        date: fresh.next_action_date || addDaysIsoDate(1),
+        title: hydrated.company_name ? `Meeting Awal — ${hydrated.company_name}` : "Meeting Awal Klien",
+        date: hydrated.next_action_date || addDaysIsoDate(1),
         start_time: "10:00",
         end_time: "11:00",
         location_type: "online",
         location: "Google Meet",
-        attendee_ids: Array.from(new Set([me?.user_id, fresh.sales_owner_id].filter(Boolean))),
-        include_client_email: Boolean(String(fresh.client_pic_email || "").trim()),
+        attendee_ids: Array.from(new Set([me?.user_id, hydrated.sales_owner_id].filter(Boolean))),
+        include_client_email: Boolean(String(hydrated.client_pic_email || "").trim()),
       });
-      setAutoScheduleOnSave(Boolean(!deal?.id && fresh.stage === "initial_meeting"));
+      setAutoScheduleOnSave(Boolean(!deal?.id && hydrated.stage === "initial_meeting"));
 
       if (deal?.id && fresh.stage === "initial_meeting") {
         api
@@ -861,7 +996,10 @@ export default function SalesDealDrawer({
     });
   }, [open, deal, me, salesTeam, legalTeam, financeTeam, allHumans]);
 
-  const stageMeta = useMemo(() => STAGE_MAP[form.stage] || SALES_STAGES[0], [form.stage]);
+  const stageMeta = useMemo(
+    () => localizedStageMap[form.stage] || localizedStages[0],
+    [localizedStageMap, localizedStages, form.stage]
+  );
   const stageChanged = Boolean(deal?.id && deal.stage !== form.stage);
 
   const setField = (key, val) => {
@@ -953,9 +1091,18 @@ export default function SalesDealDrawer({
       clearCachedSalesOverview(me?.user_id);
       setCustomBnDraft("");
       setShowCustomBnInput(false);
-      toast.success(`Kategori hambatan "${created?.label || clean}" ditambahkan`);
+      toast.success(
+        tr("sales_drawer_toast_custom_bn_added", 'Kategori hambatan "{label}" ditambahkan').replace(
+          "{label}",
+          created?.label || clean
+        )
+      );
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal menambahkan hambatan custom");
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_toast_custom_bn_fail", "Gagal menambahkan hambatan custom")
+      );
     } finally {
       setSavingCustomBn(false);
     }
@@ -1082,7 +1229,12 @@ export default function SalesDealDrawer({
     setAutoScheduleOnSave(false);
     playSound("meeting");
     if (!silentToast) {
-      toast.success(`Jadwal "${savedMeeting.title}" otomatis ditambahkan ke Jadwal`);
+      toast.success(
+        tr("sales_drawer_toast_meeting_added", 'Jadwal "{title}" otomatis ditambahkan ke Jadwal').replace(
+          "{title}",
+          savedMeeting.title
+        )
+      );
     }
     return savedMeeting;
   };
@@ -1090,14 +1242,18 @@ export default function SalesDealDrawer({
   const handleQuickCreateInitialMeeting = async () => {
     if (creatingQuickMeeting) return;
     if (!String(quickMeeting.title || "").trim() && !String(form.company_name || "").trim()) {
-      toast.error("Judul meeting wajib diisi terlebih dahulu");
+      toast.error(tr("sales_drawer_err_meeting_title", "Judul meeting wajib diisi terlebih dahulu"));
       return;
     }
     setCreatingQuickMeeting(true);
     try {
       await runCreateQuickMeeting({ targetDealId: deal?.id || null, silentToast: false });
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal membuat jadwal meeting");
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_err_meeting_create", "Gagal membuat jadwal meeting")
+      );
     } finally {
       setCreatingQuickMeeting(false);
     }
@@ -1106,22 +1262,27 @@ export default function SalesDealDrawer({
   const handleSave = async (e) => {
     e?.preventDefault?.();
     if (!String(form.company_name || "").trim()) {
-      toast.error("Nama perusahaan wajib diisi");
+      toast.error(tr("sales_drawer_err_company_required", "Nama perusahaan wajib diisi"));
       setActiveTab("utama");
       return;
     }
     if (!String(form.client_pic_name || "").trim()) {
-      toast.error("Nama PIC klien wajib diisi");
+      toast.error(tr("sales_drawer_err_pic_required", "Nama PIC klien wajib diisi"));
       setActiveTab("utama");
       return;
     }
     if (!String(form.product_interest || "").trim()) {
-      toast.error("Produk yang diminati wajib diisi");
+      toast.error(tr("sales_drawer_err_product_required", "Produk yang diminati wajib diisi"));
       setActiveTab("utama");
       return;
     }
     if (form.stage === "closed_lost" && !String(form.lost_reason || "").trim()) {
-      toast.error("Alasan batal (Closed Lost) wajib diisi agar tercatat untuk evaluasi 90 hari");
+      toast.error(
+        tr(
+          "sales_drawer_err_lost_reason_required",
+          "Alasan batal (Closed Lost) wajib diisi agar tercatat untuk evaluasi 90 hari"
+        )
+      );
       setActiveTab("utama");
       return;
     }
@@ -1153,7 +1314,10 @@ export default function SalesDealDrawer({
             silentToast: true,
           });
           if (mtg?.title) {
-            autoMeetingSuffix = ` + Jadwal "${mtg.title}" dibuat`;
+            autoMeetingSuffix = ` + ${tr("sales_drawer_toast_schedule_prefix", "Jadwal")} "${mtg.title}" ${tr(
+              "sales_drawer_toast_created_suffix",
+              "dibuat"
+            )}`;
           }
         } catch {
           // Non-blocking if quick meeting creation failed; deal itself already saved
@@ -1165,7 +1329,10 @@ export default function SalesDealDrawer({
       const deptSummary =
         deptTasks.length > 0
           ? ` + ${deptTasks
-              .map((dt) => `${dt.key || "Task"} → Board ${dt.board_name || "Terkait"}`)
+              .map(
+                (dt) =>
+                  `${dt.key || "Task"} → Board ${dt.board_name || tr("sales_drawer_related_board", "Terkait")}`
+              )
               .join(", ")}`
           : "";
       const taskKey =
@@ -1182,12 +1349,23 @@ export default function SalesDealDrawer({
       toast.success(
         isCreate
           ? taskKey
-            ? `Deal ${form.company_name} ditambahkan & otomatis dibuat Card Tugas (${taskKey}) di Board Sales Pipeline${deptSummary}${autoMeetingSuffix}`
-            : `Deal ${form.company_name} berhasil ditambahkan ke pipeline${deptSummary}${autoMeetingSuffix}`
+            ? `${tr("sales_drawer_toast_deal_added_task", "Deal {company} ditambahkan & otomatis dibuat Card Tugas ({taskKey}) di Board Sales Pipeline")
+                .replace("{company}", form.company_name)
+                .replace("{taskKey}", taskKey)}${deptSummary}${autoMeetingSuffix}`
+            : `${tr("sales_drawer_toast_deal_added", "Deal {company} berhasil ditambahkan ke pipeline").replace(
+                "{company}",
+                form.company_name
+              )}${deptSummary}${autoMeetingSuffix}`
           : taskKey
-            ? `Deal ${form.company_name} & Card Tugas (${taskKey}) berhasil diperbarui${deptSummary}${autoMeetingSuffix}`
-            : `Data deal ${form.company_name} berhasil diperbarui${deptSummary}${autoMeetingSuffix}`
+            ? `${tr("sales_drawer_toast_deal_updated_task", "Deal {company} & Card Tugas ({taskKey}) berhasil diperbarui")
+                .replace("{company}", form.company_name)
+                .replace("{taskKey}", taskKey)}${deptSummary}${autoMeetingSuffix}`
+            : `${tr("sales_drawer_toast_deal_updated", "Data deal {company} berhasil diperbarui").replace(
+                "{company}",
+                form.company_name
+              )}${deptSummary}${autoMeetingSuffix}`
       );
+      clearDealDraft();
       dirtyFieldsRef.current.clear();
       onSaved?.(savedDeal);
       onClose?.();
@@ -1196,7 +1374,11 @@ export default function SalesDealDrawer({
         navigate(`/tasks?task=${taskId}`);
       }
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal menyimpan data deal");
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_err_save_fail", "Gagal menyimpan data deal")
+      );
     } finally {
       setSaving(false);
     }
@@ -1206,7 +1388,9 @@ export default function SalesDealDrawer({
     const note = String(form.bottleneck_note || "").trim();
     const bt = String(form.bottleneck_type || "none");
     if (bt === "none" && !note) {
-      toast.error("Pilih kategori hambatan atau isi detail hambatan terlebih dahulu");
+      toast.error(
+        tr("sales_drawer_err_bn_empty", "Pilih kategori hambatan atau isi detail hambatan terlebih dahulu")
+      );
       return;
     }
 
@@ -1222,7 +1406,7 @@ export default function SalesDealDrawer({
         solved: false,
         created_at: new Date().toISOString(),
         created_by: me?.user_id || "",
-        created_by_name: me?.name || "Anda",
+        created_by_name: me?.name || tr("common_you", "Anda"),
         solved_at: null,
       };
       dirtyFieldsRef.current.add("bottleneck_history");
@@ -1231,7 +1415,12 @@ export default function SalesDealDrawer({
         bottleneck_type: effectiveBt,
         bottleneck_history: [newItem, ...(prev.bottleneck_history || [])],
       }));
-      toast.success(`Catatan hambatan ditambahkan ke checklist tahap ${stageMeta.label}`);
+      toast.success(
+        tr("sales_drawer_toast_bn_added_local", "Catatan hambatan ditambahkan ke checklist tahap {stage}").replace(
+          "{stage}",
+          stageMeta.label
+        )
+      );
       return;
     }
 
@@ -1254,9 +1443,16 @@ export default function SalesDealDrawer({
         }));
         onSaved?.(data.deal);
       }
-      toast.success(`Hambatan tahap ${stageMeta.label} berhasil dicatat ke checklist`);
+      toast.success(
+        tr("sales_drawer_toast_bn_saved", "Hambatan tahap {stage} berhasil dicatat ke checklist").replace(
+          "{stage}",
+          stageMeta.label
+        )
+      );
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal mencatat hambatan");
+      toast.error(
+        err?.response?.data?.detail || err?.message || tr("sales_drawer_err_bn_save", "Gagal mencatat hambatan")
+      );
     } finally {
       setSavingBottleneck(false);
     }
@@ -1283,7 +1479,7 @@ export default function SalesDealDrawer({
               ...it,
               solved: nextSolved,
               solved_at: nextSolved ? new Date().toISOString() : null,
-              solved_by_name: nextSolved ? me?.name || "Anda" : null,
+              solved_by_name: nextSolved ? me?.name || tr("common_you", "Anda") : null,
             }
           : it
       );
@@ -1299,7 +1495,7 @@ export default function SalesDealDrawer({
             ...it,
             solved: nextSolved,
             solved_at: nextSolved ? new Date().toISOString() : null,
-            solved_by_name: nextSolved ? me?.name || "Anda" : null,
+            solved_by_name: nextSolved ? me?.name || tr("common_you", "Anda") : null,
           }
         : it
     );
@@ -1325,9 +1521,17 @@ export default function SalesDealDrawer({
         }));
         onSaved?.(data.deal);
       }
-      toast.success(nextSolved ? "Hambatan ditandai selesai (Solved)" : "Hambatan dibuka kembali");
+      toast.success(
+        nextSolved
+          ? tr("sales_drawer_toast_bn_solved", "Hambatan ditandai selesai (Solved)")
+          : tr("sales_drawer_toast_bn_reopened", "Hambatan dibuka kembali")
+      );
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal memperbarui status hambatan");
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_err_bn_toggle", "Gagal memperbarui status hambatan")
+      );
     } finally {
       setTogglingBnId(null);
     }
@@ -1335,7 +1539,12 @@ export default function SalesDealDrawer({
 
   const handleCreateOneClickTask = async (kind) => {
     if (!deal?.id) {
-      toast.info("Simpan deal baru ini terlebih dahulu (otomatis membuat Card Tugas)");
+      toast.info(
+        tr(
+          "sales_drawer_toast_save_first",
+          "Simpan deal baru ini terlebih dahulu (otomatis membuat Card Tugas)"
+        )
+      );
       return;
     }
     if (
@@ -1392,13 +1601,16 @@ export default function SalesDealDrawer({
       }
 
       const labelMap = {
-        followup: "Card Tugas Follow-Up Sales",
-        legal_nda: "Task NDA",
-        legal_pks: "Task PKS",
-        finance_invoice: "Task Invoice",
-        manager_escalation: "Card Tugas Eskalasi Deal ke Pimpinan",
+        followup: tr("sales_task_kind_followup", "Card Tugas Follow-Up Sales"),
+        legal_nda: tr("sales_task_kind_nda", "Task NDA"),
+        legal_pks: tr("sales_task_kind_pks", "Task PKS"),
+        finance_invoice: tr("sales_task_kind_invoice", "Task Invoice"),
+        manager_escalation: tr("sales_task_kind_escalation", "Card Tugas Eskalasi Deal ke Pimpinan"),
       };
-      const teamLabel = kind === "finance_invoice" ? "Tim Finance" : "Tim Legal";
+      const teamLabel =
+        kind === "finance_invoice"
+          ? tr("sales_team_finance", "Tim Finance")
+          : tr("sales_team_legal", "Tim Legal");
       const defaultBoardName =
         kind === "legal_nda" || kind === "legal_pks"
           ? "Legal"
@@ -1409,17 +1621,35 @@ export default function SalesDealDrawer({
       const keyStr = data?.task?.key ? ` ${data.task.key}` : "";
 
       if (data?.already_assigned) {
-        toast.info(`${labelMap[kind] || "Task"}${keyStr} sudah pernah di-assign ke ${teamLabel}`);
+        toast.info(
+          tr("sales_toast_task_already_assigned", "{label}{key} sudah pernah di-assign ke {team}")
+            .replace("{label}", labelMap[kind] || "Task")
+            .replace("{key}", keyStr)
+            .replace("{team}", teamLabel)
+        );
       } else if (isDeptBroadcast) {
         const invitedCount = Number(data?.invited_count || 0);
         toast.success(
           invitedCount > 0
-            ? `${labelMap[kind]}${keyStr} berhasil di-assign ke ${teamLabel} · ${invitedCount} anggota menerima kartu konfirmasi`
-            : `${labelMap[kind]}${keyStr} berhasil dibuat di Board ${boardName}`
+            ? tr(
+                "sales_toast_task_broadcast_invited",
+                "{label}{key} berhasil di-assign ke {team} · {count} anggota menerima kartu konfirmasi"
+              )
+                .replace("{label}", labelMap[kind])
+                .replace("{key}", keyStr)
+                .replace("{team}", teamLabel)
+                .replace("{count}", String(invitedCount))
+            : tr("sales_toast_task_created_board", "{label}{key} berhasil dibuat di Board {board}")
+                .replace("{label}", labelMap[kind])
+                .replace("{key}", keyStr)
+                .replace("{board}", boardName)
         );
       } else {
         toast.success(
-          `${labelMap[kind] || "Card Tugas"}${keyStr} dikirim ke Board ${boardName}`
+          tr("sales_toast_task_sent_board", "{label}{key} dikirim ke Board {board}")
+            .replace("{label}", labelMap[kind] || "Card Tugas")
+            .replace("{key}", keyStr)
+            .replace("{board}", boardName)
         );
       }
       for (const k of Object.keys(extraPayload)) {
@@ -1427,7 +1657,9 @@ export default function SalesDealDrawer({
       }
       onTaskCreated?.(data);
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal membuat Card Tugas");
+      toast.error(
+        err?.response?.data?.detail || err?.message || tr("sales_err_create_task", "Gagal membuat Card Tugas")
+      );
     } finally {
       setCreatingTaskKind(null);
     }
@@ -1476,19 +1708,38 @@ export default function SalesDealDrawer({
       reloadTasks?.();
 
       const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-      const teamLabel = data?.team_label || (target === "invoice" ? "Tim Finance" : "Tim Legal");
+      const teamLabel =
+        data?.team_label ||
+        (target === "invoice"
+          ? tr("sales_team_finance", "Tim Finance")
+          : tr("sales_team_legal", "Tim Legal"));
       if (data?.task_commented && data?.task_key) {
         toast.success(
-          `Catatan revisi ${docLabel} terkirim ke komentar ${data.task_key} & notifikasi ${teamLabel}`
+          tr(
+            "sales_drawer_toast_feedback_commented",
+            "Catatan revisi {doc} terkirim ke komentar {taskKey} & notifikasi {team}"
+          )
+            .replace("{doc}", docLabel)
+            .replace("{taskKey}", data.task_key)
+            .replace("{team}", teamLabel)
         );
       } else {
         toast.success(
-          `Catatan revisi ${docLabel} tersimpan & notifikasi dikirim ke ${teamLabel}`
+          tr(
+            "sales_drawer_toast_feedback_saved",
+            "Catatan revisi {doc} tersimpan & notifikasi dikirim ke {team}"
+          )
+            .replace("{doc}", docLabel)
+            .replace("{team}", teamLabel)
         );
       }
       return true;
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal mengirim catatan revisi");
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_err_feedback_send", "Gagal mengirim catatan revisi")
+      );
       return false;
     } finally {
       setSendingFeedbackTarget(null);
@@ -1529,17 +1780,35 @@ export default function SalesDealDrawer({
       reloadTasks?.();
 
       const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-      const teamLabel = data?.team_label || (target === "invoice" ? "Tim Finance" : "Tim Legal");
+      const teamLabel =
+        data?.team_label ||
+        (target === "invoice"
+          ? tr("sales_team_finance", "Tim Finance")
+          : tr("sales_team_legal", "Tim Legal"));
       if (data?.task_completed && data?.task_key) {
         toast.success(
-          `${docLabel} di-approve & card ${data.task_key} di ${teamLabel} otomatis pindah ke Done`
+          tr(
+            "sales_drawer_toast_approve_done",
+            "{doc} di-approve & card {taskKey} di {team} otomatis pindah ke Done"
+          )
+            .replace("{doc}", docLabel)
+            .replace("{taskKey}", data.task_key)
+            .replace("{team}", teamLabel)
         );
       } else {
-        toast.success(`${docLabel} di-approve & notifikasi dikirim ke ${teamLabel}`);
+        toast.success(
+          tr("sales_drawer_toast_approve_saved", "{doc} di-approve & notifikasi dikirim ke {team}")
+            .replace("{doc}", docLabel)
+            .replace("{team}", teamLabel)
+        );
       }
       return true;
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal menyetujui review");
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_err_approve", "Gagal menyetujui review")
+      );
       return false;
     } finally {
       setApprovingTarget(null);
@@ -1557,14 +1826,26 @@ export default function SalesDealDrawer({
       const trashedCount = Number(data?.trashed_tasks_count ?? deletePackageTasks.length ?? 0);
       toast.success(
         trashedCount > 0
-          ? `Deal ${deal.company_name} & ${trashedCount} tugas terkait dipindahkan ke Trash`
-          : `Deal ${deal.company_name} dipindahkan ke Trash`
+          ? tr(
+              "sales_drawer_toast_deleted_pkg",
+              "Deal {company} & {count} tugas terkait dipindahkan ke Trash"
+            )
+              .replace("{company}", deal.company_name)
+              .replace("{count}", String(trashedCount))
+          : tr("sales_drawer_toast_deleted", "Deal {company} dipindahkan ke Trash").replace(
+              "{company}",
+              deal.company_name
+            )
       );
       setConfirmDeleteOpen(false);
       onDeleted?.(deal.id, data);
       onClose?.();
     } catch (err) {
-      toast.error(err?.response?.data?.detail || err?.message || "Gagal memindahkan deal ke Trash");
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_err_delete", "Gagal memindahkan deal ke Trash")
+      );
     } finally {
       setDeleting(false);
     }
@@ -1593,13 +1874,30 @@ export default function SalesDealDrawer({
           clearCachedSalesOverview(me?.user_id);
           if (data?.deal) onSaved?.(data.deal);
           if (!alreadyAtClient) {
-            toast.success(`Posisi Dokumen ${docName} otomatis diubah ke "Di Klien"`);
+            toast.success(
+              tr(
+                "sales_drawer_toast_doc_at_client",
+                'Posisi Dokumen {doc} otomatis diubah ke "Di Klien"'
+              ).replace("{doc}", docName)
+            );
           }
         } catch (err) {
-          toast.error(err?.response?.data?.detail || err?.message || `Gagal memperbarui posisi dokumen ${docName}`);
+          toast.error(
+            err?.response?.data?.detail ||
+              err?.message ||
+              tr("sales_drawer_err_doc_pos", "Gagal memperbarui posisi dokumen {doc}").replace(
+                "{doc}",
+                docName
+              )
+          );
         }
       } else if (!alreadyAtClient) {
-        toast.success(`Posisi Dokumen ${docName} otomatis diubah ke "Di Klien"`);
+        toast.success(
+          tr(
+            "sales_drawer_toast_doc_at_client",
+            'Posisi Dokumen {doc} otomatis diubah ke "Di Klien"'
+          ).replace("{doc}", docName)
+        );
       }
       return;
     }
@@ -1628,7 +1926,12 @@ export default function SalesDealDrawer({
           clearCachedSalesOverview(me?.user_id);
           if (data?.deal) onSaved?.(data.deal);
           if (shouldMarkSent) {
-            toast.success('Status Invoice otomatis diperbarui ke "Terkirim ke Klien"');
+            toast.success(
+              tr(
+                "sales_drawer_toast_inv_sent",
+                'Status Invoice otomatis diperbarui ke "Terkirim ke Klien"'
+              )
+            );
           }
         } catch {
           // non-blocking
@@ -1641,8 +1944,16 @@ export default function SalesDealDrawer({
     () => ({ ...(deal || {}), ...form }),
     [deal, form]
   );
-  const waUrl = buildSalesWhatsAppUrl(mergedDealForCopy, me?.name || "Tim ASLI RI");
-  const mailUrl = buildSalesMailtoUrl(mergedDealForCopy, me?.name || "Tim ASLI RI");
+  const waUrl = buildSalesWhatsAppUrl(
+    mergedDealForCopy,
+    me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+    tr
+  );
+  const mailUrl = buildSalesMailtoUrl(
+    mergedDealForCopy,
+    me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+    tr
+  );
 
   const linkedTaskList = useMemo(() => {
     if (Array.isArray(deal?.linked_task_list)) return deal.linked_task_list;
@@ -1650,12 +1961,12 @@ export default function SalesDealDrawer({
     if (!lt || typeof lt !== "object") return [];
     const list = [];
     for (const [k, label] of [
-      ["next_action", "Follow-Up"],
-      ["legal_nda", "Legal NDA"],
-      ["legal_pks", "Legal PKS"],
-      ["legal", "Legal"],
-      ["finance", "Invoice"],
-      ["escalation", "Eskalasi"],
+      ["next_action", tr("sales_kind_followup", "Follow-Up")],
+      ["legal_nda", tr("sales_kind_legal_nda", "Legal NDA")],
+      ["legal_pks", tr("sales_kind_legal_pks", "Legal PKS")],
+      ["legal", tr("sales_kind_legal", "Legal")],
+      ["finance", tr("sales_kind_invoice", "Invoice")],
+      ["escalation", tr("sales_kind_escalation", "Eskalasi")],
     ]) {
       if (lt[`${k}_task_id`]) {
         list.push({
@@ -1666,18 +1977,18 @@ export default function SalesDealDrawer({
       }
     }
     return list;
-  }, [deal]);
+  }, [deal, tr]);
 
   const deletePackageTasks = useMemo(() => {
     const taskArr = Array.isArray(ctxTasks) ? ctxTasks : [];
     const byId = new Map();
     const kindLabelMap = {
-      next_action: "Follow-Up",
-      legal_nda: "Legal NDA",
-      legal_pks: "Legal PKS",
-      legal: "Legal",
-      finance: "Invoice",
-      escalation: "Eskalasi",
+      next_action: tr("sales_kind_followup", "Follow-Up"),
+      legal_nda: tr("sales_kind_legal_nda", "Legal NDA"),
+      legal_pks: tr("sales_kind_legal_pks", "Legal PKS"),
+      legal: tr("sales_kind_legal", "Legal"),
+      finance: tr("sales_kind_invoice", "Invoice"),
+      escalation: tr("sales_kind_escalation", "Eskalasi"),
     };
 
     for (const item of linkedTaskList) {
@@ -1688,7 +1999,7 @@ export default function SalesDealDrawer({
         id: String(item.id),
         key: live?.key || live?.number_str || item.key || "Task",
         title: live?.title || item.title || "",
-        kindLabel: item.kindLabel || kindLabelMap[item.kind] || "Tugas Terkait",
+        kindLabel: item.kindLabel || kindLabelMap[item.kind] || tr("sales_kind_related", "Tugas Terkait"),
       });
     }
 
@@ -1702,7 +2013,7 @@ export default function SalesDealDrawer({
               id: String(t.id),
               key: t.key || t.number_str || "Task",
               title: t.title || "",
-              kindLabel: kindLabelMap[t.sales_task_kind] || "Tugas Terkait",
+              kindLabel: kindLabelMap[t.sales_task_kind] || tr("sales_kind_related", "Tugas Terkait"),
             });
           } else if (!existing.title && t.title) {
             existing.title = t.title;
@@ -1712,7 +2023,7 @@ export default function SalesDealDrawer({
     }
 
     return Array.from(byId.values());
-  }, [linkedTaskList, ctxTasks, deal?.id]);
+  }, [linkedTaskList, ctxTasks, deal?.id, tr]);
 
   const syncedTaskPreviews = useMemo(() => {
     const taskArr = Array.isArray(ctxTasks) ? ctxTasks : [];
@@ -1921,32 +2232,54 @@ export default function SalesDealDrawer({
         if (followUpTarget.taskId) {
           onClose?.();
           navigate(`/tasks?task=${followUpTarget.taskId}`);
-          toast.info(`Anda adalah PIC Legal untuk ${followUpTarget.docLabel} deal ini`);
+          toast.info(
+            tr("sales_toast_you_are_legal_pic", "Anda adalah PIC Legal untuk {doc} deal ini").replace(
+              "{doc}",
+              followUpTarget.docLabel
+            )
+          );
         } else {
           setActiveTab("legal");
-          toast.info(`Anda adalah PIC Legal untuk ${followUpTarget.docLabel} deal ini`);
+          toast.info(
+            tr("sales_toast_you_are_legal_pic", "Anda adalah PIC Legal untuk {doc} deal ini").replace(
+              "{doc}",
+              followUpTarget.docLabel
+            )
+          );
         }
         return;
       }
       setOpeningLegalDm(true);
       try {
-        const draftMsg = buildSalesLegalFollowUpMessage(mergedDealForCopy, {
-          docLabel: followUpTarget.docLabel,
-          draftVersion: followUpTarget.draftVersion,
-          taskKey: followUpTarget.taskKey,
-          picName: pic.name,
-        });
+        const draftMsg = buildSalesLegalFollowUpMessage(
+          mergedDealForCopy,
+          {
+            docLabel: followUpTarget.docLabel,
+            draftVersion: followUpTarget.draftVersion,
+            taskKey: followUpTarget.taskKey,
+            picName: pic.name,
+          },
+          tr
+        );
         const { data } = await api.post("/conversations/dm", { user_id: pic.user_id });
         if (data?.id) {
           toast.success(
-            `Membuka pesan langsung ke ${pic.name} (${followUpTarget.docLabel} Di Internal)`
+            tr(
+              "sales_toast_dm_legal_open",
+              "Membuka pesan langsung ke {pic} ({doc} Di Internal)"
+            )
+              .replace("{pic}", pic.name)
+              .replace("{doc}", followUpTarget.docLabel)
           );
           onClose?.();
           navigate(`/messages/${data.id}?draft=${encodeURIComponent(draftMsg)}`);
           return;
         }
       } catch (err) {
-        toast.error(err?.response?.data?.detail || "Gagal membuka chat dengan Tim Legal");
+        toast.error(
+          err?.response?.data?.detail ||
+            tr("sales_err_dm_legal", "Gagal membuka chat dengan Tim Legal")
+        );
       } finally {
         setOpeningLegalDm(false);
       }
@@ -1954,7 +2287,10 @@ export default function SalesDealDrawer({
 
     if (followUpTarget.taskId) {
       toast.info(
-        `Tim Legal belum menerima tugas ${followUpTarget.taskKey || followUpTarget.docLabel} — membuka card tugas`
+        tr(
+          "sales_toast_legal_not_accepted",
+          "Tim Legal belum menerima tugas {doc} — membuka card tugas"
+        ).replace("{doc}", followUpTarget.taskKey || followUpTarget.docLabel)
       );
       onClose?.();
       navigate(`/tasks?task=${followUpTarget.taskId}`);
@@ -1963,7 +2299,10 @@ export default function SalesDealDrawer({
 
     setActiveTab("legal");
     toast.info(
-      `Belum ada tim Legal yang ditugaskan untuk ${followUpTarget.docLabel} — silakan buat task di tab Legal`
+      tr(
+        "sales_toast_no_legal_assigned",
+        "Belum ada tim Legal yang ditugaskan untuk {doc} — silakan buat task di tab Legal"
+      ).replace("{doc}", followUpTarget.docLabel)
     );
   };
 
@@ -1988,25 +2327,35 @@ export default function SalesDealDrawer({
                 {deal?.is_aging_breached && (
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700">
                     <AlertTriangle className="h-3 w-3 shrink-0" />
-                    Tertahan {deal.days_in_stage}h · Batas {deal.stage_max_days}h
+                    {tr("sales_stalled_short", "Tertahan")} {deal.days_in_stage}
+                    {tr("sales_unit_day_short", "h")} · {tr("sales_sla_limit", "Batas")}{" "}
+                    {deal.stage_max_days}
+                    {tr("sales_unit_day_short", "h")}
                   </span>
                 )}
                 {form.in_nurture && (
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700">
-                    Siklus Nurture
+                    {tr("sales_badge_nurture_cycle", "Siklus Nurture")}
                   </span>
                 )}
               </div>
 
               <div className="flex flex-col gap-1.5">
                 <SheetTitle className="truncate text-[18px] font-extrabold leading-snug tracking-tight text-ink">
-                  {isCreate ? "Tambah Deal Klien Baru" : form.company_name || "Detail Deal Klien"}
+                  {isCreate
+                    ? tr("sales_drawer_title_create", "Tambah Deal Klien Baru")
+                    : form.company_name || tr("sales_drawer_title_detail", "Detail Deal Klien")}
                 </SheetTitle>
                 {isCreate ? (
-                  <SheetDescription className="sr-only">Tambah Deal Klien Baru</SheetDescription>
+                  <SheetDescription className="sr-only">
+                    {tr("sales_drawer_title_create", "Tambah Deal Klien Baru")}
+                  </SheetDescription>
                 ) : (
                   <SheetDescription className="truncate text-[13px] leading-relaxed text-sub">
-                    {`${form.product_interest || "Solusi B2B"} · Nilai ${formatIdrCurrency(form.deal_value || 0)}`}
+                    {`${form.product_interest || tr("sales_default_product", "Solusi B2B")} · ${tr(
+                      "sales_drawer_value_prefix",
+                      "Nilai"
+                    )} ${formatIdrCurrency(form.deal_value || 0)}`}
                   </SheetDescription>
                 )}
               </div>
@@ -2021,16 +2370,24 @@ export default function SalesDealDrawer({
                       type="button"
                       disabled={openingLegalDm}
                       onClick={handleFollowUpLegalDirect}
-                      title={`Status ${followUpTarget.docLabel} masih Di Internal — langsung follow-up ke ${followUpTarget.assignedPic?.name || "Tim Legal"}`}
+                      title={tr(
+                        "sales_drawer_tooltip_followup_internal",
+                        "Status {doc} masih Di Internal — langsung follow-up ke {pic}"
+                      )
+                        .replace("{doc}", followUpTarget.docLabel)
+                        .replace(
+                          "{pic}",
+                          followUpTarget.assignedPic?.name || tr("sales_team_legal", "Tim Legal")
+                        )}
                       className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
                     >
                       <Scale className="h-3.5 w-3.5 shrink-0" />
                       <span>
                         {openingLegalDm
-                          ? "Membuka Chat..."
+                          ? tr("sales_drawer_opening_chat", "Membuka Chat...")
                           : followUpTarget.assignedPic?.name
-                            ? `Follow-Up Legal (${followUpTarget.assignedPic.name.split(" ")[0]})`
-                            : `Follow-Up Tim Legal (${followUpTarget.docLabel})`}
+                            ? `${tr("sales_btn_followup_legal", "Follow-Up Legal")} (${followUpTarget.assignedPic.name.split(" ")[0]})`
+                            : `${tr("sales_btn_followup_legal_team", "Follow-Up Tim Legal")} (${followUpTarget.docLabel})`}
                       </span>
                     </button>
                   ) : (
@@ -2042,14 +2399,14 @@ export default function SalesDealDrawer({
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
                       >
                         <MessageCircle className="h-3.5 w-3.5 shrink-0" />
-                        WhatsApp PIC
+                        {tr("sales_drawer_btn_wa_pic", "WhatsApp PIC")}
                       </a>
                       <a
                         href={mailUrl}
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 transition hover:bg-sky-100"
                       >
                         <Send className="h-3.5 w-3.5 shrink-0" />
-                        Email
+                        {tr("sales_drawer_btn_email", "Email")}
                       </a>
                     </>
                   )}
@@ -2063,14 +2420,16 @@ export default function SalesDealDrawer({
                     className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
                   >
                     <ListTodo className="h-3.5 w-3.5 shrink-0 text-brand" />
-                    {creatingTaskKind === "followup" ? "Membuat..." : "Update Card Tugas"}
+                    {creatingTaskKind === "followup"
+                      ? tr("sales_drawer_creating", "Membuat...")
+                      : tr("sales_drawer_btn_update_task", "Update Card Tugas")}
                   </button>
                   {linkedTaskList.length > 0 && (
                     <Link
                       to={`/tasks?task=${linkedTaskList[0].id}`}
                       onClick={() => onClose?.()}
                       className="inline-flex h-8 items-center gap-1 rounded-xl border border-brand/25 bg-brand/10 px-3 text-xs font-bold text-brand transition hover:bg-brand/15"
-                      title="Buka langsung Card Tugas di Task Management"
+                      title={tr("sales_drawer_open_linked_task", "Buka langsung Card Tugas di Task Management")}
                     >
                       {linkedTaskList[0].key}
                       <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
@@ -2127,54 +2486,61 @@ export default function SalesDealDrawer({
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Nama Perusahaan Klien <span className="text-rose-500">*</span>
+                      {tr("sales_drawer_lbl_company", "Nama Perusahaan Klien")}{" "}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
                       required
                       value={form.company_name}
                       onChange={(e) => setField("company_name", e.target.value)}
-                      placeholder="Contoh: PT Bank Nusantara Digital Tbk"
+                      placeholder={tr("sales_drawer_ph_company", "Contoh: PT Bank Nusantara Digital Tbk")}
                       className={inpCls}
                     />
                   </div>
 
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Produk / Solusi yang Diminati <span className="text-rose-500">*</span>
+                      {tr("sales_drawer_lbl_product", "Produk / Solusi yang Diminati")}{" "}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
                       required
                       value={form.product_interest}
                       onChange={(e) => setField("product_interest", e.target.value)}
-                      placeholder="Contoh: Enterprise e-KYC & Biometric Verification API"
+                      placeholder={tr(
+                        "sales_drawer_ph_product",
+                        "Contoh: Enterprise e-KYC & Biometric Verification API"
+                      )}
                       className={inpCls}
                     />
                   </div>
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Nama & Jabatan PIC Klien <span className="text-rose-500">*</span>
+                      {tr("sales_drawer_lbl_client_pic", "Nama & Jabatan PIC Klien")}{" "}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <input
                       type="text"
                       required
                       value={form.client_pic_name}
                       onChange={(e) => setField("client_pic_name", e.target.value)}
-                      placeholder="Contoh: Bpk. Hendra (VP IT)"
+                      placeholder={tr("sales_drawer_ph_client_pic", "Contoh: Bpk. Hendra (VP IT)")}
                       className={inpCls}
                     />
                   </div>
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      PIC Sales <span className="text-rose-500">*</span>
+                      {tr("sales_drawer_lbl_pic_sales", "PIC Sales")}{" "}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <AppSelect
                       value={form.sales_owner_id}
                       onValueChange={(v) => setField("sales_owner_id", v)}
-                      placeholder="Pilih PIC Sales"
+                      placeholder={tr("sales_drawer_ph_pic_sales", "Pilih PIC Sales")}
                       className={selCls}
                       groups={salesSelectGroups}
                     />
@@ -2182,33 +2548,34 @@ export default function SalesDealDrawer({
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      No. WhatsApp PIC Klien
+                      {tr("sales_drawer_lbl_client_wa", "No. WhatsApp PIC Klien")}
                     </label>
                     <input
                       type="text"
                       value={form.client_pic_phone}
                       onChange={(e) => setField("client_pic_phone", e.target.value)}
-                      placeholder="62812xxxxxxx"
+                      placeholder={tr("sales_drawer_ph_client_wa", "62812xxxxxxx")}
                       className={inpCls}
                     />
                   </div>
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Email PIC Klien
+                      {tr("sales_drawer_lbl_client_email", "Email PIC Klien")}
                     </label>
                     <input
                       type="email"
                       value={form.client_pic_email}
                       onChange={(e) => setField("client_pic_email", e.target.value)}
-                      placeholder="nama@perusahaan.co.id"
+                      placeholder={tr("sales_drawer_ph_client_email", "nama@perusahaan.co.id")}
                       className={inpCls}
                     />
                   </div>
 
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Nilai Deal <span className="text-rose-500">*</span>
+                      {tr("sales_drawer_lbl_deal_value", "Nilai Deal")}{" "}
+                      <span className="text-rose-500">*</span>
                     </label>
                     <IdrCurrencyInput
                       value={form.deal_value}
@@ -2220,7 +2587,7 @@ export default function SalesDealDrawer({
 
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tanggal Masuk Proses Ini
+                      {tr("sales_drawer_lbl_stage_entered", "Tanggal Masuk Proses Ini")}
                     </label>
                     <DatePicker
                       value={form.stage_entered_at}
@@ -2231,13 +2598,16 @@ export default function SalesDealDrawer({
 
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Pesan / Kebutuhan Klien
+                      {tr("sales_drawer_lbl_client_msg", "Pesan / Kebutuhan Klien")}
                     </label>
                     <textarea
                       rows={3}
                       value={form.client_message}
                       onChange={(e) => setField("client_message", e.target.value)}
-                      placeholder="Catat pesan awal dari klien atau detail kebutuhan, ruang lingkup, dan permintaan khusus mereka..."
+                      placeholder={tr(
+                        "sales_drawer_ph_client_msg",
+                        "Catat pesan awal dari klien atau detail kebutuhan, ruang lingkup, dan permintaan khusus mereka..."
+                      )}
                       className={`${areaCls} min-h-[88px] resize-y leading-relaxed`}
                     />
                   </div>
@@ -2254,13 +2624,13 @@ export default function SalesDealDrawer({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Proses Saat Ini
+                      {tr("sales_drawer_lbl_current_stage", "Proses Saat Ini")}
                     </label>
                     <AppSelect
                       value={form.stage}
                       onValueChange={(v) => setField("stage", v)}
                       className={selCls}
-                      options={SALES_STAGES.map((s) => ({
+                      options={localizedStages.map((s) => ({
                         value: s.key,
                         label: `${s.order}. ${s.label}`,
                       }))}
@@ -2268,7 +2638,9 @@ export default function SalesDealDrawer({
                   </div>
 
                   <div className="flex flex-col justify-center rounded-xl border border-border bg-surface px-3 py-2">
-                    <span className="text-[11px] font-bold text-sub">Syarat Lanjut:</span>
+                    <span className="text-[11px] font-bold text-sub">
+                      {tr("sales_drawer_lbl_exit_criteria", "Syarat Lanjut:")}
+                    </span>
                     <span className="text-xs font-medium text-ink">{stageMeta.exitCriteria}</span>
                   </div>
                 </div>
@@ -2282,10 +2654,10 @@ export default function SalesDealDrawer({
                         </span>
                         <div>
                           <p className="text-xs font-extrabold text-ink">
-                            Quick Set Jadwal Meeting Awal
+                            {tr("sales_drawer_qm_title", "Quick Set Jadwal Meeting Awal")}
                           </p>
                           <p className="text-[11px] text-sub">
-                            Langsung tercatat otomatis ke halaman Jadwal tim
+                            {tr("sales_drawer_qm_subtitle", "Langsung tercatat otomatis ke halaman Jadwal tim")}
                           </p>
                         </div>
                       </div>
@@ -2293,7 +2665,7 @@ export default function SalesDealDrawer({
                       {createdQuickMeeting && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
                           <CheckCircle2 className="h-3 w-3 shrink-0" />
-                          Sudah Terjadwal
+                          {tr("sales_drawer_qm_scheduled", "Sudah Terjadwal")}
                         </span>
                       )}
                     </div>
@@ -2312,7 +2684,7 @@ export default function SalesDealDrawer({
                               {Array.isArray(createdQuickMeeting.attendee_ids)
                                 ? createdQuickMeeting.attendee_ids.length
                                 : 1}{" "}
-                              peserta tim
+                              {tr("sales_drawer_qm_team_participants", "peserta tim")}
                             </p>
                           </div>
                           <div className="flex shrink-0 items-center gap-1.5">
@@ -2321,7 +2693,7 @@ export default function SalesDealDrawer({
                               onClick={() => onClose?.()}
                               className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-50"
                             >
-                              <span>Buka Jadwal</span>
+                              <span>{tr("sales_drawer_qm_open_schedule", "Buka Jadwal")}</span>
                               <ExternalLink className="h-3 w-3" />
                             </Link>
                             <button
@@ -2332,7 +2704,7 @@ export default function SalesDealDrawer({
                               }}
                               className="inline-flex h-7 items-center rounded-lg border border-border bg-white px-2.5 text-[11px] font-bold text-sub transition hover:text-ink cursor-pointer"
                             >
-                              + Buat Lagi
+                              {tr("sales_drawer_qm_create_again", "+ Buat Lagi")}
                             </button>
                           </div>
                         </div>
@@ -2341,7 +2713,8 @@ export default function SalesDealDrawer({
                       <div className="space-y-3">
                         <div>
                           <label className="mb-1 block text-[11px] font-semibold text-sub">
-                            Judul Meeting <span className="text-rose-500">*</span>
+                            {tr("sales_drawer_qm_lbl_title", "Judul Meeting")}{" "}
+                            <span className="text-rose-500">*</span>
                           </label>
                           <input
                             type="text"
@@ -2350,7 +2723,7 @@ export default function SalesDealDrawer({
                               setQuickMeetingTouchedTitle(true);
                               setQuickMeeting((prev) => ({ ...prev, title: e.target.value }));
                             }}
-                            placeholder={`Contoh: Meeting Awal — ${form.company_name || "Nama Klien"}`}
+                            placeholder={`${tr("sales_drawer_qm_ph_prefix", "Contoh: Meeting Awal")} — ${form.company_name || tr("sales_drawer_qm_ph_client", "Nama Klien")}`}
                             className={inpCls}
                           />
                         </div>
@@ -2358,7 +2731,7 @@ export default function SalesDealDrawer({
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
                           <div className="sm:col-span-4">
                             <label className="mb-1 block text-[11px] font-semibold text-sub">
-                              Tanggal
+                              {tr("sales_drawer_qm_lbl_date", "Tanggal")}
                             </label>
                             <DatePicker
                               clearable={false}
@@ -2369,7 +2742,7 @@ export default function SalesDealDrawer({
                           </div>
                           <div className="sm:col-span-2">
                             <label className="mb-1 block text-[11px] font-semibold text-sub">
-                              Mulai
+                              {tr("sales_drawer_qm_lbl_start", "Mulai")}
                             </label>
                             <TimePicker
                               value={quickMeeting.start_time}
@@ -2381,7 +2754,7 @@ export default function SalesDealDrawer({
                           </div>
                           <div className="sm:col-span-2">
                             <label className="mb-1 block text-[11px] font-semibold text-sub">
-                              Selesai
+                              {tr("sales_drawer_qm_lbl_end", "Selesai")}
                             </label>
                             <TimePicker
                               value={quickMeeting.end_time}
@@ -2393,7 +2766,7 @@ export default function SalesDealDrawer({
                           </div>
                           <div className="sm:col-span-4">
                             <label className="mb-1 block text-[11px] font-semibold text-sub">
-                              Platform
+                              {tr("sales_drawer_qm_lbl_platform", "Platform")}
                             </label>
                             <div className="grid h-9 grid-cols-2 gap-1 rounded-xl border border-border bg-surface2/50 p-1">
                               <button
@@ -2412,7 +2785,7 @@ export default function SalesDealDrawer({
                                 }`}
                               >
                                 <Video className="h-3 w-3 shrink-0" />
-                                Meet
+                                {tr("sales_drawer_qm_meet", "Meet")}
                               </button>
                               <button
                                 type="button"
@@ -2430,7 +2803,7 @@ export default function SalesDealDrawer({
                                 }`}
                               >
                                 <MapPin className="h-3 w-3 shrink-0" />
-                                Offline
+                                {tr("sales_drawer_qm_offline", "Offline")}
                               </button>
                             </div>
                           </div>
@@ -2439,7 +2812,7 @@ export default function SalesDealDrawer({
                         {quickMeeting.location_type === "offline" && (
                           <div>
                             <label className="mb-1 block text-[11px] font-semibold text-sub">
-                              Lokasi Pertemuan
+                              {tr("sales_drawer_qm_lbl_location", "Lokasi Pertemuan")}
                             </label>
                             <input
                               type="text"
@@ -2447,7 +2820,7 @@ export default function SalesDealDrawer({
                               onChange={(e) =>
                                 setQuickMeeting((prev) => ({ ...prev, location: e.target.value }))
                               }
-                              placeholder="Contoh: Kantor Klien / Ruang Rapat Lt. 3"
+                              placeholder={tr("sales_drawer_qm_ph_location", "Contoh: Kantor Klien / Ruang Rapat Lt. 3")}
                               className={inpCls}
                             />
                           </div>
@@ -2456,7 +2829,8 @@ export default function SalesDealDrawer({
                         <div className="space-y-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <label className="text-[11px] font-semibold text-sub">
-                              Peserta Tim ({quickMeeting.attendee_ids.length} dipilih)
+                              {tr("sales_drawer_qm_lbl_participants", "Peserta Tim")} ({quickMeeting.attendee_ids.length}{" "}
+                              {tr("sales_drawer_qm_selected_suffix", "dipilih")})
                             </label>
                             <div className="relative w-full sm:w-56">
                               <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
@@ -2464,7 +2838,7 @@ export default function SalesDealDrawer({
                                 type="text"
                                 value={quickMeetingSearch}
                                 onChange={(e) => setQuickMeetingSearch(e.target.value)}
-                                placeholder="Cari peserta..."
+                                placeholder={tr("sales_drawer_qm_ph_search_participant", "Cari peserta...")}
                                 className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3.5 text-xs font-medium text-ink placeholder:text-sub outline-none transition focus:border-brand"
                               />
                             </div>
@@ -2536,7 +2910,8 @@ export default function SalesDealDrawer({
                                 className="h-3.5 w-3.5 rounded accent-brand"
                               />
                               <span>
-                                Sertakan PIC klien ({form.client_pic_email.trim()})
+                                {tr("sales_drawer_qm_include_client", "Sertakan PIC klien")} (
+                                {form.client_pic_email.trim()})
                               </span>
                             </label>
                           )}
@@ -2550,7 +2925,9 @@ export default function SalesDealDrawer({
                               onChange={(e) => setAutoScheduleOnSave(e.target.checked)}
                               className="h-3.5 w-3.5 rounded accent-brand"
                             />
-                            <span>Otomatis buat jadwal saat simpan deal</span>
+                            <span>
+                              {tr("sales_drawer_qm_auto_on_save", "Otomatis buat jadwal saat simpan deal")}
+                            </span>
                           </label>
 
                           <button
@@ -2561,7 +2938,9 @@ export default function SalesDealDrawer({
                           >
                             <CalendarPlus className="h-3.5 w-3.5 shrink-0" />
                             <span>
-                              {creatingQuickMeeting ? "Menjadwalkan..." : "Buat Jadwal Meeting"}
+                              {creatingQuickMeeting
+                                ? tr("sales_drawer_qm_scheduling", "Menjadwalkan...")
+                                : tr("sales_drawer_qm_btn_create", "Buat Jadwal Meeting")}
                             </span>
                           </button>
                         </div>
@@ -2573,13 +2952,16 @@ export default function SalesDealDrawer({
                 {stageChanged && (
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Catatan Perpindahan Proses
+                      {tr("sales_drawer_lbl_stage_override", "Catatan Perpindahan Proses")}
                     </label>
                     <input
                       type="text"
                       value={form.stage_override_note}
                       onChange={(e) => setField("stage_override_note", e.target.value)}
-                      placeholder="Contoh: NDA berjalan paralel sambil review proposal awal"
+                      placeholder={tr(
+                        "sales_drawer_ph_stage_override",
+                        "Contoh: NDA berjalan paralel sambil review proposal awal"
+                      )}
                       className={inpCls}
                     />
                   </div>
@@ -2589,20 +2971,24 @@ export default function SalesDealDrawer({
                   <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
                     <div>
                       <label className="mb-1.5 block text-xs font-bold text-rose-800">
-                        Alasan Batal / Closed Lost <span className="text-rose-600">*</span>
+                        {tr("sales_drawer_lbl_lost_reason", "Alasan Batal / Closed Lost")}{" "}
+                        <span className="text-rose-600">*</span>
                       </label>
                       <SmartTextarea
                         rows={2}
                         required
                         value={form.lost_reason}
                         onChangeText={(val) => setField("lost_reason", val)}
-                        placeholder="Jelaskan alasan klien menunda atau membatalkan deal ini..."
+                        placeholder={tr(
+                          "sales_drawer_ph_lost_reason",
+                          "Jelaskan alasan klien menunda atau membatalkan deal ini..."
+                        )}
                         className={`${areaCls} border-rose-200 bg-white`}
                       />
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
                       <span className="text-xs font-semibold text-rose-800">
-                        Jadwal Otomatis Cek Ulang:
+                        {tr("sales_drawer_lbl_auto_recheck", "Jadwal Otomatis Cek Ulang:")}
                       </span>
                       <DatePicker
                         value={form.recheck_date}
@@ -2622,7 +3008,7 @@ export default function SalesDealDrawer({
                     {tr("sales_drawer_sec_followup", "3. Rencana Follow-Up & Pengingat")}
                   </div>
                   <div className="flex flex-wrap items-center gap-1">
-                    {FOLLOWUP_QUICK_PRESETS.map((preset) => {
+                    {localizedFollowupPresets.map((preset) => {
                       const targetIso = addDaysIsoDate(preset.addDays);
                       const isSelected = form.next_action_date === targetIso;
                       return (
@@ -2645,13 +3031,17 @@ export default function SalesDealDrawer({
 
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-sub">
-                    Apa Langkah Follow-Up Berikutnya? <span className="text-rose-500">*</span>
+                    {tr("sales_drawer_lbl_next_action", "Apa Langkah Follow-Up Berikutnya?")}{" "}
+                    <span className="text-rose-500">*</span>
                   </label>
                   <input
                     type="text"
                     value={form.next_action}
                     onChange={(e) => setField("next_action", e.target.value)}
-                    placeholder="Contoh: Follow up hasil review draf NDA ke Legal klien & konfirmasi jadwal POC"
+                    placeholder={tr(
+                      "sales_drawer_ph_next_action",
+                      "Contoh: Follow up hasil review draf NDA ke Legal klien & konfirmasi jadwal POC"
+                    )}
                     className={inpCls}
                   />
                 </div>
@@ -2659,7 +3049,7 @@ export default function SalesDealDrawer({
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tanggal Follow-Up
+                      {tr("sales_drawer_lbl_followup_date", "Tanggal Follow-Up")}
                     </label>
                     <DatePicker
                       value={form.next_action_date}
@@ -2669,13 +3059,13 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Waktu Pengingat
+                      {tr("sales_drawer_lbl_remind_before", "Waktu Pengingat")}
                     </label>
                     <AppSelect
                       value={String(form.remind_before_days)}
                       onValueChange={(v) => setField("remind_before_days", Number(v))}
                       className={selCls}
-                      options={REMIND_BEFORE_OPTIONS.map((opt) => ({
+                      options={localizedRemindBeforeOpts.map((opt) => ({
                         value: String(opt.value),
                         label: opt.label,
                       }))}
@@ -2683,13 +3073,13 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Pengingat Berulang
+                      {tr("sales_drawer_lbl_repeat_remind", "Pengingat Berulang")}
                     </label>
                     <AppSelect
                       value={String(form.repeat_every_days)}
                       onValueChange={(v) => setField("repeat_every_days", Number(v))}
                       className={selCls}
-                      options={REPEAT_REMINDER_OPTIONS.map((opt) => ({
+                      options={localizedRepeatReminderOpts.map((opt) => ({
                         value: String(opt.value),
                         label: opt.label,
                       }))}
@@ -2709,7 +3099,7 @@ export default function SalesDealDrawer({
                   <div>
                     <div className="mb-1.5 flex items-center justify-between gap-2">
                       <label className="text-xs font-semibold text-sub">
-                        Kategori Hambatan
+                        {tr("sales_drawer_lbl_bn_cat", "Kategori Hambatan")}
                       </label>
                       <button
                         type="button"
@@ -2717,7 +3107,11 @@ export default function SalesDealDrawer({
                         className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold text-brand transition hover:bg-brand/10 cursor-pointer"
                       >
                         <Plus className="h-3 w-3" />
-                        <span>{showCustomBnInput ? "Tutup" : "Tambah Hambatan Custom"}</span>
+                        <span>
+                          {showCustomBnInput
+                            ? tr("common_close", "Tutup")
+                            : tr("sales_drawer_btn_add_custom_bn", "Tambah Hambatan Custom")}
+                        </span>
                       </button>
                     </div>
 
@@ -2733,7 +3127,7 @@ export default function SalesDealDrawer({
                               handleAddCustomBottleneckOption();
                             }
                           }}
-                          placeholder="Ketik kategori hambatan baru..."
+                          placeholder={tr("sales_drawer_ph_custom_bn", "Ketik kategori hambatan baru...")}
                           className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface2/50 px-2.5 text-xs font-medium text-ink outline-none focus:border-brand"
                         />
                         <button
@@ -2742,7 +3136,7 @@ export default function SalesDealDrawer({
                           onClick={handleAddCustomBottleneckOption}
                           className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-brand px-3 text-xs font-bold text-white transition hover:opacity-95 disabled:opacity-45 cursor-pointer"
                         >
-                          {savingCustomBn ? "..." : "Simpan"}
+                          {savingCustomBn ? "..." : tr("common_save", "Simpan")}
                         </button>
                       </div>
                     )}
@@ -2763,8 +3157,8 @@ export default function SalesDealDrawer({
                         type="button"
                         disabled={savingBottleneck}
                         onClick={handleAddBottleneckRecord}
-                        title="Tambah ke checklist hambatan tahap ini"
-                        aria-label="Tambah ke checklist hambatan tahap ini"
+                        title={tr("sales_drawer_tooltip_add_bn_checklist", "Tambah ke checklist hambatan tahap ini")}
+                        aria-label={tr("sales_drawer_tooltip_add_bn_checklist", "Tambah ke checklist hambatan tahap ini")}
                         className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-300 bg-amber-50 text-amber-800 transition hover:bg-amber-100 disabled:opacity-50 cursor-pointer dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50"
                       >
                         <Plus className={`h-4 w-4 ${savingBottleneck ? "animate-pulse" : ""}`} />
@@ -2773,13 +3167,16 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Detail Hambatan
+                      {tr("sales_drawer_lbl_bn_detail", "Detail Hambatan")}
                     </label>
                     <SmartTextarea
                       rows={2}
                       value={form.bottleneck_note}
                       onChangeText={(val) => setField("bottleneck_note", val)}
-                      placeholder="Contoh: Menunggu revisi klausul penalti SLA dari Legal klien"
+                      placeholder={tr(
+                        "sales_drawer_ph_bn_detail",
+                        "Contoh: Menunggu revisi klausul penalti SLA dari Legal klien"
+                      )}
                       className={`${areaCls} min-h-[72px] resize-y`}
                     />
                   </div>
@@ -2789,21 +3186,23 @@ export default function SalesDealDrawer({
                   <div className="space-y-2 rounded-xl border border-border bg-surface p-3">
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-[11px] font-extrabold tracking-wider text-sub uppercase">
-                        Checklist Riwayat Hambatan Tiap Tahap
+                        {tr("sales_drawer_bn_history_title", "Checklist Riwayat Hambatan Tiap Tahap")}
                       </span>
                       <span className="text-[11px] font-semibold text-sub tabular-nums">
-                        {form.bottleneck_history.filter((x) => !x.solved).length} aktif ·{" "}
-                        {form.bottleneck_history.filter((x) => x.solved).length} solved
+                        {form.bottleneck_history.filter((x) => !x.solved).length}{" "}
+                        {tr("sales_drawer_bn_active", "aktif")} ·{" "}
+                        {form.bottleneck_history.filter((x) => x.solved).length}{" "}
+                        {tr("sales_drawer_bn_solved", "solved")}
                       </span>
                     </div>
                     <div className="max-h-52 space-y-1.5 overflow-y-auto pr-0.5">
                       {form.bottleneck_history.map((item) => {
                         const isSolved = Boolean(item.solved);
-                        const stMeta = STAGE_MAP[item.stage];
-                        const stLabel = item.stage_label || stMeta?.label || item.stage;
+                        const stMeta = localizedStageMap[item.stage];
+                        const stLabel = stMeta?.label || item.stage_label || item.stage;
                         const bnLabel =
-                          item.bottleneck_label ||
                           mergedBottleneckMap[item.bottleneck_type]?.label ||
+                          item.bottleneck_label ||
                           item.bottleneck_type;
                         return (
                           <label
@@ -2841,7 +3240,7 @@ export default function SalesDealDrawer({
                                 </span>
                                 {isSolved && (
                                   <span className="inline-flex items-center rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-900/50 dark:text-emerald-300">
-                                    Solved
+                                    {tr("sales_drawer_bn_badge_solved", "Solved")}
                                   </span>
                                 )}
                               </div>
@@ -2857,9 +3256,15 @@ export default function SalesDealDrawer({
                                 </p>
                               )}
                               <div className="flex flex-wrap items-center gap-2 text-[10px] text-sub">
-                                <span>Dicatat {formatShortDateId(item.created_at)}</span>
+                                <span>
+                                  {tr("sales_drawer_bn_recorded", "Dicatat")}{" "}
+                                  {formatShortDateId(item.created_at)}
+                                </span>
                                 {isSolved && item.solved_at && (
-                                  <span>· Selesai {formatShortDateId(item.solved_at)}</span>
+                                  <span>
+                                    · {tr("common_done", "Selesai")}{" "}
+                                    {formatShortDateId(item.solved_at)}
+                                  </span>
                                 )}
                               </div>
                             </div>
@@ -2879,7 +3284,7 @@ export default function SalesDealDrawer({
               <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                   <h3 className="min-w-0 text-sm font-extrabold text-ink">
-                    Dokumen NDA
+                    {tr("sales_drawer_nda_heading", "Dokumen NDA")}
                   </h3>
                   {!isCreate &&
                     (syncedTaskPreviews.nda.assigned ? (
@@ -2889,7 +3294,7 @@ export default function SalesDealDrawer({
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 opacity-90 cursor-not-allowed"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        Sudah Assign ke Tim Legal
+                        {tr("sales_drawer_assigned_legal", "Sudah Assign ke Tim Legal")}
                       </button>
                     ) : (
                       <button
@@ -2899,26 +3304,32 @@ export default function SalesDealDrawer({
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
                       >
                         <ListTodo className="h-3.5 w-3.5 shrink-0" />
-                        {creatingTaskKind === "legal_nda" ? "Mengirim..." : "Klik Buat Task NDA ke Legal"}
+                        {creatingTaskKind === "legal_nda"
+                          ? tr("sales_drawer_sending", "Mengirim...")
+                          : tr("sales_drawer_btn_create_nda", "Klik Buat Task NDA ke Legal")}
                       </button>
                     ))}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Status NDA</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_nda_status", "Status NDA")}
+                    </label>
                     <AppSelect
                       value={form.nda_status}
                       onValueChange={(v) => setField("nda_status", v)}
                       className={selCls}
-                      options={LEGAL_STATUS_OPTIONS.map((opt) => ({
+                      options={localizedLegalStatuses.map((opt) => ({
                         value: opt.key,
                         label: opt.label,
                       }))}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Versi Draf NDA</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_nda_version", "Versi Draf NDA")}
+                    </label>
                     <input
                       type="text"
                       value={form.nda_draft_version}
@@ -2928,12 +3339,14 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Posisi Dokumen</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_doc_pos", "Posisi Dokumen")}
+                    </label>
                     <AppSelect
                       value={form.nda_position}
                       onValueChange={(v) => setField("nda_position", v)}
                       className={selCls}
-                      options={LEGAL_POSITION_OPTIONS.map((opt) => ({
+                      options={localizedLegalPositions.map((opt) => ({
                         value: opt.key,
                         label: opt.label,
                       }))}
@@ -2942,8 +3355,8 @@ export default function SalesDealDrawer({
                 </div>
 
                 <SyncedTaskPreviewField
-                  label="Attachment Link dari Tim Legal"
-                  teamLabel="Tim Legal"
+                  label={tr("sales_drawer_lbl_att_legal", "Attachment Link dari Tim Legal")}
+                  teamLabel={tr("sales_team_legal", "Tim Legal")}
                   docLabel="NDA"
                   previewUrl={syncedTaskPreviews.nda.previewUrl}
                   taskId={syncedTaskPreviews.nda.taskId}
@@ -2952,13 +3365,15 @@ export default function SalesDealDrawer({
                     docLabel: "NDA",
                     draftVersion: form.nda_draft_version,
                     docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.nda.previewUrl) || syncedTaskPreviews.nda.previewUrl,
-                    senderName: me?.name || "Tim ASLI RI",
+                    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+                    t: tr,
                   })}
                   mailDocUrl={buildSalesDocumentMailtoUrl(form, {
                     docLabel: "NDA",
                     draftVersion: form.nda_draft_version,
                     docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.nda.previewUrl) || syncedTaskPreviews.nda.previewUrl,
-                    senderName: me?.name || "Tim ASLI RI",
+                    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+                    t: tr,
                   })}
                   onSendDocument={(channel) => handleSendDocumentToClient("nda", channel)}
                   onCloseDrawer={onClose}
@@ -2966,15 +3381,19 @@ export default function SalesDealDrawer({
                 />
 
                 <ReviewFeedbackComposer
-                  label="Catatan Review NDA"
-                  placeholder="Tulis materi review atau revisi klausul NDA di sini... (tarik sudut bawah untuk memperluas kotak)"
-                  teamLabel="Tim Legal"
+                  label={tr("sales_drawer_lbl_nda_review", "Catatan Review NDA")}
+                  placeholder={tr(
+                    "sales_drawer_ph_nda_review",
+                    "Tulis materi review atau revisi klausul NDA di sini... (tarik sudut bawah untuk memperluas kotak)"
+                  )}
+                  teamLabel={tr("sales_team_legal", "Tim Legal")}
                   docLabel="NDA"
                   taskId={syncedTaskPreviews.nda.taskId}
                   taskKey={syncedTaskPreviews.nda.taskKey}
                   isCreate={isCreate}
                   createValue={form.nda_note}
                   onCreateChange={(val) => setField("nda_note", val)}
+                  draftScopeKey={deal?.id ? `sales:feedback:${deal.id}:nda` : null}
                   feedbackLog={
                     localFeedbackLogs.nda ??
                     (Array.isArray(deal?.nda_feedback_log) ? deal.nda_feedback_log : [])
@@ -2997,7 +3416,7 @@ export default function SalesDealDrawer({
               <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                   <h3 className="min-w-0 text-sm font-extrabold text-ink">
-                    Dokumen PKS
+                    {tr("sales_drawer_pks_heading", "Dokumen PKS")}
                   </h3>
                   {!isCreate &&
                     (syncedTaskPreviews.pks.assigned ? (
@@ -3007,7 +3426,7 @@ export default function SalesDealDrawer({
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 opacity-90 cursor-not-allowed"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        Sudah Assign ke Tim Legal
+                        {tr("sales_drawer_assigned_legal", "Sudah Assign ke Tim Legal")}
                       </button>
                     ) : (
                       <button
@@ -3017,26 +3436,32 @@ export default function SalesDealDrawer({
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-purple-200 bg-purple-50 px-3 text-xs font-bold text-purple-700 transition hover:bg-purple-100 disabled:opacity-60 cursor-pointer"
                       >
                         <ListTodo className="h-3.5 w-3.5 shrink-0" />
-                        {creatingTaskKind === "legal_pks" ? "Mengirim..." : "Klik Buat Task PKS ke Legal"}
+                        {creatingTaskKind === "legal_pks"
+                          ? tr("sales_drawer_sending", "Mengirim...")
+                          : tr("sales_drawer_btn_create_pks", "Klik Buat Task PKS ke Legal")}
                       </button>
                     ))}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Status PKS</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_pks_status", "Status PKS")}
+                    </label>
                     <AppSelect
                       value={form.pks_status}
                       onValueChange={(v) => setField("pks_status", v)}
                       className={selCls}
-                      options={LEGAL_STATUS_OPTIONS.map((opt) => ({
+                      options={localizedLegalStatuses.map((opt) => ({
                         value: opt.key,
                         label: opt.label,
                       }))}
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Versi Draf PKS</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_pks_version", "Versi Draf PKS")}
+                    </label>
                     <input
                       type="text"
                       value={form.pks_draft_version}
@@ -3046,12 +3471,14 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">Posisi Dokumen</label>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_doc_pos", "Posisi Dokumen")}
+                    </label>
                     <AppSelect
                       value={form.pks_position}
                       onValueChange={(v) => setField("pks_position", v)}
                       className={selCls}
-                      options={LEGAL_POSITION_OPTIONS.map((opt) => ({
+                      options={localizedLegalPositions.map((opt) => ({
                         value: opt.key,
                         label: opt.label,
                       }))}
@@ -3060,8 +3487,8 @@ export default function SalesDealDrawer({
                 </div>
 
                 <SyncedTaskPreviewField
-                  label="Attachment Link dari Tim Legal"
-                  teamLabel="Tim Legal"
+                  label={tr("sales_drawer_lbl_att_legal", "Attachment Link dari Tim Legal")}
+                  teamLabel={tr("sales_team_legal", "Tim Legal")}
                   docLabel="PKS"
                   previewUrl={syncedTaskPreviews.pks.previewUrl}
                   taskId={syncedTaskPreviews.pks.taskId}
@@ -3070,13 +3497,15 @@ export default function SalesDealDrawer({
                     docLabel: "PKS",
                     draftVersion: form.pks_draft_version,
                     docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.pks.previewUrl) || syncedTaskPreviews.pks.previewUrl,
-                    senderName: me?.name || "Tim ASLI RI",
+                    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+                    t: tr,
                   })}
                   mailDocUrl={buildSalesDocumentMailtoUrl(form, {
                     docLabel: "PKS",
                     draftVersion: form.pks_draft_version,
                     docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.pks.previewUrl) || syncedTaskPreviews.pks.previewUrl,
-                    senderName: me?.name || "Tim ASLI RI",
+                    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+                    t: tr,
                   })}
                   onSendDocument={(channel) => handleSendDocumentToClient("pks", channel)}
                   onCloseDrawer={onClose}
@@ -3084,15 +3513,19 @@ export default function SalesDealDrawer({
                 />
 
                 <ReviewFeedbackComposer
-                  label="Catatan Review PKS"
-                  placeholder="Tulis materi review PKS, revisi SLA, atau harga tiering di sini... (tarik sudut bawah untuk memperluas kotak)"
-                  teamLabel="Tim Legal"
+                  label={tr("sales_drawer_lbl_pks_review", "Catatan Review PKS")}
+                  placeholder={tr(
+                    "sales_drawer_ph_pks_review",
+                    "Tulis materi review PKS, revisi SLA, atau harga tiering di sini... (tarik sudut bawah untuk memperluas kotak)"
+                  )}
+                  teamLabel={tr("sales_team_legal", "Tim Legal")}
                   docLabel="PKS"
                   taskId={syncedTaskPreviews.pks.taskId}
                   taskKey={syncedTaskPreviews.pks.taskKey}
                   isCreate={isCreate}
                   createValue={form.pks_note}
                   onCreateChange={(val) => setField("pks_note", val)}
+                  draftScopeKey={deal?.id ? `sales:feedback:${deal.id}:pks` : null}
                   feedbackLog={
                     localFeedbackLogs.pks ??
                     (Array.isArray(deal?.pks_feedback_log) ? deal.pks_feedback_log : [])
@@ -3115,8 +3548,8 @@ export default function SalesDealDrawer({
               <div className="rounded-2xl border border-border bg-surface2/30 p-4">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <AutoAssignedPicField
-                    label="PIC Tim Legal Internal"
-                    teamLabel="Tim Legal"
+                    label={tr("sales_drawer_lbl_pic_legal_internal", "PIC Tim Legal Internal")}
+                    teamLabel={tr("sales_team_legal", "Tim Legal")}
                     assigned={syncedTaskPreviews.legal.assigned}
                     acceptedPics={syncedTaskPreviews.legal.acceptedPics}
                     pendingCount={syncedTaskPreviews.legal.pendingCount}
@@ -3124,7 +3557,7 @@ export default function SalesDealDrawer({
                   />
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Jadwal Follow-Up Dokumen Legal
+                      {tr("sales_drawer_lbl_legal_followup_date", "Jadwal Follow-Up Dokumen Legal")}
                     </label>
                     <DatePicker
                       value={form.legal_followup_date}
@@ -3142,7 +3575,7 @@ export default function SalesDealDrawer({
               <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
                   <h3 className="min-w-0 text-sm font-extrabold text-ink">
-                    Detail Tagihan Invoice
+                    {tr("sales_drawer_inv_heading", "Detail Tagihan Invoice")}
                   </h3>
                   {!isCreate &&
                     (syncedTaskPreviews.invoice.assigned ? (
@@ -3152,7 +3585,7 @@ export default function SalesDealDrawer({
                         className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 opacity-90 cursor-not-allowed"
                       >
                         <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                        Sudah Assign ke Tim Finance
+                        {tr("sales_drawer_assigned_finance", "Sudah Assign ke Tim Finance")}
                       </button>
                     ) : (
                       <button
@@ -3163,30 +3596,34 @@ export default function SalesDealDrawer({
                       >
                         <ListTodo className="h-3.5 w-3.5 shrink-0" />
                         {creatingTaskKind === "finance_invoice"
-                          ? "Mengirim..."
-                          : "Klik Buat Task Tagih Invoice"}
+                          ? tr("sales_drawer_sending", "Mengirim...")
+                          : tr("sales_drawer_btn_create_inv", "Klik Buat Task Tagih Invoice")}
                       </button>
                     ))}
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-sub">Nomor Invoice</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_inv_number", "Nomor Invoice")}
+                    </label>
                     <input
                       type="text"
                       value={form.invoice_number}
                       onChange={(e) => setField("invoice_number", e.target.value)}
-                      placeholder="Contoh: INV/ASLI/2026/041"
+                      placeholder={tr("sales_drawer_ph_inv_number", "Contoh: INV/ASLI/2026/041")}
                       className={inpCls}
                     />
                   </div>
                   <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-sub">Status Tagihan</label>
+                    <label className="mb-1.5 block text-xs font-semibold text-sub">
+                      {tr("sales_drawer_lbl_inv_status", "Status Tagihan")}
+                    </label>
                     <AppSelect
                       value={form.invoice_status}
                       onValueChange={(v) => setField("invoice_status", v)}
                       className={selCls}
-                      options={INVOICE_STATUS_OPTIONS.map((opt) => ({
+                      options={localizedInvoiceStatuses.map((opt) => ({
                         value: opt.key,
                         label: opt.label,
                       }))}
@@ -3194,7 +3631,7 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Nominal Tagihan
+                      {tr("sales_drawer_lbl_inv_amount", "Nominal Tagihan")}
                     </label>
                     <IdrCurrencyInput
                       value={form.invoice_amount}
@@ -3204,8 +3641,8 @@ export default function SalesDealDrawer({
                     />
                   </div>
                   <AutoAssignedPicField
-                    label="PIC Tim Finance"
-                    teamLabel="Tim Finance"
+                    label={tr("sales_drawer_lbl_pic_finance", "PIC Tim Finance")}
+                    teamLabel={tr("sales_team_finance", "Tim Finance")}
                     assigned={syncedTaskPreviews.invoice.assigned}
                     acceptedPics={syncedTaskPreviews.invoice.acceptedPics}
                     pendingCount={syncedTaskPreviews.invoice.pendingCount}
@@ -3213,7 +3650,7 @@ export default function SalesDealDrawer({
                   />
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Tanggal Invoice Dikirim
+                      {tr("sales_drawer_lbl_inv_sent_date", "Tanggal Invoice Dikirim")}
                     </label>
                     <DatePicker
                       value={form.invoice_sent_date}
@@ -3223,7 +3660,7 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Tanggal Jatuh Tempo
+                      {tr("sales_drawer_lbl_inv_due_date", "Tanggal Jatuh Tempo")}
                     </label>
                     <DatePicker
                       value={form.invoice_due_date}
@@ -3234,7 +3671,7 @@ export default function SalesDealDrawer({
                   {form.invoice_status === "paid" && (
                     <div className="sm:col-span-2">
                       <label className="mb-1 block text-xs font-semibold text-sub">
-                        Tanggal Lunas Dibayar
+                        {tr("sales_drawer_lbl_inv_paid_date", "Tanggal Lunas Dibayar")}
                       </label>
                       <DatePicker
                         value={form.invoice_paid_date}
@@ -3246,8 +3683,8 @@ export default function SalesDealDrawer({
                 </div>
 
                 <SyncedTaskPreviewField
-                  label="Attachment Link dari Tim Finance"
-                  teamLabel="Tim Finance"
+                  label={tr("sales_drawer_lbl_att_finance", "Attachment Link dari Tim Finance")}
+                  teamLabel={tr("sales_team_finance", "Tim Finance")}
                   docLabel="Invoice"
                   previewUrl={syncedTaskPreviews.invoice.previewUrl}
                   taskId={syncedTaskPreviews.invoice.taskId}
@@ -3255,12 +3692,14 @@ export default function SalesDealDrawer({
                   waDocUrl={buildSalesDocumentWhatsAppUrl(form, {
                     docLabel: "Invoice",
                     docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.invoice.previewUrl) || syncedTaskPreviews.invoice.previewUrl,
-                    senderName: me?.name || "Tim ASLI RI",
+                    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+                    t: tr,
                   })}
                   mailDocUrl={buildSalesDocumentMailtoUrl(form, {
                     docLabel: "Invoice",
                     docUrl: normalizeExplicitLinkInput(syncedTaskPreviews.invoice.previewUrl) || syncedTaskPreviews.invoice.previewUrl,
-                    senderName: me?.name || "Tim ASLI RI",
+                    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+                    t: tr,
                   })}
                   onSendDocument={(channel) => handleSendDocumentToClient("invoice", channel)}
                   onCloseDrawer={onClose}
@@ -3268,15 +3707,19 @@ export default function SalesDealDrawer({
                 />
 
                 <ReviewFeedbackComposer
-                  label="Catatan Penagihan Finance"
-                  placeholder="Tulis feedback atau catatan penagihan invoice, PPh 23, jadwal pencairan, atau revisi faktur di sini... (tarik sudut bawah untuk memperluas kotak)"
-                  teamLabel="Tim Finance"
+                  label={tr("sales_drawer_lbl_inv_notes", "Catatan Penagihan Finance")}
+                  placeholder={tr(
+                    "sales_drawer_ph_inv_notes",
+                    "Tulis feedback atau catatan penagihan invoice, PPh 23, jadwal pencairan, atau revisi faktur di sini... (tarik sudut bawah untuk memperluas kotak)"
+                  )}
+                  teamLabel={tr("sales_team_finance", "Tim Finance")}
                   docLabel="Invoice"
                   taskId={syncedTaskPreviews.invoice.taskId}
                   taskKey={syncedTaskPreviews.invoice.taskKey}
                   isCreate={isCreate}
                   createValue={form.invoice_note}
                   onCreateChange={(val) => setField("invoice_note", val)}
+                  draftScopeKey={deal?.id ? `sales:feedback:${deal.id}:invoice` : null}
                   feedbackLog={
                     localFeedbackLogs.invoice ??
                     (Array.isArray(deal?.invoice_feedback_log) ? deal.invoice_feedback_log : [])
@@ -3301,13 +3744,13 @@ export default function SalesDealDrawer({
             <div className="space-y-4">
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <h3 className="text-sm font-extrabold text-ink">
-                  Jadwal Check-In, Upsell & Masa Aktif Kontrak
+                  {tr("sales_drawer_cycle_heading", "Jadwal Check-In, Upsell & Masa Aktif Kontrak")}
                 </h3>
 
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-sub">
-                      Tanggal Mulai Kontrak
+                      {tr("sales_drawer_lbl_contract_start", "Tanggal Mulai Kontrak")}
                     </label>
                     <DatePicker
                       value={form.contract_start_date}
@@ -3317,7 +3760,7 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Tanggal Berakhir Kontrak
+                      {tr("sales_drawer_lbl_contract_end", "Tanggal Berakhir Kontrak")}
                     </label>
                     <DatePicker
                       value={form.contract_end_date}
@@ -3327,7 +3770,7 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Jadwal Sapa Rutin
+                      {tr("sales_drawer_lbl_checkin_30d", "Jadwal Sapa Rutin")}
                     </label>
                     <DatePicker
                       value={form.checkin_30d_date}
@@ -3337,7 +3780,7 @@ export default function SalesDealDrawer({
                   </div>
                   <div>
                     <label className="mb-1.5 block text-xs font-semibold text-sub">
-                      Jadwal Penawaran Upsell
+                      {tr("sales_drawer_lbl_upsell_60d", "Jadwal Penawaran Upsell")}
                     </label>
                     <DatePicker
                       value={form.upsell_60d_date}
@@ -3349,13 +3792,16 @@ export default function SalesDealDrawer({
 
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-sub">
-                    Catatan Potensi Upsell / Cross-Sell
+                    {tr("sales_drawer_lbl_upsell_note", "Catatan Potensi Upsell / Cross-Sell")}
                   </label>
                   <SmartTextarea
                     rows={2}
                     value={form.upsell_potential_note}
                     onChangeText={(val) => setField("upsell_potential_note", val)}
-                    placeholder="Contoh: Potensi tambah kuota verifikasi 100.000 hit/bulan & modul Digital Signature..."
+                    placeholder={tr(
+                      "sales_drawer_ph_upsell_note",
+                      "Contoh: Potensi tambah kuota verifikasi 100.000 hit/bulan & modul Digital Signature..."
+                    )}
                     className={areaCls}
                   />
                 </div>
@@ -3368,13 +3814,13 @@ export default function SalesDealDrawer({
                       onChange={(e) => setField("in_nurture", e.target.checked)}
                       className="h-4 w-4 rounded-sm border-border text-brand"
                     />
-                    Masukkan ke Daftar Siklus Nurture
+                    {tr("sales_drawer_chk_nurture", "Masukkan ke Daftar Siklus Nurture")}
                   </label>
                   <div className="w-full sm:w-48">
                     <DatePicker
                       value={form.recheck_date}
                       onChange={(v) => setField("recheck_date", v)}
-                      placeholder="Tanggal Sapa Ulang"
+                      placeholder={tr("sales_drawer_ph_recheck_date", "Tanggal Sapa Ulang")}
                       className={dateCls}
                     />
                   </div>
@@ -3387,7 +3833,7 @@ export default function SalesDealDrawer({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h4 className="flex items-center gap-1.5 text-xs font-extrabold tracking-wider text-sub uppercase">
                       <History className="h-3.5 w-3.5 text-brand" />
-                      Card Tugas Terhubung & Riwayat Proses
+                      {tr("sales_drawer_linked_tasks_heading", "Card Tugas Terhubung & Riwayat Proses")}
                     </h4>
                     <button
                       type="button"
@@ -3395,7 +3841,7 @@ export default function SalesDealDrawer({
                       onClick={() => handleCreateOneClickTask("manager_escalation")}
                       className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
                     >
-                      + Eskalasi ke Pimpinan
+                      {tr("sales_drawer_btn_escalate", "+ Eskalasi ke Pimpinan")}
                     </button>
                   </div>
 
@@ -3404,10 +3850,10 @@ export default function SalesDealDrawer({
                       {linkedTaskList.map((t) => {
                         const isDone = t.status === "done";
                         const statusLabelMap = {
-                          todo: "To Do",
-                          in_progress: "In Progress",
-                          in_review: "In Review",
-                          done: "Selesai",
+                          todo: tr("tasks_status_todo", "To Do"),
+                          in_progress: tr("tasks_status_in_progress", "In Progress"),
+                          in_review: tr("tasks_status_in_review", "In Review"),
+                          done: tr("common_done", "Selesai"),
                         };
                         const statusBadgeClassMap = {
                           todo: "bg-slate-100 text-slate-700",
@@ -3463,7 +3909,10 @@ export default function SalesDealDrawer({
                     </div>
                   ) : (
                     <p className="text-xs text-sub">
-                      Belum ada Card Tugas terhubung. Klik Simpan untuk membuat otomatis.
+                      {tr(
+                        "sales_drawer_no_linked_tasks",
+                        "Belum ada Card Tugas terhubung. Klik Simpan untuk membuat otomatis."
+                      )}
                     </p>
                   )}
 
@@ -3471,21 +3920,23 @@ export default function SalesDealDrawer({
                     <div className="space-y-2 border-t border-border pt-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="block text-[11px] font-extrabold tracking-wider text-sub uppercase">
-                          Catatan Hambatan Tiap Tahap (Checklist)
+                          {tr("sales_drawer_bn_cycle_title", "Catatan Hambatan Tiap Tahap (Checklist)")}
                         </span>
                         <span className="text-[11px] font-semibold text-sub tabular-nums">
-                          {form.bottleneck_history.filter((x) => !x.solved).length} aktif ·{" "}
-                          {form.bottleneck_history.filter((x) => x.solved).length} solved
+                          {form.bottleneck_history.filter((x) => !x.solved).length}{" "}
+                          {tr("sales_drawer_bn_active", "aktif")} ·{" "}
+                          {form.bottleneck_history.filter((x) => x.solved).length}{" "}
+                          {tr("sales_drawer_bn_solved", "solved")}
                         </span>
                       </div>
                       <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
                         {form.bottleneck_history.map((item) => {
                           const isSolved = Boolean(item.solved);
                           const stLabel =
-                            item.stage_label || STAGE_MAP[item.stage]?.label || item.stage;
+                            localizedStageMap[item.stage]?.label || item.stage_label || item.stage;
                           const bnLabel =
+                            mergedBottleneckMap[item.bottleneck_type]?.label ||
                             item.bottleneck_label ||
-                            BOTTLENECK_MAP[item.bottleneck_type]?.label ||
                             item.bottleneck_type;
                           return (
                             <label
@@ -3536,7 +3987,7 @@ export default function SalesDealDrawer({
                   {Array.isArray(deal?.activity_logs) && deal.activity_logs.length > 0 && (
                     <div className="space-y-2 border-t border-border pt-3">
                       <span className="block text-[11px] font-extrabold tracking-wider text-sub uppercase">
-                        Riwayat Log Follow-Up & Sinkronisasi Task
+                        {tr("sales_drawer_activity_log_title", "Riwayat Log Follow-Up & Sinkronisasi Task")}
                       </span>
                       <div className="max-h-48 space-y-2 overflow-y-auto pr-1">
                         {deal.activity_logs.slice(0, 12).map((act, idx) => (
@@ -3561,13 +4012,17 @@ export default function SalesDealDrawer({
                   {Array.isArray(deal?.stage_history) && deal.stage_history.length > 0 && (
                     <div className="space-y-1.5 border-t border-border pt-2.5">
                       <span className="block text-[11px] font-extrabold tracking-wider text-sub uppercase">
-                        Riwayat Perpindahan Proses
+                        {tr("sales_drawer_stage_history_title", "Riwayat Perpindahan Proses")}
                       </span>
                       {deal.stage_history.slice(0, 5).map((h, i) => (
                         <div key={i} className="flex items-start justify-between gap-2 text-xs">
                           <span className="font-medium text-ink">
-                            {h.from_stage ? `${STAGE_MAP[h.from_stage]?.shortLabel || h.from_stage} → ` : ""}
-                            <strong>{STAGE_MAP[h.to_stage]?.shortLabel || h.to_stage}</strong>
+                            {h.from_stage
+                              ? `${localizedStageMap[h.from_stage]?.shortLabel || h.from_stage} → `
+                              : ""}
+                            <strong>
+                              {localizedStageMap[h.to_stage]?.shortLabel || h.to_stage}
+                            </strong>
                             {h.note || h.override_note ? ` — ${h.note || h.override_note}` : ""}
                           </span>
                           <span className="shrink-0 text-[11px] text-sub">
@@ -3595,7 +4050,11 @@ export default function SalesDealDrawer({
                   className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2.5 sm:px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
-                  <span>{deleting ? "Memindahkan..." : "Hapus"}</span>
+                  <span>
+                    {deleting
+                      ? tr("sales_drawer_moving_trash", "Memindahkan...")
+                      : tr("common_delete", "Hapus")}
+                  </span>
                 </button>
               )}
             </div>
@@ -3605,7 +4064,7 @@ export default function SalesDealDrawer({
                 onClick={onClose}
                 className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-3 sm:px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
               >
-                Batal
+                {tr("common_cancel", "Batal")}
               </button>
               <button
                 type="submit"
@@ -3615,10 +4074,10 @@ export default function SalesDealDrawer({
                 <Save className="h-3.5 w-3.5 shrink-0" />
                 <span>
                   {saving
-                    ? "Menyimpan..."
+                    ? tr("common_saving", "Menyimpan...")
                     : isCreate
-                      ? "Simpan & Buat Card"
-                      : "Simpan"}
+                      ? tr("sales_drawer_btn_save_create", "Simpan & Buat Card")
+                      : tr("common_save", "Simpan")}
                 </span>
               </button>
             </div>
@@ -3638,18 +4097,31 @@ export default function SalesDealDrawer({
               <Trash2 className="h-4 w-4" />
             </span>
             <DialogTitle className="text-sm font-extrabold text-ink">
-              Pindahkan Deal ke Trash?
+              {tr("sales_drawer_del_confirm_title", "Pindahkan Deal ke Trash?")}
             </DialogTitle>
           </div>
           <DialogDescription className="pt-1 text-xs leading-relaxed text-sub">
-            Deal <strong className="text-ink">{deal?.company_name || "ini"}</strong>{" "}
+            {tr("sales_drawer_del_deal_word", "Deal")}{" "}
+            <strong className="text-ink">
+              {deal?.company_name || tr("sales_drawer_del_this_deal", "ini")}
+            </strong>{" "}
             {deletePackageTasks.length > 0 ? (
               <>
-                beserta <strong className="text-ink tabular-nums">{deletePackageTasks.length} tugas terkait</strong> akan dipindahkan sebagai 1 paket ke <strong className="text-ink">Trash</strong>. Item tidak langsung hilang permanen dan masih bisa dipulihkan dari tombol Trash.
+                {tr("sales_drawer_del_pkg_prefix", "beserta")}{" "}
+                <strong className="text-ink tabular-nums">
+                  {deletePackageTasks.length} {tr("sales_drawer_del_related_tasks", "tugas terkait")}
+                </strong>{" "}
+                {tr(
+                  "sales_drawer_del_pkg_suffix",
+                  "akan dipindahkan sebagai 1 paket ke Trash. Item tidak langsung hilang permanen dan masih bisa dipulihkan dari tombol Trash."
+                )}
               </>
             ) : (
               <>
-                akan dipindahkan ke <strong className="text-ink">Trash</strong> dan disembunyikan dari Sales Pipeline aktif. Anda masih bisa memulihkan atau menghapus permanen melalui tombol Trash.
+                {tr(
+                  "sales_drawer_del_single_suffix",
+                  "akan dipindahkan ke Trash dan disembunyikan dari Sales Pipeline aktif. Anda masih bisa memulihkan atau menghapus permanen melalui tombol Trash."
+                )}
               </>
             )}
           </DialogDescription>
@@ -3657,13 +4129,15 @@ export default function SalesDealDrawer({
 
         {deletePackageTasks.length > 0 && (
           <div className="bg-[var(--c-surface)] px-5 pt-3.5">
-            <div className="rounded-xl border border-border bg-[var(--c-surface2)] p-3 space-y-2">
+            <div className="rounded-xl border border-border bg-slate-50/70 dark:bg-slate-800/35 p-3 space-y-2">
               <div className="flex items-center justify-between text-[11px] font-bold text-sub">
                 <span className="inline-flex items-center gap-1.5">
                   <ListTodo className="h-3.5 w-3.5 text-brand shrink-0" />
-                  Tugas dalam 1 paket yang ikut dipindahkan:
+                  {tr("sales_drawer_del_pkg_list_title", "Tugas dalam 1 paket yang ikut dipindahkan:")}
                 </span>
-                <span className="text-ink tabular-nums">{deletePackageTasks.length} tugas</span>
+                <span className="text-ink tabular-nums">
+                  {deletePackageTasks.length} {tr("sales_drawer_del_task_unit", "tugas")}
+                </span>
               </div>
               <div className="max-h-40 overflow-y-auto space-y-1.5">
                 {deletePackageTasks.map((pt) => (
@@ -3694,7 +4168,7 @@ export default function SalesDealDrawer({
             onClick={() => setConfirmDeleteOpen(false)}
             className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer"
           >
-            Batal
+            {tr("common_cancel", "Batal")}
           </button>
           <button
             type="button"
@@ -3703,7 +4177,11 @@ export default function SalesDealDrawer({
             className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-rose-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
           >
             <Trash2 className="h-3.5 w-3.5 shrink-0" />
-            <span>{deleting ? "Memindahkan..." : "Pindahkan ke Trash"}</span>
+            <span>
+              {deleting
+                ? tr("sales_drawer_moving_trash", "Memindahkan...")
+                : tr("sales_drawer_btn_move_trash", "Pindahkan ke Trash")}
+            </span>
           </button>
         </div>
       </DialogContent>

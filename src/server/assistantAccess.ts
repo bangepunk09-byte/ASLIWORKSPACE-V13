@@ -273,12 +273,12 @@ export function resolveAssistantAccessScope(senderUser?: any): AssistantAccessSc
   let salesAccessMode: AssistantAccessScope["salesAccessMode"] = "none";
   if (isSuperAdmin) {
     salesAccessMode = "all";
-  } else if (divisionFamily === "sales") {
+  } else if (divisionFamily === "legal" || divisionFamily === "finance") {
+    salesAccessMode = "none";
+  } else if (divisionFamily === "sales" && senderUser?.can_access_sales !== false) {
     salesAccessMode = "sales";
-  } else if (divisionFamily === "legal") {
-    salesAccessMode = "legal";
-  } else if (divisionFamily === "finance") {
-    salesAccessMode = "finance";
+  } else if (senderUser?.can_access_sales === true) {
+    salesAccessMode = "sales";
   }
 
   const scopeLabel = isSuperAdmin
@@ -504,8 +504,6 @@ export function createDivisionScopedDb(
     scopedSalesDeals = allSalesDeals.filter(
       (d: any) => d && (!d.sales_owner_id || allowedUserIds.has(String(d.sales_owner_id)) || d.sales_owner_id === scope.userId)
     );
-  } else if (scope.salesAccessMode === "legal" || scope.salesAccessMode === "finance") {
-    scopedSalesDeals = allSalesDeals;
   }
 
   const scopedDb: Record<string, any> = {
@@ -969,15 +967,39 @@ export function detectAssistantScopeViolation(
   }
 
   // 9. Sales Pipeline / Client / Deal / NDA / PKS queries by unauthorized divisions
+  // Allow Legal & Finance to ask about their OWN division's Task Cards (e.g., NDA/PKS tasks for Legal,
+  // invoice tasks for Finance) without accessing Sales Pipeline deals, values, stages, or client tracker data.
   if (!scope.canQuerySalesPipeline && mentionsSalesDealOrClient(norm, rawDb)) {
-    return {
-      allowed: false,
-      reason: "sales_pipeline_out_of_scope",
-      replyText: buildDivisionDeniedText(
-        scope,
-        `Informasi Sales Pipeline, progres klien, dokumen NDA/PKS, dan tagihan klien berada di luar cakupan **${scope.scopeLabel}**.`
-      ),
-    };
+    const hasOwnTaskContext =
+      /\b(tugas|task|kerjaan|pekerjaan|card|board|papan|checklist|deadline|tenggat|overdue|telat|terlambat|beban|load|workload|kpi|sla|progres tim|divisi saya|tugasku|taskku)\b/i.test(
+        norm
+      ) || ["/task", "/overdue", "/load", "/kpi", "/morning-brief", "/search"].includes(cmdToken);
+    const hasExplicitPipelineQuery =
+      /\b(sales pipeline|pipeline sales|nilai deal|deal value|omzet|revenue|closed won|closed lost|follow up klien|progres klien|progress klien|progres client|progress client|progres deal|progress deal|tahap deal|stage deal|daftar klien|siklus klien|upsell|renewal)\b/i.test(
+        norm
+      );
+    const isLegalOwnTaskQuery =
+      scope.divisionFamily === "legal" &&
+      hasOwnTaskContext &&
+      !hasExplicitPipelineQuery &&
+      !/\b(invoice|tagihan)\b/i.test(norm);
+    const isFinanceOwnTaskQuery =
+      scope.divisionFamily === "finance" &&
+      hasOwnTaskContext &&
+      !hasExplicitPipelineQuery &&
+      !/\b(nda|pks|kontrak legal)\b/i.test(norm);
+
+    if (!isLegalOwnTaskQuery && !isFinanceOwnTaskQuery) {
+      const detail =
+        scope.divisionFamily === "legal" || scope.divisionFamily === "finance"
+          ? `Data Sales Pipeline (progres deal, nilai transaksi, dan daftar klien) tidak dapat diakses melalui divisi **${scope.divisionName || scope.divisionFamily}**. Anda dapat memantau pekerjaan yang masuk melalui **Card Tugas** di menu **Tugas** atau menanyakan daftar tugas divisi Anda di sini.`
+          : `Informasi Sales Pipeline, progres klien, dokumen NDA/PKS, dan tagihan klien berada di luar cakupan **${scope.scopeLabel}**.`;
+      return {
+        allowed: false,
+        reason: "sales_pipeline_out_of_scope",
+        replyText: buildDivisionDeniedText(scope, detail),
+      };
+    }
   }
 
   return { allowed: true };
