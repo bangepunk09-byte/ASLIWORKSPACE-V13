@@ -87,6 +87,7 @@ import { hasTopNotifQuickAction } from "../components/TopNotificationPopup";
 import { enforceTaskApprovalInvariant, mergeTasksArrayNonDestructive } from "../lib/snapshotMerge";
 import {
   autoActivateLocationOnOpen,
+  autoSyncLocationIfGranted,
   detectAndSyncLiveLocation,
   formatRadiusMeters,
   resolveRadiusMeters,

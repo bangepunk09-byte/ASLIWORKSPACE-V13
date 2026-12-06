@@ -154,7 +154,7 @@ export function DivisionDeleteDialog({
     () =>
       Array.from(new Set((allDivisions || []).map((d) => String(d || "").trim()).filter(Boolean)))
         .filter((d) => !deletedLower.has(d.toLowerCase())),
-    [allDivs, deletedLower]
+    [allDivisions, deletedLower]
   );
 
   const divsKey = cleanDivs.join("|");
