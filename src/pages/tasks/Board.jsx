@@ -221,7 +221,7 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
               {canDeleteTask && (
                 <DropdownMenuItem
                   onClick={handleDelete}
-                  className="cursor-pointer gap-2.5 text-xs font-semibold py-2 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                  className="cursor-pointer gap-2.5 text-xs font-semibold py-2 text-[#FF5364] hover:bg-[#FF5364]/10 focus:bg-[#FF5364]/10 focus:text-[#FF5364]"
                   data-testid={`task-menu-delete-${t.id}`}
                 >
                   <Trash2 size={14} />
@@ -257,13 +257,13 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
                 comp === "On time"
                   ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
                   : comp === "Overdue"
-                  ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                  ? "bg-[#FF5364]/12 text-[#FF5364] dark:bg-[#FF5364]/20 dark:text-[#FF7886]"
                   : "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
               }`}
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  comp === "On time" ? "bg-emerald-500" : comp === "Overdue" ? "bg-rose-500" : "bg-amber-500"
+                  comp === "On time" ? "bg-emerald-500" : comp === "Overdue" ? "bg-[#FF5364]" : "bg-amber-500"
                 }`}
               />
               {compLabel}
@@ -328,7 +328,7 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
           </span>
 
           {t.open_issues > 0 && (
-            <span className="flex items-center gap-1 font-bold text-rose-500 text-xs" data-testid={`card-issue-indicator-${t.id}`}>
+            <span className="flex items-center gap-1 font-bold text-[#FF5364] text-xs" data-testid={`card-issue-indicator-${t.id}`}>
               <AlertTriangle size={13} />
               {t.open_issues}
             </span>
@@ -543,8 +543,9 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
               )}
 
               <button
+                type="button"
                 onClick={() => onNew(s.key)}
-                className="mt-1 flex h-11 items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[color:var(--c-border)] text-sm font-semibold text-sub hover:bg-surface hover:text-ink transition-colors"
+                className="btn-ghost mt-1 flex h-11 items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[color:var(--c-border)] text-sm font-semibold text-sub hover:bg-surface hover:text-ink transition-colors cursor-pointer"
               >
                 {tr("board_add_task_btn", "+ Tugas Baru")}
               </button>

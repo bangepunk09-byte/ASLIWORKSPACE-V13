@@ -46,6 +46,7 @@ import {
 } from "../lib/workspaceCaches";
 import { isImageLoaded, markImageLoaded, prewarmImages } from "../lib/imagePreloader";
 import { useDraftPersistence } from "../hooks/useDraft";
+import SidebarAdPlacement from "../components/SidebarAdPlacement";
 
 export { hydratePostsCache };
 
@@ -118,7 +119,7 @@ function RichText({ text, mentionIds }) {
       const href = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
       return (
         <span key={i}>
-          <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="font-medium text-[#E11D48] dark:text-[#FF5364] underline hover:opacity-80 break-all">
+          <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => e.stopPropagation()} className="font-medium text-[#FF5364] underline hover:opacity-80 break-all">
             {rawUrl}
           </a>
           {trailing}
@@ -982,7 +983,7 @@ function PostAttachmentImage({ attachment, isMulti, priority = false, onOpen }) 
     <button
       type="button"
       onClick={() => onOpen?.(attachment)}
-      className={`group relative block overflow-hidden rounded-2xl border border-border/70 bg-surface2/60 text-left leading-none focus:outline-none cursor-zoom-in ${
+      className={`group/post-img isolate relative block overflow-hidden rounded-2xl border border-border/70 bg-surface2/60 text-left leading-none focus:outline-none cursor-zoom-in ${
         isMulti
           ? "aspect-square w-full min-w-0"
           : loaded
@@ -1006,9 +1007,9 @@ function PostAttachmentImage({ attachment, isMulti, priority = false, onOpen }) 
         decoding="async"
         onLoad={handleLoad}
         onError={() => setLoaded(true)}
-        className={`block transition-opacity duration-200 ease-out ${
+        className={`block transition-[transform,opacity] duration-300 ease-out will-change-transform group-hover/post-img:scale-[1.025] motion-reduce:transition-opacity motion-reduce:group-hover/post-img:scale-100 ${
           isMulti
-            ? "h-full w-full object-cover group-hover:scale-[1.01] transition-[opacity,transform]"
+            ? "h-full w-full object-cover"
             : "h-auto max-h-[420px] w-auto max-w-full object-contain"
         } ${loaded ? "opacity-100" : "opacity-0"}`}
       />
@@ -2235,6 +2236,7 @@ let berandaInitialFadeConsumed = false;
 
 export default function Beranda() {
   const { pid } = useParams();
+  const { platformNotices } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_beranda_wide_layout");
   const [playInitialFade, setPlayInitialFade] = useState(() => !berandaInitialFadeConsumed);
 
@@ -2264,7 +2266,12 @@ export default function Beranda() {
             <Feed wideLayout={wideLayout} toggleWideLayout={toggleWideLayout} />
           )}
         </div>
-        <aside className="hidden lg:block"><div className="sticky top-6"><Trending /></div></aside>
+        <aside className="hidden lg:block">
+          <div className="sticky top-6 space-y-4 max-h-[calc(100dvh-3rem)] overflow-y-auto no-scrollbar -mx-1.5 px-1.5 pb-3">
+            <Trending />
+            <SidebarAdPlacement ads={platformNotices?.ads || []} />
+          </div>
+        </aside>
       </div>
     </div>
   );

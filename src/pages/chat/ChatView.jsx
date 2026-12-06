@@ -9,6 +9,7 @@ import { hasCompletedInitialHydrate, rehydrateIfServerRestarted } from "../../li
 import { Avatar, Spinner, fmtDate, GroupIcon, ImageLightbox } from "../../components/common";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
+import { DivisionDeleteDialog } from "../../components/DivisionDeleteDialog";
 import MessageItem from "./MessageItem";
 import Composer from "./Composer";
 import {
@@ -133,6 +134,7 @@ function areMessagesEquivalent(a, b) {
 }
 
 const CIRCLE_QUICK_PROMPTS = [
+  { labelKey: "chat_qp_tugas_hari_ini", label: "Tugas Hari Ini", prompt: "Tugas hari ini" },
   { labelKey: "chat_qp_cuti", label: "Sisa Cuti Saya", prompt: "/cuti" },
   { labelKey: "chat_qp_morning", label: "Morning Brief", prompt: "/morning-brief" },
   { labelKey: "chat_qp_kpi", label: "KPI & Scorecard", prompt: "/kpi" },
@@ -149,7 +151,7 @@ const CIRCLE_QUICK_PROMPTS = [
 ];
 
 function Panel({ conv, reload, onClose, onLeft }) {
-  const { me, userMap, prefs, savePrefs, isAdmin, online, t: tr } = useApp();
+  const { me, ws, userMap, prefs, savePrefs, isAdmin, online, t: tr } = useApp();
   const [tab, setTab] = useState("members");
   const [edit, setEdit] = useState(false);
   const [add, setAdd] = useState(false);
@@ -422,34 +424,63 @@ function Panel({ conv, reload, onClose, onLeft }) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={confirmDeleteGroup} onOpenChange={setConfirmDeleteGroup}>
-        <DialogContent className="bg-surface rounded-3xl max-w-sm">
-          <DialogHeader>
-            <DialogTitle>{tr("chat_delete_group_title", "Hapus Grup Ini?")}</DialogTitle>
-            <DialogDescription>{tr("chat_delete_group_desc", "Anggota tidak lagi dapat mengakses obrolan grup ini setelah dihapus.")}</DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-2">
-            <button type="button" onClick={() => setConfirmDeleteGroup(false)} className="btn-ghost h-9 border px-4 text-xs font-semibold">{tr("common_cancel", "Batal")}</button>
-            <button
-              type="button"
-              onClick={async () => {
-                setConfirmDeleteGroup(false);
-                try {
-                  await api.delete(`/groups/${conv.id}`);
-                  playSound("trash");
-                  toast.success(tr("chat_group_deleted_toast", "Grup dihapus"));
-                  navigate("/messages");
-                } catch (e) {
-                  toast.error(errMsg(e));
-                }
-              }}
-              className="h-9 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700"
-            >
-              {tr("chat_delete_group_confirm", "Ya, Hapus Grup")}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {isOfficialOrDept ? (
+        <DivisionDeleteDialog
+          open={confirmDeleteGroup}
+          onOpenChange={setConfirmDeleteGroup}
+          divisions={conv?.name ? [conv.name] : []}
+          groupId={conv?.id || null}
+          allDivisions={Array.isArray(ws?.divisions) ? ws.divisions : []}
+          title={`${tr("div_del_group_title", "Hapus Grup Divisi Resmi")} “${conv?.name || ""}”?`}
+          description={tr(
+            "div_del_group_desc",
+            "Menghapus grup resmi divisi ini juga menghapus divisi beserta seluruh data operasionalnya secara permanen."
+          )}
+          onConfirm={async (reassignTo) => {
+            try {
+              await api.delete(`/groups/${conv.id}`, {
+                params: reassignTo ? { reassign_to: reassignTo } : undefined,
+              });
+              playSound("trash");
+              removeConversationFromCache(conv.id, me?.user_id);
+              removeGroupFromCache(conv.id, me?.user_id);
+              toast.success(tr("chat_group_deleted_toast", "Grup dihapus"));
+              navigate("/messages");
+            } catch (e) {
+              toast.error(errMsg(e));
+            }
+          }}
+        />
+      ) : (
+        <Dialog open={confirmDeleteGroup} onOpenChange={setConfirmDeleteGroup}>
+          <DialogContent className="bg-surface rounded-3xl max-w-sm">
+            <DialogHeader>
+              <DialogTitle>{tr("chat_delete_group_title", "Hapus Grup Ini?")}</DialogTitle>
+              <DialogDescription>{tr("chat_delete_group_desc", "Anggota tidak lagi dapat mengakses obrolan grup ini setelah dihapus.")}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-2">
+              <button type="button" onClick={() => setConfirmDeleteGroup(false)} className="btn-ghost h-9 border px-4 text-xs font-semibold">{tr("common_cancel", "Batal")}</button>
+              <button
+                type="button"
+                onClick={async () => {
+                  setConfirmDeleteGroup(false);
+                  try {
+                    await api.delete(`/groups/${conv.id}`);
+                    playSound("trash");
+                    toast.success(tr("chat_group_deleted_toast", "Grup dihapus"));
+                    navigate("/messages");
+                  } catch (e) {
+                    toast.error(errMsg(e));
+                  }
+                }}
+                className="h-9 rounded-full bg-[#FF5364] px-4 text-xs font-semibold text-white hover:bg-[#e64454]"
+              >
+                {tr("chat_delete_group_confirm", "Ya, Hapus Grup")}
+              </button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
       {edit && (
         <Suspense fallback={null}>
           <GroupDialog open={edit} onOpenChange={setEdit} group={conv} onSaved={reload} />
@@ -992,7 +1023,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
         user_id: "user_circle_assistant",
         name: ws?.assistant_name || "Asli",
         job_title: tr("messages_assistant_role", "Asisten AI Workspace"),
-        avatar: ws?.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364"
+        avatar: ws?.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364"
       } : (userMap?.[otherMemberId] || null)
     ) : null
   ), [activeConv.type, isCircleAssistantConv, ws?.assistant_name, ws?.assistant_avatar, userMap, otherMemberId, tr]);

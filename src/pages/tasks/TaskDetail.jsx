@@ -626,17 +626,17 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                   setPrintPreviewOpen(true);
                 }
               }}
-              className="flex h-9 sm:h-10 items-center gap-2 rounded-full border px-3 sm:px-4 text-sm font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
+              className="btn-ghost flex h-9 sm:h-10 items-center gap-2 rounded-full border border-border bg-surface px-3 sm:px-4 text-xs sm:text-sm font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer whitespace-nowrap"
               title={tr("task_detail_print_title", "Cetak Detail Tugas")}
               data-testid="task-detail-print-btn"
             >
-              <Printer size={16} />
+              <Printer size={15} className="text-sub" />
               <span className="hidden sm:inline">{tr("task_detail_print_btn", "Cetak / PDF")}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="rounded-full p-2 text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
+              className="btn-ghost flex h-9 w-9 items-center justify-center rounded-full text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
               aria-label={tr("task_detail_close_label", "Tutup detail")}
               data-testid="task-detail-close-btn"
             >

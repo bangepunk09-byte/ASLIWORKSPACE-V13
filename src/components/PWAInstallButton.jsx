@@ -32,7 +32,7 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
     if (canNativeInstall) {
       const accepted = await install();
       if (accepted) {
-        toast.success(tr("pwa_install_success", "Aplikasi ASLI berhasil dipasang ke perangkat Anda!"));
+        toast.success(tr("pwa_install_success", "Aplikasi aslispace berhasil dipasang ke perangkat Anda!"));
         return;
       }
     }
@@ -56,7 +56,7 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
         <button
           type="button"
           onClick={handleInstallClick}
-          title={tr("pwa_guide_title", "Install Aplikasi ASLI")}
+          title={tr("pwa_guide_title", "Install Aplikasi aslispace")}
           className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 text-brand hover:bg-brand hover:text-white transition-colors font-semibold text-[11px] ${
             compact ? "h-8 w-8 p-0 mx-auto" : "h-8 flex-1 min-w-0 px-2.5"
           }`}
@@ -105,13 +105,13 @@ export function PWAInstallButton({ variant = "default", compact = false }) {
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand text-white">
                 <Smartphone size={18} />
               </div>
-              <span>{tr("pwa_guide_title", "Install Aplikasi ASLI")}</span>
+              <span>{tr("pwa_guide_title", "Install Aplikasi aslispace")}</span>
             </DialogTitle>
           </DialogHeader>
 
           <div className="mt-2 space-y-4 text-sm">
             <p className="text-xs text-sub leading-relaxed">
-              {tr("pwa_guide_desc", "Pasang ASLI Workspace langsung di perangkat Anda untuk pengalaman layar penuh, akses instan, dan dukungan offline.")}
+              {tr("pwa_guide_desc", "Pasang aslispace langsung di perangkat Anda untuk pengalaman layar penuh, akses instan, dan dukungan offline.")}
             </p>
 
             {isInIframe && (

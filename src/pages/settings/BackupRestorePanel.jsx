@@ -719,7 +719,7 @@ export default function BackupRestorePanel() {
       const parts = getWibDateParts(new Date());
       const a = document.createElement("a");
       a.href = url;
-      a.download = `asli-workspace-backup-${parts.ddMmYyyy}-${parts.hour}${parts.minute}.json`;
+      a.download = `aslispace-backup-${parts.ddMmYyyy}-${parts.hour}${parts.minute}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -750,7 +750,7 @@ export default function BackupRestorePanel() {
         summary: sum,
       });
     } catch {
-      toast.error("File backup tidak valid. Pastikan memilih file .json hasil ekspor ASLI Workspace.");
+      toast.error("File backup tidak valid. Pastikan memilih file .json hasil ekspor aslispace.");
     } finally {
       e.target.value = "";
     }

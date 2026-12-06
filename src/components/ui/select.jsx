@@ -163,6 +163,8 @@ function normalizeOptionItem(item) {
     label: item.label !== undefined ? String(item.label) : String(item.value ?? ""),
     disabled: Boolean(item.disabled),
     color: item.color,
+    className: item.className,
+    dividerTop: Boolean(item.dividerTop),
   };
 }
 
@@ -282,17 +284,20 @@ const AppSelect = React.forwardRef(
     const renderItem = (item, idx) => {
       const encoded = encode(item.value);
       return (
-        <SelectItem key={`${encoded}_${idx}`} value={encoded} disabled={item.disabled}>
-          <span className="inline-flex items-center gap-2 min-w-0 max-w-full overflow-hidden leading-normal">
-            {item.color && (
-              <span
-                className="h-2.5 w-2.5 rounded-full shrink-0"
-                style={{ backgroundColor: item.color }}
-              />
-            )}
-            <span className="truncate leading-normal">{item.label}</span>
-          </span>
-        </SelectItem>
+        <React.Fragment key={`${encoded}_${idx}`}>
+          {item.dividerTop && <SelectSeparator />}
+          <SelectItem value={encoded} disabled={item.disabled} className={item.className}>
+            <span className="inline-flex items-center gap-2 min-w-0 max-w-full overflow-hidden leading-normal">
+              {item.color && (
+                <span
+                  className="h-2.5 w-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: item.color }}
+                />
+              )}
+              <span className="truncate leading-normal">{item.label}</span>
+            </span>
+          </SelectItem>
+        </React.Fragment>
       );
     };
 

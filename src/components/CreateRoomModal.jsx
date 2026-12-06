@@ -162,7 +162,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
     }
   };
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://asliworkspace.app";
+  const origin = typeof window !== "undefined" ? window.location.origin : "https://aslispace.app";
   const previewSlug = slugifyWorkspaceName(slug || workspaceName || "workspace-baru");
   const logoSrc = logoFileId ? fileUrl(logoFileId) : DEFAULT_LOGO;
   const faviconSrc = faviconFileId ? fileUrl(faviconFileId) : logoSrc;
@@ -278,7 +278,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
                   </span>
                 </div>
                 <input
-                  value="ASLIWORKSPACE"
+                  value="aslispace"
                   readOnly
                   className="h-11 w-full rounded-full border border-border bg-surface2/70 px-4 text-xs sm:text-sm font-extrabold text-ink outline-none cursor-not-allowed"
                   data-testid="create-room-app-name"

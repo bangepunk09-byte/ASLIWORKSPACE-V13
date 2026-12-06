@@ -67,9 +67,9 @@ const NOTE_THEMES = {
   },
   rose: {
     label: "Mawar",
-    swatch: "#F43F5E",
+    swatch: "#FF5364",
     card: "bg-rose-50/85 border-rose-200/90 dark:bg-rose-950/25 dark:border-rose-800/60",
-    topBar: "#F43F5E",
+    topBar: "#FF5364",
     barFill: "bg-rose-500",
     checkBg: "bg-rose-500 border-rose-500 text-white",
   },

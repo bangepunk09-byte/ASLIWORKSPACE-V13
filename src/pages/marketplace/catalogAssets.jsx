@@ -146,7 +146,7 @@ export function formatIDR(n) {
 export function QrisCodeSvg({ seed = "ASLI-QRIS", size = 180, ariaLabel = "Kode QRIS Pembayaran" }) {
   const grid = 21;
   let h = 2166136261;
-  const s = String(seed || "ASLIWORKSPACE");
+  const s = String(seed || "aslispace");
   for (let i = 0; i < s.length; i += 1) {
     h ^= s.charCodeAt(i);
     h = Math.imul(h, 16777619);

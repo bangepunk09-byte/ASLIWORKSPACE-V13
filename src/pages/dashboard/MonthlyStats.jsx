@@ -25,7 +25,7 @@ const WD = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const WD_FULL = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const MON = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const GREEN = "#4CB782";
-const RED = "#E5484D";
+const RED = "#FF5364";
 const STATUS = { optimal: ["😄", "Optimal", "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10"], stabil: ["😐", "Stabil", "border-sky-200 bg-sky-50 text-sky-700 dark:bg-sky-500/10"], pressure: ["😰", "Under Pressure", "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-500/10"] };
 const seg = (on) => `h-9 rounded-xl px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${on ? "bg-surface text-ink shadow-sm" : "text-sub hover:text-ink"}`;
 
@@ -73,6 +73,13 @@ function readCachedBoardsList() {
 
 function isCollabBoardClient(b) {
   if (!b) return false;
+  if (
+    String(b.id || "").startsWith("brd_div_") ||
+    b.id === "board_sales_pipeline" ||
+    b.system_key === "sales_pipeline"
+  ) {
+    return false;
+  }
   const bd = String(b.department || "").trim().toLowerCase();
   return Boolean(
     b.is_collaborative ||
@@ -461,7 +468,12 @@ function computeInstantClientStats(
   return {
     scope: {
       mode: scopeMode,
-      board_id: scopeMode === "all" ? "all" : (targetBoard?.id || requestedBoardId || `brd_div_${targetDept.toLowerCase()}`),
+      board_id:
+        scopeMode === "all"
+          ? "all"
+          : targetBoard?.id ||
+            requestedBoardId ||
+            (targetDept.toLowerCase() === "sales" ? "board_sales_pipeline" : `brd_div_${targetDept.toLowerCase()}`),
       board_name: scopeMode === "all" ? "Semua Divisi" : (targetBoard?.name || targetBoard?.department || targetDept),
       department: scopeMode === "all" ? null : (targetBoard?.department || targetDept || null),
       color: scopeMode === "all" ? null : (targetBoard?.color || "#FF5364"),
@@ -543,7 +555,8 @@ function getCachedStats(
     // If requesting "default" and user's department board is already cached under its board_id, reuse it
     const myDeptLower = String(me?.department || "").trim().toLowerCase();
     if (myDeptLower) {
-      const deptBoardKey = makeStatsCacheKey(uid, `brd_div_${myDeptLower.replace(/\s+/g, "_")}`, rRange);
+      const deptScopeId = myDeptLower === "sales" ? "board_sales_pipeline" : `brd_div_${myDeptLower.replace(/\s+/g, "_")}`;
+      const deptBoardKey = makeStatsCacheKey(uid, deptScopeId, rRange);
       const deptStored = readStoredStatsEntry(deptBoardKey);
       if (deptStored) return preserveScopes(deptStored);
     }

@@ -6,6 +6,18 @@ import './index.css';
 createRoot(document.getElementById('root')!).render(<App />);
 
 const initServiceWorker = () => {
+  if (!import.meta.env.PROD) {
+    try {
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then((regs) => {
+          regs.forEach((reg) => {
+            reg.unregister().catch(() => {});
+          });
+        }).catch(() => {});
+      }
+    } catch {}
+    return;
+  }
   try {
     const updateSW = registerSW({
       immediate: true,

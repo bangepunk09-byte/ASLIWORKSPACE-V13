@@ -52,6 +52,39 @@ export function isPostgresAvailable(): boolean {
   return isPostgresSocketReachable();
 }
 
+export async function checkPostgresHealth(): Promise<{
+  configured: boolean;
+  connected: boolean;
+  latency_ms: number | null;
+  detail: string;
+}> {
+  const configured = Boolean(process.env.SQL_HOST && process.env.SQL_USER && process.env.SQL_DB_NAME);
+  if (!configured) {
+    return { configured: false, connected: false, latency_ms: null, detail: 'Cloud SQL tidak dikonfigurasi (mode file lokal).' };
+  }
+  if (!isPostgresSocketReachable()) {
+    return { configured: true, connected: false, latency_ms: null, detail: 'Socket PostgreSQL sedang tidak terjangkau.' };
+  }
+  const started = Date.now();
+  try {
+    await pgDb.execute(sql`SELECT 1`);
+    return {
+      configured: true,
+      connected: true,
+      latency_ms: Date.now() - started,
+      detail: 'Terhubung sehat ke PostgreSQL.',
+    };
+  } catch (err: any) {
+    markPostgresUnavailable();
+    return {
+      configured: true,
+      connected: false,
+      latency_ms: null,
+      detail: err?.message ? String(err.message).slice(0, 120) : 'Kueri kesehatan PostgreSQL gagal.',
+    };
+  }
+}
+
 function safeDate(val: any): Date {
   if (val instanceof Date && !Number.isNaN(val.getTime())) return val;
   if (typeof val === 'string' || typeof val === 'number') {

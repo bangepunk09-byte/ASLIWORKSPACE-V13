@@ -467,11 +467,11 @@ export function LabelPicker({ value = [], onChange, department = "", testid = "l
 }
 
 export const DEFAULT_ITEM_TYPES = [
-  { name: "Feed Post", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+  { name: "Feed Post", color: "#FFF2F4", text_color: "#FF5364", border_color: "#FFC7CE" },
   { name: "Reels", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
   { name: "Story", color: "#FEF08A", text_color: "#854D0E", border_color: "#FDE047" },
-  { name: "Ads", color: "#DC2626", text_color: "#FFFFFF", border_color: "#B91C1C" },
-  { name: "Youtube", color: "#FEE2E2", text_color: "#991B1B", border_color: "#FCA5A5" },
+  { name: "Ads", color: "#FF5364", text_color: "#FFFFFF", border_color: "#E64152" },
+  { name: "Youtube", color: "#FFF2F4", text_color: "#FF5364", border_color: "#FFC7CE" },
   { name: "Deck", color: "#2563EB", text_color: "#FFFFFF", border_color: "#1D4ED8" },
   { name: "Proposal", color: "#DDD6FE", text_color: "#4C1D95", border_color: "#C4B5FD" },
   { name: "Poster", color: "#F3E8FF", text_color: "#7E22CE", border_color: "#E9D5FF" },
@@ -791,7 +791,7 @@ export function ItemPicker({ value, onChange, department = "", testid = "item-pi
                           e.stopPropagation();
                           deleteItem(i.name);
                         }}
-                        className="rounded-lg bg-rose-600 px-2 py-1 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        className="btn-accent h-7 bg-[#FF5364] hover:bg-[#e64454] px-2.5 text-[11px] font-bold text-white disabled:opacity-50 whitespace-nowrap"
                         data-testid={`${testid}-confirm-delete-${slugTestId}`}
                       >
                         {isDeleting ? "..." : "Hapus"}
@@ -803,7 +803,7 @@ export function ItemPicker({ value, onChange, department = "", testid = "item-pi
                           e.stopPropagation();
                           setConfirmDeleteName(null);
                         }}
-                        className="rounded-lg border border-border bg-surface px-2 py-1 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
+                        className="btn-ghost h-7 px-2.5 text-[11px] font-semibold whitespace-nowrap"
                       >
                         Batal
                       </button>
@@ -817,7 +817,7 @@ export function ItemPicker({ value, onChange, department = "", testid = "item-pi
                       }}
                       title={`Hapus jenis item "${i.name}"`}
                       aria-label={`Hapus jenis item ${i.name}`}
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub/55 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 transition-colors cursor-pointer"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--btn-radius)] text-sub/55 hover:bg-[#FF5364]/10 hover:text-[#FF5364] transition-colors cursor-pointer"
                       data-testid={`${testid}-delete-${slugTestId}`}
                     >
                       <Trash2 size={13} />

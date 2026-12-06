@@ -78,7 +78,7 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
     : user;
   const name = isCircleBot ? (ws?.assistant_name || user?.name || "Asli") : (liveUser?.name || user?.name || "?");
   const rawAvatarSrc = isCircleBot
-    ? (ws?.assistant_avatar || user?.avatar || user?.picture || "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364")
+    ? (ws?.assistant_avatar || user?.avatar || user?.picture || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364")
     : (liveUser?.avatar || liveUser?.picture || user?.avatar || user?.picture);
   const avatarSrc = rawAvatarSrc ? optimizeAvatarUrl(rawAvatarSrc, size) : "";
 
@@ -858,7 +858,7 @@ export const MentionText = memo(function MentionText({
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
-            className="font-medium text-[#E11D48] dark:text-[#FF5364] underline hover:opacity-80 break-all"
+            className="font-medium text-[#FF5364] underline hover:opacity-80 break-all"
           >
             {rawUrl}
           </a>

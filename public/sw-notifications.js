@@ -1,4 +1,4 @@
-// ASLI Workspace PWA Service Worker Extension: System Push & Notification Click Handling
+// aslispace PWA Service Worker Extension: System Push & Notification Click Handling
 
 self.addEventListener("push", function (event) {
   if (!event) return;
@@ -13,7 +13,7 @@ self.addEventListener("push", function (event) {
     }
   }
 
-  const title = data.title || "ASLI Workspace";
+  const title = data.title || "aslispace";
   const targetUrl =
     data.url ||
     (data.conversation_id
@@ -25,7 +25,7 @@ self.addEventListener("push", function (event) {
       : "/notifications");
 
   const options = {
-    body: data.body || "Ada pembaruan baru di ASLI Workspace.",
+    body: data.body || "Ada pembaruan baru di aslispace.",
     icon: data.icon || "/pwa-192x192.png",
     badge: data.badge || "/pwa-192x192.png",
     tag: data.tag || data.id || "asli-notif",

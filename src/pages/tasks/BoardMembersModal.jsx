@@ -349,7 +349,7 @@ export default function BoardMembersModal({ board, boards = [], onSwitchBoard, o
                       <button
                         type="button"
                         onClick={() => handleRemove(u.user_id, u.name)}
-                        className="rounded-lg p-1.5 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+                        className="btn-ghost rounded-lg p-1.5 text-[#FF5364] hover:bg-[#FF5364]/10 transition-colors cursor-pointer"
                         title={t("board_members_revoke_title", "Cabut akses")}
                         aria-label={`${t("board_members_revoke_title", "Cabut akses")} ${u.name}`}
                         data-testid={`remove-invited-${u.user_id}`}
@@ -412,7 +412,7 @@ export default function BoardMembersModal({ board, boards = [], onSwitchBoard, o
           <button
             type="button"
             onClick={onClose}
-            className="h-9 px-4 rounded-xl border bg-surface hover:bg-surface2 text-xs font-bold text-ink transition-colors cursor-pointer"
+            className="btn-ghost h-9 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
           >
             {t("board_members_close_btn", "Tutup")}
           </button>

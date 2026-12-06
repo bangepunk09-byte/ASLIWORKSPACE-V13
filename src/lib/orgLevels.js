@@ -31,7 +31,7 @@ export const ORG_LEVEL_META = {
     rank: 1,
     short: "L1",
     subtitle: "CEO, CTO, CFO, COO, CMO, Founder & Komisaris",
-    accent: "#E11D48",
+    accent: "#FF5364",
     badge: "bg-rose-50 text-rose-700 border-rose-200/80 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800/60",
     dot: "bg-rose-500",
     ring: "border-l-rose-500",

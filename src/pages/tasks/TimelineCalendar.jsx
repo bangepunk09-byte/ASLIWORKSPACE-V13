@@ -196,9 +196,9 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
               onClick={() => setFilterMode("bottleneck")}
               className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 transition-colors cursor-pointer ${
                 filterMode === "bottleneck"
-                  ? "bg-rose-500 text-white shadow-xs font-bold"
+                  ? "bg-[#FF5364] text-white shadow-xs font-bold"
                   : bottleneckRows.length > 0
-                  ? "text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                  ? "text-[#FF5364] hover:bg-[#FF5364]/10"
                   : "text-sub hover:text-ink"
               }`}
               data-testid="timeline-filter-bottleneck"
@@ -255,7 +255,7 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
       <div className="flex flex-col gap-2 border-b bg-surface2/40 px-3 py-2.5">
         {bottleneckRows.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5" data-testid="timeline-bottleneck-radar">
-            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 mr-1">
+            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#FF5364] mr-1">
               <AlertTriangle size={12} />
               {tr("timeline_bottleneck_detect", "Deteksi Bottleneck:")}
             </span>
@@ -270,7 +270,7 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
                   title={`${row.task.title} — ${bn.title} (${bn.picName}): ${bn.detailSummary}${bn.impactText ? `. ${bn.impactText}` : ""}`}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
                     isCrit
-                      ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+                      ? "border-[#FF5364]/35 bg-[#FF5364]/10 text-[#FF5364] hover:bg-[#FF5364]/15"
                       : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-300"
                   }`}
                 >
@@ -288,7 +288,7 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
               <button
                 type="button"
                 onClick={() => setFilterMode("bottleneck")}
-                className="text-[11px] font-bold text-rose-600 hover:underline px-1 cursor-pointer"
+                className="text-[11px] font-bold text-[#FF5364] hover:underline px-1 cursor-pointer"
               >
                 +{bottleneckRows.length - 5} {tr("timeline_more_suffix", "lainnya")}
               </button>

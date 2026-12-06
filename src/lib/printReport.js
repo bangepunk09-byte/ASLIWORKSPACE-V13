@@ -166,7 +166,7 @@ export async function downloadTaskReportPDF({
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
-  doc.text("ASLI WORKSPACE · LAPORAN TUGAS", 14, 13);
+  doc.text("aslispace · LAPORAN TUGAS", 14, 13);
 
   doc.setFontSize(16);
   doc.setTextColor(15, 23, 42);
@@ -296,7 +296,7 @@ export function downloadTaskReportHTML({
         <td>${esc(r.assignee)}</td>
         <td>${esc(r.brand)}</td>
         <td>${esc(r.item)}</td>
-        <td><b>${esc(r.title)}</b>${r.stage ? ` <span style="display:inline-block;background:#ffe4e6;color:#e11d48;border-radius:999px;padding:2px 7px;font-size:10px;font-weight:600;margin-left:4px">${esc(r.stage)}</span>` : ""}</td>
+        <td><b>${esc(r.title)}</b>${r.stage ? ` <span style="display:inline-block;background:#FFF2F4;color:#FF5364;border-radius:999px;padding:2px 7px;font-size:10px;font-weight:600;margin-left:4px">${esc(r.stage)}</span>` : ""}</td>
         <td>${esc(r.priority)}</td>
         <td>${esc(r.deadline)}</td>
         <td>${statusBadge(r.status)}</td>
@@ -324,7 +324,7 @@ export function downloadTaskReportHTML({
 <body>
   <div class="top">
     <div>
-      <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#64748b">ASLI WORKSPACE · LAPORAN TUGAS</div>
+      <div style="font-size:11px;font-weight:700;letter-spacing:1px;color:#64748b">aslispace · LAPORAN TUGAS</div>
       <h1 style="margin:4px 0 0;font-size:20px">Laporan Tugas — ${esc(boardName)}${periodLabel ? ` (${esc(periodLabel)})` : ""}</h1>
     </div>
     <div style="text-align:right;font-size:12px;color:#475569">
@@ -378,7 +378,7 @@ export async function downloadTaskDetailPDF({ task, userMap = {}, labelMap = {},
   doc.setFont("helvetica", "bold");
   doc.setFontSize(9);
   doc.setTextColor(100, 116, 139);
-  doc.text(`ASLI WORKSPACE · ${task.number_str || "DETAIL TUGAS"}`, 14, 15);
+  doc.text(`aslispace · ${task.number_str || "DETAIL TUGAS"}`, 14, 15);
 
   doc.setFontSize(17);
   doc.setTextColor(15, 23, 42);

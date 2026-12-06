@@ -364,7 +364,12 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed)) {
-          const clean = parsed.filter((b) => b && b.id !== "brd_1").map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
+          const hasCanonicalSales = parsed.some(
+            (b) => b && (b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+          );
+          const clean = parsed
+            .filter((b) => b && b.id !== "brd_1" && !(hasCanonicalSales && b.id === "brd_div_sales"))
+            .map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
           if (clean.length > 0 || !isDefaultRoom) {
             GLOBAL_BOARDS_CACHE = clean;
             return clean;
@@ -376,7 +381,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
   });
   const [boardId, setBoardId] = useState(() => {
     const fromUrl = params.get("board");
-    if (fromUrl) return fromUrl;
+    if (fromUrl) return fromUrl === "brd_div_sales" ? "board_sales_pipeline" : fromUrl;
     if (params.get("assignee")) return "";
     if (projectId) {
       const projBoard = Array.isArray(boards) ? boards.find((b) => b?.project_id === projectId) : null;
@@ -395,7 +400,10 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   const canEditBoardItem = useCallback((b) => {
     if (!b?.id) return false;
-    const isOfficialDiv = String(b.id).startsWith("brd_div_");
+    const isOfficialDiv =
+      String(b.id).startsWith("brd_div_") ||
+      b.id === "board_sales_pipeline" ||
+      b.system_key === "sales_pipeline";
     if (isOfficialDiv) {
       if (isAdmin || isManager) return true;
       const lvl = String(me?.org_level || "").trim().toLowerCase();
@@ -789,16 +797,29 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     }).catch(() => {});
   }, [projectId, isListReportMode, loadArchived, isDefaultRoom]);
 
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+  const archivedTasksRef = useRef(archivedTasks);
+  archivedTasksRef.current = archivedTasks;
+
   const updateTaskLocally = useCallback((taskId, patch) => {
+    const existingActive = tasksRef.current.find((t) => t.id === taskId);
+    const existingArchived = archivedTasksRef.current.find((t) => t.id === taskId);
+    const baseTask = existingActive || existingArchived || (patch?.id ? patch : null);
+    const mergedTask = baseTask ? enforceTaskApprovalInvariant({ ...baseTask, ...patch }) : null;
+
     setTasks((prev) => {
       const exists = prev.some((t) => t.id === taskId);
       let next;
       if (patch && patch.archived === true && !isArchiveMode) {
+        if (!exists) return prev;
         next = prev.filter((t) => t.id !== taskId);
       } else if (exists) {
         next = prev.map((t) =>
           t.id === taskId ? enforceTaskApprovalInvariant({ ...t, ...patch }) : t
         );
+      } else if (patch && patch.archived === false && !isArchiveMode && mergedTask) {
+        next = [mergedTask, ...prev];
       } else {
         return prev;
       }
@@ -809,17 +830,60 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       }
       return next;
     });
+
     setArchivedTasks((prev) => {
       const exists = prev.some((t) => t.id === taskId);
+      let next;
       if (patch && patch.archived === false) {
-        return prev.filter((t) => t.id !== taskId);
+        if (!exists) return prev;
+        next = prev.filter((t) => t.id !== taskId);
+      } else if (exists) {
+        next = prev.map((t) =>
+          t.id === taskId ? enforceTaskApprovalInvariant({ ...t, ...patch }) : t
+        );
+      } else if (patch && patch.archived === true && mergedTask) {
+        next = [mergedTask, ...prev];
+      } else {
+        return prev;
       }
-      if (!exists) return prev;
-      return prev.map((t) =>
-        t.id === taskId ? enforceTaskApprovalInvariant({ ...t, ...patch }) : t
-      );
+      if (!projectId) {
+        GLOBAL_ARCHIVED_TASKS_CACHE = next;
+        scheduleJsonStorageWrite(roomStorageKey("circle_archived_tasks_cache"), next);
+      }
+      return next;
     });
   }, [isArchiveMode, projectId]);
+
+  const removeTaskLocally = useCallback((taskId) => {
+    if (!taskId) return;
+    recordDeletedTaskIds([taskId]);
+    setSelected((prev) => prev.filter((id) => id !== taskId));
+    setTasks((prev) => {
+      const next = prev.filter((t) => t.id !== taskId);
+      if (!isArchiveMode && !projectId) {
+        GLOBAL_TASKS_CACHE = next;
+        scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache"), next);
+        scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks"), next);
+      }
+      return next;
+    });
+    setArchivedTasks((prev) => {
+      const next = prev.filter((t) => t.id !== taskId);
+      if (!projectId) {
+        GLOBAL_ARCHIVED_TASKS_CACHE = next;
+        scheduleJsonStorageWrite(roomStorageKey("circle_archived_tasks_cache"), next);
+      }
+      return next;
+    });
+  }, [isArchiveMode, projectId]);
+
+  const handleDeleteTask = useCallback(async (taskObj) => {
+    if (!taskObj?.id) return false;
+    await api.delete(`/tasks/${taskObj.id}`);
+    removeTaskLocally(taskObj.id);
+    loadBoards();
+    return true;
+  }, [removeTaskLocally, loadBoards]);
 
   const upsertTaskImmediately = useCallback((taskObj) => {
     if (!taskObj?.id) return;
@@ -1183,7 +1247,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
+                        className="btn-ghost group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
                         data-testid="export-menu-btn"
                       >
                         <Download size={14} className="text-sub" />
@@ -1214,24 +1278,24 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                   </DropdownMenu>
                 )}
 
-                <button
+                <GhostButton
                   type="button"
                   onClick={handlePrint}
-                  className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
+                  className="h-10 w-10 shrink-0 rounded-full p-0 text-sub shadow-xs hover:text-ink"
                   title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
                   aria-label={t("tasks_print", "Cetak / PDF")}
                   data-testid="print-tasks-btn"
                 >
                   <Printer size={15} />
-                </button>
+                </GhostButton>
 
                 <button
                   type="button"
                   onClick={() => switchView("archive")}
                   className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-xs transition-colors duration-120 cursor-pointer ${
                     view === "archive" || saved === "archived"
-                      ? "bg-brand text-white"
-                      : "border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
+                      ? "btn-accent bg-brand text-white"
+                      : "btn-ghost border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
                   }`}
                   title={t("tasks_archive", "Arsip")}
                   aria-label={t("tasks_archive", "Arsip")}
@@ -1266,23 +1330,23 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
               </GhostButton>
             </>
           )}
-          <button
+          <GhostButton
             type="button"
             onClick={handlePrint}
-            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs hover:text-ink hover:bg-surface2 transition-colors duration-120 cursor-pointer"
+            className="h-10 w-10 shrink-0 rounded-full p-0 text-sub shadow-xs hover:text-ink"
             title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
             aria-label={t("tasks_print", "Cetak / PDF")}
             data-testid="print-tasks-btn"
           >
             <Printer size={15} />
-          </button>
+          </GhostButton>
           <button
             type="button"
             onClick={() => switchView("archive")}
             className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-xs transition-colors duration-120 cursor-pointer ${
               view === "archive" || saved === "archived"
-                ? "bg-brand text-white"
-                : "border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
+                ? "btn-accent bg-brand text-white"
+                : "btn-ghost border border-border bg-surface text-sub hover:text-ink hover:bg-surface2"
             }`}
             title={t("tasks_archive", "Arsip")}
             aria-label={t("tasks_archive", "Arsip")}
@@ -1402,7 +1466,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 flex-1 sm:flex-initial sm:w-44 xl:w-48 shrink-0 min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 cursor-pointer"
+                    className="btn-ghost group inline-flex h-10 flex-1 sm:flex-initial sm:w-44 xl:w-48 shrink-0 min-w-0 max-w-full overflow-hidden items-center justify-between gap-2 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors duration-100 ease-out hover:bg-surface2 focus:outline-none focus:border-brand focus:ring-2 focus:ring-brand/15 cursor-pointer"
                     data-testid="board-dropdown-select"
                   >
                     <span className="truncate">{currentLabel}</span>
@@ -1445,7 +1509,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 </PopoverContent>
               </Popover>
 
-              <button
+              <GhostButton
                 type="button"
                 onClick={() =>
                   setEditBoard({
@@ -1455,13 +1519,13 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                     department: "Semua Divisi"
                   })
                 }
-                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border bg-surface text-brand shadow-xs hover:bg-brand/5 transition-colors duration-120 cursor-pointer"
+                className="h-10 w-10 shrink-0 rounded-full p-0 text-brand shadow-xs hover:bg-brand/5"
                 title={t("board_create_btn_title", "Buat Board Kolaborasi / Proyek")}
                 aria-label={t("board_create_btn_title", "Buat Board Kolaborasi / Proyek")}
                 data-testid="create-board-btn"
               >
                 <Plus size={16} className="shrink-0" />
-              </button>
+              </GhostButton>
             </div>
           );
         })()}
@@ -1491,8 +1555,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             }}
             className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border transition-colors duration-120 shadow-xs cursor-pointer ${
               showFilters || active > 0
-                ? "bg-brand text-white border-transparent"
-                : "bg-surface text-sub hover:text-ink hover:bg-surface2"
+                ? "btn-accent bg-brand text-white border-transparent"
+                : "btn-ghost bg-surface text-sub hover:text-ink hover:bg-surface2"
             }`}
             title={t("tasks_filter", "Filter")}
             aria-label={t("tasks_filter", "Filter")}
@@ -1506,7 +1570,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             )}
           </button>
 
-          <button
+          <GhostButton
             type="button"
             onClick={() => {
               const currentBoard = boards.find((b) => b.id === boardId);
@@ -1525,13 +1589,13 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 boards[0];
               if (target) setManagingMembersBoard(target);
             }}
-            className="inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-1 sm:gap-1.5 rounded-full border bg-surface px-2.5 sm:px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 transition-colors duration-120 cursor-pointer"
+            className="h-10 shrink-0 whitespace-nowrap gap-1 sm:gap-1.5 rounded-full px-2.5 sm:px-3.5 text-xs font-semibold text-ink shadow-xs"
             title={t("board_members_btn_title", "Invite anggota ke Board atau Group Chat")}
             data-testid="board-manage-members-btn"
           >
             <Plus size={14} className="text-brand shrink-0" />
             <span>Invite</span>
-          </button>
+          </GhostButton>
 
           {view === "list" && (() => {
             const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
@@ -1674,7 +1738,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             </AppSelect>
           )}
           {active > 0 && (
-            <button
+            <GhostButton
+              type="button"
               onClick={() => {
                 setF({ q: "", label: "", assignee_id: "", priority: "", department: "", item_type: "" });
                 if (params.get("assignee")) {
@@ -1687,11 +1752,11 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                   if (fallbackId) setBoardId(fallbackId);
                 }
               }}
-              className="col-span-2 sm:col-span-1 flex items-center justify-center sm:justify-start gap-1 rounded-lg px-2.5 py-1.5 sm:py-1 text-xs font-semibold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors sm:ml-auto"
+              className="col-span-2 sm:col-span-1 h-9 rounded-full border-[#FF5364]/35 px-3 text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/10 sm:ml-auto whitespace-nowrap"
               data-testid="clear-filters-btn"
             >
               <X size={13} /> {t("tasks_reset_filter", "Reset Filter")}
-            </button>
+            </GhostButton>
           )}
         </div>
       )}
@@ -1703,22 +1768,22 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
               {t("tasks_assignee_banner_prefix", "Menampilkan khusus tugas milik:")} <b className="text-brand">{filteredAssigneeUser?.name || f.assignee_id}</b> · {visibleTasks.length} {t("tasks_tasks_unit", "tugas")}
             </span>
           </div>
-          <button
+          <GhostButton
             type="button"
             onClick={() => setAssigneeFilter("")}
-            className="inline-flex items-center gap-1 rounded-full bg-surface px-2.5 py-1 text-[11px] font-bold text-sub hover:text-ink border cursor-pointer"
+            className="h-8 rounded-full px-3 text-[11px] font-bold text-sub hover:text-ink whitespace-nowrap"
             data-testid="clear-assignee-filter-btn"
           >
             <X size={12} /> {t("tasks_show_all_btn", "Tampilkan Semua")}
-          </button>
+          </GhostButton>
         </div>
       )}
       {selected.length > 0 && (
         <div className="sticky top-1 md:top-2 z-30 mb-4 flex flex-wrap items-center gap-2 rounded-2xl border bg-surface p-2.5 shadow-lg print:hidden" data-testid="bulk-actions-bar">
-          <span className="px-2 text-sm font-semibold">{selected.length} {t("tasks_bulk_selected_suffix", "dipilih")}</span>
-          <AppSelect onChange={(e) => e.target.value && bulk({ status: e.target.value })} value="" className="h-10 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-status"><option value="">{t("tasks_bulk_set_status", "Atur status…")}</option>{activeStatuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</AppSelect>
-          <AppSelect onChange={(e) => e.target.value && bulk({ priority: e.target.value })} value="" className="h-10 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-priority"><option value="">{t("tasks_bulk_set_priority", "Atur prioritas…")}</option>{Object.entries(PRIORITY).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}</AppSelect>
-          <AppSelect onChange={(e) => e.target.value && bulk({ assignee_id: e.target.value, assignee_ids: [e.target.value] })} value="" className="h-10 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid={`bulk-assignee`}>
+          <span className="px-2 text-sm font-semibold tabular-nums">{selected.length} {t("tasks_bulk_selected_suffix", "dipilih")}</span>
+          <AppSelect onChange={(e) => e.target.value && bulk({ status: e.target.value })} value="" className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-status"><option value="">{t("tasks_bulk_set_status", "Atur status…")}</option>{activeStatuses.map((s) => <option key={s.key} value={s.key}>{s.name}</option>)}</AppSelect>
+          <AppSelect onChange={(e) => e.target.value && bulk({ priority: e.target.value })} value="" className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid="bulk-priority"><option value="">{t("tasks_bulk_set_priority", "Atur prioritas…")}</option>{Object.entries(PRIORITY).map(([k, p]) => <option key={k} value={k}>{p.name}</option>)}</AppSelect>
+          <AppSelect onChange={(e) => e.target.value && bulk({ assignee_id: e.target.value, assignee_ids: [e.target.value] })} value="" className="h-9 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold" data-testid={`bulk-assignee`}>
             <option value="">{t("tasks_bulk_assign_to", "Tugaskan ke…")}</option>
             {(() => {
               const scope = getBoardAssigneeScope({ boards, boardId, projectId, users, tr: t });
@@ -1727,11 +1792,11 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                 .map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>);
             })()}
           </AppSelect>
-          <button onClick={() => bulk({ archived: saved !== "archived" })} className="inline-flex h-10 items-center rounded-full border px-4 text-sm font-semibold hover:bg-surface2 transition-colors" data-testid="bulk-archive">{saved === "archived" ? t("tasks_bulk_restore", "Pulihkan") : t("tasks_bulk_archive", "Arsipkan")}</button>
+          <GhostButton type="button" onClick={() => bulk({ archived: saved !== "archived" })} className="h-9 rounded-full px-3.5 text-xs sm:text-sm font-semibold whitespace-nowrap" data-testid="bulk-archive">{saved === "archived" ? t("tasks_bulk_restore", "Pulihkan") : t("tasks_bulk_archive", "Arsipkan")}</GhostButton>
           {isSuperAdmin && (
-            <button onClick={() => exp("csv", selected)} className="inline-flex h-10 items-center rounded-full border px-4 text-sm font-semibold hover:bg-surface2 transition-colors" data-testid="bulk-export">{t("tasks_bulk_export", "Ekspor")}</button>
+            <GhostButton type="button" onClick={() => exp("csv", selected)} className="h-9 rounded-full px-3.5 text-xs sm:text-sm font-semibold whitespace-nowrap" data-testid="bulk-export">{t("tasks_bulk_export", "Ekspor")}</GhostButton>
           )}
-          <button onClick={() => setSelected([])} className="ml-auto text-sub" aria-label="Hapus pilihan"><X size={16} /></button>
+          <GhostButton type="button" onClick={() => setSelected([])} className="ml-auto h-9 w-9 rounded-full p-0 text-sub hover:text-ink" aria-label="Hapus pilihan"><X size={15} /></GhostButton>
         </div>
       )}
         <div className="min-h-[350px]">
@@ -1760,6 +1825,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
               setSelected={setSelected}
               reload={load}
               onPatchTask={updateTaskLocally}
+              onDeleteTask={handleDeleteTask}
               groupBy={groupBy}
               boardId={boardId}
               reportMode={reportMode}

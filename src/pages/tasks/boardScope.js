@@ -6,6 +6,13 @@ export function getHumanUsers(users = []) {
 
 export function isBoardCollaborative(board) {
   if (!board) return false;
+  if (
+    String(board.id || "").startsWith("brd_div_") ||
+    board.id === "board_sales_pipeline" ||
+    board.system_key === "sales_pipeline"
+  ) {
+    return false;
+  }
   const deptLower = String(board.department || "").trim().toLowerCase();
   return Boolean(
     board.is_collaborative ||

@@ -2,10 +2,18 @@ import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, usePa
 import { Component, Suspense, lazy, useEffect, useRef, useState } from "react";
 import { Toaster } from "./components/ui/sonner";
 import { AppProvider, useApp } from "./context/AppContext";
-import Shell from "./components/Shell";
-import { Spinner } from "./components/common";
 import { routeLoaders } from "./lib/routePreload";
-import { isValidRoomSlug, roomStorageKey } from "./lib/roomContext";
+import { isValidRoomSlug, OWNER_CONSOLE_PATH, roomStorageKey } from "./lib/roomContext";
+import NotFoundPage from "./components/NotFoundPage";
+
+function Spinner({ label = "Memuat..." }) {
+  return (
+    <div className="flex min-h-[60vh] w-full flex-col items-center justify-center gap-3 p-6 text-sub">
+      <div className="h-7 w-7 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
+      {label ? <p className="text-xs font-semibold tracking-tight opacity-80">{label}</p> : null}
+    </div>
+  );
+}
 
 function isChunkLoadError(err) {
   const msg = String(err?.message || err || "");
@@ -13,6 +21,27 @@ function isChunkLoadError(err) {
     err?.name === "ChunkLoadError" ||
     /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(msg)
   );
+}
+
+function canTriggerChunkReload(key) {
+  if (typeof window === "undefined") return false;
+  const now = Date.now();
+  try {
+    const retryKey = `chunk_retry_${key}`;
+    if (sessionStorage.getItem(retryKey) === "1") return false;
+    const lastTs = Number(sessionStorage.getItem("circle_chunk_reload_ts") || "0");
+    if (now - lastTs < 30000) return false;
+    sessionStorage.setItem(retryKey, "1");
+    sessionStorage.setItem("circle_chunk_reload_ts", String(now));
+    return true;
+  } catch {
+    const marker = `__chunk_reload_${key}__`;
+    if (String(window.name || "").includes(marker)) return false;
+    try {
+      window.name = `${window.name || ""}${marker}`;
+    } catch {}
+    return true;
+  }
 }
 
 function lazyWithRetry(loader, key = "route") {
@@ -29,11 +58,7 @@ function lazyWithRetry(loader, key = "route") {
           try { sessionStorage.removeItem(`chunk_retry_${key}`); } catch {}
           return retryMod;
         } catch (secondErr) {
-          const retryKey = `chunk_retry_${key}`;
-          let alreadyReloaded = false;
-          try { alreadyReloaded = sessionStorage.getItem(retryKey) === "1"; } catch {}
-          if (!alreadyReloaded && typeof window !== "undefined") {
-            try { sessionStorage.setItem(retryKey, "1"); } catch {}
+          if (canTriggerChunkReload(key)) {
             window.location.reload();
             return new Promise(() => {});
           }
@@ -45,9 +70,10 @@ function lazyWithRetry(loader, key = "route") {
   });
 }
 
-import Dashboard from "./pages/Dashboard";
-import Beranda from "./pages/Beranda";
-import Messages from "./pages/Messages";
+const Shell = lazyWithRetry(() => import("./components/Shell"), "shell");
+const Dashboard = lazyWithRetry(routeLoaders["/"], "dashboard");
+const Beranda = lazyWithRetry(routeLoaders["/beranda"], "beranda");
+const Messages = lazyWithRetry(routeLoaders["/messages"], "messages");
 const Login = lazyWithRetry(routeLoaders["/login"], "login");
 const Employees = lazyWithRetry(routeLoaders["/employee"], "employee");
 const Tasks = lazyWithRetry(routeLoaders["/tasks"], "tasks");
@@ -56,7 +82,7 @@ const EmployeeArchives = lazyWithRetry(routeLoaders["/archives"], "archives");
 const HRHub = lazyWithRetry(routeLoaders["/hr"], "hr");
 const SalesPipeline = lazyWithRetry(routeLoaders["/sales"], "sales");
 
-const PlatformOwnerConsole = lazyWithRetry(routeLoaders["/platform-owner"], "platform_owner");
+const PlatformOwnerConsole = lazyWithRetry(routeLoaders[OWNER_CONSOLE_PATH], "platform_owner");
 const Groups = lazyWithRetry(routeLoaders["/groups"], "groups");
 const Directory = lazyWithRetry(routeLoaders["/directory"], "directory");
 const Profile = lazyWithRetry(routeLoaders["/people"], "people");
@@ -157,7 +183,7 @@ function AuthCallback() {
 
 function Protected({ children }) {
   const { session, currentRoomSlug, t } = useApp();
-  if (session === undefined) return <Spinner label={t("err_loading_circle", "Loading ASLIWORKSPACE")} />;
+  if (session === undefined) return <Spinner label={t("err_loading_circle", "Loading aslispace")} />;
   if (!session?.user?.user_id) return <Navigate to="/login" replace />;
   if (session.user?.needs_onboarding) {
     return (
@@ -242,11 +268,11 @@ function LazyPage({ children }) {
 
 const workspaceChildRoutes = (
   <>
-    <Route index element={<Dashboard />} />
-    <Route path="beranda" element={<Beranda />} />
-    <Route path="beranda/:pid" element={<Beranda />} />
-    <Route path="messages" element={<Messages />} />
-    <Route path="messages/:cid" element={<Messages />} />
+    <Route index element={<LazyPage><Dashboard /></LazyPage>} />
+    <Route path="beranda" element={<LazyPage><Beranda /></LazyPage>} />
+    <Route path="beranda/:pid" element={<LazyPage><Beranda /></LazyPage>} />
+    <Route path="messages" element={<LazyPage><Messages /></LazyPage>} />
+    <Route path="messages/:cid" element={<LazyPage><Messages /></LazyPage>} />
     <Route path="groups" element={<LazyPage><Groups /></LazyPage>} />
     <Route path="directory" element={<LazyPage><Directory /></LazyPage>} />
     <Route path="employee" element={<LazyPage><Employees /></LazyPage>} />
@@ -284,10 +310,12 @@ function Router() {
     <Routes>
       <Route path="/login" element={<LazyPage><Login /></LazyPage>} />
       <Route path="/w/:slug/login" element={<LazyPage><Login /></LazyPage>} />
+      <Route path="/platform-owner" element={<NotFoundPage />} />
+      <Route path="/platform-owner/*" element={<NotFoundPage />} />
       <Route
-        path="/platform-owner"
+        path={OWNER_CONSOLE_PATH}
         element={
-          <Suspense fallback={<Spinner label={t("err_loading_page", "Memuat Console Owner")} />}>
+          <Suspense fallback={<RouteFallback />}>
             <PlatformOwnerConsole />
           </Suspense>
         }
@@ -310,10 +338,28 @@ function Router() {
           </RoomProtected>
         }
       />
-      <Route path="/w/:slug" element={<RoomProtected><Shell /></RoomProtected>}>
+      <Route
+        path="/w/:slug"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label={t("err_loading_circle", "Memuat Workspace Room")} />}>
+              <Shell />
+            </Suspense>
+          </RoomProtected>
+        }
+      >
         {workspaceChildRoutes}
       </Route>
-      <Route path="/" element={<Protected><Shell /></Protected>}>
+      <Route
+        path="/"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label={t("err_loading_circle", "Loading aslispace")} />}>
+              <Shell />
+            </Suspense>
+          </Protected>
+        }
+      >
         {workspaceChildRoutes}
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />

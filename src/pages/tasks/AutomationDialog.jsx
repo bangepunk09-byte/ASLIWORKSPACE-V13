@@ -187,14 +187,14 @@ export default function AutomationDialog({ open, onClose, onGenerated }) {
                         <button
                           type="button"
                           onClick={() => handleDelete(a.id)}
-                          className="h-9 rounded-xl bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700"
+                          className="btn-accent h-9 bg-[#FF5364] hover:bg-[#e64454] px-3 text-xs font-semibold text-white whitespace-nowrap"
                         >
                           {t("auto_delete_btn", "Hapus")}
                         </button>
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteId(null)}
-                          className="h-9 rounded-xl border border-slate-200 px-2.5 text-xs font-semibold text-sub hover:bg-surface2"
+                          className="btn-ghost h-9 px-2.5 text-xs font-semibold whitespace-nowrap"
                         >
                           {t("auto_cancel_btn", "Batal")}
                         </button>
@@ -203,7 +203,7 @@ export default function AutomationDialog({ open, onClose, onGenerated }) {
                       <button
                         type="button"
                         onClick={() => setConfirmDeleteId(a.id)}
-                        className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 text-sub hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30"
+                        className="btn-ghost flex h-9 w-9 items-center justify-center p-0 text-sub hover:bg-[#FF5364]/10 hover:text-[#FF5364] hover:border-[#FF5364]/40"
                         aria-label={t("auto_delete_aria", "Hapus otomatisasi")}
                       >
                         <Trash2 size={14} />

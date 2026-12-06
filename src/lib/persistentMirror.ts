@@ -709,7 +709,7 @@ async function fetchPersistenceStatus(api: any, forceRefresh = false): Promise<a
 function mergeHarvestIntoSnapshotPayload(basePayload: any, harvest: LocalCacheHarvest): any {
   const clone = basePayload
     ? JSON.parse(JSON.stringify(basePayload))
-    : { app: 'ASLI Workspace', version: 2, data: {} };
+    : { app: 'aslispace', version: 2, data: {} };
   const root = clone.data && typeof clone.data === 'object' ? clone.data : clone;
 
   const localDelTaskIds = getLocalDeletedTaskIds();
@@ -1746,7 +1746,7 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
         chosenSource = 'firestore';
       } else {
         chosenPayload = {
-          app: 'ASLI Workspace',
+          app: 'aslispace',
           version: 2,
           data: {
             users: activeVaultAccounts,

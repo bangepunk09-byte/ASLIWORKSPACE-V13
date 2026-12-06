@@ -508,7 +508,7 @@ export function buildWorkspaceIntelligence(db: Record<string, any>, senderUser?:
 
   return {
     generated_at_wib: formatWibDateTime(now.toISOString()),
-    workspace_name: db.workspace?.name || "ASLI Workspace",
+    workspace_name: db.workspace?.name || "aslispace",
     employees: {
       total: allUsers.length,
       active: allUsers.filter((u: any) => (u.status || "active") === "active").length,

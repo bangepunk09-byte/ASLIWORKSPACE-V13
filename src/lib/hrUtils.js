@@ -299,7 +299,7 @@ function normalizeWaPhone(rawPhone) {
 export function buildOfferingShareMessage({
   candidate,
   form,
-  workspaceName = "ASLI Workspace",
+  workspaceName = "aslispace",
   t = null,
 }) {
   const tr = typeof t === "function" ? t : (_k, fb) => fb;
@@ -378,7 +378,7 @@ export function buildOfferingWhatsAppUrl(phone, message) {
 export function buildOfferingDocumentHtml({
   candidate,
   form,
-  workspaceName = "ASLI Workspace",
+  workspaceName = "aslispace",
   docRef = "",
   t = null,
 }) {
@@ -460,7 +460,7 @@ export function buildOfferingDocumentHtml({
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Offering Letter — ${escapeHtmlClient(candName)} (${escapeHtmlClient(pos)})</title>
   <style>
-    :root { --brand:#e11d48; --ink:#0f172a; --sub:#475569; --line:#e2e8f0; --bg:#f8fafc; }
+    :root { --brand:#FF5364; --ink:#0f172a; --sub:#475569; --line:#e2e8f0; --bg:#f8fafc; }
     * { box-sizing:border-box; }
     body { margin:0; padding:24px 16px; background:var(--bg); color:var(--ink); font-family:'Plus Jakarta Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; line-height:1.6; }
     .toolbar { max-width:820px; margin:0 auto 16px; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; background:#fff; border:1px solid var(--line); border-radius:12px; padding:10px 14px; }

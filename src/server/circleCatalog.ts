@@ -24,7 +24,18 @@ export const CIRCLE_FEATURE_CATEGORIES = [
 ] as const;
 
 export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
-  // === 1. TUGAS & SPRINT (12 fitur) ===
+  // === 1. TUGAS & SPRINT (13 fitur) ===
+  {
+    id: "task_daily_today",
+    command: "/tugas-hari-ini",
+    aliases: ["Tugas hari ini", "tugas saya hari ini", "/today"],
+    category: "Tugas & Sprint",
+    title: "Tugas Hari Ini (Briefing Harian)",
+    description: "Cek semua tugas lewat tenggat, jatuh tempo hari ini, checkpoint, dan pekerjaan aktif Anda hari ini. Otomatis dikirim jam 09:00 WIB setiap hari jika ada tugas.",
+    template: "Tugas hari ini",
+    example: "Tugas hari ini",
+    instant: true
+  },
   {
     id: "task_smart_create",
     command: "/task",

@@ -8,7 +8,7 @@ import { id as localeId } from "date-fns/locale";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
-import { Avatar, Labels, PriorityBadge, PRIORITY } from "../../components/common";
+import { Avatar, Labels, PriorityBadge, PRIORITY, AccentButton, GhostButton } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
 import { playSound } from "../../lib/sound";
@@ -304,26 +304,26 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
+          <AccentButton
             type="button"
             onClick={openEmptyModal}
             disabled={tasks.length === 0}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-colors disabled:opacity-45 cursor-pointer"
+            className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-3.5 text-xs font-semibold text-white shadow-sm whitespace-nowrap"
             data-testid="archive-empty-task-btn"
           >
             <Trash2 size={13} />
             {tr("archive_empty_task_btn", "Empty Task")}
-          </button>
-          <button
+          </AccentButton>
+          <AccentButton
             type="button"
             onClick={triggerAutoArchive}
             disabled={syncing}
-            className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition-transform hover:-translate-y-0.5 active:translate-y-0 disabled:opacity-50 dark:bg-sky-500 cursor-pointer"
+            className="h-9 rounded-full bg-sky-600 hover:bg-sky-700 px-3.5 text-xs font-semibold text-white shadow-sm dark:bg-sky-500 whitespace-nowrap"
             data-testid="trigger-auto-archive-btn"
           >
             <RotateCcw size={13} className={syncing ? "animate-spin" : ""} />
             {syncing ? tr("archive_processing", "Memproses...") : tr("archive_run_now_btn", "Arsipkan Tugas Selesai Sekarang")}
-          </button>
+          </AccentButton>
         </div>
       </div>
 
@@ -404,7 +404,8 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
         )}
 
         {(search || selectedMonth || selectedAssignee || selectedPriority || selectedDept) && (
-          <button
+          <GhostButton
+            type="button"
             onClick={() => {
               setSearch("");
               setSelectedMonth("");
@@ -412,40 +413,40 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
               setSelectedPriority("");
               setSelectedDept("");
             }}
-            className="flex items-center gap-1 rounded-xl px-2 py-1.5 text-xs font-semibold text-brand hover:underline"
+            className="h-9 rounded-full border-[#FF5364]/35 px-3 text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/10 whitespace-nowrap"
           >
             <X size={13} /> {tr("archive_reset_filter", "Reset Filter")}
-          </button>
+          </GhostButton>
         )}
       </div>
 
       {/* Multi-select Bulk Delete Bar */}
       {selectedIds.length > 0 && (
         <div
-          className="sticky top-14 md:top-2 z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-rose-200 dark:border-rose-800/70 bg-surface px-4 py-2.5 shadow-lg"
+          className="sticky top-14 md:top-2 z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#FF5364]/35 bg-surface px-4 py-2.5 shadow-lg"
           data-testid="archive-bulk-bar"
         >
           <div className="flex items-center gap-2 text-xs sm:text-sm font-bold text-ink">
-            <CheckSquare size={16} className="text-rose-600" />
+            <CheckSquare size={16} className="text-[#FF5364]" />
             <span>{selectedIds.length} {tr("archive_selected_suffix", "tugas arsip dipilih")}</span>
           </div>
           <div className="flex items-center gap-2">
-            <button
+            <GhostButton
               type="button"
               onClick={() => setSelectedIds([])}
-              className="inline-flex h-9 items-center rounded-xl border px-3 text-xs font-semibold text-sub hover:bg-surface2 cursor-pointer"
+              className="h-9 rounded-full px-3.5 text-xs font-semibold text-sub hover:text-ink"
               data-testid="archive-clear-selection-btn"
             >
               {tr("archive_clear_select", "Batal Pilih")}
-            </button>
-            <button
+            </GhostButton>
+            <AccentButton
               type="button"
               onClick={() => setConfirmBulkDelete(true)}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 text-xs font-bold text-white shadow-xs cursor-pointer"
+              className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-3.5 text-xs font-bold text-white shadow-xs whitespace-nowrap"
               data-testid="archive-delete-selected-btn"
             >
               <Trash2 size={13} /> {tr("archive_delete_prefix", "Hapus")} {selectedIds.length} {tr("archive_delete_selected_suffix", "Terpilih")}
-            </button>
+            </AccentButton>
           </div>
         </div>
       )}
@@ -519,16 +520,16 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                   </div>
                   <div className="flex items-center gap-2 text-sub ml-auto" onClick={(e) => e.stopPropagation()}>
                     {!monthReq && (
-                      <button
+                      <GhostButton
                         type="button"
                         onClick={() => setConfirmMonthDelete({ monthKey, folderName, count: folderTasks.length })}
-                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 dark:border-rose-900/60 bg-rose-50 dark:bg-rose-950/30 px-2.5 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer whitespace-nowrap"
+                        className="h-8 rounded-full border-[#FF5364]/30 bg-[#FF5364]/8 px-3 text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/15 whitespace-nowrap"
                         title={tr("archive_delete_month_title", "Ajukan hapus seluruh arsip bulan ini")}
                         data-testid={`empty-month-${monthKey}`}
                       >
                         <Trash2 size={12} />
                         {tr("archive_delete_month_btn", "Hapus 1 Bulan")}
-                      </button>
+                      </GhostButton>
                     )}
                     <button
                       type="button"
@@ -562,27 +563,27 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                       </div>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <button
+                      <GhostButton
                         type="button"
                         disabled={busyDelete}
                         onClick={() => decideMonthDelete(monthReq.id, "reject")}
-                        className="inline-flex h-8 items-center gap-1 rounded-xl border border-rose-200 bg-surface px-3 text-xs font-bold text-rose-600 hover:bg-rose-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                        className="h-8 rounded-full border-[#FF5364]/35 px-3 text-xs font-bold text-[#FF5364] hover:bg-[#FF5364]/10 whitespace-nowrap"
                         data-testid={`reject-month-delete-${monthKey}`}
                       >
                         <X size={13} /> {tr("archive_reject_btn", "Tolak")}
-                      </button>
-                      <button
+                      </GhostButton>
+                      <AccentButton
                         type="button"
                         disabled={busyDelete || alreadyApprovedByMe}
                         onClick={() => decideMonthDelete(monthReq.id, "approve")}
-                        className="inline-flex h-8 items-center gap-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-xs disabled:opacity-55 cursor-pointer whitespace-nowrap"
+                        className="h-8 rounded-full bg-emerald-600 hover:bg-emerald-700 px-3 text-xs font-bold text-white shadow-xs whitespace-nowrap"
                         data-testid={`approve-month-delete-${monthKey}`}
                       >
                         <Check size={13} />
                         {alreadyApprovedByMe
                           ? `${tr("archive_already_approved", "Sudah Approve")} ${monthReq.approved_count}/${monthReq.needed}`
                           : `${tr("archive_approve_delete_btn", "Approve Hapus")} ${monthReq.approved_count}/${monthReq.needed}`}
-                      </button>
+                      </AccentButton>
                     </div>
                   </div>
                 )}
@@ -610,7 +611,7 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                         <div
                           key={task.id}
                           onClick={() => onOpen(task.id)}
-                          className={`group flex flex-col gap-3 rounded-2xl p-4 transition-colors sm:flex-row sm:items-center sm:justify-between cursor-pointer ${isChecked ? "bg-rose-50/50 dark:bg-rose-950/20" : "hover:bg-surface2/80"}`}
+                          className={`group flex flex-col gap-3 rounded-2xl p-4 transition-colors sm:flex-row sm:items-center sm:justify-between cursor-pointer ${isChecked ? "bg-[#FF5364]/8" : "hover:bg-surface2/80"}`}
                           data-testid={`archive-task-${task.id}`}
                         >
                           <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -622,7 +623,7 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                                 aria-label="Pilih tugas arsip"
                                 data-testid={`select-archive-task-${task.id}`}
                               >
-                                {isChecked ? <CheckSquare size={16} className="text-rose-600" /> : <Square size={16} />}
+                                {isChecked ? <CheckSquare size={16} className="text-[#FF5364]" /> : <Square size={16} />}
                               </button>
                             )}
                             <div className="min-w-0 flex-1">
@@ -659,35 +660,35 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                             </span>
 
                             <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
-                              <button
+                              <GhostButton
                                 type="button"
                                 onClick={(e) => unarchiveTask(task.id, e)}
-                                className="flex items-center gap-1 rounded-xl border bg-surface px-2.5 py-1 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
+                                className="h-8 rounded-full px-3 text-xs font-semibold text-sub hover:text-ink"
                                 title={tr("archive_restore_title", "Kembalikan tugas ini ke Board aktif")}
                                 data-testid={`unarchive-task-${task.id}`}
                               >
                                 <RotateCcw size={12} />
                                 {tr("archive_restore_btn", "Pulihkan")}
-                              </button>
+                              </GhostButton>
                               {canDeleteThisTask && (
-                                <button
+                                <GhostButton
                                   type="button"
                                   onClick={() => setConfirmSingleTask(task)}
-                                  className="flex items-center gap-1 rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/30 px-2.5 py-1 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition-colors cursor-pointer"
+                                  className="h-8 rounded-full border-[#FF5364]/30 bg-[#FF5364]/8 px-3 text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/15"
                                   title={tr("archive_delete_title", "Hapus permanen tugas ini")}
                                   data-testid={`delete-archive-task-${task.id}`}
                                 >
                                   <Trash2 size={12} />
                                   {tr("archive_delete_btn", "Hapus")}
-                                </button>
+                                </GhostButton>
                               )}
-                              <button
+                              <GhostButton
                                 type="button"
                                 onClick={() => onOpen(task.id)}
-                                className="flex items-center gap-1 rounded-xl bg-surface2 px-2.5 py-1 text-xs font-semibold text-brand hover:underline cursor-pointer"
+                                className="h-8 rounded-full bg-surface2 px-3 text-xs font-semibold text-brand border-transparent"
                               >
                                 {tr("archive_detail_btn", "Detail")} <ArrowRight size={12} />
-                              </button>
+                              </GhostButton>
                             </div>
                           </div>
                         </div>
@@ -706,7 +707,7 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
         <DialogContent className="bg-surface rounded-3xl max-w-md" data-testid="empty-task-modal">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-lg font-bold">
-              <Trash2 size={18} className="text-rose-600" />
+              <Trash2 size={18} className="text-[#FF5364]" />
               {tr("archive_modal_title", "Hapus Arsip Tugas")}
             </DialogTitle>
             <DialogDescription>
@@ -724,14 +725,14 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                   : tr("archive_modal_opt1_hint", "Centang beberapa tugas di daftar arsip, lalu klik Hapus Terpilih.")}
               </p>
               {selectedIds.length > 0 && (
-                <button
+                <AccentButton
                   type="button"
                   onClick={() => setConfirmBulkDelete(true)}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-3.5 text-xs font-bold text-white cursor-pointer"
+                  className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-bold text-white"
                   data-testid="modal-delete-selected-btn"
                 >
                   <Trash2 size={13} /> {tr("archive_delete_prefix", "Hapus")} {selectedIds.length} Tugas Terpilih
-                </button>
+                </AccentButton>
               )}
             </div>
 
@@ -758,7 +759,7 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                   </option>
                 ))}
               </AppSelect>
-              <button
+              <AccentButton
                 type="button"
                 disabled={!emptyMonthTarget || Boolean(reqByMonth[emptyMonthTarget])}
                 onClick={() => {
@@ -770,21 +771,21 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                     count,
                   });
                 }}
-                className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3.5 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                className="h-9 w-full rounded-full bg-amber-600 hover:bg-amber-700 px-4 text-xs font-bold text-white"
                 data-testid="modal-request-month-delete-btn"
               >
                 <ShieldAlert size={13} />
                 {reqByMonth[emptyMonthTarget]
                   ? `${tr("archive_modal_waiting_btn", "Menunggu Approval")} ${reqByMonth[emptyMonthTarget].approved_count || 0}/2`
                   : `${tr("archive_modal_request_btn", "Ajukan Hapus")} ${formatMonthFolder(emptyMonthTarget, tr)}`}
-              </button>
+              </AccentButton>
             </div>
           </div>
 
           <DialogFooter>
-            <button type="button" onClick={() => setEmptyModalOpen(false)} className="btn-ghost h-9 border px-4 text-xs font-semibold">
+            <GhostButton type="button" onClick={() => setEmptyModalOpen(false)} className="h-9 rounded-full px-4 text-xs font-semibold">
               {tr("archive_modal_close_btn", "Tutup")}
-            </button>
+            </GhostButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -799,16 +800,16 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-2">
-            <button type="button" onClick={() => setConfirmSingleTask(null)} className="btn-ghost h-9 border px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</button>
-            <button
+            <GhostButton type="button" onClick={() => setConfirmSingleTask(null)} className="h-9 rounded-full px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</GhostButton>
+            <AccentButton
               type="button"
               disabled={busyDelete}
               onClick={deleteSingleArchivedTask}
-              className="h-9 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white"
               data-testid="confirm-single-archive-delete-btn"
             >
               {tr("archive_confirm_single_btn", "Ya, Hapus Permanen")}
-            </button>
+            </AccentButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -823,16 +824,16 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-2">
-            <button type="button" onClick={() => setConfirmBulkDelete(false)} className="btn-ghost h-9 border px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</button>
-            <button
+            <GhostButton type="button" onClick={() => setConfirmBulkDelete(false)} className="h-9 rounded-full px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</GhostButton>
+            <AccentButton
               type="button"
               disabled={busyDelete}
               onClick={deleteSelectedArchivedTasks}
-              className="h-9 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+              className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white"
               data-testid="confirm-bulk-archive-delete-btn"
             >
               {tr("archive_delete_prefix", "Hapus")} {selectedIds.length} {tr("tasks_tasks_unit", "Tugas")}
-            </button>
+            </AccentButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -850,16 +851,16 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="gap-2 sm:gap-2">
-            <button type="button" onClick={() => setConfirmMonthDelete(null)} className="btn-ghost h-9 border px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</button>
-            <button
+            <GhostButton type="button" onClick={() => setConfirmMonthDelete(null)} className="h-9 rounded-full px-4 text-xs font-semibold">{tr("archive_cancel_btn", "Batal")}</GhostButton>
+            <AccentButton
               type="button"
               disabled={busyDelete}
               onClick={requestMonthDelete}
-              className="h-9 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white whitespace-nowrap"
               data-testid="confirm-request-month-delete-btn"
             >
               {tr("archive_confirm_month_btn", "Ajukan Penghapusan")}
-            </button>
+            </AccentButton>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -18,6 +18,7 @@ import nodemailer from 'nodemailer';
 import { INITIAL_TASKS } from './src/data/initialTasks.js';
 import { INITIAL_DRIVE_SHORTCUTS } from './src/data/initialDriveShortcuts.js';
 import { computeWorkspaceWorkload, generateCircleBotReply } from './src/server/circleBot.js';
+import { evaluateDailyMorningTaskBriefings } from './src/server/dailyTaskBriefing.js';
 import { CIRCLE_FEATURE_CATALOG, CIRCLE_FEATURE_CATEGORIES } from './src/server/circleCatalog.js';
 import { ensureMarketplaceData, registerMarketplaceRoutes } from './src/server/marketplace.js';
 import {
@@ -56,6 +57,11 @@ import {
   verifyPassword,
   encryptSecret,
   decryptSecret,
+  encryptChatText,
+  decryptChatText,
+  isEncryptedChatText,
+  encryptDbSensitiveSnapshot,
+  decryptDbSensitiveInPlace,
   digestSecret,
   verifySecretDigest,
   signSessionToken,
@@ -68,6 +74,7 @@ import {
 } from './src/server/security.js';
 import {
   isPostgresAvailable,
+  checkPostgresHealth,
   loadWorkspaceFromPostgres,
   saveWorkspaceToPostgres,
   saveUploadedFileToPostgres,
@@ -95,6 +102,7 @@ import {
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MASTER_KEY = getMasterKey(__dirname);
+const serverBootedAtMs = Date.now();
 
 async function startServer() {
   const app = express();
@@ -126,21 +134,152 @@ async function startServer() {
     }
   });
 
+  const resolveFunneledSocketRecipients = (payload: any, activeRoomDb: Record<string, any> | undefined): Set<string> | null => {
+    if (!payload || typeof payload !== 'object') return new Set<string>();
+    const evtType = String(payload.type || '');
+
+    // 0. Forced session revocation & platform-wide broadcasts
+    if (evtType === 'user:force_logout') {
+      const targetUid = String(payload.user_id || '').trim();
+      return targetUid ? new Set([targetUid]) : new Set<string>();
+    }
+    if (evtType === 'platform:announcements' || evtType === 'platform:maintenance' || evtType === 'platform:ads') {
+      return null;
+    }
+
+    // 1. Strict per-user notification funneling
+    if (evtType === 'notification') {
+      const targetUid = String(payload.data?.user_id || payload.user_id || '').trim();
+      return targetUid ? new Set([targetUid]) : new Set<string>();
+    }
+
+    // 2. Strict per-conversation chat funneling (DM, Asli Assistant DM, Group, Poll, Typing, Read)
+    if (
+      evtType === 'message:new' ||
+      evtType === 'message:update' ||
+      evtType === 'message:delete' ||
+      evtType === 'typing' ||
+      evtType === 'read' ||
+      evtType === 'poll:update'
+    ) {
+      const convId = String(payload.data?.conversation_id || payload.conversation_id || '').trim();
+      if (!convId) return new Set<string>();
+      if (convId.startsWith('conv_circle_')) {
+        const ownerUid = convId.slice('conv_circle_'.length).trim();
+        return ownerUid ? new Set([ownerUid]) : new Set<string>();
+      }
+      const convs = Array.isArray(activeRoomDb?.conversations) ? activeRoomDb!.conversations : [];
+      const grps = Array.isArray(activeRoomDb?.groups) ? activeRoomDb!.groups : [];
+      const conv = convs.find((c: any) => c && c.id === convId) || grps.find((g: any) => g && g.id === convId);
+      if (!conv) return new Set<string>();
+      const leftSet = new Set(Array.isArray(conv.left_member_ids) ? conv.left_member_ids : []);
+      const rawMems = Array.isArray(conv.member_ids)
+        ? conv.member_ids
+        : Array.isArray(conv.members)
+        ? conv.members
+        : [];
+      const allowed = new Set<string>();
+      for (const mid of rawMems) {
+        if (typeof mid === 'string' && mid.trim() && mid !== 'user_circle_assistant' && !leftSet.has(mid)) {
+          allowed.add(mid);
+        }
+      }
+      return allowed;
+    }
+
+    // 3. Strict personal Google Calendar / Meeting privacy funneling
+    if (
+      evtType === 'meetings:synced' ||
+      evtType === 'meeting:new' ||
+      evtType === 'meeting:update' ||
+      evtType === 'meeting:delete'
+    ) {
+      const directUid = String(payload.user_id || '').trim();
+      if (directUid) return new Set([directUid]);
+      const m = payload.data;
+      if (m && typeof m === 'object' && !Array.isArray(m)) {
+        const isPersonalGcal = Boolean(
+          m.is_gcal || m.sync_source === 'gcal_oauth' || m.sync_source === 'gcal_ics' || m.owner_user_id
+        );
+        if (isPersonalGcal) {
+          const allowed = new Set<string>();
+          if (m.owner_user_id) allowed.add(String(m.owner_user_id));
+          if (m.created_by) allowed.add(String(m.created_by));
+          if (Array.isArray(m.attendee_ids)) {
+            m.attendee_ids.forEach((id: any) => {
+              if (id) allowed.add(String(id));
+            });
+          }
+          return allowed;
+        }
+      }
+      if (evtType === 'meetings:synced') return new Set<string>();
+    }
+
+    // 4. Admin-only governance events
+    if (evtType === 'access_requests:changed' || evtType === 'archive_delete_requests:changed') {
+      const users = Array.isArray(activeRoomDb?.users) ? activeRoomDb!.users : [];
+      const admins = new Set<string>();
+      for (const u of users) {
+        if (u?.user_id && ['super_admin', 'workspace_admin'].includes(u.role)) {
+          admins.add(String(u.user_id));
+        }
+      }
+      return admins;
+    }
+
+    // null means broadcast to all authenticated members of the same room
+    return null;
+  };
+
   const broadcast = (data: any) => {
-    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    const store = roomAls.getStore();
+    const activeSlug = store?.slug || DEFAULT_ROOM_SLUG;
+    const activeRoomDb = store?.db || defaultDb;
     const payload =
       data && typeof data === 'object' && !data.room_slug
         ? { ...data, room_slug: activeSlug }
         : data;
+    const recipients = resolveFunneledSocketRecipients(payload, activeRoomDb);
+    if (recipients !== null && recipients.size === 0) return;
+
     const msg = JSON.stringify(payload);
     wss.clients.forEach((client: any) => {
-      if (client.readyState === WebSocket.OPEN) {
-        const clientRoom = client._roomSlug || DEFAULT_ROOM_SLUG;
-        if (clientRoom === activeSlug) {
-          client.send(msg);
-        }
-      }
+      if (client.readyState !== WebSocket.OPEN) return;
+      // Never emit workspace, chat, or personal events to unauthenticated WebSockets
+      if (!client.userId) return;
+      const clientRoom = client._roomSlug || DEFAULT_ROOM_SLUG;
+      if (clientRoom !== activeSlug) return;
+      if (recipients !== null && !recipients.has(String(client.userId))) return;
+      client.send(msg);
     });
+  };
+
+  const broadcastToRoom = (targetSlug: string, payload: any) => {
+    const cleanSlug = saasRef ? saasRef.resolveRoomSlug(targetSlug) : DEFAULT_ROOM_SLUG;
+    const targetDb = saasRef ? saasRef.getRoomDb(cleanSlug) : defaultDb;
+    roomAls.run({ slug: cleanSlug, db: targetDb }, () => {
+      broadcast(payload);
+    });
+  };
+
+  const broadcastPlatformNoticesToRooms = (targetScope: 'all' | 'selected' | 'rooms', targetSlugs: string[] = []) => {
+    if (!saasRef) return;
+    const slugs = targetScope === 'all' ? Object.keys(saasRef.roomsMeta) : targetSlugs;
+    for (const s of slugs) {
+      if (!saasRef.roomsMeta[s]) continue;
+      broadcastToRoom(s, { type: 'platform:announcements', data: saasRef.getActiveAnnouncementsForRoom(s) });
+      broadcastToRoom(s, { type: 'platform:maintenance', data: saasRef.getEffectiveMaintenanceForRoom(s) });
+    }
+  };
+
+  const broadcastPlatformAdsToRooms = (targetScope: 'all' | 'selected' | 'rooms' = 'all', targetSlugs: string[] = []) => {
+    if (!saasRef) return;
+    const slugs = targetScope === 'all' ? Object.keys(saasRef.roomsMeta) : targetSlugs;
+    for (const s of slugs) {
+      if (!saasRef.roomsMeta[s]) continue;
+      broadcastToRoom(s, { type: 'platform:ads', data: saasRef.getActiveAdsForRoom(s) });
+    }
   };
 
   const createNotification = (params: { 
@@ -189,7 +328,7 @@ async function startServer() {
       sendWebPushToUser(params.user_id, {
         id: notif.id,
         title: notif.title,
-        body: notif.body || "Ada pembaruan baru di ASLI Workspace.",
+        body: notif.body || "Ada pembaruan baru di aslispace.",
         type: notif.type || "general",
         category: notif.category || "general",
         url: targetUrl,
@@ -235,7 +374,46 @@ async function startServer() {
     crossOriginResourcePolicy: false,
     frameguard: false
   }));
-  app.use(cors());
+  const configuredOrigins = String(process.env.ALLOWED_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  app.use((req, res, next) => {
+    const reqOrigin = String(req.headers.origin || '').trim();
+    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+    const isAllowedOrigin = (() => {
+      if (!reqOrigin) return true;
+      try {
+        const parsed = new URL(reqOrigin);
+        const host = parsed.host.toLowerCase();
+        const hostname = parsed.hostname.toLowerCase();
+        if (reqHost && host === reqHost) return true;
+        if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
+        if (
+          hostname.endsWith('.run.app') ||
+          hostname.endsWith('.aistudio.google.com') ||
+          hostname.endsWith('.asliri.id') ||
+          hostname.endsWith('.asliworkspace.id') ||
+          hostname.endsWith('.aslispace.id') ||
+          hostname.endsWith('.aslispace.tech') ||
+          hostname.endsWith('.aslispace.app')
+        ) {
+          return true;
+        }
+        if (configuredOrigins.includes(reqOrigin.toLowerCase()) || configuredOrigins.includes(host)) {
+          return true;
+        }
+      } catch {
+        return false;
+      }
+      return false;
+    })();
+    return cors({
+      origin: isAllowedOrigin ? (reqOrigin || true) : false,
+      credentials: isAllowedOrigin && Boolean(reqOrigin),
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    })(req, res, next);
+  });
   app.use(compression({
     level: 6,
     threshold: 512,
@@ -341,13 +519,13 @@ async function startServer() {
 
   const initialServerTasks: any[] = [];
 
-  // In-memory store for default room (ASLI WORKSPACE /w/asli-workspace) wrapped in ALS-scoped Proxy for multi-room isolation
+  // In-memory store for default room (aslispace /w/asli-workspace) wrapped in ALS-scoped Proxy for multi-room isolation
   const defaultDb: Record<string, any> = {
     files: {},
     meetings: [],
     workspace: {
       id: "ws_main",
-      name: "ASLI Workspace",
+      name: "aslispace",
       brand_name: "ASLI",
       assistant_name: "Asli",
       tagline: "Enterprise Collaboration & Management",
@@ -382,7 +560,7 @@ async function startServer() {
       }
     ],
     labels: [
-      { id: "lbl_asliri", name: "ASLI RI", color: "#EF4444", description: "IP / Brand ASLI RI" },
+      { id: "lbl_asliri", name: "ASLI RI", color: "#FF5364", description: "IP / Brand ASLI RI" },
       { id: "lbl_tixfly", name: "TIXFLY", color: "#8B5CF6", description: "IP / Brand TIXFLY" },
       { id: "lbl_bankabdi", name: "BANK ABDI", color: "#0EA5E9", description: "IP / Brand BANK ABDI" },
       { id: "lbl_tommy", name: "TOMMY FONDY", color: "#F97316", description: "IP / Brand TOMMY FONDY" },
@@ -395,7 +573,16 @@ async function startServer() {
     projects: [],
     boards: [
       { id: "brd_div_marketing", name: "Marketing", department: "Marketing", color: "#10B981" },
-      { id: "brd_div_sales", name: "Sales", department: "Sales", color: "#F59E0B" },
+      {
+        id: "board_sales_pipeline",
+        name: "Sales Pipeline",
+        department: "Sales",
+        board_type: "department",
+        is_collaborative: false,
+        system_key: "sales_pipeline",
+        is_protected: true,
+        color: "#FF5364",
+      },
       { id: "brd_div_it", name: "IT", department: "IT", color: "#06B6D4" },
       { id: "brd_div_finance", name: "Finance", department: "Finance", color: "#14B8A6" },
       { id: "brd_div_legal", name: "Legal", department: "Legal", color: "#6366F1" },
@@ -464,31 +651,36 @@ async function startServer() {
         }
       } catch {}
     }
+    decryptDbSensitiveInPlace(db, MASTER_KEY);
     migrateLegacyCircleBranding();
     return true;
   }
 
   function migrateLegacyCircleBranding() {
-    const replaceCircleWords = (val: string, replacement = 'ASLIWORKSPACE') =>
+    const replaceLegacyBrandWords = (val: string, replacement = 'aslispace') =>
       val
         .replace(/\bcircle\s+workspace\b/gi, replacement)
         .replace(/\bcircle\s*os\b/gi, replacement)
-        .replace(/\bcircle\b/gi, replacement);
+        .replace(/\bcircle\b/gi, replacement)
+        .replace(/\basli\s*workspace\b/gi, replacement);
     if (db.workspace && typeof db.workspace === 'object') {
       const wsName = String(db.workspace.name || '').trim();
-      if (!wsName || /\bcircle\b|circleos/i.test(wsName)) {
-        db.workspace.name = wsName ? replaceCircleWords(wsName, 'ASLIWORKSPACE') : 'ASLI Workspace';
+      if (!wsName || /\bcircle\b|circleos|\basli\s*workspace\b/i.test(wsName)) {
+        db.workspace.name = wsName ? replaceLegacyBrandWords(wsName, 'aslispace') : 'aslispace';
       }
+      db.workspace.app_name = 'aslispace';
       const wsBrand = String(db.workspace.brand_name || '').trim();
       if (!wsBrand || /\bcircle\b|circleos/i.test(wsBrand)) {
         db.workspace.brand_name = 'ASLI';
+      } else if (/\basli\s*workspace\b/i.test(wsBrand)) {
+        db.workspace.brand_name = replaceLegacyBrandWords(wsBrand, 'aslispace');
       }
       const asstName = String(db.workspace.assistant_name || '').trim();
       if (!asstName || /^circle(\s*(assistant|ai|\(workspace assistant\)))?$/i.test(asstName)) {
         db.workspace.assistant_name = 'Asli';
       }
-      if (typeof db.workspace.assistant_avatar === 'string' && db.workspace.assistant_avatar.includes('seed=CircleWorkspace')) {
-        db.workspace.assistant_avatar = db.workspace.assistant_avatar.replace('seed=CircleWorkspace', 'seed=AsliWorkspace');
+      if (typeof db.workspace.assistant_avatar === 'string' && /seed=(CircleWorkspace|AsliWorkspace)/i.test(db.workspace.assistant_avatar)) {
+        db.workspace.assistant_avatar = db.workspace.assistant_avatar.replace(/seed=(CircleWorkspace|AsliWorkspace)/gi, 'seed=aslispace');
       }
       if (db.workspace.marketplace_config && typeof db.workspace.marketplace_config === 'object') {
         if (/\bcircle\b/i.test(String(db.workspace.marketplace_config.store_name || '').trim())) {
@@ -498,8 +690,8 @@ async function startServer() {
       if (db.workspace.custom_copywriting && typeof db.workspace.custom_copywriting === 'object') {
         Object.keys(db.workspace.custom_copywriting).forEach((k) => {
           const v = db.workspace.custom_copywriting[k];
-          if (typeof v === 'string' && /\bcircle\b|circleos/i.test(v)) {
-            db.workspace.custom_copywriting[k] = replaceCircleWords(v, 'ASLIWORKSPACE');
+          if (typeof v === 'string' && /\bcircle\b|circleos|\basli\s*workspace\b/i.test(v)) {
+            db.workspace.custom_copywriting[k] = replaceLegacyBrandWords(v, 'aslispace');
           }
         });
       }
@@ -519,11 +711,11 @@ async function startServer() {
         if (!botUser.name || /^circle(\s*(assistant|ai|\(workspace assistant\)))?$/i.test(String(botUser.name).trim())) {
           botUser.name = db.workspace?.assistant_name || 'Asli';
         }
-        if (typeof botUser.avatar === 'string' && botUser.avatar.includes('seed=CircleWorkspace')) {
-          botUser.avatar = botUser.avatar.replace('seed=CircleWorkspace', 'seed=AsliWorkspace');
+        if (typeof botUser.avatar === 'string' && /seed=(CircleWorkspace|AsliWorkspace)/i.test(botUser.avatar)) {
+          botUser.avatar = botUser.avatar.replace(/seed=(CircleWorkspace|AsliWorkspace)/gi, 'seed=aslispace');
         }
-        if (typeof botUser.picture === 'string' && botUser.picture.includes('seed=CircleWorkspace')) {
-          botUser.picture = botUser.picture.replace('seed=CircleWorkspace', 'seed=AsliWorkspace');
+        if (typeof botUser.picture === 'string' && /seed=(CircleWorkspace|AsliWorkspace)/i.test(botUser.picture)) {
+          botUser.picture = botUser.picture.replace(/seed=(CircleWorkspace|AsliWorkspace)/gi, 'seed=aslispace');
         }
       }
     }
@@ -591,7 +783,7 @@ async function startServer() {
           const raw = fs.readFileSync(filePath, 'utf-8');
           const parsed = JSON.parse(raw);
           if (applyLoadedDbObject(parsed)) {
-            console.log(`Successfully loaded ASLI workspace database from ${path.basename(filePath)}.`);
+            console.log(`Successfully loaded aslispace database from ${path.basename(filePath)}.`);
             if (isDatabaseInEmptySeedState()) {
               serverBootedFreshSeed = true;
               db.revision = 0;
@@ -612,7 +804,7 @@ async function startServer() {
       try {
         const parsed = JSON.parse(fs.readFileSync(newestBackup, 'utf-8'));
         if (applyLoadedDbObject(parsed)) {
-          console.log(`Recovered ASLI workspace database from snapshot ${path.basename(newestBackup)}.`);
+          console.log(`Recovered aslispace database from snapshot ${path.basename(newestBackup)}.`);
           serverBootedFreshSeed = isDatabaseInEmptySeedState();
           if (serverBootedFreshSeed) db.revision = 0;
           return;
@@ -663,7 +855,7 @@ async function startServer() {
 
   function flushDbToFileSync() {
     try {
-      const payload = JSON.stringify(defaultDb);
+      const payload = JSON.stringify(encryptDbSensitiveSnapshot(defaultDb, MASTER_KEY));
       fs.writeFileSync(DB_TMP_FILE, payload, 'utf-8');
       fs.renameSync(DB_TMP_FILE, DB_FILE);
       fs.writeFileSync(DB_MIRROR_TMP_FILE, payload, 'utf-8');
@@ -688,7 +880,7 @@ async function startServer() {
         pendingWrite = false;
         const shouldWriteMirror = pendingForceMirror || Date.now() - lastMirrorWriteAt >= 5000;
         pendingForceMirror = false;
-        const payload = JSON.stringify(defaultDb);
+        const payload = JSON.stringify(encryptDbSensitiveSnapshot(defaultDb, MASTER_KEY));
         if (shouldWriteMirror) {
           await Promise.all([
             fs.promises.writeFile(DB_TMP_FILE, payload, 'utf-8').then(() => fs.promises.rename(DB_TMP_FILE, DB_FILE)),
@@ -730,14 +922,7 @@ async function startServer() {
     if (!isPostgresAvailable()) {
       return Promise.resolve();
     }
-    let snapshotClone: Record<string, any>;
-    try {
-      snapshotClone = typeof structuredClone === 'function'
-        ? structuredClone(defaultDb)
-        : JSON.parse(JSON.stringify(defaultDb));
-    } catch {
-      snapshotClone = JSON.parse(JSON.stringify(defaultDb));
-    }
+    const snapshotClone = encryptDbSensitiveSnapshot(defaultDb, MASTER_KEY);
     pgSaveChain = pgSaveChain
       .catch(() => {})
       .then(() => saveWorkspaceToPostgres(snapshotClone, options))
@@ -815,7 +1000,7 @@ async function startServer() {
       saasRoomPgTimers.delete(clean);
       const latestDb = saasRef?.getRoomDb(clean) || roomDb;
       if (!latestDb || saasRef?.roomsMeta && !saasRef.roomsMeta[clean]) return;
-      const cloned = cloneJsonSafe(latestDb);
+      const cloned = encryptDbSensitiveSnapshot(latestDb, MASTER_KEY);
       saasPgSaveChain = saasPgSaveChain
         .catch(() => {})
         .then(() => saveSaasRoomToPostgres(clean, cloned))
@@ -851,7 +1036,7 @@ async function startServer() {
       saasRoomPgTimers.delete(slug);
       const rdb = saasRef.roomDbs.get(slug);
       if (rdb && slug !== DEFAULT_ROOM_SLUG) {
-        const cloned = cloneJsonSafe(rdb);
+        const cloned = encryptDbSensitiveSnapshot(rdb, MASTER_KEY);
         saasPgSaveChain = saasPgSaveChain
           .catch(() => {})
           .then(() => saveSaasRoomToPostgres(slug, cloned))
@@ -887,6 +1072,7 @@ async function startServer() {
           db.messages = Array.isArray(loaded.messages) ? loaded.messages : [];
           db.posts = Array.isArray(loaded.posts) ? loaded.posts : [];
           db.circle_notes = Array.isArray(loaded.circle_notes) ? loaded.circle_notes : [];
+          decryptDbSensitiveInPlace(db, MASTER_KEY);
 
           if (!Array.isArray(db.drive_shortcuts) || db.drive_shortcuts.length === 0) {
             db.drive_shortcuts = [...INITIAL_DRIVE_SHORTCUTS];
@@ -913,13 +1099,13 @@ async function startServer() {
           serverBootedFreshSeed = isDatabaseInEmptySeedState();
           flushDbToFileSync();
           console.log(
-            `[PostgreSQL] Hydrated ASLI workspace (rev ${db.revision}, users=${db.users.length}, tasks=${db.tasks.length}, messages=${db.messages.length}).`
+            `[PostgreSQL] Hydrated aslispace (rev ${db.revision}, users=${db.users.length}, tasks=${db.tasks.length}, messages=${db.messages.length}).`
           );
           if (typeof warmAvatarFilesInRamRef === "function") {
             void warmAvatarFilesInRamRef();
           }
         } else if (!isDatabaseInEmptySeedState()) {
-          await saveWorkspaceToPostgres(defaultDb, { allowEmptyOverwrite: false });
+          await saveWorkspaceToPostgres(encryptDbSensitiveSnapshot(defaultDb, MASTER_KEY), { allowEmptyOverwrite: false });
           await syncUploadedFilesMapToPostgres(getCachedUploadedFilesBase64(), defaultDb.files || {});
           console.log('[PostgreSQL] Seeded Cloud SQL from existing local workspace database.');
         }
@@ -1464,6 +1650,16 @@ async function startServer() {
         }
       });
     }
+    if (db.user_preferences && typeof db.user_preferences === "object") {
+      Object.entries<any>(db.user_preferences).forEach(([, pref]) => {
+        if (!pref || typeof pref !== "object") return;
+        if (typeof pref.gcal_ics_url === "string" && pref.gcal_ics_url.trim()) {
+          pref.gcal_ics_url_enc = encryptSecret(pref.gcal_ics_url.trim(), MASTER_KEY);
+          delete pref.gcal_ics_url;
+          changed = true;
+        }
+      });
+    }
     return changed;
   }
   function computeProfileCompletion(u: any) {
@@ -1529,12 +1725,26 @@ async function startServer() {
     });
   }
 
-  function sanitizeUser(u: any) {
+  function sanitizeUser(u: any, { includePrivateAuthIds = false } = {}) {
     if (!u || typeof u !== "object") return u;
-    const { password: _pw, password_hash: _pwh, ...rest } = u;
+    const {
+      password: _pw,
+      password_hash: _pwh,
+      token_version: _tv,
+      recovery_key: _rk,
+      recovery_key_enc: _rke,
+      google_access_token: _gat,
+      google_refresh_token: _grt,
+      gcal_token: _gt,
+      gcal_ics_url: _giu,
+      gcal_ics_url_enc: _giue,
+      firebase_uid: rawFirebaseUid,
+      ...rest
+    } = u;
     const comp = computeProfileCompletion(u);
     return {
       ...rest,
+      ...(includePrivateAuthIds && rawFirebaseUid ? { firebase_uid: rawFirebaseUid } : {}),
       availability_status: u.availability_status || "online",
       live_location: u.share_location === false ? null : (u.live_location || null),
       is_verified: Boolean(comp.isVerified),
@@ -1549,9 +1759,10 @@ async function startServer() {
     const allowHrFields = viewer ? canAccessHrHubServer(viewer) : false;
     return list
       .map((u: any) => {
-        const safe = sanitizeUser(u);
+        const isSelf = Boolean(viewerId && u?.user_id === viewerId);
+        const safe = sanitizeUser(u, { includePrivateAuthIds: isSelf });
         if (!safe || typeof safe !== "object") return safe;
-        if (!allowHrFields && viewer && safe.user_id !== viewerId) {
+        if (!allowHrFields && viewer && !isSelf) {
           const {
             annual_leave_quota: _q,
             annual_leave_adjustment: _a,
@@ -1641,8 +1852,8 @@ async function startServer() {
       is_demo: false,
       is_bot: true,
       status: "active",
-      avatar: db.workspace.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364",
-      picture: db.workspace.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364"
+      avatar: db.workspace.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364",
+      picture: db.workspace.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364"
     };
     db.users.push(circleBot);
   } else {
@@ -2229,11 +2440,11 @@ async function startServer() {
 
   // 13 Standard Task Item Types
   const DEFAULT_WORKSPACE_ITEM_TYPES = [
-    { name: "Feed Post", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+    { name: "Feed Post", color: "#FFF2F4", text_color: "#FF5364", border_color: "#FFC7CE" },
     { name: "Reels", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
     { name: "Story", color: "#FEF08A", text_color: "#854D0E", border_color: "#FDE047" },
-    { name: "Ads", color: "#DC2626", text_color: "#FFFFFF", border_color: "#B91C1C" },
-    { name: "Youtube", color: "#FEE2E2", text_color: "#991B1B", border_color: "#FCA5A5" },
+    { name: "Ads", color: "#FF5364", text_color: "#FFFFFF", border_color: "#E64152" },
+    { name: "Youtube", color: "#FFF2F4", text_color: "#FF5364", border_color: "#FFC7CE" },
     { name: "Deck", color: "#2563EB", text_color: "#FFFFFF", border_color: "#1D4ED8" },
     { name: "Proposal", color: "#DDD6FE", text_color: "#4C1D95", border_color: "#C4B5FD" },
     { name: "Poster", color: "#F3E8FF", text_color: "#7E22CE", border_color: "#E9D5FF" },
@@ -2283,7 +2494,7 @@ async function startServer() {
 
   // Ensure default IP/Brand labels exist
   const DEFAULT_LABELS = [
-    { id: "lbl_asliri", name: "ASLI RI", color: "#EF4444", description: "IP / Brand ASLI RI" },
+    { id: "lbl_asliri", name: "ASLI RI", color: "#FF5364", description: "IP / Brand ASLI RI" },
     { id: "lbl_tixfly", name: "TIXFLY", color: "#8B5CF6", description: "IP / Brand TIXFLY" },
     { id: "lbl_bankabdi", name: "BANK ABDI", color: "#0EA5E9", description: "IP / Brand BANK ABDI" },
     { id: "lbl_tommy", name: "TOMMY FONDY", color: "#F97316", description: "IP / Brand TOMMY FONDY" },
@@ -2863,12 +3074,13 @@ async function startServer() {
           : (isDefaultRoom ? DEFAULT_ALIGNED_DIVISIONS : []));
 
     const divisions: string[] = Array.from(new Set(baseDivs.map((d: any) => String(d || "").trim()).filter(Boolean)));
-    if (isDefaultRoom && !divisions.some((d) => d.toLowerCase() === "project")) {
+    if (isDefaultRoom && db.workspace && !db.workspace.project_div_seeded && !divisions.some((d) => d.toLowerCase() === "project")) {
       divisions.push("Project");
       if (Array.isArray(db.workspace?.divisions) && !db.workspace.divisions.some((d: string) => String(d || "").trim().toLowerCase() === "project")) {
         db.workspace.divisions.push("Project");
       }
     }
+    if (db.workspace) db.workspace.project_div_seeded = true;
     if (!isDefaultRoom && divisions.length === 0 && (db.groups || []).length === 0) {
       return;
     }
@@ -2885,8 +3097,12 @@ async function startServer() {
 
     const activeDivSet = new Set(divisions.map((d) => d.toLowerCase()));
 
-    // Official division board IDs (1 division = 1 board)
+    // Official division board IDs (1 division = 1 board; "Sales" uses canonical "board_sales_pipeline")
     const officialDivBoardIds = new Set<string>();
+    const isSalesPipelineBoardEntry = (x: any) =>
+      Boolean(x && (x.id === "board_sales_pipeline" || x.system_key === "sales_pipeline"));
+    const isOfficialDivBoardEntry = (x: any) =>
+      Boolean(x && (String(x.id || "").startsWith("brd_div_") || isSalesPipelineBoardEntry(x)));
 
     divisions.forEach((divName: string, idx: number) => {
       const cleanDiv = String(divName || "").trim();
@@ -2894,75 +3110,202 @@ async function startServer() {
       const lowerDiv = cleanDiv.toLowerCase();
       if (lowerDiv === "kolaborasi" || lowerDiv === "semua divisi") return;
       const slug = lowerDiv.replace(/[^a-z0-9]+/g, "_");
-      const officialId = `brd_div_${slug}`;
+      const isSalesDiv = slug === "sales";
+      const officialId = isSalesDiv ? "board_sales_pipeline" : `brd_div_${slug}`;
       officialDivBoardIds.add(officialId);
 
-      let b = db.boards.find((x: any) =>
-        x.id === officialId ||
-        (!String(x.id || "").startsWith("brd_div_") &&
-          x.name &&
-          String(x.name).trim().toLowerCase() === lowerDiv)
-      );
+      // Collect all existing matching boards (for Sales, consolidate both board_sales_pipeline & legacy brd_div_sales)
+      const matchingBoards = isSalesDiv
+        ? db.boards.filter(
+            (x: any) =>
+              x &&
+              (x.id === "board_sales_pipeline" ||
+                x.system_key === "sales_pipeline" ||
+                x.id === "brd_div_sales" ||
+                (!String(x.id || "").startsWith("brd_div_") &&
+                  ["sales", "sales pipeline", "sales pipeline & follow-up"].includes(
+                    String(x.name || "").trim().toLowerCase()
+                  )))
+          )
+        : db.boards.filter(
+            (x: any) =>
+              x &&
+              (x.id === officialId ||
+                (!String(x.id || "").startsWith("brd_div_") &&
+                  !isSalesPipelineBoardEntry(x) &&
+                  x.name &&
+                  String(x.name).trim().toLowerCase() === lowerDiv))
+          );
 
-      const color = DIVISION_BOARD_COLORS[cleanDiv] || ["#10B981", "#F59E0B", "#06B6D4", "#14B8A6", "#6366F1", "#F97316", "#3B82F6", "#8B5CF6"][idx % 8];
+      let b = isSalesDiv
+        ? matchingBoards.find((x: any) => x.id === "board_sales_pipeline" || x.system_key === "sales_pipeline") ||
+          matchingBoards[0] ||
+          null
+        : matchingBoards[0] || null;
+
+      const defaultName = isSalesDiv ? "Sales Pipeline" : cleanDiv;
+      const color = isSalesDiv
+        ? "#FF5364"
+        : DIVISION_BOARD_COLORS[cleanDiv] ||
+          ["#10B981", "#F59E0B", "#06B6D4", "#14B8A6", "#6366F1", "#F97316", "#3B82F6", "#8B5CF6"][idx % 8];
+
+      const duplicateBoardIds = new Set<string>();
+      const mergedInvited = new Set<string>();
+      const mergedMembers = new Set<string>();
+      const mergedChatInvited = new Set<string>();
+
+      matchingBoards.forEach((mb: any) => {
+        if (!mb) return;
+        if (mb.id && mb.id !== officialId) duplicateBoardIds.add(String(mb.id));
+        (Array.isArray(mb.invited_member_ids) ? mb.invited_member_ids : []).forEach((uid: any) => uid && mergedInvited.add(String(uid)));
+        (Array.isArray(mb.member_ids) ? mb.member_ids : []).forEach((uid: any) => uid && mergedMembers.add(String(uid)));
+        (Array.isArray(mb.chat_invited_member_ids) ? mb.chat_invited_member_ids : []).forEach((uid: any) => uid && mergedChatInvited.add(String(uid)));
+      });
+      if (isSalesDiv) duplicateBoardIds.add("brd_div_sales");
 
       if (b) {
         const oldId = b.id;
         b.id = officialId;
         b.department = cleanDiv;
-        if (!b.custom_name_set || !String(b.name || "").trim()) {
-          b.name = cleanDiv;
+        if (isSalesDiv) {
+          const curName = String(b.name || "").trim();
+          const isLegacyDefaultName = ["", "sales", "sales pipeline", "sales pipeline & follow-up"].includes(curName.toLowerCase());
+          if (!b.custom_name_set || isLegacyDefaultName) {
+            b.name = defaultName;
+            b.custom_name_set = false;
+          }
+          b.system_key = "sales_pipeline";
+          b.is_protected = true;
+          if (!b.description || b.description === `Official board untuk divisi ${cleanDiv}`) {
+            b.description = "Board resmi divisi Sales & tindak lanjut deal Sales Pipeline.";
+          }
+        } else if (!b.custom_name_set || !String(b.name || "").trim()) {
+          b.name = defaultName;
         }
         b.color = b.color || color;
         b.board_type = "department";
         b.is_collaborative = false;
         delete b.project_id;
-        b.invited_member_ids = Array.isArray(b.invited_member_ids) ? b.invited_member_ids : [];
-        b.member_ids = Array.isArray(b.member_ids) ? b.member_ids : [];
+        b.invited_member_ids = Array.from(mergedInvited);
+        b.member_ids = Array.from(mergedMembers);
+        if (mergedChatInvited.size > 0) {
+          b.chat_invited_member_ids = Array.from(mergedChatInvited);
+        }
         if (oldId && oldId !== officialId) {
-          (db.tasks || []).forEach((t: any) => {
-            if (t && t.board_id === oldId) {
-              t.board_id = officialId;
-              t.department = cleanDiv;
-            }
-          });
-          if (Array.isArray(db.projects)) {
-            db.projects = db.projects.filter(
-              (p: any) => p && p.board_id !== oldId && p.board_id !== officialId && String(p.name || "").trim().toLowerCase() !== lowerDiv
-            );
-          }
+          duplicateBoardIds.add(String(oldId));
+        }
+        // Remove any duplicate boards that were merged into this official board
+        if (matchingBoards.length > 1) {
+          const dupObjSet = new Set(matchingBoards.filter((mb: any) => mb !== b));
+          db.boards = db.boards.filter((x: any) => !dupObjSet.has(x));
         }
       } else {
         b = {
           id: officialId,
-          name: cleanDiv,
-          description: `Official board untuk divisi ${cleanDiv}`,
+          name: defaultName,
+          description: isSalesDiv
+            ? "Board resmi divisi Sales & tindak lanjut deal Sales Pipeline."
+            : `Official board untuk divisi ${cleanDiv}`,
           department: cleanDiv,
           board_type: "department",
           is_collaborative: false,
+          ...(isSalesDiv ? { system_key: "sales_pipeline", is_protected: true } : {}),
           color,
-          invited_member_ids: [],
-          member_ids: [],
+          invited_member_ids: Array.from(mergedInvited),
+          member_ids: Array.from(mergedMembers),
           created_at: new Date().toISOString()
         };
         db.boards.push(b);
       }
+
+      // Migrate all tasks, automations, and linked data from any old/duplicate board IDs into officialId
+      if (duplicateBoardIds.size > 0) {
+        (db.tasks || []).forEach((t: any) => {
+          if (!t) return;
+          if (duplicateBoardIds.has(String(t.board_id || ""))) {
+            t.board_id = officialId;
+            t.department = cleanDiv;
+          }
+          if (isSalesDiv && t.project_id === "prj_board_sales_pipeline") {
+            delete t.project_id;
+          }
+        });
+        if (Array.isArray(db.task_automations)) {
+          db.task_automations.forEach((a: any) => {
+            if (a && duplicateBoardIds.has(String(a.board_id || ""))) {
+              a.board_id = officialId;
+            }
+          });
+        }
+        if (db.workspace && db.workspace.custom_statuses_by_board && typeof db.workspace.custom_statuses_by_board === "object") {
+          duplicateBoardIds.forEach((dupId) => {
+            if (dupId !== officialId && db.workspace.custom_statuses_by_board[dupId] && !db.workspace.custom_statuses_by_board[officialId]) {
+              db.workspace.custom_statuses_by_board[officialId] = db.workspace.custom_statuses_by_board[dupId];
+            }
+            if (dupId !== officialId) delete db.workspace.custom_statuses_by_board[dupId];
+          });
+        }
+        if (Array.isArray(db.projects)) {
+          db.projects = db.projects.filter(
+            (p: any) =>
+              p &&
+              !duplicateBoardIds.has(String(p.board_id || "")) &&
+              p.board_id !== officialId &&
+              String(p.name || "").trim().toLowerCase() !== lowerDiv
+          );
+        }
+      }
     });
 
-    // Clean up any accidental project entry linked to official division boards (e.g. "Project" division)
+    // Ensure board_sales_pipeline (if present even when "Sales" isn't yet in divisions) is always normalized as official division board
+    const existingSalesPipelineBoard = db.boards.find((x: any) => isSalesPipelineBoardEntry(x));
+    if (existingSalesPipelineBoard) {
+      officialDivBoardIds.add("board_sales_pipeline");
+      existingSalesPipelineBoard.id = "board_sales_pipeline";
+      existingSalesPipelineBoard.department = existingSalesPipelineBoard.department && existingSalesPipelineBoard.department !== "Semua Divisi"
+        ? existingSalesPipelineBoard.department
+        : "Sales";
+      existingSalesPipelineBoard.board_type = "department";
+      existingSalesPipelineBoard.is_collaborative = false;
+      existingSalesPipelineBoard.system_key = "sales_pipeline";
+      existingSalesPipelineBoard.is_protected = true;
+      delete existingSalesPipelineBoard.project_id;
+      const curName = String(existingSalesPipelineBoard.name || "").trim();
+      if (!existingSalesPipelineBoard.custom_name_set && ["", "sales", "sales pipeline & follow-up"].includes(curName.toLowerCase())) {
+        existingSalesPipelineBoard.name = "Sales Pipeline";
+      }
+    }
+
+    // Clean up any accidental project entry linked to official division boards (including Sales Pipeline & "Project" division)
     if (Array.isArray(db.projects)) {
       db.projects = db.projects.filter((p: any) => {
         if (!p) return false;
         if (p.board_id && officialDivBoardIds.has(String(p.board_id))) return false;
+        if (
+          p.id === "prj_board_sales_pipeline" ||
+          p.board_id === "board_sales_pipeline" ||
+          p.board_id === "brd_div_sales" ||
+          p.system_key === "sales_pipeline"
+        ) {
+          return false;
+        }
         if (String(p.id || "") === "prj_div_project" || String(p.name || "").trim().toLowerCase() === "project") return false;
         return true;
       });
     }
 
+    // Clean any stale project_id referencing the removed prj_board_sales_pipeline on tasks
+    (db.tasks || []).forEach((t: any) => {
+      if (t && t.project_id === "prj_board_sales_pipeline") {
+        delete t.project_id;
+      }
+    });
+
     // Keep official division boards for active divisions + all custom boards (which are always collaborative/project boards)
     db.boards = db.boards.filter((b: any) => {
       if (!b || b.id === "brd_1") return false;
-      if (String(b.id || "").startsWith("brd_div_")) {
+      if (b.id === "brd_div_sales" && officialDivBoardIds.has("board_sales_pipeline")) return false;
+      if (isOfficialDivBoardEntry(b)) {
         return officialDivBoardIds.has(b.id);
       }
       // Every non-official board is a Collaborative / Project board
@@ -2977,18 +3320,12 @@ async function startServer() {
 
     // 1. Ensure every custom collaborative board has a linked project in db.projects
     db.boards.forEach((b: any) => {
-      if (String(b.id || "").startsWith("brd_div_")) return;
-      const isSalesBoard = b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline";
-      if (isSalesBoard) {
-        b.system_key = "sales_pipeline";
-        b.is_protected = true;
-      }
+      if (isOfficialDivBoardEntry(b)) return;
       let linkedPrj = db.projects.find(
         (p: any) =>
           p &&
           ((b.project_id && p.id === b.project_id) ||
             p.board_id === b.id ||
-            (isSalesBoard && (p.id === "prj_board_sales_pipeline" || p.system_key === "sales_pipeline")) ||
             String(p.name || "").trim().toLowerCase() === String(b.name || "").trim().toLowerCase())
       );
       if (!linkedPrj) {
@@ -3005,17 +3342,12 @@ async function startServer() {
           member_ids: Array.isArray(b.member_ids) ? b.member_ids : [],
           label_ids: [],
           department: "Semua Divisi",
-          ...(isSalesBoard ? { system_key: "sales_pipeline", is_protected: true } : {}),
           created_at: b.created_at || new Date().toISOString()
         };
         db.projects.push(linkedPrj);
       } else {
         linkedPrj.board_id = b.id;
         if (b.color && !linkedPrj.color) linkedPrj.color = b.color;
-        if (isSalesBoard) {
-          linkedPrj.system_key = "sales_pipeline";
-          linkedPrj.is_protected = true;
-        }
       }
       b.project_id = linkedPrj.id;
     });
@@ -3026,7 +3358,7 @@ async function startServer() {
       let linkedBoard = db.boards.find(
         (b: any) =>
           b &&
-          !String(b.id || "").startsWith("brd_div_") &&
+          !isOfficialDivBoardEntry(b) &&
           (b.project_id === p.id ||
             (p.board_id && b.id === p.board_id) ||
             String(b.name || "").trim().toLowerCase() === String(p.name || "").trim().toLowerCase())
@@ -3326,10 +3658,18 @@ async function startServer() {
     return { slug: DEFAULT_ROOM_SLUG };
   };
 
+  const hasLocalDbSnapshot = fs.existsSync(DB_FILE) || fs.existsSync(DB_MIRROR_FILE);
+
   // Lazy-hydrate workspace state from Cloud SQL PostgreSQL on the very first incoming API request,
   // and bind AsyncLocalStorage multi-room database context for complete tenant isolation.
   app.use('/api', async (req, res, next) => {
-    await ensurePostgresHydrated();
+    if (!pgHydrated) {
+      const maxWaitMs = hasLocalDbSnapshot ? 2500 : 8000;
+      await Promise.race([
+        ensurePostgresHydrated(),
+        new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
+      ]);
+    }
     saas.syncDefaultRoomFromDb();
 
     const p = String(req.path || '');
@@ -3360,6 +3700,22 @@ async function startServer() {
       return res.status(403).json({
         code: 'ROOM_SUSPENDED',
         detail: `Workspace room "${meta.name}" sedang dinonaktifkan sementara oleh Platform Owner.`,
+      });
+    }
+
+    const effMaint = saas.getEffectiveMaintenanceForRoom(slug);
+    const isMaintenanceExempt =
+      req.method === 'GET' ||
+      req.method === 'HEAD' ||
+      req.method === 'OPTIONS' ||
+      p.startsWith('/auth') ||
+      p.startsWith('/billing') ||
+      p.startsWith('/public');
+    if (!isPlatformLevel && effMaint.enabled && !isMaintenanceExempt) {
+      return res.status(503).json({
+        code: 'MAINTENANCE_MODE',
+        scope: effMaint.scope,
+        detail: effMaint.message,
       });
     }
 
@@ -3473,7 +3829,7 @@ async function startServer() {
       name: user.name,
       role: user.role || "employee",
       job_title: user.job_title || "Staff Member",
-      department: user.department || "Marketing",
+      department: user.department !== undefined ? String(user.department || "") : "",
       org_unit_id: user.org_unit_id || null,
       status: user.status || "active",
       availability_status: user.availability_status || "online",
@@ -3685,6 +4041,9 @@ async function startServer() {
     const tokenTv = Number(payload.tv || 1);
     if (typeof found.token_version !== "number" || found.token_version < 1) {
       found.token_version = tokenTv;
+    }
+    if (tokenTv < found.token_version) {
+      return null;
     }
     return found;
   }
@@ -4137,21 +4496,41 @@ async function startServer() {
         if (!u || typeof u !== "object") return u;
         const copy = { ...u };
         delete copy.password;
+        delete copy.google_access_token;
+        delete copy.google_refresh_token;
+        delete copy.gcal_token;
+        delete copy.gcal_ics_url;
+        delete copy.gcal_ics_url_enc;
         return copy;
       });
     }
+    if (snapshotData.user_preferences && typeof snapshotData.user_preferences === "object") {
+      const sanitizedPrefs: Record<string, any> = {};
+      for (const [prefUid, prefVal] of Object.entries<any>(snapshotData.user_preferences)) {
+        if (!prefVal || typeof prefVal !== "object") {
+          sanitizedPrefs[prefUid] = prefVal;
+          continue;
+        }
+        const copy = { ...prefVal };
+        delete copy.gcal_ics_url;
+        delete copy.gcal_ics_url_enc;
+        sanitizedPrefs[prefUid] = copy;
+      }
+      snapshotData.user_preferences = sanitizedPrefs;
+    }
 
-    snapshotData.revision = Number(db.revision || 0);
+    const encryptedSnapshotData = encryptDbSensitiveSnapshot(snapshotData, MASTER_KEY);
+    encryptedSnapshotData.revision = Number(db.revision || 0);
 
     return {
-      app: "ASLI Workspace",
+      app: "aslispace",
       version: 3,
       revision: Number(db.revision || 0),
       exported_at: new Date().toISOString(),
       exported_by: exportedBy,
-      workspace_name: db.workspace?.name || "ASLI Workspace",
+      workspace_name: db.workspace?.name || "aslispace",
       summary: buildBackupSummary(),
-      data: snapshotData,
+      data: encryptedSnapshotData,
       uploaded_files_base64: uploadedFilesBase64,
     };
   }
@@ -4378,7 +4757,7 @@ async function startServer() {
         })),
     ];
     res.json({
-      workspace_name: db.workspace?.name || "ASLI Workspace",
+      workspace_name: db.workspace?.name || "aslispace",
       summary: buildBackupSummary(),
       auto_backup: {
         config: ensureAutoBackupConfig(),
@@ -4530,7 +4909,7 @@ async function startServer() {
     if (req.query.download === "1" || req.query.download === "true") {
       const parts = getJakartaParts(new Date());
       res.setHeader("Content-Type", "application/json; charset=utf-8");
-      res.setHeader("Content-Disposition", `attachment; filename="asli-workspace-backup-${parts.ddMmYyyy}-${parts.hhmmCompact}.json"`);
+      res.setHeader("Content-Disposition", `attachment; filename="aslispace-backup-${parts.ddMmYyyy}-${parts.hhmmCompact}.json"`);
       return res.send(JSON.stringify(payload, null, 2));
     }
 
@@ -4607,7 +4986,7 @@ async function startServer() {
       (rawData.workspace && typeof rawData.workspace === "object");
 
     if (!hasRecognizedCollection) {
-      return res.status(400).json({ detail: "File backup tidak memiliki koleksi data ASLI Workspace yang valid." });
+      return res.status(400).json({ detail: "File backup tidak memiliki koleksi data aslispace yang valid." });
     }
 
     const prevRevision = Number(db.revision || 0);
@@ -4751,6 +5130,7 @@ async function startServer() {
     db.revision = Math.max(prevRevision, Number(rawData.revision || 0), Number(body.revision || 0)) + 10;
     db.last_mutated_at = new Date().toISOString();
 
+    decryptDbSensitiveInPlace(db, MASTER_KEY);
     migrateSecurityAtRest();
     sanitizeConversationsAndMessages();
 
@@ -5934,19 +6314,34 @@ async function startServer() {
     if (typeof reqUser.token_version !== "number" || reqUser.token_version < 1) {
       reqUser.token_version = tokenTv;
     }
+    if (tokenTv < reqUser.token_version) {
+      return res.status(401).json({
+        revoked: true,
+        detail: "Sesi Anda telah dicabut. Silakan masuk kembali.",
+      });
+    }
 
     setUserOnlineStatus(reqUser.user_id, true);
     syncUserDivisionAndGroupMembership(reqUser);
     const freshToken = issueUserSession(req, res, reqUser);
     saveDbToFile(true);
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
 
     res.json({
       recovered: true,
       token: freshToken,
-      user: sanitizeUser(reqUser),
+      user: {
+        ...sanitizeUser(reqUser, { includePrivateAuthIds: true }),
+        is_platform_owner: saas.isPlatformOwnerEmail(reqUser.email),
+      },
       account_vault_entry: buildAccountVaultEntry(reqUser),
       workspace: db.workspace,
       prefs: db.prefs[reqUser.user_id] || { theme_mode: "light" },
+      platform_notices: {
+        announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
+        maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
+        ads: saas.getActiveAdsForRoom(activeSlug),
+      },
     });
   });
 
@@ -5961,25 +6356,41 @@ async function startServer() {
       const wasRemoved = Boolean(
         (candUid || candEmail) && isUserExplicitlyDeleted(candUid, candEmail)
       );
+      const matchedUser = tokenPayload?.uid
+        ? (db.users || []).find((u: any) => u && u.user_id === tokenPayload.uid)
+        : null;
+      const wasTokenRevoked = Boolean(
+        matchedUser && Number(tokenPayload?.tv || 1) < Number(matchedUser.token_version || 1)
+      );
       return res.status(401).json({
         error: "Not authenticated",
         ...(wasRemoved ? { was_removed: true, revoked: true } : {}),
+        ...(wasTokenRevoked ? { revoked: true } : {}),
       });
     }
     const latestUser = db.users.find((u: any) => u.user_id === reqUser.user_id) || reqUser;
     setUserOnlineStatus(latestUser.user_id, true);
     syncUserDivisionAndGroupMembership(latestUser);
     const activeToken = extractAuthToken(req) || issueUserSession(req, res, latestUser);
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     res.json({
       token: activeToken,
-      user: sanitizeUser(latestUser),
+      user: {
+        ...sanitizeUser(latestUser, { includePrivateAuthIds: true }),
+        is_platform_owner: saas.isPlatformOwnerEmail(latestUser.email),
+      },
       account_vault_entry: buildAccountVaultEntry(latestUser),
       workspace: db.workspace,
       prefs: db.prefs[latestUser.user_id] || { theme_mode: "light" },
       users: sanitizeUsersList(db.users, latestUser),
       labels: db.labels,
       org_units: db.org_units || [],
-      drive_shortcuts: db.drive_shortcuts || []
+      drive_shortcuts: db.drive_shortcuts || [],
+      platform_notices: {
+        announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
+        maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
+        ads: saas.getActiveAdsForRoom(activeSlug),
+      },
     });
   });
 
@@ -6192,7 +6603,10 @@ async function startServer() {
 
     res.json({
       token,
-      user: sanitizeUser(user),
+      user: {
+        ...sanitizeUser(user, { includePrivateAuthIds: true }),
+        is_platform_owner: saas.isPlatformOwnerEmail(user.email),
+      },
       account_vault_entry: buildAccountVaultEntry(user),
       workspace: db.workspace,
       prefs: db.prefs[user.user_id] || { theme_mode: "light" }
@@ -6427,9 +6841,15 @@ async function startServer() {
       profile_submitted
     } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
-    const resolvedEmail = verifiedFirebase?.email || email;
-    const resolvedName = name || verifiedFirebase?.name;
-    const resolvedPicture = avatar || picture || verifiedFirebase?.picture;
+    if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
+      return res.status(401).json({
+        code: "GOOGLE_VERIFICATION_REQUIRED",
+        detail: "Verifikasi token Google diperlukan. Silakan masuk melalui Login Google atau gunakan Email & Password."
+      });
+    }
+    const resolvedEmail = verifiedFirebase.email;
+    const resolvedName = name || verifiedFirebase.name;
+    const resolvedPicture = avatar || picture || verifiedFirebase.picture;
     if (!resolvedEmail) return res.status(400).json({ detail: "Email wajib diisi" });
 
     const emailCheck = validateWorkspaceEmail(resolvedEmail);
@@ -6787,7 +7207,10 @@ async function startServer() {
 
     res.json({
       token,
-      user: sanitizeUser(user),
+      user: {
+        ...sanitizeUser(user, { includePrivateAuthIds: true }),
+        is_platform_owner: saas.isPlatformOwnerEmail(user.email),
+      },
       account_vault_entry: buildAccountVaultEntry(user),
       workspace: db.workspace,
       prefs: db.prefs[user.user_id] || { theme_mode: "light" }
@@ -7072,7 +7495,7 @@ async function startServer() {
 
   // Helper to send 6-digit OTP email via Resend API or Nodemailer SMTP (if configured)
   async function sendPasswordResetOtpEmail(toEmail: string, userName: string, otpCode: string): Promise<{ delivered: boolean; provider: string }> {
-    const brandName = db.workspace?.brand_name || db.workspace?.name || "ASLI Workspace";
+    const brandName = db.workspace?.brand_name || db.workspace?.name || "aslispace";
     const subject = `[${brandName}] Kode Verifikasi Reset Password: ${otpCode}`;
     const htmlBody = `
       <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 28px; border: 1px solid #e2e8f0; border-radius: 16px; background: #ffffff; color: #0f172a;">
@@ -7094,7 +7517,7 @@ async function startServer() {
     const resendKey = String(process.env.RESEND_API_KEY || "").trim();
     if (resendKey) {
       try {
-        const fromAddr = String(process.env.SMTP_FROM || "ASLI Workspace <onboarding@resend.dev>").trim();
+        const fromAddr = String(process.env.SMTP_FROM || "aslispace <onboarding@resend.dev>").trim();
         const r = await fetch("https://api.resend.com/emails", {
           method: "POST",
           headers: {
@@ -7830,7 +8253,7 @@ async function startServer() {
     createNotification({
       user_id: user.user_id,
       title: "Selamat! Akses Kamu Telah Di-approve",
-      body: `Permohonan akses kamu ke ASLI Workspace (${user.department}) telah di-approve oleh Super Admin.`,
+      body: `Permohonan akses kamu ke aslispace (${user.department}) telah di-approve oleh Super Admin.`,
       type: "access_approved",
       category: "system"
     });
@@ -7892,23 +8315,36 @@ async function startServer() {
     res.json({ success: true, access_request: accessReq });
   });
 
-  app.get("/api/auth/demo-users", (req, res) => {
+  const isDemoAuthEnabled =
+    process.env.NODE_ENV !== "production" && process.env.ENABLE_DEMO_AUTH === "true";
+
+  app.get("/api/auth/demo-users", (_req, res) => {
+    if (!isDemoAuthEnabled) {
+      return res.json({ enabled: false, users: [] });
+    }
     res.json({
       enabled: true,
-      users: sanitizeUsersList(db.users.filter((u: any) => u.is_demo || u.role === "super_admin"))
+      users: sanitizeUsersList(
+        db.users.filter((u: any) => u?.is_demo === true && u?.role !== "super_admin" && u?.role !== "workspace_admin")
+      )
     });
   });
 
   app.post("/api/auth/demo", (req, res) => {
-    const { user_id } = req.body;
-    const user = db.users.find((u: any) => u.user_id === user_id);
-    if (!user) return res.status(404).json({ detail: "User not found" });
+    if (!isDemoAuthEnabled) {
+      return res.status(403).json({ detail: "Mode login demo dinonaktifkan demi keamanan." });
+    }
+    const { user_id } = req.body || {};
+    const user = db.users.find(
+      (u: any) => u?.user_id === user_id && u?.is_demo === true && u?.role !== "super_admin" && u?.role !== "workspace_admin"
+    );
+    if (!user) return res.status(404).json({ detail: "Akun demo tidak tersedia." });
     setUserOnlineStatus(user.user_id, true);
     syncUserDivisionAndGroupMembership(user);
     const token = issueUserSession(req, res, user);
     res.json({
       token,
-      user: sanitizeUser(user),
+      user: sanitizeUser(user, { includePrivateAuthIds: true }),
       workspace: db.workspace,
       prefs: db.prefs[user.user_id] || { theme_mode: "light" }
     });
@@ -8052,7 +8488,7 @@ async function startServer() {
       )}&lon=${encodeURIComponent(lng)}&zoom=16&accept-language=id`;
       const resp = await fetch(url, {
         headers: {
-          "User-Agent": "ASLIWORKSPACE-LiveLocation/1.0",
+          "User-Agent": "aslispace-LiveLocation/1.0",
           Accept: "application/json",
         },
         signal: ctrl.signal,
@@ -8854,7 +9290,7 @@ async function startServer() {
             members: [botId, userId],
             member_ids: [botId, userId],
             unread: 1,
-            last_message_preview: `Selamat datang di ASLI Workspace!`,
+            last_message_preview: `Selamat datang di aslispace!`,
             last_message_at: new Date().toISOString()
           };
           db.conversations.unshift(conv);
@@ -8866,7 +9302,7 @@ async function startServer() {
           conversation_id: conv.id,
           sender_id: botId,
           user_id: botId,
-          text: `Halo ${firstName}! Selamat datang di ASLI Workspace 🎉\n\nProfil dan divisimu (${deptName}) telah berhasil diatur. Kamu sekarang dapat:\n- Melihat tugas dan board di divisimu\n- Berkolaborasi dengan rekan kerja\n- Bertanya atau membuat tugas otomatis padaku kapan saja!\n\nSemoga harimu produktif!`,
+          text: `Halo ${firstName}! Selamat datang di aslispace 🎉\n\nProfil dan divisimu (${deptName}) telah berhasil diatur. Kamu sekarang dapat:\n- Melihat tugas dan board di divisimu\n- Berkolaborasi dengan rekan kerja\n- Bertanya atau membuat tugas otomatis padaku kapan saja!\n\nSemoga harimu produktif!`,
           type: "text",
           created_at: new Date().toISOString()
         };
@@ -9810,6 +10246,7 @@ async function startServer() {
       return (db.boards || []).find(
         (b: any) =>
           String(b.id || "").toLowerCase() === q ||
+          (q === "brd_div_sales" && (b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")) ||
           String(b.id || "").toLowerCase() === `brd_div_${slug}` ||
           String(b.department || "").trim().toLowerCase() === q ||
           String(b.name || "").trim().toLowerCase() === q
@@ -12611,6 +13048,9 @@ async function startServer() {
 
   function isBoardCollaborativeServer(b: any): boolean {
     if (!b) return false;
+    if (String(b.id || "").startsWith("brd_div_") || isProtectedSalesPipelineBoard(b)) {
+      return false;
+    }
     const bd = String(b.department || "").trim().toLowerCase();
     return Boolean(
       b.is_collaborative ||
@@ -12851,7 +13291,8 @@ async function startServer() {
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const b = db.boards.find((x: any) => x.id === req.params.id);
     if (!b) return res.status(404).json({ detail: "Board not found" });
-    const isOfficialDiv = String(b.id || "").startsWith("brd_div_");
+    const isSalesBoard = isProtectedSalesPipelineBoard(b);
+    const isOfficialDiv = String(b.id || "").startsWith("brd_div_") || isSalesBoard;
     const isAdminOrMgr = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(reqUser.role);
     const userLevel = String(reqUser.org_level || "").trim().toLowerCase();
     const isDeptLeader =
@@ -12866,8 +13307,9 @@ async function startServer() {
     delete patch.is_protected;
 
     if (isOfficialDiv) {
+      const defaultDivName = isSalesBoard ? "Sales Pipeline" : (b.department || b.name);
       if (patch.reset_name) {
-        b.name = b.department || b.name;
+        b.name = defaultDivName;
         b.custom_name_set = false;
       } else if (patch.name !== undefined) {
         const cleanName = String(patch.name || "").trim();
@@ -12875,7 +13317,7 @@ async function startServer() {
           return res.status(400).json({ detail: "Nama board tidak boleh kosong." });
         }
         b.name = cleanName;
-        b.custom_name_set = cleanName !== String(b.department || "").trim();
+        b.custom_name_set = cleanName !== String(defaultDivName || "").trim();
       }
       if (patch.description !== undefined) b.description = String(patch.description || "");
       if (patch.color) b.color = patch.color;
@@ -13627,12 +14069,745 @@ async function startServer() {
     res.json({ success: true });
   });
 
+  function normDivKey(v: any): string {
+    return String(v || "").trim().toLowerCase();
+  }
+
+  function resolveDivisionTargets(divisionNames: string[], options: { extraUnitIds?: string[] } = {}) {
+    const cleanDivs = Array.from(
+      new Set((Array.isArray(divisionNames) ? divisionNames : []).map((d) => String(d || "").trim()).filter(Boolean))
+    );
+    const divLowerSet = new Set(cleanDivs.map((d) => d.toLowerCase()));
+    const extraUnitIdsSet = new Set((options.extraUnitIds || []).map((id) => String(id || "").trim()).filter(Boolean));
+
+    const officialBoardSlugs = new Set<string>();
+    const officialGroupSlugs = new Set<string>();
+    cleanDivs.forEach((d) => {
+      const slug = d.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+      if (slug === "sales") {
+        officialBoardSlugs.add("board_sales_pipeline");
+        officialBoardSlugs.add("brd_div_sales");
+      } else {
+        officialBoardSlugs.add(`brd_div_${slug}`);
+      }
+      officialGroupSlugs.add(`group_official_${slug}`);
+    });
+
+    const units = (db.org_units || []).filter((u: any) => {
+      if (!u) return false;
+      if (extraUnitIdsSet.has(String(u.id || ""))) return true;
+      return divLowerSet.has(normDivKey(u.division || u.name));
+    });
+    const unitIdSet = new Set<string>([
+      ...Array.from(extraUnitIdsSet),
+      ...units.map((u: any) => String(u.id || "")).filter(Boolean),
+    ]);
+
+    const boards = (db.boards || []).filter((b: any) => {
+      if (!b) return false;
+      const bid = String(b.id || "");
+      if (officialBoardSlugs.has(bid)) return true;
+      const isDeptBoard = b.board_type === "department" || bid.startsWith("brd_div_") || (bid === "board_sales_pipeline" || b.system_key === "sales_pipeline");
+      if (isDeptBoard && divLowerSet.has(normDivKey(b.department || (bid === "board_sales_pipeline" ? "Sales" : b.name)))) {
+        return true;
+      }
+      return false;
+    });
+    const boardIdSet = new Set<string>([
+      ...Array.from(officialBoardSlugs),
+      ...boards.map((b: any) => String(b.id || "")).filter(Boolean),
+    ]);
+    const activeCollabBoardIds = new Set<string>(
+      (db.boards || [])
+        .filter((b: any) => b && !boardIdSet.has(String(b.id || "")) && (b.is_collaborative || b.board_type === "collaborative"))
+        .map((b: any) => String(b.id || ""))
+    );
+
+    const tasks = (db.tasks || []).filter((t: any) => {
+      if (!t) return false;
+      const bid = String(t.board_id || "");
+      if (boardIdSet.has(bid)) return true;
+      if (!activeCollabBoardIds.has(bid) && divLowerSet.has(normDivKey(t.department || t.division))) {
+        return true;
+      }
+      return false;
+    });
+    const taskIdSet = new Set<string>(tasks.map((t: any) => String(t.id || "")).filter(Boolean));
+
+    const divStatusKeys: string[] = [];
+    if (db.workspace?.division_task_statuses && typeof db.workspace.division_task_statuses === "object") {
+      for (const k of Object.keys(db.workspace.division_task_statuses)) {
+        if (divLowerSet.has(normDivKey(k))) divStatusKeys.push(k);
+      }
+    }
+    const boardStatusKeys: string[] = [];
+    if (db.workspace?.custom_statuses_by_board && typeof db.workspace.custom_statuses_by_board === "object") {
+      for (const k of Object.keys(db.workspace.custom_statuses_by_board)) {
+        if (boardIdSet.has(String(k))) boardStatusKeys.push(k);
+      }
+    }
+
+    const labels = (db.labels || []).filter(
+      (l: any) => l && divLowerSet.has(normDivKey(l.department || l.division))
+    );
+    const labelIdSet = new Set<string>(labels.map((l: any) => String(l.id || "")).filter(Boolean));
+
+    const automations = (db.task_automations || []).filter((a: any) => {
+      if (!a) return false;
+      if (boardIdSet.has(String(a.board_id || ""))) return true;
+      if (divLowerSet.has(normDivKey(a.department || a.division))) return true;
+      if (a.brand_label_id && labelIdSet.has(String(a.brand_label_id))) return true;
+      return false;
+    });
+
+    const groupMatchFn = (g: any) => {
+      if (!g || g.id === "conv_1") return false;
+      const gid = String(g.id || "");
+      const isOfficial =
+        g.group_type === "department" ||
+        gid.startsWith("group_official_") ||
+        Boolean(g.is_verified && g.type === "group");
+      if (!isOfficial) return false;
+      return officialGroupSlugs.has(gid) || divLowerSet.has(normDivKey(g.name));
+    };
+    const groups = (db.groups || []).filter(groupMatchFn);
+    const convGroups = (db.conversations || []).filter(groupMatchFn);
+    const groupIdSet = new Set<string>([
+      ...Array.from(officialGroupSlugs),
+      ...groups.map((g: any) => String(g.id || "")),
+      ...convGroups.map((c: any) => String(c.id || "")),
+    ].filter(Boolean));
+
+    const messages = (db.messages || []).filter(
+      (m: any) => m && groupIdSet.has(String(m.conversation_id || ""))
+    );
+
+    const driveShortcutsToDelete: any[] = [];
+    const driveShortcutsToUpdate: any[] = [];
+    for (const s of db.drive_shortcuts || []) {
+      if (!s) continue;
+      const allowed = Array.isArray(s.allowed_departments)
+        ? s.allowed_departments.map((d: any) => String(d || "").trim()).filter(Boolean)
+        : [];
+      const catNorm = normDivKey(s.department || s.category);
+      const hasAnyInAllowed = allowed.some((d: string) => divLowerSet.has(normDivKey(d)));
+      const allAllowedDeleted = allowed.length > 0 && allowed.every((d: string) => divLowerSet.has(normDivKey(d)));
+      const exclusiveByAllowed = s.access_type !== "all" && allAllowedDeleted;
+      const exclusiveByCategory = s.access_type !== "all" && allowed.length === 0 && divLowerSet.has(catNorm);
+      const allModeOnlyDeleted = s.access_type === "all" && allAllowedDeleted && allowed.length === 1;
+      if (exclusiveByAllowed || exclusiveByCategory || allModeOnlyDeleted) {
+        driveShortcutsToDelete.push(s);
+      } else if (hasAnyInAllowed || divLowerSet.has(catNorm)) {
+        driveShortcutsToUpdate.push(s);
+      }
+    }
+
+    const invitations = (db.invitations || []).filter((inv: any) => {
+      if (!inv || inv.used) return false;
+      return (
+        divLowerSet.has(normDivKey(inv.department || inv.division)) ||
+        unitIdSet.has(String(inv.org_unit_id || ""))
+      );
+    });
+
+    const accessRequests = (db.access_requests || []).filter((r: any) => {
+      if (!r || String(r.status || "pending").toLowerCase() !== "pending") return false;
+      return (
+        divLowerSet.has(normDivKey(r.department || r.assigned_department || r.division)) ||
+        unitIdSet.has(String(r.org_unit_id || ""))
+      );
+    });
+
+    const meetings = (db.meetings || []).filter((m: any) => {
+      if (!m) return false;
+      if (divLowerSet.has(normDivKey(m.department || m.division))) return true;
+      if (unitIdSet.has(String(m.org_unit_id || ""))) return true;
+      if (groupIdSet.has(String(m.group_id || ""))) return true;
+      if (boardIdSet.has(String(m.board_id || ""))) return true;
+      if (Array.isArray(m.target_departments) && m.target_departments.length > 0) {
+        return m.target_departments.every((d: any) => divLowerSet.has(normDivKey(d)));
+      }
+      return false;
+    });
+
+    const allTemplates = ensureWorkspaceCheckpointTemplates();
+    const checkpointTemplates = (Array.isArray(allTemplates) ? allTemplates : []).filter((t: any) => {
+      if (!t) return false;
+      const scope = normalizeCheckpointTplScope(t.scope);
+      if (scope === "project") {
+        return Boolean(t.board_id && boardIdSet.has(String(t.board_id)));
+      }
+      return divLowerSet.has(normDivKey(t.department || t.division));
+    });
+
+    const employees = (db.users || []).filter((u: any) => {
+      if (!u || u.is_bot || u.role === "assistant" || u.user_id === CIRCLE_BOT_ID || u.status === "deleted") {
+        return false;
+      }
+      return (
+        unitIdSet.has(String(u.org_unit_id || "")) ||
+        divLowerSet.has(normDivKey(u.department || u.division))
+      );
+    });
+
+    const hrCandidates = (db.hr_candidates || []).filter(
+      (c: any) => c && divLowerSet.has(normDivKey(c.department || c.division))
+    );
+    const hrOfferings = (db.hr_offerings || []).filter(
+      (o: any) => o && divLowerSet.has(normDivKey(o.department || o.division))
+    );
+    const hrLeaveRecords = (db.hr_leave_records || []).filter(
+      (r: any) => r && divLowerSet.has(normDivKey(r.department || r.division))
+    );
+    const hrContractReminders = (db.hr_contract_reminders || []).filter(
+      (r: any) => r && divLowerSet.has(normDivKey(r.department || r.division))
+    );
+
+    const archiveRecords = (db.employee_archives || []).filter(
+      (a: any) => a && divLowerSet.has(normDivKey(a.division || a.department))
+    );
+    const nonGroupFormApprovalMsgs = (db.messages || []).filter(
+      (m: any) =>
+        m &&
+        !groupIdSet.has(String(m.conversation_id || "")) &&
+        m.type === "form_approval" &&
+        m.form_approval &&
+        divLowerSet.has(normDivKey(m.form_approval.requester_department))
+    );
+
+    const reminders = (db.reminders || []).filter((r: any) => {
+      if (!r) return false;
+      return (
+        taskIdSet.has(String(r.task_id || "")) ||
+        groupIdSet.has(String(r.conversation_id || "")) ||
+        divLowerSet.has(normDivKey(r.department || r.division))
+      );
+    });
+
+    const polls = (db.polls || []).filter((p: any) => {
+      if (!p) return false;
+      return (
+        groupIdSet.has(String(p.conversation_id || "")) ||
+        taskIdSet.has(String(p.task_id || ""))
+      );
+    });
+
+    return {
+      cleanDivs,
+      divLowerSet,
+      units,
+      unitIdSet,
+      boards,
+      boardIdSet,
+      tasks,
+      taskIdSet,
+      divStatusKeys,
+      boardStatusKeys,
+      automations,
+      groups,
+      convGroups,
+      groupIdSet,
+      messages,
+      driveShortcutsToDelete,
+      driveShortcutsToUpdate,
+      invitations,
+      accessRequests,
+      meetings,
+      labels,
+      labelIdSet,
+      checkpointTemplates,
+      employees,
+      hrCandidates,
+      hrOfferings,
+      hrLeaveRecords,
+      hrContractReminders,
+      archiveRecords,
+      nonGroupFormApprovalMsgs,
+      reminders,
+      polls,
+    };
+  }
+
+  function computeDivisionDeletionImpact(
+    divisionNames: string[],
+    options: { unitId?: string } = {}
+  ) {
+    const t = resolveDivisionTargets(divisionNames, {
+      extraUnitIds: options.unitId ? [options.unitId] : [],
+    });
+
+    let childUnitsCount = 0;
+    let unitMembersCount = 0;
+    if (options.unitId) {
+      childUnitsCount = (db.org_units || []).filter((u: any) => u && u.parent_id === options.unitId).length;
+      unitMembersCount = (db.users || []).filter(
+        (u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted" && u.org_unit_id === options.unitId
+      ).length;
+    }
+
+    const totalPermanent =
+      t.boards.length +
+      t.tasks.length +
+      t.divStatusKeys.length +
+      t.boardStatusKeys.length +
+      t.automations.length +
+      t.groups.length +
+      t.messages.length +
+      t.driveShortcutsToDelete.length +
+      t.invitations.length +
+      t.accessRequests.length +
+      t.meetings.length +
+      t.labels.length +
+      t.checkpointTemplates.length;
+
+    const hrDetachedCount =
+      t.hrCandidates.length +
+      t.hrOfferings.length +
+      t.hrLeaveRecords.length +
+      t.hrContractReminders.length;
+
+    const archiveDetachedCount = t.archiveRecords.length + t.nonGroupFormApprovalMsgs.length;
+
+    return {
+      divisions: t.cleanDivs,
+      counts: {
+        boards: t.boards.length,
+        tasks: t.tasks.length,
+        division_statuses: t.divStatusKeys.length + t.boardStatusKeys.length,
+        automations: t.automations.length,
+        groups: Math.max(t.groups.length, t.convGroups.length),
+        messages: t.messages.length,
+        drive_shortcuts: t.driveShortcutsToDelete.length,
+        drive_shortcuts_updated: t.driveShortcutsToUpdate.length,
+        invitations: t.invitations.length,
+        access_requests: t.accessRequests.length,
+        meetings: t.meetings.length,
+        labels: t.labels.length,
+        checkpoint_templates: t.checkpointTemplates.length,
+        total_permanent_items: totalPermanent,
+        employees: options.unitId && t.cleanDivs.length === 0 ? unitMembersCount : t.employees.length,
+        sub_units: childUnitsCount,
+        hr_records_detached: hrDetachedCount,
+        archive_records_detached: archiveDetachedCount,
+      },
+    };
+  }
+
+  function cascadeDeleteDivisions(
+    divisionNames: string[],
+    options: {
+      reassignToUnitId?: string | null;
+      reassignToDivision?: string | null;
+      extraUnitIds?: string[];
+      skipOrgSync?: boolean;
+      skipGroupIds?: Set<string>;
+      actorId?: string | null;
+    } = {}
+  ) {
+    const t = resolveDivisionTargets(divisionNames, { extraUnitIds: options.extraUnitIds });
+    if (t.cleanDivs.length === 0 && t.unitIdSet.size === 0) {
+      return {
+        divisions: [],
+        removed: {},
+        affectedEmployeeIds: [] as string[],
+      };
+    }
+
+    // Resolve employee reassignment target (either specific unit, division name, or empty/unassigned)
+    const rawUnitTarget = String(options.reassignToUnitId || "").trim();
+    const rawDivTarget = String(options.reassignToDivision || "").trim();
+    const isUnassignUnit = !rawUnitTarget || rawUnitTarget === "__none__";
+    const isUnassignDiv = !rawDivTarget || rawDivTarget === "__none__";
+
+    // Filter out removed divisions from workspace.divisions BEFORE looking up target unit/division
+    if (t.divLowerSet.size > 0 && Array.isArray(db.workspace?.divisions)) {
+      db.workspace.divisions = db.workspace.divisions.filter(
+        (d: string) => !t.divLowerSet.has(normDivKey(d))
+      );
+    }
+
+    // 1. Remove org units belonging to deleted division(s) / explicit unit IDs
+    const removedUnitIds = Array.from(t.unitIdSet);
+    if (removedUnitIds.length > 0) {
+      db.org_units = (db.org_units || []).filter((u: any) => !t.unitIdSet.has(String(u.id || "")));
+      recordServerDeletedIds(removedUnitIds);
+    }
+
+    let targetUnit: any = null;
+    let targetDivisionName = "";
+    if (!isUnassignUnit) {
+      targetUnit = (db.org_units || []).find((u: any) => u && u.id === rawUnitTarget) || null;
+      if (targetUnit) {
+        targetDivisionName = String(targetUnit.division || targetUnit.name || "").trim();
+      }
+    } else if (!isUnassignDiv) {
+      targetDivisionName = rawDivTarget;
+      targetUnit =
+        (db.org_units || []).find(
+          (u: any) =>
+            u &&
+            (normDivKey(u.division) === normDivKey(rawDivTarget) ||
+              normDivKey(u.name) === normDivKey(rawDivTarget))
+        ) || null;
+    }
+
+    // Reparent any remaining child units
+    const fallbackParent = targetUnit?.id || null;
+    (db.org_units || []).forEach((u: any) => {
+      if (u && u.parent_id && t.unitIdSet.has(String(u.parent_id))) {
+        u.parent_id = fallbackParent === u.id ? null : fallbackParent;
+      }
+    });
+
+    // 2. Boards, Tasks, Division Statuses & Automations
+    const removedBoardIds = t.boards.map((b: any) => String(b.id || "")).filter(Boolean);
+    if (removedBoardIds.length > 0 || t.boardIdSet.size > 0) {
+      db.boards = (db.boards || []).filter(
+        (b: any) => b && !t.boardIdSet.has(String(b.id || ""))
+      );
+      recordServerDeletedIds(removedBoardIds);
+    }
+
+    const removedTaskIds = t.tasks.map((task: any) => String(task.id || "")).filter(Boolean);
+    if (removedTaskIds.length > 0) {
+      db.tasks = (db.tasks || []).filter((task: any) => task && !t.taskIdSet.has(String(task.id || "")));
+      recordServerDeletedIds(removedTaskIds, "deleted_task_ids");
+      // Remove stale task links on sales deals without deleting deals
+      if (Array.isArray(db.sales_deals)) {
+        db.sales_deals.forEach((deal: any) => {
+          if (Array.isArray(deal?.linked_tasks)) {
+            deal.linked_tasks = deal.linked_tasks.filter((lt: any) => !t.taskIdSet.has(String(lt?.task_id || lt?.id || "")));
+          }
+        });
+      }
+    }
+
+    if (db.workspace?.division_task_statuses && typeof db.workspace.division_task_statuses === "object") {
+      t.divStatusKeys.forEach((k) => {
+        delete db.workspace.division_task_statuses[k];
+      });
+    }
+    if (db.workspace?.custom_statuses_by_board && typeof db.workspace.custom_statuses_by_board === "object") {
+      t.boardStatusKeys.forEach((k) => {
+        delete db.workspace.custom_statuses_by_board[k];
+      });
+    }
+
+    const removedAutomationIds = t.automations.map((a: any) => String(a.id || "")).filter(Boolean);
+    if (removedAutomationIds.length > 0) {
+      const delAutoSet = new Set(removedAutomationIds);
+      db.task_automations = (db.task_automations || []).filter((a: any) => a && !delAutoSet.has(String(a.id || "")));
+      recordServerDeletedIds(removedAutomationIds);
+    }
+
+    // 3. Official Division Groups & Messages
+    const removedMsgIds = t.messages.map((m: any) => String(m.id || "")).filter(Boolean);
+    if (removedMsgIds.length > 0) {
+      const delMsgSet = new Set(removedMsgIds);
+      db.messages = (db.messages || []).filter((m: any) => m && !delMsgSet.has(String(m.id || "")));
+    }
+    const removedGroupIds = Array.from(t.groupIdSet);
+    if (removedGroupIds.length > 0) {
+      db.groups = (db.groups || []).filter((g: any) => g && !t.groupIdSet.has(String(g.id || "")));
+      db.conversations = (db.conversations || []).filter((c: any) => c && !t.groupIdSet.has(String(c.id || "")));
+      recordServerDeletedIds([...removedGroupIds, ...removedMsgIds]);
+      removedGroupIds.forEach((gid) => {
+        if (options.skipGroupIds?.has(gid)) return;
+        try {
+          broadcast({ type: "group:deleted", id: gid, deleted_message_ids: removedMsgIds });
+          broadcast({ type: "conversation:deleted", id: gid, deleted_message_ids: removedMsgIds, conv_type: "group" });
+        } catch {}
+      });
+    }
+
+    // Clean reminders & polls linked to deleted tasks/groups/divisions
+    if (t.reminders.length > 0) {
+      const remIds = t.reminders.map((r: any) => String(r?.id || "")).filter(Boolean);
+      const remSet = new Set<string>(remIds);
+      db.reminders = (db.reminders || []).filter((r: any) => r && !remSet.has(String(r.id || "")));
+      recordServerDeletedIds(remIds);
+    }
+    if (t.polls.length > 0) {
+      const pollIds = t.polls.map((p: any) => String(p?.id || "")).filter(Boolean);
+      const pollSet = new Set<string>(pollIds);
+      db.polls = (db.polls || []).filter((p: any) => p && !pollSet.has(String(p.id || "")));
+      recordServerDeletedIds(pollIds);
+    }
+
+    // 4. Drive Shortcuts (delete division-exclusive, strip deleted divisions from shared)
+    const removedShortcutIds = t.driveShortcutsToDelete.map((s: any) => String(s.id || "")).filter(Boolean);
+    if (removedShortcutIds.length > 0) {
+      const delScSet = new Set(removedShortcutIds);
+      db.drive_shortcuts = (db.drive_shortcuts || []).filter((s: any) => s && !delScSet.has(String(s.id || "")));
+      recordServerDeletedIds(removedShortcutIds);
+    }
+    t.driveShortcutsToUpdate.forEach((s: any) => {
+      if (Array.isArray(s.allowed_departments)) {
+        s.allowed_departments = s.allowed_departments.filter((d: any) => !t.divLowerSet.has(normDivKey(d)));
+      }
+      if (t.divLowerSet.has(normDivKey(s.category))) {
+        s.category = "General";
+      }
+      if (t.divLowerSet.has(normDivKey(s.department))) {
+        delete s.department;
+      }
+      s.updated_at = new Date().toISOString();
+    });
+
+    // 5. Pending Invitations, Pending Access Requests & Division Meetings
+    const removedInvitationIds = t.invitations.map((inv: any) => String(inv.id || "")).filter(Boolean);
+    if (removedInvitationIds.length > 0) {
+      const delInvSet = new Set(removedInvitationIds);
+      db.invitations = (db.invitations || []).filter((inv: any) => inv && !delInvSet.has(String(inv.id || "")));
+      recordServerDeletedIds(removedInvitationIds);
+    }
+    const removedReqIds = t.accessRequests.map((r: any) => String(r.id || "")).filter(Boolean);
+    if (removedReqIds.length > 0) {
+      const delReqSet = new Set(removedReqIds);
+      db.access_requests = (db.access_requests || []).filter((r: any) => r && !delReqSet.has(String(r.id || "")));
+      recordServerDeletedIds(removedReqIds);
+    }
+    const removedMeetingIds = t.meetings.map((m: any) => String(m.id || "")).filter(Boolean);
+    if (removedMeetingIds.length > 0) {
+      db.deleted_meeting_ids = Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : [];
+      db.deleted_gcal_ids = Array.isArray(db.deleted_gcal_ids) ? db.deleted_gcal_ids : [];
+      db.deleted_meeting_keys = Array.isArray(db.deleted_meeting_keys) ? db.deleted_meeting_keys : [];
+      const delMtgSet = new Set(removedMeetingIds);
+      t.meetings.forEach((m: any) => {
+        if (m.id && !db.deleted_meeting_ids.includes(m.id)) db.deleted_meeting_ids.push(m.id);
+        const canonical = extractCanonicalGcalId(m);
+        if (canonical && !db.deleted_gcal_ids.includes(canonical)) db.deleted_gcal_ids.push(canonical);
+        if (m.gcal_event_id && !db.deleted_gcal_ids.includes(m.gcal_event_id)) db.deleted_gcal_ids.push(m.gcal_event_id);
+        const mKey = makeMeetingKey(m);
+        if (mKey && !db.deleted_meeting_keys.includes(mKey)) db.deleted_meeting_keys.push(mKey);
+      });
+      db.meetings = (db.meetings || []).filter((m: any) => m && !delMtgSet.has(String(m.id || "")));
+      recordServerDeletedIds(removedMeetingIds, "deleted_meeting_ids");
+    }
+
+    // 6. Division Labels & Checkpoint Templates
+    const removedLabelIds = t.labels.map((l: any) => String(l.id || "")).filter(Boolean);
+    if (removedLabelIds.length > 0) {
+      db.labels = (db.labels || []).filter((l: any) => l && !t.labelIdSet.has(String(l.id || "")));
+      recordServerDeletedIds(removedLabelIds);
+      (db.tasks || []).forEach((task: any) => {
+        if (Array.isArray(task?.label_ids)) {
+          task.label_ids = task.label_ids.filter((lid: string) => !t.labelIdSet.has(String(lid)));
+        }
+      });
+      (db.projects || []).forEach((proj: any) => {
+        if (Array.isArray(proj?.label_ids)) {
+          proj.label_ids = proj.label_ids.filter((lid: string) => !t.labelIdSet.has(String(lid)));
+        }
+      });
+    }
+    // Strip deleted divisions from hidden_departments of remaining global labels
+    (db.labels || []).forEach((l: any) => {
+      if (Array.isArray(l?.hidden_departments)) {
+        l.hidden_departments = l.hidden_departments.filter((d: string) => !t.divLowerSet.has(normDivKey(d)));
+      }
+    });
+
+    const removedTplIds = t.checkpointTemplates.map((tpl: any) => String(tpl.id || "")).filter(Boolean);
+    if (removedTplIds.length > 0) {
+      const delTplSet = new Set(removedTplIds);
+      db.workspace.checkpoint_templates = (db.workspace.checkpoint_templates || []).filter(
+        (tpl: any) => tpl && !delTplSet.has(String(tpl.id || ""))
+      );
+      db.deleted_checkpoint_template_ids = Array.from(
+        new Set([...(Array.isArray(db.deleted_checkpoint_template_ids) ? db.deleted_checkpoint_template_ids : []), ...removedTplIds])
+      );
+      db.workspace.deleted_checkpoint_template_ids = [...db.deleted_checkpoint_template_ids];
+      recordServerDeletedIds(removedTplIds, "deleted_checkpoint_template_ids");
+    }
+
+    // 7. Employee Accounts: ALWAYS keep active; reassign to chosen division/unit OR leave empty/unassigned
+    const affectedEmployeeIds: string[] = [];
+    t.employees.forEach((usr: any) => {
+      affectedEmployeeIds.push(usr.user_id);
+      if (targetUnit || targetDivisionName) {
+        usr.org_unit_id = targetUnit ? targetUnit.id : null;
+        usr.department = targetDivisionName || targetUnit?.division || targetUnit?.name || "";
+        usr.division = usr.department;
+      } else {
+        usr.org_unit_id = null;
+        usr.department = "";
+        usr.division = "";
+      }
+      usr.updated_at = new Date().toISOString();
+    });
+
+    // 8. Historical HR & Archive Records: KEEP intact, ONLY detach deleted division label
+    const nowIso = new Date().toISOString();
+    t.hrCandidates.forEach((c: any) => {
+      c.department = "";
+      if ("division" in c) c.division = "";
+      c.updated_at = nowIso;
+    });
+    t.hrOfferings.forEach((o: any) => {
+      o.department = "";
+      if ("division" in o) o.division = "";
+      o.updated_at = nowIso;
+    });
+    t.hrLeaveRecords.forEach((r: any) => {
+      if ("department" in r) r.department = "";
+      if ("division" in r) r.division = "";
+    });
+    t.hrContractReminders.forEach((r: any) => {
+      if ("department" in r) r.department = "";
+      if ("division" in r) r.division = "";
+    });
+    t.archiveRecords.forEach((a: any) => {
+      a.division = "";
+      if ("department" in a) a.department = "";
+      a.updated_at = nowIso;
+    });
+    t.nonGroupFormApprovalMsgs.forEach((m: any) => {
+      if (m?.form_approval) m.form_approval.requester_department = "";
+    });
+
+    // Re-sync remaining divisions (recreate/align org units, official groups, boards for remaining divisions only)
+    if (!options.skipOrgSync && Array.isArray(db.workspace?.divisions)) {
+      syncDivisionsToOrgUnits(db.workspace.divisions, { removeMissing: true });
+    }
+
+    // Re-sync affected employees' official group & board memberships
+    t.employees.forEach((usr: any) => syncUserDivisionAndGroupMembership(usr));
+
+    if (options.actorId && t.cleanDivs.length > 0) {
+      db.audit_logs = db.audit_logs || [];
+      db.audit_logs.unshift({
+        id: `log_divdel_${Date.now()}`,
+        actor_id: options.actorId,
+        actor_name: (db.users || []).find((u: any) => u.user_id === options.actorId)?.name || "Admin",
+        action: `menghapus divisi ${t.cleanDivs.join(", ")} beserta data operasional terkait`,
+        created_at: nowIso,
+      });
+    }
+
+    return {
+      divisions: t.cleanDivs,
+      removed: {
+        boards: removedBoardIds.length,
+        tasks: removedTaskIds.length,
+        division_statuses: t.divStatusKeys.length + t.boardStatusKeys.length,
+        automations: removedAutomationIds.length,
+        groups: removedGroupIds.length,
+        messages: removedMsgIds.length,
+        drive_shortcuts: removedShortcutIds.length,
+        drive_shortcuts_updated: t.driveShortcutsToUpdate.length,
+        invitations: removedInvitationIds.length,
+        access_requests: removedReqIds.length,
+        meetings: removedMeetingIds.length,
+        labels: removedLabelIds.length,
+        checkpoint_templates: removedTplIds.length,
+        employees: affectedEmployeeIds.length,
+        hr_records_detached:
+          t.hrCandidates.length + t.hrOfferings.length + t.hrLeaveRecords.length + t.hrContractReminders.length,
+        archive_records_detached: t.archiveRecords.length + t.nonGroupFormApprovalMsgs.length,
+      },
+      affectedEmployeeIds,
+      removedMeetingIds,
+    };
+  }
+
+  function broadcastDivisionCascadeEvents(resInfo: any) {
+    try { broadcast({ type: "org:changed", units: db.org_units }); } catch {}
+    try { broadcast({ type: "workspace:changed", data: db.workspace }); } catch {}
+    try { broadcast({ type: "workspace:updated", data: db.workspace }); } catch {}
+    try { broadcast({ type: "boards:changed" }); } catch {}
+    try { broadcast({ type: "tasks:changed" }); } catch {}
+    try { broadcast({ type: "groups:changed" }); } catch {}
+    try { broadcast({ type: "conversations:changed" }); } catch {}
+    try { broadcast({ type: "users:changed" }); } catch {}
+    try { broadcast({ type: "labels:changed" }); } catch {}
+    try { broadcast({ type: "drive_shortcuts:changed", data: db.drive_shortcuts || [] }); } catch {}
+    try {
+      broadcast({
+        type: "checkpoint_templates:changed",
+        templates: db.workspace?.checkpoint_templates || [],
+        deleted_ids: db.workspace?.deleted_checkpoint_template_ids || [],
+      });
+    } catch {}
+    try { broadcast({ type: "hr:changed" }); } catch {}
+    try { broadcast({ type: "employee_archives:changed" }); } catch {}
+    try { broadcast({ type: "access_requests:changed" }); } catch {}
+    if (Array.isArray(resInfo?.removedMeetingIds) && resInfo.removedMeetingIds.length > 0) {
+      try {
+        broadcast({
+          type: "meeting:delete",
+          id: resInfo.removedMeetingIds[0],
+          deleted_ids: db.deleted_meeting_ids || [],
+          deleted_keys: db.deleted_meeting_keys || [],
+        });
+      } catch {}
+    }
+  }
+
   // Org Endpoints
   app.get("/api/org/units", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const sorted = [...(db.org_units || [])].sort((a: any, b: any) => (a.order ?? 999) - (b.order ?? 999));
     res.json(sorted);
+  });
+
+  app.get("/api/org/units/:id/delete-impact", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    if (!["super_admin", "workspace_admin"].includes(reqUser.role)) {
+      return res.status(403).json({ detail: "Hanya Super Admin / Workspace Admin yang dapat melihat dampak penghapusan unit." });
+    }
+    const unit = (db.org_units || []).find((u: any) => u && u.id === req.params.id);
+    if (!unit) return res.status(404).json({ detail: "Unit tidak ditemukan" });
+
+    const divName = String(unit.division || unit.name || "").trim();
+    const otherUnitSharesDivision = (db.org_units || []).some(
+      (u: any) => u && u.id !== unit.id && normDivKey(u.division || u.name) === normDivKey(divName)
+    );
+    const removeDivRequested = req.query.remove_division !== "false";
+    const willRemoveDivision = Boolean(divName && !otherUnitSharesDivision && removeDivRequested);
+
+    const impact = computeDivisionDeletionImpact(willRemoveDivision ? [divName] : [], {
+      unitId: unit.id,
+    });
+    res.json({
+      unit_id: unit.id,
+      unit_name: unit.name,
+      division: divName,
+      other_unit_shares_division: otherUnitSharesDivision,
+      will_remove_division: willRemoveDivision,
+      ...impact,
+    });
+  });
+
+  app.post("/api/workspace/divisions/delete-impact", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    if (!["super_admin", "workspace_admin"].includes(reqUser.role)) {
+      return res.status(403).json({ detail: "Hanya Super Admin / Workspace Admin yang dapat melihat dampak penghapusan divisi." });
+    }
+    const rawDivs = Array.isArray(req.body?.divisions)
+      ? req.body.divisions
+      : req.body?.division
+      ? [req.body.division]
+      : [];
+    const targetDivs: string[] = rawDivs.map((d: any) => String(d || "").trim()).filter(Boolean);
+
+    if (req.body?.group_id) {
+      const grp =
+        (db.groups || []).find((g: any) => g && g.id === req.body.group_id) ||
+        (db.conversations || []).find((c: any) => c && c.id === req.body.group_id);
+      if (grp && (grp.group_type === "department" || String(grp.id || "").startsWith("group_official_") || grp.is_verified)) {
+        const gName = String(grp.name || "").trim();
+        if (gName && !targetDivs.some((d) => normDivKey(d) === normDivKey(gName))) {
+          targetDivs.push(gName);
+        }
+      }
+    }
+
+    const impact = computeDivisionDeletionImpact(targetDivs);
+    res.json(impact);
   });
 
   app.post("/api/org/units", (req, res) => {
@@ -13831,52 +15006,71 @@ async function startServer() {
       return res.status(403).json({ detail: "Hanya Super Admin / Workspace Admin yang dapat menghapus unit organisasi." });
     }
     const targetId = req.params.id;
-    const reassignTo = req.query.reassign_to ? String(req.query.reassign_to) : null;
+    const rawReassign = req.query.reassign_to ? String(req.query.reassign_to).trim() : "";
+    const reassignTo = rawReassign && rawReassign !== "__none__" ? rawReassign : null;
     const deletedUnit = (db.org_units || []).find((u: any) => u.id === targetId);
-    const fallbackParent = reassignTo || deletedUnit?.parent_id || null;
-
-    db.org_units = (db.org_units || []).filter((u: any) => u.id !== targetId);
-    recordServerDeletedIds([targetId]);
-
-    // Reassign child sub-units
-    db.org_units.forEach((u: any) => {
-      if (u.parent_id === targetId) {
-        u.parent_id = fallbackParent === u.id ? null : fallbackParent;
-      }
-    });
-
-    // Reassign members in deleted unit
-    const targetReassignUnit = reassignTo ? db.org_units.find((u: any) => u.id === reassignTo) : null;
-    (db.users || []).forEach((usr: any) => {
-      if (usr.org_unit_id === targetId) {
-        usr.org_unit_id = reassignTo || null;
-        if (targetReassignUnit) {
-          usr.department = targetReassignUnit.division || targetReassignUnit.name;
-        }
-      }
-    });
-
-    // Remove division from workspace.divisions and sync official department groups
-    if (deletedUnit && Array.isArray(db.workspace.divisions)) {
-      const divName = deletedUnit.division || deletedUnit.name;
-      const stillUsed = db.org_units.some(
-        (u: any) => (u.division || u.name || "").toLowerCase() === String(divName || "").toLowerCase()
-      );
-      if (!stillUsed && req.query.remove_division !== "false") {
-        db.workspace.divisions = db.workspace.divisions.filter(
-          (d: string) => d.toLowerCase() !== String(divName || "").toLowerCase()
-        );
-      }
-      syncDivisionsToOrgUnits(db.workspace.divisions, { removeMissing: true });
+    if (!deletedUnit) {
+      return res.status(404).json({ detail: "Unit tidak ditemukan" });
     }
 
-    saveDbToFile();
-    broadcast({ type: "org:changed", units: db.org_units });
-    broadcast({ type: "workspace:changed" });
-    broadcast({ type: "groups:changed" });
-    broadcast({ type: "conversations:changed" });
-    broadcast({ type: "users:changed" });
-    res.json({ success: true, units: db.org_units, divisions: db.workspace.divisions });
+    const divName = String(deletedUnit.division || deletedUnit.name || "").trim();
+    const stillUsed = (db.org_units || []).some(
+      (u: any) => u.id !== targetId && normDivKey(u.division || u.name) === normDivKey(divName)
+    );
+    const shouldRemoveDiv = Boolean(divName && !stillUsed && req.query.remove_division !== "false");
+
+    let cascadeResult: any = null;
+    if (shouldRemoveDiv) {
+      cascadeResult = cascadeDeleteDivisions([divName], {
+        reassignToUnitId: reassignTo,
+        extraUnitIds: [targetId],
+        actorId: reqUser.user_id,
+      });
+    } else {
+      const fallbackParent = reassignTo || deletedUnit?.parent_id || null;
+      db.org_units = (db.org_units || []).filter((u: any) => u.id !== targetId);
+      recordServerDeletedIds([targetId]);
+
+      db.org_units.forEach((u: any) => {
+        if (u.parent_id === targetId) {
+          u.parent_id = fallbackParent === u.id ? null : fallbackParent;
+        }
+      });
+
+      const targetReassignUnit = reassignTo ? db.org_units.find((u: any) => u.id === reassignTo) : null;
+      (db.users || []).forEach((usr: any) => {
+        if (usr.org_unit_id === targetId) {
+          if (targetReassignUnit) {
+            usr.org_unit_id = targetReassignUnit.id;
+            usr.department = targetReassignUnit.division || targetReassignUnit.name;
+            usr.division = usr.department;
+          } else {
+            usr.org_unit_id = null;
+            usr.department = "";
+            usr.division = "";
+          }
+          syncUserDivisionAndGroupMembership(usr);
+        }
+      });
+      syncDivisionsToOrgUnits(db.workspace.divisions || [], { removeMissing: true });
+    }
+
+    saveDbToFile(true);
+    if (shouldRemoveDiv) {
+      broadcastDivisionCascadeEvents(cascadeResult);
+    } else {
+      broadcast({ type: "org:changed", units: db.org_units });
+      broadcast({ type: "workspace:changed" });
+      broadcast({ type: "groups:changed" });
+      broadcast({ type: "conversations:changed" });
+      broadcast({ type: "users:changed" });
+    }
+    res.json({
+      success: true,
+      units: db.org_units,
+      divisions: db.workspace.divisions,
+      ...(cascadeResult ? { cascade: cascadeResult } : {}),
+    });
   });
 
   app.patch("/api/org/members/:uid", (req, res) => {
@@ -14732,20 +15926,61 @@ async function startServer() {
     });
   });
 
+  function isPublicAssetFileId(fileId: string): boolean {
+    if (!fileId) return false;
+    if (isReferencedAvatarFileId(fileId)) return true;
+    const wsObj = db.workspace || {};
+    if (
+      extractLocalFileId(wsObj.logo_file_id) === fileId ||
+      wsObj.logo_file_id === fileId ||
+      extractLocalFileId(wsObj.favicon_file_id) === fileId ||
+      wsObj.favicon_file_id === fileId ||
+      extractLocalFileId(wsObj.login_image_file_id) === fileId ||
+      wsObj.login_image_file_id === fileId
+    ) {
+      return true;
+    }
+    for (const s of db.stickers || []) {
+      if (s && (extractLocalFileId(s.url) === fileId || extractLocalFileId(s.image_url) === fileId)) return true;
+    }
+    for (const l of db.marketplace_listings || []) {
+      if (!l) continue;
+      if (extractLocalFileId(l.image_url) === fileId) return true;
+      if (Array.isArray(l.images) && l.images.some((img: any) => extractLocalFileId(img) === fileId)) return true;
+    }
+    for (const o of db.hr_offerings || []) {
+      if (o && (extractLocalFileId(o.company_logo_url) === fileId || extractLocalFileId(o.signature_image_url) === fileId)) return true;
+    }
+    return false;
+  }
+
   app.get("/api/files/:id", async (req, res) => {
     const safeId = path.basename(String(req.params.id || ""));
+    const isPublicAsset = isPublicAssetFileId(safeId);
+    if (!isPublicAsset) {
+      const reqUser = getReqUser(req);
+      if (!reqUser?.user_id) {
+        return res.status(401).json({ detail: "Autentikasi diperlukan untuk mengakses file lampiran privat." });
+      }
+    }
     const isDownload = req.query.download === "1" || req.query.download === "true";
     const resolved: any = await resolveAndCacheFileBuffer(safeId, "application/octet-stream");
+    const safeCacheControl = isPublicAsset ? "public, max-age=31536000, immutable" : "private, max-age=3600";
+    res.setHeader("X-Content-Type-Options", "nosniff");
     if (resolved?.buffer) {
+      const mimeLower = String(resolved.mimetype || "").toLowerCase();
+      const forceDownload = isDownload || mimeLower.includes("html") || mimeLower.includes("svg") || mimeLower.includes("javascript");
       return sendCachedBufferResponse(req, res, resolved, {
-        isDownload,
-        dlName: resolved.name || `${safeId}.png`,
-        cacheControl: "public, max-age=31536000, immutable",
+        isDownload: forceDownload,
+        dlName: resolved.name || `${safeId}.bin`,
+        cacheControl: safeCacheControl,
       });
     }
     if (resolved?.diskPath) {
-      if (!isDownload) {
-        res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+      const mimeLower = String(resolved.mimetype || "").toLowerCase();
+      const forceDownload = isDownload || mimeLower.includes("html") || mimeLower.includes("svg") || mimeLower.includes("javascript");
+      if (!forceDownload) {
+        res.setHeader("Cache-Control", safeCacheControl);
       } else {
         const cleanDl = String(resolved.name || `${safeId}.bin`).replace(/["\r\n]/g, "");
         res.setHeader("Content-Disposition", `attachment; filename="${cleanDl}"`);
@@ -14933,7 +16168,7 @@ async function startServer() {
     return userList;
   }
 
-  // Meetings & Schedule API (Integrated with Google Calendar, Isolated Per User Account)
+  // Meetings & Schedule API (Integrated with Google Calendar, Strictly Isolated Per User Account)
   app.get("/api/meetings", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
@@ -14942,7 +16177,26 @@ async function startServer() {
     const requestedUid = rawRequestedUid && isAdminUser ? rawRequestedUid : reqUser.user_id;
     const targetUserObj =
       (db.users || []).find((u: any) => u && u.user_id === requestedUid) || reqUser;
-    const list = getFilteredMeetingsForUser(requestedUid, resolveUserEmailsList(targetUserObj));
+    let list = getFilteredMeetingsForUser(requestedUid, resolveUserEmailsList(targetUserObj));
+    // Personal Google Calendar events NEVER leak across accounts, even when an Admin views another user's schedule
+    if (requestedUid !== reqUser.user_id) {
+      const reqEmails = new Set(resolveUserEmailsList(reqUser));
+      list = list.filter((m: any) => {
+        const isPersonalGcal = Boolean(
+          m?.is_gcal || m?.sync_source === "gcal_oauth" || m?.sync_source === "gcal_ics"
+        );
+        if (!isPersonalGcal) return true;
+        const attIds = Array.isArray(m?.attendee_ids) ? m.attendee_ids : [];
+        const attEmails = Array.isArray(m?.attendee_emails)
+          ? m.attendee_emails.map((e: any) => String(e || "").toLowerCase().trim())
+          : [];
+        return (
+          m.owner_user_id === reqUser.user_id ||
+          attIds.includes(reqUser.user_id) ||
+          attEmails.some((e: string) => reqEmails.has(e))
+        );
+      });
+    }
     res.json(list);
   });
 
@@ -15444,13 +16698,42 @@ async function startServer() {
     return parsed;
   }
 
+  async function safeExternalFetch(rawUrl: string, init: RequestInit = {}, maxRedirects = 3): Promise<{ response: Response; finalUrl: string }> {
+    let currentUrl = rawUrl;
+    for (let hop = 0; hop <= maxRedirects; hop++) {
+      await assertSafeExternalUrl(currentUrl);
+      const resp = await fetch(currentUrl, {
+        ...init,
+        redirect: "manual",
+      });
+      if (resp.status >= 300 && resp.status < 400) {
+        const loc = resp.headers.get("location");
+        if (!loc) return { response: resp, finalUrl: currentUrl };
+        if (hop === maxRedirects) {
+          throw new Error("Terlalu banyak pengalihan (redirect) pada URL eksternal.");
+        }
+        try {
+          currentUrl = new URL(loc, currentUrl).toString();
+        } catch {
+          throw new Error("URL pengalihan tidak valid.");
+        }
+        continue;
+      }
+      return { response: resp, finalUrl: currentUrl };
+    }
+    throw new Error("Gagal mengambil URL eksternal.");
+  }
+
   app.get("/api/meetings/ics-config", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const uid = reqUser.user_id;
     const prefs = (db.user_preferences && db.user_preferences[uid]) || {};
+    const decryptedUrl = prefs.gcal_ics_url_enc
+      ? (decryptSecret(prefs.gcal_ics_url_enc, MASTER_KEY) || "")
+      : (prefs.gcal_ics_url || "");
     res.json({
-      ics_url: prefs.gcal_ics_url || "",
+      ics_url: decryptedUrl,
       last_ics_sync_at: prefs.gcal_last_sync_at || null
     });
   });
@@ -15508,11 +16791,14 @@ async function startServer() {
             detail: "Format Link / Email tidak valid. Masukkan 'Secret address in iCal format' (https://calendar.google.com/calendar/ical/.../basic.ics) dari Google Calendar Settings."
           });
         }
-        await assertSafeExternalUrl(targetUrl);
-        const resp = await fetch(targetUrl, {
-          redirect: "error",
-          headers: { "User-Agent": "ASLI-Workspace-Calendar-Sync/1.0" }
-        });
+        const { response: resp } = await safeExternalFetch(
+          targetUrl,
+          {
+            headers: { "User-Agent": "aslispace-Calendar-Sync/1.0" },
+            signal: AbortSignal.timeout(8000),
+          },
+          2
+        );
         if (!resp.ok) {
           const isPublicUrl = targetUrl.includes("/public/basic.ics");
           return res.status(400).json({
@@ -15523,9 +16809,11 @@ async function startServer() {
         }
         ics_text = await resp.text();
         db.user_preferences = db.user_preferences || {};
+        const prevPref = { ...(db.user_preferences[uid] || {}) };
+        delete prevPref.gcal_ics_url;
         db.user_preferences[uid] = {
-          ...(db.user_preferences[uid] || {}),
-          gcal_ics_url: targetUrl,
+          ...prevPref,
+          gcal_ics_url_enc: encryptSecret(targetUrl, MASTER_KEY),
           gcal_last_sync_at: new Date().toISOString()
         };
       }
@@ -15698,7 +16986,7 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const uid = reqUser.user_id;
-    const { id: clientId, title, description, date, start_time, end_time, location, meet_link, html_link, attendee_ids, attendee_emails, attendees, gcal_synced, gcal_event_id, sales_deal_id } = req.body;
+    const { id: clientId, title, description, date, start_time, end_time, location, meet_link, html_link, attendee_ids, attendee_emails, attendees, gcal_synced, gcal_event_id, sales_deal_id, department, division, org_unit_id, group_id, board_id, target_departments } = req.body;
     const m = {
       id: clientId || `mtg_${Date.now()}`,
       title: title || "Internal Discussion",
@@ -15713,6 +17001,12 @@ async function startServer() {
       ...(Array.isArray(attendee_emails) ? { attendee_emails } : {}),
       ...(Array.isArray(attendees) ? { attendees } : {}),
       ...(sales_deal_id ? { sales_deal_id: String(sales_deal_id) } : {}),
+      ...(department ? { department: String(department).trim() } : {}),
+      ...(division ? { division: String(division).trim() } : {}),
+      ...(org_unit_id ? { org_unit_id: String(org_unit_id).trim() } : {}),
+      ...(group_id ? { group_id: String(group_id).trim() } : {}),
+      ...(board_id ? { board_id: String(board_id).trim() } : {}),
+      ...(Array.isArray(target_departments) && target_departments.length > 0 ? { target_departments } : {}),
       gcal_synced: !!gcal_synced,
       gcal_event_id: gcal_event_id || null,
       created_by: uid,
@@ -16029,9 +17323,16 @@ async function startServer() {
       const wasRemoved = Boolean(
         (candUid || candEmail) && isUserExplicitlyDeleted(candUid, candEmail)
       );
+      const matchedUser = tokenPayload?.uid
+        ? (db.users || []).find((u: any) => u && u.user_id === tokenPayload.uid)
+        : null;
+      const wasTokenRevoked = Boolean(
+        matchedUser && Number(tokenPayload?.tv || 1) < Number(matchedUser.token_version || 1)
+      );
       return res.status(401).json({
         detail: "Unauthorized",
         ...(wasRemoved ? { was_removed: true, revoked: true } : {}),
+        ...(wasTokenRevoked ? { revoked: true } : {}),
       });
     }
     const uid = reqUser.user_id;
@@ -16224,6 +17525,11 @@ async function startServer() {
         sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
         stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
         can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
+        platform_notices: {
+          announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
+          maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
+          ads: saas.getActiveAdsForRoom(activeSlug),
+        },
       };
     } else {
       const topPosts = (db.posts || [])
@@ -16318,6 +17624,11 @@ async function startServer() {
           sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
           stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
           can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
+          platform_notices: {
+            announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
+            maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
+            ads: saas.getActiveAdsForRoom(activeSlug),
+          },
           ...adminPayload,
         };
       }
@@ -16472,33 +17783,58 @@ async function startServer() {
     });
   });
 
+  function isUserStrictConversationMember(convId: string, userId: string): { ok: boolean; conv: any | null; status: number; detail?: string } {
+    if (!convId || !userId) return { ok: false, conv: null, status: 403, detail: "Akses percakapan ditolak." };
+    if (String(convId).startsWith("conv_circle_")) {
+      if (convId !== `conv_circle_${userId}`) {
+        return { ok: false, conv: null, status: 403, detail: "Percakapan Asisten ini milik akun lain." };
+      }
+      const own = ensureUserCircleConversation(userId);
+      return { ok: true, conv: own, status: 200 };
+    }
+    const c = (db.conversations || []).find((x: any) => x && x.id === convId);
+    const grp = (db.groups || []).find((g: any) => g && g.id === convId);
+    const target = c || grp;
+    if (!target) {
+      return { ok: false, conv: null, status: 404, detail: "Percakapan tidak ditemukan." };
+    }
+    const leftSet = new Set([
+      ...(Array.isArray(c?.left_member_ids) ? c.left_member_ids : []),
+      ...(Array.isArray(grp?.left_member_ids) ? grp.left_member_ids : []),
+    ]);
+    const rawMems = Array.isArray(target.member_ids)
+      ? target.member_ids
+      : Array.isArray(target.members)
+      ? target.members
+      : [];
+    const activeMems = rawMems.filter((mid: any) => Boolean(mid) && mid !== CIRCLE_BOT_ID && !leftSet.has(mid));
+    if (!activeMems.includes(userId)) {
+      const gType = target.group_type || grp?.group_type || (String(convId).startsWith("group_official_") ? "department" : undefined);
+      return {
+        ok: false,
+        conv: target,
+        status: 403,
+        detail: target.type === "dm"
+          ? "Anda bukan anggota percakapan pribadi ini."
+          : gType === "department"
+          ? "Grup divisi hanya dapat diakses oleh anggota divisi atau rekan tim yang telah diundang."
+          : gType === "private" || gType === "project"
+          ? "Anda belum menjadi anggota grup ini. Minta izin admin grup atau tunggu undangan untuk mengakses pesan."
+          : "Anda harus bergabung ke grup terlebih dahulu untuk mengakses pesan.",
+      };
+    }
+    return { ok: true, conv: target, status: 200 };
+  }
+
   app.get("/api/conversations/:id/messages", (req, res) => {
     const { id } = req.params;
     const reqUser = getReqUser(req);
     const userId = reqUser?.user_id;
     if (!userId) return res.status(401).json({ detail: "Unauthorized" });
 
-    if (String(id).startsWith("conv_circle_") && id !== `conv_circle_${userId}`) {
-      return res.status(403).json({ detail: "Conversation ini milik akun lain" });
-    }
-
-    const c = db.conversations.find((x: any) => x.id === id);
-    const grp = (db.groups || []).find((g: any) => g.id === id);
-    if (c) {
-      const mems = c.member_ids || c.members || [];
-      const gType = c.group_type || grp?.group_type || (String(id).startsWith("group_official_") ? "department" : undefined);
-      if (c.type === "dm" && !mems.includes(userId)) {
-        return res.status(403).json({ detail: "You are not a member of this conversation" });
-      }
-      if (c.type === "group" && !mems.includes(userId)) {
-        return res.status(403).json({
-          detail: gType === "department"
-            ? "Grup divisi hanya dapat diakses oleh anggota divisi atau rekan tim yang telah diundang."
-            : gType === "private" || gType === "project"
-            ? "Anda belum menjadi anggota grup ini. Minta izin admin grup atau tunggu undangan untuk mengakses pesan."
-            : "Anda harus bergabung ke grup terlebih dahulu untuk membaca pesan."
-        });
-      }
+    const access = isUserStrictConversationMember(id, userId);
+    if (!access.ok) {
+      return res.status(access.status).json({ detail: access.detail });
     }
 
     const { q, before, limit } = req.query;
@@ -16732,7 +18068,7 @@ async function startServer() {
 
     // Instant AI Workspace Copilot auto-reply for Circle Assistant
     const isCircleDM = conv && conv.type === "dm" && (conv.member_ids?.includes("user_circle_assistant") || conv.members?.includes("user_circle_assistant"));
-    if (isCircleDM && sender_id !== "user_circle_assistant") {
+    if (isCircleDM && sender_id !== "user_circle_assistant" && db.workspace?.asli_assistant_enabled !== false) {
       broadcast({ type: "typing", data: { conversation_id: id, user_id: CIRCLE_BOT_ID } });
       setImmediate(async () => {
         try {
@@ -16827,6 +18163,8 @@ async function startServer() {
     const reqUser = getReqUser(req);
     const userId = reqUser?.user_id;
     if (!userId) return res.status(401).json({ detail: "Unauthorized" });
+    const access = isUserStrictConversationMember(req.params.id, userId);
+    if (!access.ok) return res.status(access.status).json({ detail: access.detail });
     const conv = db.conversations.find((x: any) => x.id === req.params.id);
     if (conv) {
       conv.reads = conv.reads || {};
@@ -16841,6 +18179,8 @@ async function startServer() {
   app.post("/api/conversations/:id/mute", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    const access = isUserStrictConversationMember(req.params.id, reqUser.user_id);
+    if (!access.ok) return res.status(access.status).json({ detail: access.detail });
     res.json({ success: true });
   });
 
@@ -16850,6 +18190,8 @@ async function startServer() {
     if (!userId) return res.status(401).json({ detail: "Unauthorized" });
     const msg = db.messages.find((m: any) => m.id === req.params.id);
     if (!msg) return res.status(404).json({ detail: "Message not found" });
+    const access = isUserStrictConversationMember(msg.conversation_id, userId);
+    if (!access.ok) return res.status(access.status).json({ detail: access.detail });
     const { emoji } = req.body;
     msg.reactions = msg.reactions || {};
     msg.reactions[emoji] = msg.reactions[emoji] || [];
@@ -16869,6 +18211,8 @@ async function startServer() {
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const msg = db.messages.find((m: any) => m.id === req.params.id);
     if (!msg) return res.status(404).json({ detail: "Message not found" });
+    const access = isUserStrictConversationMember(msg.conversation_id, reqUser.user_id);
+    if (!access.ok) return res.status(access.status).json({ detail: access.detail });
     msg.pinned = !msg.pinned;
     saveDbToFile();
     broadcast({ type: "message:update", data: msg });
@@ -16944,12 +18288,13 @@ async function startServer() {
       if (conv.is_default && !isSuperAdmin) {
         return res.status(403).json({ detail: "Grup utama tidak dapat dihapus." });
       }
-      if (!isGroupAdmin({ ...grp, ...conv }, reqUser)) {
-        return res.status(403).json({ detail: "Hanya pembuat atau admin grup yang dapat menghapus grup." });
-      }
       const isOfficialDept = String(id).startsWith("group_official_") || Boolean(conv.is_verified);
-      if (isOfficialDept && !isSuperAdmin) {
-        return res.status(403).json({ detail: "Hanya Super Admin yang dapat menghapus grup divisi resmi." });
+      if (isOfficialDept) {
+        if (!isSuperAdmin) {
+          return res.status(403).json({ detail: "Hanya Super Admin yang dapat menghapus grup divisi resmi." });
+        }
+      } else if (!isGroupAdmin({ ...grp, ...conv }, reqUser)) {
+        return res.status(403).json({ detail: "Hanya pembuat atau admin grup yang dapat menghapus grup." });
       }
     }
 
@@ -16981,13 +18326,18 @@ async function startServer() {
 
     recordServerDeletedIds([id, ...removedMsgIds]);
     db.conversations = (db.conversations || []).filter((c: any) => c && c.id !== id);
+    let officialCascadeRes: any = null;
     if (conv.type === "group") {
       db.groups = (db.groups || []).filter((g: any) => g && g.id !== id);
       if (conv.group_type === "department" || String(id).startsWith("group_official_")) {
-        const gName = String(conv.name || "").trim().toLowerCase();
-        if (gName && Array.isArray(db.workspace?.divisions)) {
-          db.workspace.divisions = db.workspace.divisions.filter((d: string) => d.toLowerCase() !== gName);
-          syncDivisionsToOrgUnits(db.workspace.divisions, { removeMissing: true });
+        const gName = String(conv.name || "").trim();
+        if (gName) {
+          const reassignToDiv = req.query.reassign_to ? String(req.query.reassign_to).trim() : "";
+          officialCascadeRes = cascadeDeleteDivisions([gName], {
+            reassignToDivision: reassignToDiv,
+            skipGroupIds: new Set([id]),
+            actorId: userId,
+          });
         }
       }
     }
@@ -17001,7 +18351,9 @@ async function startServer() {
       conv_type: conv.type || "dm",
       is_circle_clear: false,
     });
-    if (conv.type === "group") {
+    if (officialCascadeRes) {
+      broadcastDivisionCascadeEvents(officialCascadeRes);
+    } else if (conv.type === "group") {
       broadcast({ type: "group:deleted", id });
       broadcast({ type: "groups:changed" });
       broadcast({ type: "workspace:changed" });
@@ -17009,7 +18361,7 @@ async function startServer() {
     } else {
       broadcast({ type: "conversations:changed" });
     }
-    res.json({ success: true, id, is_circle_clear: false });
+    res.json({ success: true, id, is_circle_clear: false, ...(officialCascadeRes ? { cascade: officialCascadeRes } : {}) });
   });
 
   app.post("/api/groups/:id/join", (req, res) => {
@@ -17654,10 +19006,11 @@ async function startServer() {
     const targetGroup = (db.groups || []).find((x: any) => x.id === req.params.id) || (db.conversations || []).find((x: any) => x.id === req.params.id);
     if (targetGroup) {
       const isOfficialDept = String(targetGroup.id || "").startsWith("group_official_") || Boolean(targetGroup.is_verified);
-      if (isOfficialDept && !["super_admin", "workspace_admin"].includes(reqUser?.role)) {
-        return res.status(403).json({ detail: "Hanya Super Admin yang dapat menghapus grup divisi resmi." });
-      }
-      if (!isGroupAdmin(targetGroup, reqUser)) {
+      if (isOfficialDept) {
+        if (!["super_admin", "workspace_admin"].includes(reqUser?.role)) {
+          return res.status(403).json({ detail: "Hanya Super Admin yang dapat menghapus grup divisi resmi." });
+        }
+      } else if (!isGroupAdmin(targetGroup, reqUser)) {
         return res.status(403).json({ detail: "Hanya pembuat atau admin grup yang dapat menghapus grup." });
       }
     }
@@ -17670,20 +19023,29 @@ async function startServer() {
     db.conversations = (db.conversations || []).filter((x: any) => x.id !== req.params.id);
     recordServerDeletedIds([req.params.id, ...removedGroupMsgs]);
 
+    let officialCascadeRes: any = null;
     if (targetGroup && (targetGroup.group_type === "department" || String(targetGroup.id || "").startsWith("group_official_"))) {
-      const gName = String(targetGroup.name || "").trim().toLowerCase();
-      if (gName && Array.isArray(db.workspace.divisions)) {
-        db.workspace.divisions = db.workspace.divisions.filter((d: string) => d.toLowerCase() !== gName);
-        syncDivisionsToOrgUnits(db.workspace.divisions, { removeMissing: true });
+      const gName = String(targetGroup.name || "").trim();
+      if (gName) {
+        const reassignToDiv = req.query.reassign_to ? String(req.query.reassign_to).trim() : "";
+        officialCascadeRes = cascadeDeleteDivisions([gName], {
+          reassignToDivision: reassignToDiv,
+          skipGroupIds: new Set([req.params.id]),
+          actorId: reqUser.user_id,
+        });
       }
     }
 
     saveDbToFile(true);
     broadcast({ type: "group:deleted", id: req.params.id, deleted_message_ids: removedGroupMsgs });
-    broadcast({ type: "groups:changed" });
-    broadcast({ type: "workspace:changed" });
-    broadcast({ type: "org:changed", units: db.org_units });
-    res.json({ success: true });
+    if (officialCascadeRes) {
+      broadcastDivisionCascadeEvents(officialCascadeRes);
+    } else {
+      broadcast({ type: "groups:changed" });
+      broadcast({ type: "workspace:changed" });
+      broadcast({ type: "org:changed", units: db.org_units });
+    }
+    res.json({ success: true, ...(officialCascadeRes ? { cascade: officialCascadeRes } : {}) });
   });
 
   const DEFAULT_PACKS = [
@@ -17915,11 +19277,11 @@ async function startServer() {
       }
     }
     if (!conv) return res.status(404).json({ detail: "Percakapan tidak ditemukan" });
-    const mems = Array.isArray(conv?.member_ids) ? conv.member_ids : (Array.isArray(conv?.members) ? conv.members : []);
-    const isAdmin = ["super_admin", "workspace_admin"].includes(reqUser.role);
-    if (!isAdmin && mems.length > 0 && !mems.includes(uid)) {
-      return res.status(403).json({ detail: "Anda bukan anggota percakapan ini." });
+    const access = isUserStrictConversationMember(conv.id, uid);
+    if (!access.ok) {
+      return res.status(access.status).json({ detail: access.detail });
     }
+    const mems = Array.isArray(conv?.member_ids) ? conv.member_ids : (Array.isArray(conv?.members) ? conv.members : []);
     const newPoll = {
       id: `poll_${Date.now()}`,
       conversation_id: req.params.id,
@@ -18485,7 +19847,7 @@ async function startServer() {
     const meta = saas.getRoomMeta(activeSlug);
     res.json({
       slug: activeSlug,
-      room_name: db.workspace?.name || meta?.name || "ASLI WORKSPACE",
+      room_name: db.workspace?.name || meta?.name || "aslispace",
       invite_code: meta?.invite_code || "",
     });
   });
@@ -18723,7 +20085,7 @@ async function startServer() {
     const todoTasks = Math.max(0, totalTasks - doneTasks - inProgressTasks);
     const completionPct = totalTasks > 0 ? Math.round((doneTasks / totalTasks) * 100) : 0;
     const boardsCount = (db.boards || []).length;
-    const brandName = db.workspace?.brand_name || db.workspace?.name || "ASLI Workspace";
+    const brandName = db.workspace?.brand_name || db.workspace?.name || "aslispace";
     const dateStr = new Date().toLocaleDateString("id-ID", {
       weekday: "long",
       day: "numeric",
@@ -18810,7 +20172,7 @@ async function startServer() {
     const emailHtml = `
       <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:600px;margin:0 auto;padding:28px;border:1px solid #e2e8f0;border-radius:16px;background:#ffffff;color:#0f172a;">
         <div style="border-bottom:2px solid #f1f5f9;padding-bottom:16px;margin-bottom:20px;">
-          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#ffe4e6;color:#e11d48;font-size:11px;font-weight:700;letter-spacing:0.5px;">LAPORAN PROGRES MINGGUAN</span>
+          <span style="display:inline-block;padding:4px 10px;border-radius:999px;background:#FFF2F4;color:#FF5364;font-size:11px;font-weight:700;letter-spacing:0.5px;">LAPORAN PROGRES MINGGUAN</span>
           <h2 style="margin:10px 0 4px 0;font-size:22px;color:#0f172a;">${brandName}</h2>
           <p style="margin:0;font-size:13px;color:#64748b;">${dateStr}</p>
         </div>
@@ -18844,7 +20206,7 @@ async function startServer() {
         </table>` : ""}
 
         <p style="margin:18px 0 0 0;font-size:12px;color:#64748b;line-height:1.5;">
-          Laporan ini dikirim otomatis dari sistem <b>${brandName}</b>. Buka dashboard di <a href="https://asliworkspace.tech" style="color:#e11d48;text-decoration:none;font-weight:600;">asliworkspace.tech</a> untuk melihat detail setiap tugas dan checkpoint.
+          Laporan ini dikirim otomatis dari sistem <b>${brandName}</b>. Buka dashboard di <a href="https://aslispace.tech" style="color:#FF5364;text-decoration:none;font-weight:600;">aslispace.tech</a> untuk melihat detail setiap tugas dan checkpoint.
         </p>
       </div>
     `;
@@ -19282,12 +20644,11 @@ async function startServer() {
     const msg = db.messages[msgIdx];
     if (!msg.sticky_note) return res.status(400).json({ detail: "Pesan ini bukan Sticky Note." });
 
-    const conv = (db.conversations || []).find((c: any) => c.id === msg.conversation_id);
-    const mems = conv ? (Array.isArray(conv.member_ids) ? conv.member_ids : (Array.isArray(conv.members) ? conv.members : [])) : [];
-    const isSuperAdmin = ["super_admin", "workspace_admin"].includes(reqUser.role);
-    if (conv && !mems.includes(reqUser.user_id) && !isSuperAdmin) {
-      return res.status(403).json({ detail: "Anda bukan anggota percakapan ini." });
+    const access = isUserStrictConversationMember(msg.conversation_id, reqUser.user_id);
+    if (!access.ok) {
+      return res.status(access.status).json({ detail: access.detail });
     }
+    const conv = access.conv;
 
     const { item_id } = req.body || {};
     if (!item_id) return res.status(400).json({ detail: "item_id wajib diisi." });
@@ -19383,15 +20744,15 @@ async function startServer() {
     const conv = (db.conversations || []).find((c: any) => c.id === id);
     if (!conv) return res.status(404).json({ detail: "Conversation not found" });
 
+    const access = isUserStrictConversationMember(conv.id, reqUser.user_id);
+    if (!access.ok) {
+      return res.status(access.status).json({ detail: access.detail });
+    }
     const mems = Array.isArray(conv.member_ids)
       ? conv.member_ids
       : Array.isArray(conv.members)
       ? conv.members
       : [];
-    const isSuperAdmin = ["super_admin", "workspace_admin"].includes(reqUser.role);
-    if (!mems.includes(reqUser.user_id) && !isSuperAdmin) {
-      return res.status(403).json({ detail: "Anda bukan anggota percakapan ini." });
-    }
 
     const { form_type, form_label, title, fields, approver_ids, attachments } = req.body || {};
     const cleanApproverIds = Array.from(
@@ -19581,14 +20942,13 @@ async function startServer() {
       ? conv.members
       : [];
     const isAdminOrSuper = ["super_admin", "workspace_admin"].includes(reqUser.role);
-    const isAuthorizedApprover =
-      isAdminOrSuper ||
-      (approverIds.length > 0
-        ? approverIds.includes(reqUser.user_id)
-        : convMembers.includes(reqUser.user_id));
+    const isPrivateDm = conv?.type === "dm" || String(msg.conversation_id || "").startsWith("conv_circle_");
+    const isAuthorizedApprover = approverIds.length > 0
+      ? approverIds.includes(reqUser.user_id) || (!isPrivateDm && isAdminOrSuper)
+      : convMembers.includes(reqUser.user_id);
     if (!isAuthorizedApprover) {
       return res.status(403).json({
-        detail: "Hanya pihak approver yang ditunjuk atau Admin yang dapat memberikan keputusan.",
+        detail: "Hanya pihak approver yang ditunjuk yang dapat memberikan keputusan.",
       });
     }
 
@@ -20557,14 +21917,22 @@ async function startServer() {
     }
 
     // If divisions were updated in Settings, sync them with Organization Units and Official Department Groups
+    let divCascadeResult: any = null;
     if (Array.isArray(req.body.divisions)) {
       const nextDivs = Array.from(
         new Set(req.body.divisions.map((d: any) => String(d || "").trim()).filter(Boolean))
       ) as string[];
-      db.workspace.divisions = nextDivs;
+      const nextLowerSet = new Set(nextDivs.map((d) => d.toLowerCase()));
+      const explicitlyRemoved = Array.isArray(req.body.removed_divisions)
+        ? req.body.removed_divisions.map((d: any) => String(d || "").trim()).filter(Boolean)
+        : [];
+      const reassignToDiv = req.body.division_reassign_to !== undefined
+        ? String(req.body.division_reassign_to || "").trim()
+        : "";
 
-      // Handle renamed division if count is identical and 1 item changed
-      if (oldDivisions.length === nextDivs.length) {
+      // Handle renamed division only when array length is identical and explicitly not a deletion
+      const isRenameOnly = oldDivisions.length === nextDivs.length && explicitlyRemoved.length === 0;
+      if (isRenameOnly) {
         oldDivisions.forEach((oldD, i) => {
           const newD = nextDivs[i];
           if (oldD && newD && oldD !== newD) {
@@ -20577,6 +21945,7 @@ async function startServer() {
             (db.users || []).forEach((usr: any) => {
               if ((usr.department || "").toLowerCase() === oldD.toLowerCase()) {
                 usr.department = newD;
+                if ("division" in usr) usr.division = newD;
               }
             });
             [db.groups, db.conversations].forEach((list) => {
@@ -20591,19 +21960,32 @@ async function startServer() {
         });
       }
 
-      syncDivisionsToOrgUnits(nextDivs, { removeMissing: true });
+      const removedDivs =
+        explicitlyRemoved.length > 0
+          ? explicitlyRemoved
+          : (!isRenameOnly ? oldDivisions.filter((oldD) => oldD && !nextLowerSet.has(oldD.toLowerCase())) : []);
+
+      db.workspace.divisions = nextDivs;
+      if (removedDivs.length > 0) {
+        divCascadeResult = cascadeDeleteDivisions(removedDivs, {
+          reassignToDivision: reassignToDiv,
+          actorId: reqUser?.user_id,
+        });
+      } else {
+        syncDivisionsToOrgUnits(nextDivs, { removeMissing: true });
+      }
     }
 
     const circleBot = db.users.find((u: any) => u.user_id === "user_circle_assistant");
     if (circleBot) {
       if (db.workspace.assistant_name) circleBot.name = db.workspace.assistant_name;
       if (req.body.assistant_avatar !== undefined) {
-        const botAvatar = db.workspace.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364";
+        const botAvatar = db.workspace.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364";
         circleBot.avatar = botAvatar;
         circleBot.picture = botAvatar;
       }
     }
-    db.workspace.app_name = "ASLIWORKSPACE";
+    db.workspace.app_name = "aslispace";
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const activeMeta = saas.roomsMeta[activeSlug];
     if (activeMeta) {
@@ -20615,18 +21997,22 @@ async function startServer() {
       saas.savePlatformState();
     }
     saveDbToFile(true);
-    broadcast({ type: "workspace:changed", data: db.workspace });
-    broadcast({ type: "workspace:updated", data: db.workspace });
+    if (divCascadeResult) {
+      broadcastDivisionCascadeEvents(divCascadeResult);
+    } else {
+      broadcast({ type: "workspace:changed", data: db.workspace });
+      broadcast({ type: "workspace:updated", data: db.workspace });
+      broadcast({ type: "org:changed", units: db.org_units });
+      broadcast({ type: "groups:changed" });
+      broadcast({ type: "conversations:changed" });
+      broadcast({ type: "users:changed" });
+    }
     if (req.body?.marketplace_enabled !== undefined || req.body?.marketplace_config !== undefined) {
       broadcast({
         type: "marketplace:changed",
         enabled: db.workspace?.marketplace_enabled !== false,
       });
     }
-    broadcast({ type: "org:changed", units: db.org_units });
-    broadcast({ type: "groups:changed" });
-    broadcast({ type: "conversations:changed" });
-    broadcast({ type: "users:changed" });
     res.json(db.workspace);
   };
   app.patch("/api/workspace", handleWorkspaceUpdate);
@@ -21113,6 +22499,36 @@ async function startServer() {
     } catch {}
   }, 6 * 60 * 60 * 1000);
 
+  // Automatic 09:00 WIB daily personal task briefing from Asli Assistant (skips users with no tasks today)
+  const runDailyMorningTaskBriefingSweep = () => {
+    const slugs = Array.from(
+      new Set([DEFAULT_ROOM_SLUG, ...Object.keys(saas?.roomsMeta || {})])
+    );
+    for (const slug of slugs) {
+      try {
+        const roomDb = saas.getRoomDb(slug);
+        if (!roomDb) continue;
+        roomAls.run({ slug, db: roomDb }, () => {
+          const res = evaluateDailyMorningTaskBriefings({
+            db: roomDb,
+            broadcast,
+            createNotification,
+            saveDbToFile,
+          });
+          if (res.sentCount > 0) {
+            console.log(
+              `[Asli Daily Briefing 09:00 WIB] Room "${slug}": terkirim ke ${res.sentCount} user (dilewati kosong: ${res.skippedEmptyCount}) untuk ${res.date}`
+            );
+          }
+        });
+      } catch (err) {
+        console.warn(`[Asli Daily Briefing] Gagal evaluasi room "${slug}":`, err);
+      }
+    }
+  };
+  setTimeout(runDailyMorningTaskBriefingSweep, 12000);
+  setInterval(runDailyMorningTaskBriefingSweep, 30000);
+
   app.get("/api/item-types", (req, res) => {
     const deptKey = String(req.query?.department || "").trim().toLowerCase();
     const byDiv = db.workspace.item_types_by_division && typeof db.workspace.item_types_by_division === "object"
@@ -21269,7 +22685,7 @@ async function startServer() {
     const meta = saas.getRoomMeta(activeSlug);
     res.json({
       slug: activeSlug,
-      app_name: "ASLIWORKSPACE",
+      app_name: "aslispace",
       brand_name: db.workspace.name,
       tagline: db.workspace.tagline,
       logo_file_id: db.workspace.logo_file_id,
@@ -22421,19 +23837,20 @@ async function startServer() {
     let isPrivateFallback = false;
 
     try {
-      const upstream = await fetch(normalizedUrl, {
-        method: "GET",
-        redirect: "follow",
-        signal: AbortSignal.timeout(3500),
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
+      const { response: upstream, finalUrl } = await safeExternalFetch(
+        normalizedUrl,
+        {
+          method: "GET",
+          signal: AbortSignal.timeout(3500),
+          headers: {
+            "User-Agent":
+              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7",
+          },
         },
-      });
-
-      const finalUrl = upstream.url || normalizedUrl;
+        3
+      );
       const finalHost = (() => {
         try {
           return new URL(finalUrl).hostname.toLowerCase();
@@ -22873,16 +24290,11 @@ async function startServer() {
       if (!c || !c.id) return false;
       const cid = String(c.id);
       if (cid.startsWith("conv_circle_")) return cid === `conv_circle_${uid}`;
-      const mems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
-      if (c.type === "dm") return mems.includes(uid);
-      if (c.type === "group") {
-        const gType = String(c.group_type || c.visibility || "public").toLowerCase();
-        if (gType === "private" || gType === "department") {
-          return isAdmin || mems.includes(uid);
-        }
-        return true;
-      }
-      return isAdmin || mems.includes(uid);
+      const leftSet = new Set(Array.isArray(c.left_member_ids) ? c.left_member_ids : []);
+      const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+      const mems = rawMems.filter((mid: any) => Boolean(mid) && mid !== CIRCLE_BOT_ID && !leftSet.has(mid));
+      // Strict membership funneling: never search messages from DMs or groups the user is not a member of
+      return mems.includes(uid);
     };
 
     const visibleConvIds = new Set(
@@ -22893,10 +24305,12 @@ async function startServer() {
       drive_shortcuts: (db.drive_shortcuts || [])
         .filter((d: any) => `${d.name} ${d.description || ""} ${d.category || ""}`.toLowerCase().includes(q))
         .slice(0, 6),
-      employees: (db.users || [])
-        .filter((u: any) => !u.is_bot && u.role !== "assistant" && `${u.name} ${u.job_title || ""} ${u.department || ""}`.toLowerCase().includes(q))
-        .slice(0, 6)
-        .map((u: any) => sanitizeUser(u)),
+      employees: sanitizeUsersList(
+        (db.users || [])
+          .filter((u: any) => !u.is_bot && u.role !== "assistant" && `${u.name} ${u.job_title || ""} ${u.department || ""}`.toLowerCase().includes(q))
+          .slice(0, 6),
+        reqUser
+      ),
       tasks: (db.tasks || [])
         .filter((t: any) => !isTaskSalesTrashed(t) && isTaskAccessible(t, reqUser) && `${t.title} ${t.number_str || ""}`.toLowerCase().includes(q))
         .slice(0, 6),
@@ -23011,15 +24425,20 @@ async function startServer() {
   });
 
   app.post("/api/saas/auth/google-lookup", async (req, res) => {
-    const { email, name, picture, idToken, auto_enter, target_room_slug } = req.body || {};
+    const { name, picture, idToken, auto_enter, target_room_slug } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
-    const rawEmail = verifiedFirebase?.email || email;
-    const cleanEmail = String(rawEmail || "").toLowerCase().trim();
-    if (!cleanEmail || !cleanEmail.includes("@") || !cleanEmail.includes(".")) {
-      return res.status(400).json({ detail: "Masukkan alamat Email Google yang valid." });
+    if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
+      return res.status(401).json({
+        code: "GOOGLE_VERIFICATION_REQUIRED",
+        detail: "Sesi Google belum terverifikasi. Silakan masuk melalui tombol Login Google atau gunakan Email & Password.",
+      });
     }
-    const cleanName = String(verifiedFirebase?.name || name || cleanEmail.split("@")[0]).trim();
-    const cleanPic = String(verifiedFirebase?.picture || picture || "").trim();
+    const cleanEmail = String(verifiedFirebase.email || "").toLowerCase().trim();
+    if (!cleanEmail || !cleanEmail.includes("@") || !cleanEmail.includes(".")) {
+      return res.status(400).json({ detail: "Alamat Email Google tidak valid." });
+    }
+    const cleanName = String(verifiedFirebase.name || name || cleanEmail.split("@")[0]).trim();
+    const cleanPic = String(verifiedFirebase.picture || picture || "").trim();
 
     const rooms = saas.findRoomsForGoogleAccount(cleanEmail);
     const isPlatformOwner = saas.isPlatformOwnerEmail(cleanEmail);
@@ -23079,7 +24498,10 @@ async function startServer() {
             enteredSession = {
               slug: boundRoom.slug,
               token,
-              user: sanitizeUser(user),
+              user: {
+                ...sanitizeUser(user, { includePrivateAuthIds: true }),
+                is_platform_owner: isPlatformOwner,
+              },
               account_vault_entry: buildAccountVaultEntry(user),
               workspace: roomDb.workspace,
               prefs: roomDb.prefs?.[user.user_id] || { theme_mode: "light" },
@@ -23110,7 +24532,7 @@ async function startServer() {
     const rdb = saas.getRoomDb(cleanSlug);
     res.json({
       slug: cleanSlug,
-      app_name: "ASLIWORKSPACE",
+      app_name: "aslispace",
       name: String(rdb.workspace?.name || meta.name),
       brand_name: String(rdb.workspace?.brand_name || rdb.workspace?.name || meta.brand_name),
       tagline: rdb.workspace?.tagline || "Enterprise Collaboration & Management",
@@ -23186,7 +24608,10 @@ async function startServer() {
       slug,
       meta: created.meta,
       token,
-      user: sanitizeUser(adminUser),
+      user: {
+        ...sanitizeUser(adminUser, { includePrivateAuthIds: true }),
+        is_platform_owner: saas.isPlatformOwnerEmail(adminUser.email),
+      },
       account_vault_entry: buildAccountVaultEntry(adminUser),
       workspace: roomDb.workspace,
       prefs: roomDb.prefs?.[adminUser.user_id] || { theme_mode: "light" },
@@ -23219,7 +24644,13 @@ async function startServer() {
       profile_submitted,
     } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
-    const cleanEmail = String(verifiedFirebase?.email || email || "").toLowerCase().trim();
+    if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
+      return res.status(401).json({
+        code: "GOOGLE_VERIFICATION_REQUIRED",
+        detail: "Verifikasi token Google diperlukan sebelum masuk ke workspace.",
+      });
+    }
+    const cleanEmail = String(verifiedFirebase.email || "").toLowerCase().trim();
     if (!cleanEmail || !cleanEmail.includes("@")) {
       return res.status(400).json({ detail: "Email Google wajib diisi." });
     }
@@ -23538,7 +24969,10 @@ async function startServer() {
       return res.json({
         slug: cleanSlug,
         token,
-        user: sanitizeUser(user),
+        user: {
+          ...sanitizeUser(user, { includePrivateAuthIds: true }),
+          is_platform_owner: saas.isPlatformOwnerEmail(user.email),
+        },
         account_vault_entry: buildAccountVaultEntry(user),
         workspace: roomDb.workspace,
         prefs: roomDb.prefs?.[user.user_id] || { theme_mode: "light" },
@@ -23561,7 +24995,13 @@ async function startServer() {
       profile_submitted,
     } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
-    const cleanEmail = String(verifiedFirebase?.email || email || "").toLowerCase().trim();
+    if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
+      return res.status(401).json({
+        code: "GOOGLE_VERIFICATION_REQUIRED",
+        detail: "Verifikasi token Google diperlukan sebelum bergabung menggunakan kode undangan.",
+      });
+    }
+    const cleanEmail = String(verifiedFirebase.email || "").toLowerCase().trim();
     if (!cleanEmail || !cleanEmail.includes("@")) {
       return res.status(400).json({ detail: "Email Google wajib diisi sebelum bergabung dengan kode." });
     }
@@ -23853,7 +25293,10 @@ async function startServer() {
       return res.json({
         slug: cleanSlug,
         token,
-        user: sanitizeUser(user),
+        user: {
+          ...sanitizeUser(user, { includePrivateAuthIds: true }),
+          is_platform_owner: saas.isPlatformOwnerEmail(user.email),
+        },
         account_vault_entry: buildAccountVaultEntry(user),
         workspace: roomDb.workspace,
         prefs: roomDb.prefs?.[user.user_id] || { theme_mode: "light" },
@@ -23971,7 +25414,7 @@ async function startServer() {
                   id: targetPlan.id,
                   price: amount,
                   quantity: 1,
-                  name: `ASLIWORKSPACE ${targetPlan.name} (${cycle})`.slice(0, 50),
+                  name: `aslispace ${targetPlan.name} (${cycle})`.slice(0, 50),
                 },
               ],
               customer_details: {
@@ -24029,7 +25472,7 @@ async function startServer() {
               external_id: invoiceNo,
               amount,
               payer_email: reqUser.email,
-              description: `Langganan ASLIWORKSPACE ${targetPlan.name} (${cycle}) - ${meta.name}`,
+              description: `Langganan aslispace ${targetPlan.name} (${cycle}) - ${meta.name}`,
               currency: "IDR",
             }),
           });
@@ -24099,7 +25542,7 @@ async function startServer() {
       mode: "sandbox",
       provider: "local_sandbox",
       va_number: vaNumber,
-      qris_code: `ASLIWORKSPACE|${invoiceNo}|${amount}|${activeSlug}`,
+      qris_code: `aslispace|${invoiceNo}|${amount}|${activeSlug}`,
     });
   });
 
@@ -24374,35 +25817,64 @@ async function startServer() {
     res.status(out.status).json(out.body);
   });
 
-  // ---- Platform Owner Console (Superpower Admin) ----
+  // ---- Platform Owner Console (Superpower Admin - Google OAuth Only) ----
   app.post("/api/platform-owner/auth", async (req, res) => {
-    const { mode, email, password, idToken } = req.body || {};
-    if (mode === "google") {
-      const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
-      const cleanEmail = String(verifiedFirebase?.email || email || "").toLowerCase().trim();
-      if (!saas.isPlatformOwnerEmail(cleanEmail)) {
-        return res.status(403).json({
-          detail: `Akun Google ${cleanEmail || "(kosong)"} tidak terdaftar sebagai Platform Owner. Gunakan akun owner resmi atau login dengan kredensial Superpower Admin.`,
-        });
-      }
-      const ownerRec = saas.getOwnerRecord(cleanEmail);
-      const token = saas.signOwnerToken(cleanEmail, ownerRec?.name || "Platform Owner");
-      return res.json({
-        token,
-        owner: ownerRec
-          ? saas.sanitizeOwnerProfile(ownerRec)
-          : { email: cleanEmail, name: "Platform Owner", role: "superpower_admin" },
+    const { mode, idToken } = req.body || {};
+    if (mode !== "google") {
+      saas.recordAudit({
+        actor_email: String(req.body?.email || "unknown"),
+        action: "LOGIN_PASSWORD_BLOCKED",
+        category: "security",
+        target: "platform_owner_console",
+        detail: "Percobaan masuk dengan mode password/passkey ditolak (Google OAuth only).",
+      });
+      saas.savePlatformState();
+      return res.status(403).json({
+        code: "PASSWORD_AUTH_DISABLED",
+        detail: "Login password/passkey telah dinonaktifkan permanen. Akses Platform Owner Console hanya melalui akun Google terverifikasi.",
       });
     }
 
-    const check = saas.verifyOwnerCredentials(email, password);
-    if (!check.ok || !check.owner) {
-      return res.status(401).json({ detail: "Email atau passkey Superpower Admin tidak valid." });
+    const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(String(idToken)) : null;
+    if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
+      return res.status(401).json({
+        code: "GOOGLE_TOKEN_INVALID",
+        detail: "Token Google OAuth tidak valid atau belum terverifikasi.",
+      });
     }
-    const token = saas.signOwnerToken(check.owner.email, check.owner.name);
-    res.json({
+
+    const cleanEmail = String(verifiedFirebase.email).toLowerCase().trim();
+    if (!saas.isPlatformOwnerEmail(cleanEmail)) {
+      saas.recordAudit({
+        actor_email: cleanEmail,
+        action: "LOGIN_GOOGLE_DENIED",
+        category: "security",
+        target: "platform_owner_console",
+        detail: `Akses ditolak untuk akun Google ${cleanEmail} (tidak terdaftar di daftar Platform Owner).`,
+      });
+      saas.savePlatformState();
+      return res.status(403).json({
+        code: "NOT_PLATFORM_OWNER",
+        detail: `Akun Google ${cleanEmail} tidak terdaftar sebagai Platform Owner.`,
+      });
+    }
+
+    const ownerRec = saas.getOwnerRecord(cleanEmail);
+    const token = saas.signOwnerToken(cleanEmail, ownerRec?.name || verifiedFirebase.name || "Platform Owner");
+    saas.recordAudit({
+      actor_email: cleanEmail,
+      action: "LOGIN_GOOGLE",
+      category: "security",
+      target: cleanEmail,
+      detail: `Platform Owner ${cleanEmail} terautentikasi via Google OAuth.`,
+    });
+    saas.savePlatformState();
+
+    return res.json({
       token,
-      owner: check.owner,
+      owner: ownerRec
+        ? saas.sanitizeOwnerProfile(ownerRec)
+        : { email: cleanEmail, name: verifiedFirebase.name || "Platform Owner", role: "superpower_admin", auth_mode: "google_oauth_only" },
     });
   });
 
@@ -24440,6 +25912,13 @@ async function startServer() {
         ? p.features.map((f: any) => String(f || "").trim()).filter(Boolean)
         : [],
     }));
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_SAAS_PLANS",
+      category: "billing",
+      target: `${saas.plans.length} paket`,
+      detail: `Memperbarui konfigurasi ${saas.plans.length} paket harga SaaS.`,
+    });
     saas.savePlatformState();
     res.json({ plans: saas.plans });
   });
@@ -24461,6 +25940,13 @@ async function startServer() {
       saas.gatewayConfig.enabled_channels = enabled_channels.map((c: any) => String(c));
     }
     saas.gatewayConfig.updated_at = new Date().toISOString();
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_PAYMENT_GATEWAY",
+      category: "billing",
+      target: `${saas.gatewayConfig.mode}:${saas.gatewayConfig.live_provider}`,
+      detail: `Mengatur gateway pembayaran ke mode ${saas.gatewayConfig.mode} (${saas.gatewayConfig.live_provider}).`,
+    });
     saas.savePlatformState();
     res.json({ gateway: saas.getGatewayStatusInfo() });
   });
@@ -24472,8 +25958,24 @@ async function startServer() {
       ...saas.governance,
       ...(req.body || {}),
     };
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_GOVERNANCE",
+      category: "system",
+      target: "governance_policy",
+      detail: `Memperbarui kebijakan tata kelola SaaS (${Object.keys(req.body || {}).join(", ") || "-"}).`,
+    });
     saas.savePlatformState();
     res.json({ governance: saas.governance });
+  });
+
+  app.get("/api/platform-owner/rooms/:slug/inspect", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const cleanSlug = slugifyRoom(req.params.slug);
+    const details = saas.inspectRoomDetails(cleanSlug);
+    if (!details) return res.status(404).json({ detail: "Room tidak ditemukan." });
+    res.json(details);
   });
 
   app.patch("/api/platform-owner/rooms/:slug", (req, res) => {
@@ -24482,25 +25984,111 @@ async function startServer() {
     const cleanSlug = slugifyRoom(req.params.slug);
     const meta = saas.roomsMeta[cleanSlug];
     if (!meta) return res.status(404).json({ detail: "Room tidak ditemukan." });
-    const { status, plan_id, custom_domain, regenerate_invite } = req.body || {};
+    const roomDb = saas.getRoomDb(cleanSlug);
+    const {
+      status,
+      plan_id,
+      custom_domain,
+      regenerate_invite,
+      max_members_override,
+      storage_mb_override,
+      expires_at,
+      modules,
+      maintenance_mode,
+      maintenance_message,
+    } = req.body || {};
+
+    const changes: string[] = [];
+
     if (status === "active" || status === "suspended") {
       if (cleanSlug === DEFAULT_ROOM_SLUG && status === "suspended") {
-        return res.status(400).json({ detail: "Room utama ASLI WORKSPACE tidak dapat disuspend." });
+        return res.status(400).json({ detail: "Room utama aslispace tidak dapat disuspend." });
       }
       meta.status = status;
+      changes.push(`status=${status}`);
     }
     if (typeof custom_domain === "string") {
       meta.custom_domain = custom_domain.trim();
+      changes.push(`custom_domain=${meta.custom_domain || "-"}`);
     }
     if (regenerate_invite) {
       meta.invite_code = generateInviteCode(cleanSlug, saas.getAllInviteCodes(cleanSlug));
+      changes.push("invite_code_regenerated");
     }
+    if (max_members_override !== undefined) {
+      const val = max_members_override === null || max_members_override === "" ? null : Math.max(1, Number(max_members_override));
+      meta.max_members_override = val && !Number.isNaN(val) ? val : null;
+      changes.push(`max_members_override=${meta.max_members_override ?? "default"}`);
+    }
+    if (storage_mb_override !== undefined) {
+      const val = storage_mb_override === null || storage_mb_override === "" ? null : Math.max(64, Number(storage_mb_override));
+      meta.storage_mb_override = val && !Number.isNaN(val) ? val : null;
+      changes.push(`storage_mb_override=${meta.storage_mb_override ?? "default"}`);
+    }
+    if (expires_at !== undefined) {
+      meta.expires_at = expires_at ? String(expires_at) : undefined;
+      if (roomDb.workspace?.subscription) {
+        roomDb.workspace.subscription.expires_at = meta.expires_at;
+      }
+      changes.push(`expires_at=${meta.expires_at || "unlimited"}`);
+    }
+    if (modules && typeof modules === "object") {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      if (typeof modules.sales_enabled === "boolean") {
+        roomDb.workspace.sales_enabled = modules.sales_enabled;
+        changes.push(`sales=${modules.sales_enabled}`);
+      }
+      if (typeof modules.hr_enabled === "boolean") {
+        roomDb.workspace.hr_enabled = modules.hr_enabled;
+        changes.push(`hr=${modules.hr_enabled}`);
+      }
+      if (typeof modules.marketplace_enabled === "boolean") {
+        roomDb.workspace.marketplace_enabled = modules.marketplace_enabled;
+        changes.push(`marketplace=${modules.marketplace_enabled}`);
+      }
+      if (typeof modules.asli_assistant_enabled === "boolean") {
+        roomDb.workspace.asli_assistant_enabled = modules.asli_assistant_enabled;
+        changes.push(`asli_assistant=${modules.asli_assistant_enabled}`);
+      }
+    }
+    if (typeof maintenance_mode === "boolean") {
+      meta.maintenance_mode = maintenance_mode;
+      changes.push(`maintenance=${maintenance_mode}`);
+    }
+    if (typeof maintenance_message === "string") {
+      meta.maintenance_message = maintenance_message.trim().slice(0, 280);
+    }
+
     if (plan_id) {
       activateRoomSubscription(cleanSlug, String(plan_id), meta.billing_cycle || "monthly");
+      changes.push(`plan=${plan_id}`);
     } else {
+      if (cleanSlug === DEFAULT_ROOM_SLUG) {
+        saveDbToFile(true);
+      } else {
+        saas.scheduleSaveRoomDb(cleanSlug, true);
+      }
       saas.savePlatformState();
+      broadcastToRoom(cleanSlug, { type: "workspace:changed", data: roomDb.workspace });
     }
-    res.json({ meta });
+
+    if (typeof maintenance_mode === "boolean" || typeof maintenance_message === "string") {
+      broadcastToRoom(cleanSlug, {
+        type: "platform:maintenance",
+        data: saas.getEffectiveMaintenanceForRoom(cleanSlug),
+      });
+    }
+
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_ROOM",
+      category: "room",
+      target: `/w/${cleanSlug}`,
+      detail: `Memperbarui room /w/${cleanSlug}: ${changes.join(", ") || "simpan konfigurasi"}.`,
+    });
+    saas.savePlatformState();
+
+    res.json({ meta, inspected: saas.inspectRoomDetails(cleanSlug) });
   });
 
   app.delete("/api/platform-owner/rooms/:slug", (req, res) => {
@@ -24508,12 +26096,21 @@ async function startServer() {
     if (!owner) return res.status(401).json({ detail: "Unauthorized" });
     const cleanSlug = slugifyRoom(req.params.slug);
     if (cleanSlug === DEFAULT_ROOM_SLUG) {
-      return res.status(400).json({ detail: "Room utama ASLI WORKSPACE tidak boleh dihapus." });
+      return res.status(400).json({ detail: "Room utama aslispace tidak boleh dihapus." });
     }
     if (!saas.roomsMeta[cleanSlug]) {
       return res.status(404).json({ detail: "Room tidak ditemukan." });
     }
+    const roomName = saas.roomsMeta[cleanSlug]?.name || cleanSlug;
     saas.deleteRoom(cleanSlug);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "DELETE_ROOM",
+      category: "room",
+      target: `/w/${cleanSlug}`,
+      detail: `Menghapus permanen workspace room "${roomName}" (/w/${cleanSlug}).`,
+    });
+    saas.savePlatformState();
     res.json({ success: true });
   });
 
@@ -24525,6 +26122,14 @@ async function startServer() {
     tx.status = "paid";
     tx.paid_at = new Date().toISOString();
     activateRoomSubscription(tx.room_slug, tx.plan_id, tx.billing_cycle);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "MARK_TX_PAID",
+      category: "billing",
+      target: tx.invoice_no,
+      detail: `Menandai transaksi ${tx.invoice_no} (/w/${tx.room_slug}) lunas sebesar Rp ${Number(tx.amount || 0).toLocaleString("id-ID")}.`,
+    });
+    saas.savePlatformState();
     res.json({ success: true, transaction: tx });
   });
 
@@ -24559,6 +26164,13 @@ async function startServer() {
     };
     saas.snapshots.unshift(snap);
     if (saas.snapshots.length > 30) saas.snapshots = saas.snapshots.slice(0, 30);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "BACKUP_ALL_ROOMS",
+      category: "system",
+      target: snapId,
+      detail: `Membuat snapshot cadangan penuh ${snap.rooms_count} workspace room (${snap.total_size_kb} KB).`,
+    });
     saas.savePlatformState();
     void saveWorkspaceSnapshotToPostgres({
       snapshotId: snapId,
@@ -24575,6 +26187,36 @@ async function startServer() {
     res.json({ snapshot: snap, snapshots: saas.snapshots });
   });
 
+  app.delete("/api/platform-owner/snapshots/:id", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const rawId = path.basename(String(req.params.id || "").trim());
+    if (!rawId || !/^[a-zA-Z0-9_-]{4,80}$/.test(rawId)) {
+      return res.status(400).json({ detail: "ID snapshot tidak valid." });
+    }
+    const snapRoot = path.resolve(__dirname, ".platform_backups");
+    const targetPath = path.resolve(snapRoot, `${rawId}.json`);
+    if (targetPath.startsWith(snapRoot + path.sep) && fs.existsSync(targetPath)) {
+      try {
+        fs.unlinkSync(targetPath);
+      } catch {}
+    }
+    const before = saas.snapshots.length;
+    saas.snapshots = saas.snapshots.filter((s) => s.id !== rawId);
+    if (saas.snapshots.length === before && !fs.existsSync(targetPath)) {
+      return res.status(404).json({ detail: "Snapshot tidak ditemukan." });
+    }
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "DELETE_SNAPSHOT",
+      category: "system",
+      target: rawId,
+      detail: `Menghapus file snapshot cadangan ${rawId}.`,
+    });
+    saas.savePlatformState();
+    res.json({ success: true, snapshots: saas.snapshots });
+  });
+
   app.get("/api/platform-owner/rooms/:slug/export", (req, res) => {
     const owner = saas.verifyOwnerToken(req);
     if (!owner) return res.status(401).json({ detail: "Unauthorized" });
@@ -24587,9 +26229,568 @@ async function startServer() {
       meta,
       data: saas.getRoomDb(cleanSlug),
     };
-    res.setHeader("Content-Disposition", `attachment; filename="asliworkspace-${cleanSlug}-backup.json"`);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "EXPORT_ROOM_JSON",
+      category: "room",
+      target: `/w/${cleanSlug}`,
+      detail: `Mengunduh ekspor JSON lengkap untuk /w/${cleanSlug}.`,
+    });
+    saas.savePlatformState();
+    res.setHeader("Content-Disposition", `attachment; filename="aslispace-${cleanSlug}-backup.json"`);
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.send(JSON.stringify(payload, null, 2));
+  });
+
+  app.get("/api/platform-owner/users", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const q = String(req.query?.q || "");
+    const room = String(req.query?.room || "");
+    const role = String(req.query?.role || "");
+    const users = saas.searchUsersAcrossRooms(q, room, role);
+    res.json({ users, total: users.length });
+  });
+
+  app.post("/api/platform-owner/users/:slug/:userId/revoke-session", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const cleanSlug = slugifyRoom(req.params.slug);
+    const targetUid = String(req.params.userId || "").trim();
+    const out = saas.revokeWorkspaceUserSessions(cleanSlug, targetUid, owner.email);
+    if (!out.ok) return res.status(404).json({ detail: out.error });
+    if (cleanSlug === DEFAULT_ROOM_SLUG) {
+      saveDbToFile(true);
+    }
+    const forceMsg = JSON.stringify({
+      type: "user:force_logout",
+      user_id: targetUid,
+      room_slug: cleanSlug,
+      reason: "Sesi login Anda dicabut oleh Platform Owner.",
+    });
+    wss.clients.forEach((client: any) => {
+      if (
+        client.readyState === WebSocket.OPEN &&
+        String(client.userId || "") === targetUid &&
+        (client._roomSlug || DEFAULT_ROOM_SLUG) === cleanSlug
+      ) {
+        try {
+          client.send(forceMsg);
+          client.close(4001, "Session revoked");
+        } catch {}
+      }
+    });
+    res.json(out);
+  });
+
+  app.get("/api/platform-owner/announcements", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    res.json({ announcements: saas.announcements, maintenance: saas.maintenanceConfig });
+  });
+
+  app.post("/api/platform-owner/announcements", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const title = String(req.body?.title || "").trim();
+    const message = String(req.body?.message || "").trim();
+    const severityRaw = String(req.body?.severity || "info");
+    const severity: "info" | "warning" | "maintenance" =
+      severityRaw === "warning" || severityRaw === "maintenance" ? severityRaw : "info";
+    const targetScope: "all" | "selected" = req.body?.target_scope === "selected" ? "selected" : "all";
+    const targetSlugs = Array.isArray(req.body?.target_slugs)
+      ? req.body.target_slugs.map((s: any) => slugifyRoom(String(s))).filter(Boolean)
+      : [];
+    const expiresAt = req.body?.expires_at ? String(req.body.expires_at) : null;
+
+    if (!title || !message) {
+      return res.status(400).json({ detail: "Judul dan isi pengumuman wajib diisi." });
+    }
+    if (targetScope === "selected" && targetSlugs.length === 0) {
+      return res.status(400).json({ detail: "Pilih minimal 1 room target untuk pengumuman terarah." });
+    }
+
+    const ann = {
+      id: `ann_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      title: title.slice(0, 100),
+      message: message.slice(0, 500),
+      severity,
+      target_scope: targetScope,
+      target_slugs: targetSlugs,
+      expires_at: expiresAt,
+      is_active: true,
+      created_at: new Date().toISOString(),
+      created_by: owner.email,
+    };
+    saas.announcements.unshift(ann);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "CREATE_ANNOUNCEMENT",
+      category: "broadcast",
+      target: targetScope === "all" ? "all_rooms" : targetSlugs.join(","),
+      detail: `Menerbitkan pengumuman "${ann.title}" (${severity}).`,
+    });
+    saas.savePlatformState();
+    broadcastPlatformNoticesToRooms(targetScope, targetSlugs);
+    res.json({ announcement: ann, announcements: saas.announcements });
+  });
+
+  app.patch("/api/platform-owner/announcements/:id", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const ann = saas.announcements.find((a) => a.id === req.params.id);
+    if (!ann) return res.status(404).json({ detail: "Pengumuman tidak ditemukan." });
+    if (typeof req.body?.is_active === "boolean") ann.is_active = req.body.is_active;
+    if (typeof req.body?.title === "string" && req.body.title.trim()) ann.title = req.body.title.trim().slice(0, 100);
+    if (typeof req.body?.message === "string" && req.body.message.trim()) ann.message = req.body.message.trim().slice(0, 500);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_ANNOUNCEMENT",
+      category: "broadcast",
+      target: ann.id,
+      detail: `Memperbarui pengumuman "${ann.title}" (aktif=${ann.is_active}).`,
+    });
+    saas.savePlatformState();
+    broadcastPlatformNoticesToRooms(ann.target_scope, ann.target_slugs);
+    res.json({ announcement: ann, announcements: saas.announcements });
+  });
+
+  app.delete("/api/platform-owner/announcements/:id", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const existing = saas.announcements.find((a) => a.id === req.params.id);
+    if (!existing) return res.status(404).json({ detail: "Pengumuman tidak ditemukan." });
+    saas.announcements = saas.announcements.filter((a) => a.id !== req.params.id);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "DELETE_ANNOUNCEMENT",
+      category: "broadcast",
+      target: existing.id,
+      detail: `Menghapus pengumuman "${existing.title}".`,
+    });
+    saas.savePlatformState();
+    broadcastPlatformNoticesToRooms(existing.target_scope, existing.target_slugs);
+    res.json({ success: true, announcements: saas.announcements });
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PLATFORM AD PLACEMENTS (4:5 VERTICAL SIDEBAR WIDGET — SUPERPOWER ADMIN ONLY)
+  // ═══════════════════════════════════════════════════════════════════════════
+  const requireSuperpowerOwner = (req: any, res: any) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) {
+      res.status(401).json({ detail: "Unauthorized" });
+      return null;
+    }
+    if (owner.role !== "superpower_admin") {
+      res.status(403).json({ detail: "Akses ditolak: hanya Superpower Admin yang dapat mengatur Placement Ads." });
+      return null;
+    }
+    return owner;
+  };
+
+  const ALLOWED_AD_IMAGE_MIME: Record<string, string> = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+  };
+
+  // Publicly readable ad image serving — strictly restricted to adfile_* assets inside UPLOADS_DIR
+  app.get("/api/platform-ads/file/:id", async (req, res) => {
+    const rawId = String(req.params.id || "").trim();
+    if (!/^adfile_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
+      return res.status(404).json({ detail: "Asset iklan tidak ditemukan." });
+    }
+    try {
+      const entry = await resolveAndCacheFileBuffer(rawId, "image/jpeg");
+      if (!entry) return res.status(404).json({ detail: "Asset iklan tidak ditemukan." });
+      const mime = String(entry.mimetype || "image/jpeg").toLowerCase();
+      if (!ALLOWED_AD_IMAGE_MIME[mime]) {
+        return res.status(403).json({ detail: "Tipe file iklan tidak diizinkan." });
+      }
+      res.setHeader("Content-Type", mime);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("Cache-Control", "public, max-age=86400, immutable");
+      if ("buffer" in entry && entry.buffer) {
+        return res.end(entry.buffer);
+      }
+      if ("diskPath" in entry && entry.diskPath) {
+        const uploadsRoot = path.resolve(UPLOADS_DIR);
+        const resolved = path.resolve(entry.diskPath);
+        if (!resolved.startsWith(uploadsRoot + path.sep)) {
+          return res.status(403).json({ detail: "Forbidden" });
+        }
+        return res.sendFile(resolved);
+      }
+      return res.status(404).json({ detail: "Asset iklan tidak ditemukan." });
+    } catch {
+      return res.status(404).json({ detail: "Asset iklan tidak ditemukan." });
+    }
+  });
+
+  // Workspace authenticated endpoint to fetch active ads for current room
+  app.get("/api/platform-ads/active", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    res.json({ ads: saas.getActiveAdsForRoom(activeSlug) });
+  });
+
+  // Workspace authenticated click tracking for active ads
+  app.post("/api/platform-ads/:id/click", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    const adId = String(req.params.id || "").trim();
+    const ok = saas.recordAdClick(adId, activeSlug);
+    res.json({ ok });
+  });
+
+  // Superpower Admin: upload vertical 4:5 image for ad placement
+  app.post("/api/platform-owner/ads/upload", uploadSingleFile, async (req: any, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ detail: "Pilih file gambar (JPG, PNG, WebP, AVIF, atau GIF)." });
+    }
+    const mime = String(req.file.mimetype || "").toLowerCase();
+    const ext = ALLOWED_AD_IMAGE_MIME[mime];
+    if (!ext) {
+      return res.status(400).json({ detail: "Format tidak didukung. Gunakan JPG, PNG, WebP, AVIF, atau GIF (tanpa SVG)." });
+    }
+    if (req.file.size > 10 * 1024 * 1024) {
+      return res.status(400).json({ detail: "Ukuran gambar/GIF maksimal 10 MB." });
+    }
+
+    const fileId = `adfile_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+    const filename = `${fileId}${ext}`;
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    const diskPath = path.resolve(uploadsRoot, filename);
+    if (!diskPath.startsWith(uploadsRoot + path.sep)) {
+      return res.status(400).json({ detail: "Nama file tidak valid." });
+    }
+
+    if (!fs.existsSync(uploadsRoot)) {
+      fs.mkdirSync(uploadsRoot, { recursive: true });
+    }
+    putHotFileCache(fileId, req.file.buffer, mime, filename);
+    try {
+      await fs.promises.writeFile(diskPath, req.file.buffer);
+    } catch (e) {
+      console.warn("[PlatformAds] Failed to write uploaded ad image to disk:", e);
+    }
+    void saveUploadedFileToPostgres({
+      id: fileId,
+      filename,
+      originalName: String(req.file.originalname || filename).slice(0, 140),
+      mimetype: mime,
+      sizeBytes: req.file.size,
+      buffer: req.file.buffer,
+    }).catch((e) => {
+      console.warn("[PlatformAds] Failed to persist ad image to PostgreSQL:", e);
+    });
+
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPLOAD_AD_IMAGE",
+      category: "ads",
+      target: fileId,
+      detail: `Mengunggah gambar placement ads (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
+    });
+    saas.savePlatformState();
+
+    res.json({
+      id: fileId,
+      url: `/api/platform-ads/file/${fileId}`,
+      name: String(req.file.originalname || filename).slice(0, 140),
+      content_type: mime,
+    });
+  });
+
+  // Superpower Admin: list all ad placements
+  app.get("/api/platform-owner/ads", (req, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+    res.json({ ads: saas.adPlacements });
+  });
+
+  // Superpower Admin: create new 4:5 ad placement
+  app.post("/api/platform-owner/ads", (req, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+
+    const title = String(req.body?.title || "").trim().slice(0, 120);
+    const caption = String(req.body?.caption || "").trim().slice(0, 500);
+    const sponsorLabel = String(req.body?.sponsor_label || "Sorotan").trim().slice(0, 50) || "Sorotan";
+    const ctaLabel = String(req.body?.cta_label || "").trim().slice(0, 50);
+    const rawCtaUrl = String(req.body?.cta_url || "").trim();
+    const ctaUrl = saas.sanitizeAdTargetUrl(rawCtaUrl);
+    if (rawCtaUrl && !ctaUrl) {
+      return res.status(400).json({ detail: "URL tujuan harus diawali http:// atau https://." });
+    }
+
+    const rawImageUrl = String(req.body?.image_url || "").trim();
+    const imageUrl = saas.sanitizeAdImageUrl(rawImageUrl);
+    if (rawImageUrl && rawImageUrl !== "__default_mockup__" && imageUrl === "__default_mockup__") {
+      return res.status(400).json({ detail: "URL gambar harus berupa link http/https yang valid atau hasil unggahan." });
+    }
+
+    if (!caption && !title) {
+      return res.status(400).json({ detail: "Caption atau judul iklan wajib diisi." });
+    }
+
+    const targetScope: "all" | "selected" = req.body?.target_scope === "selected" ? "selected" : "all";
+    const targetSlugs = Array.isArray(req.body?.target_slugs)
+      ? req.body.target_slugs.map((s: any) => slugifyRoom(String(s))).filter(Boolean)
+      : [];
+    if (targetScope === "selected" && targetSlugs.length === 0) {
+      return res.status(400).json({ detail: "Pilih minimal 1 workspace room target." });
+    }
+
+    const isActive = req.body?.is_active !== false;
+    const priority = Math.max(0, Math.min(999, Number(req.body?.priority ?? 10) || 0));
+    const expiresAt = req.body?.expires_at ? String(req.body.expires_at).trim() : null;
+    const imageFileId = imageUrl.startsWith("/api/platform-ads/file/")
+      ? imageUrl.replace("/api/platform-ads/file/", "")
+      : null;
+
+    const nowIso = new Date().toISOString();
+    const ad = {
+      id: `ad_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      placement: "beranda_sidebar" as const,
+      title,
+      caption,
+      sponsor_label: sponsorLabel,
+      cta_label: ctaLabel,
+      cta_url: ctaUrl,
+      image_url: imageUrl,
+      image_file_id: imageFileId,
+      aspect_ratio: "4:5" as const,
+      target_scope: targetScope,
+      target_slugs: targetScope === "selected" ? targetSlugs : [],
+      is_active: isActive,
+      priority,
+      expires_at: expiresAt,
+      clicks: 0,
+      created_by: owner.email,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    saas.adPlacements.unshift(ad);
+    saas.adsMockupSeeded = true;
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "CREATE_AD_PLACEMENT",
+      category: "ads",
+      target: targetScope === "all" ? "all_rooms" : targetSlugs.join(","),
+      detail: `Menambahkan placement ads 4:5 "${ad.title || ad.caption.slice(0, 48)}" (aktif=${ad.is_active}).`,
+    });
+    saas.savePlatformState();
+    bootstrapResponseCache.clear();
+    broadcastPlatformAdsToRooms("all");
+    res.json({ ad, ads: saas.adPlacements });
+  });
+
+  // Superpower Admin: update existing 4:5 ad placement
+  app.patch("/api/platform-owner/ads/:id", (req, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+    const ad = saas.adPlacements.find((item) => item.id === req.params.id);
+    if (!ad) return res.status(404).json({ detail: "Placement ads tidak ditemukan." });
+
+    if (typeof req.body?.title === "string") ad.title = req.body.title.trim().slice(0, 120);
+    if (typeof req.body?.caption === "string") ad.caption = req.body.caption.trim().slice(0, 500);
+    if (typeof req.body?.sponsor_label === "string") {
+      ad.sponsor_label = req.body.sponsor_label.trim().slice(0, 50) || "Sorotan";
+    }
+    if (typeof req.body?.cta_label === "string") ad.cta_label = req.body.cta_label.trim().slice(0, 50);
+    if (req.body?.cta_url !== undefined) {
+      const rawCtaUrl = String(req.body.cta_url || "").trim();
+      const cleanCtaUrl = saas.sanitizeAdTargetUrl(rawCtaUrl);
+      if (rawCtaUrl && !cleanCtaUrl) {
+        return res.status(400).json({ detail: "URL tujuan harus diawali http:// atau https://." });
+      }
+      ad.cta_url = cleanCtaUrl;
+    }
+    if (req.body?.image_url !== undefined) {
+      const rawImg = String(req.body.image_url || "").trim();
+      const cleanImg = saas.sanitizeAdImageUrl(rawImg);
+      if (rawImg && rawImg !== "__default_mockup__" && cleanImg === "__default_mockup__") {
+        return res.status(400).json({ detail: "URL gambar harus berupa link http/https yang valid atau hasil unggahan." });
+      }
+      ad.image_url = cleanImg;
+      ad.image_file_id = cleanImg.startsWith("/api/platform-ads/file/")
+        ? cleanImg.replace("/api/platform-ads/file/", "")
+        : null;
+    }
+    if (typeof req.body?.is_active === "boolean") ad.is_active = req.body.is_active;
+    if (req.body?.priority !== undefined) {
+      ad.priority = Math.max(0, Math.min(999, Number(req.body.priority) || 0));
+    }
+    if (req.body?.target_scope !== undefined) {
+      const nextScope: "all" | "selected" = req.body.target_scope === "selected" ? "selected" : "all";
+      const nextSlugs = Array.isArray(req.body?.target_slugs)
+        ? req.body.target_slugs.map((s: any) => slugifyRoom(String(s))).filter(Boolean)
+        : ad.target_slugs || [];
+      if (nextScope === "selected" && nextSlugs.length === 0) {
+        return res.status(400).json({ detail: "Pilih minimal 1 workspace room target." });
+      }
+      ad.target_scope = nextScope;
+      ad.target_slugs = nextScope === "selected" ? nextSlugs : [];
+    } else if (Array.isArray(req.body?.target_slugs)) {
+      ad.target_slugs = req.body.target_slugs.map((s: any) => slugifyRoom(String(s))).filter(Boolean);
+    }
+    if (req.body?.expires_at !== undefined) {
+      ad.expires_at = req.body.expires_at ? String(req.body.expires_at).trim() : null;
+    }
+
+    ad.updated_at = new Date().toISOString();
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_AD_PLACEMENT",
+      category: "ads",
+      target: ad.id,
+      detail: `Memperbarui placement ads "${ad.title || ad.caption.slice(0, 48)}" (aktif=${ad.is_active}).`,
+    });
+    saas.savePlatformState();
+    bootstrapResponseCache.clear();
+    broadcastPlatformAdsToRooms("all");
+    res.json({ ad, ads: saas.adPlacements });
+  });
+
+  // Superpower Admin: delete 4:5 ad placement
+  app.delete("/api/platform-owner/ads/:id", (req, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+    const existing = saas.adPlacements.find((item) => item.id === req.params.id);
+    if (!existing) return res.status(404).json({ detail: "Placement ads tidak ditemukan." });
+    saas.adPlacements = saas.adPlacements.filter((item) => item.id !== req.params.id);
+    saas.adsMockupSeeded = true;
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "DELETE_AD_PLACEMENT",
+      category: "ads",
+      target: existing.id,
+      detail: `Menghapus placement ads "${existing.title || existing.caption.slice(0, 48)}".`,
+    });
+    saas.savePlatformState();
+    bootstrapResponseCache.clear();
+    broadcastPlatformAdsToRooms("all");
+    res.json({ success: true, ads: saas.adPlacements });
+  });
+
+  app.put("/api/platform-owner/maintenance", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const enabled = Boolean(req.body?.enabled);
+    const message = String(req.body?.message || saas.maintenanceConfig.message || "Platform sedang dalam mode pemeliharaan terjadwal.").trim().slice(0, 320);
+    saas.maintenanceConfig = {
+      enabled,
+      message,
+      updated_at: new Date().toISOString(),
+      updated_by: owner.email,
+    };
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: enabled ? "ENABLE_GLOBAL_MAINTENANCE" : "DISABLE_GLOBAL_MAINTENANCE",
+      category: "system",
+      target: "global_platform",
+      detail: enabled ? `Mengaktifkan Mode Maintenance Global: "${message}".` : "Menonaktifkan Mode Maintenance Global.",
+    });
+    saas.savePlatformState();
+    broadcastPlatformNoticesToRooms("all");
+    res.json({ maintenance: saas.maintenanceConfig });
+  });
+
+  app.get("/api/platform-owner/audit-logs", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const cat = String(req.query?.category || "").toLowerCase().trim();
+    const q = String(req.query?.q || "").toLowerCase().trim();
+    let logs = saas.auditLogs;
+    if (cat && cat !== "all") {
+      logs = logs.filter((l) => l.category === cat);
+    }
+    if (q) {
+      logs = logs.filter((l) =>
+        `${l.actor_email} ${l.action} ${l.target} ${l.detail}`.toLowerCase().includes(q)
+      );
+    }
+    res.json({ logs: logs.slice(0, 200), total: logs.length });
+  });
+
+  app.get("/api/platform-owner/system-health", async (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+
+    const mem = process.memoryUsage();
+    const wsByRoom: Record<string, number> = {};
+    let wsAuthenticated = 0;
+    let wsTotalOpen = 0;
+    wss.clients.forEach((client: any) => {
+      if (client.readyState !== WebSocket.OPEN) return;
+      wsTotalOpen += 1;
+      if (client.userId) wsAuthenticated += 1;
+      const rSlug = client._roomSlug || DEFAULT_ROOM_SLUG;
+      wsByRoom[rSlug] = (wsByRoom[rSlug] || 0) + 1;
+    });
+
+    const getDirStats = (dirPath: string) => {
+      try {
+        if (!fs.existsSync(dirPath)) return { files: 0, bytes: 0 };
+        const entries = fs.readdirSync(dirPath).filter((f) => !f.startsWith("."));
+        let bytes = 0;
+        for (const f of entries) {
+          try {
+            const st = fs.statSync(path.join(dirPath, f));
+            if (st.isFile()) bytes += st.size;
+          } catch {}
+        }
+        return { files: entries.length, bytes };
+      } catch {
+        return { files: 0, bytes: 0 };
+      }
+    };
+
+    const backupStats = getDirStats(path.join(__dirname, ".platform_backups"));
+    const uploadStats = getDirStats(UPLOADS_DIR);
+    const pgHealth = await checkPostgresHealth();
+
+    res.json({
+      uptime_seconds: Math.floor(process.uptime()),
+      booted_at: new Date(serverBootedAtMs).toISOString(),
+      node_version: process.version,
+      platform_arch: `${process.platform}/${process.arch}`,
+      memory: {
+        rss_mb: Number((mem.rss / (1024 * 1024)).toFixed(1)),
+        heap_used_mb: Number((mem.heapUsed / (1024 * 1024)).toFixed(1)),
+        heap_total_mb: Number((mem.heapTotal / (1024 * 1024)).toFixed(1)),
+        external_mb: Number((mem.external / (1024 * 1024)).toFixed(1)),
+      },
+      websocket: {
+        open_connections: wsTotalOpen,
+        authenticated_connections: wsAuthenticated,
+        per_room: wsByRoom,
+      },
+      postgres: pgHealth,
+      disk: {
+        backups_files: backupStats.files,
+        backups_kb: Number((backupStats.bytes / 1024).toFixed(1)),
+        uploads_files: uploadStats.files,
+        uploads_mb: Number((uploadStats.bytes / (1024 * 1024)).toFixed(2)),
+      },
+      security: {
+        chat_encryption: "AES-256-GCM",
+        owner_auth_mode: "google_oauth_only",
+        stealth_404_active: true,
+        pg_available: isPostgresAvailable(),
+      },
+    });
   });
 
   app.patch("/api/platform-owner/account/profile", (req, res) => {
@@ -24598,38 +26799,40 @@ async function startServer() {
     const { name, job_title, phone } = req.body || {};
     const out = saas.updateOwnerProfile(owner.email, { name, job_title, phone });
     if (!out.ok) return res.status(400).json({ detail: out.error });
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_OWNER_PROFILE",
+      category: "security",
+      target: owner.email,
+      detail: `Memperbarui profil owner (${out.owner?.name || owner.email}).`,
+    });
+    saas.savePlatformState();
     res.json({ owner: out.owner });
   });
 
   app.put("/api/platform-owner/account/password", (req, res) => {
     const owner = saas.verifyOwnerToken(req);
     if (!owner) return res.status(401).json({ detail: "Unauthorized" });
-    const { current_password, new_password, revoke_other_sessions } = req.body || {};
-    const out = saas.changeOwnerPassword(owner.email, {
-      current_password,
-      new_password,
-      revoke_other_sessions,
+    return res.status(403).json({
+      code: "PASSWORD_AUTH_DISABLED",
+      detail: "Pengaturan passkey/password telah dinonaktifkan. Autentikasi Platform Owner hanya menggunakan Google OAuth.",
     });
-    if (!out.ok) return res.status(400).json({ detail: out.error });
-    res.json({ token: out.token, owner: out.owner });
   });
 
   app.post("/api/platform-owner/account/reset-passkey", (req, res) => {
     const owner = saas.verifyOwnerToken(req);
     if (!owner) return res.status(401).json({ detail: "Unauthorized" });
-    const out = saas.resetOwnerPasskey(owner.email);
-    if (!out.ok) return res.status(400).json({ detail: out.error });
-    res.json({
-      generated_passkey: out.generated_passkey,
-      token: out.token,
-      owner: out.owner,
+    return res.status(403).json({
+      code: "PASSWORD_AUTH_DISABLED",
+      detail: "Reset passkey telah dinonaktifkan. Autentikasi Platform Owner hanya menggunakan Google OAuth.",
     });
   });
 
   app.post("/api/platform-owner/account/revoke-sessions", (req, res) => {
     const owner = saas.verifyOwnerToken(req);
     if (!owner) return res.status(401).json({ detail: "Unauthorized" });
-    const out = saas.revokeOwnerSessions(owner.email);
+    const targetEmail = String(req.body?.email || owner.email).toLowerCase().trim();
+    const out = saas.revokeOwnerSessions(targetEmail, owner.email);
     if (!out.ok) return res.status(400).json({ detail: out.error });
     res.json({ token: out.token, owner: out.owner });
   });
@@ -24647,7 +26850,7 @@ async function startServer() {
     const owner = saas.verifyOwnerToken(req);
     if (!owner) return res.status(401).json({ detail: "Unauthorized" });
     const { email: targetEmail, name: targetName } = req.body || {};
-    const out = saas.addPlatformOwnerAccount(targetEmail, targetName);
+    const out = saas.addPlatformOwnerAccount(targetEmail, targetName, owner.email);
     if (!out.ok) return res.status(400).json({ detail: out.error });
     res.json({ platform_owners: out.platform_owners });
   });
@@ -24728,7 +26931,7 @@ async function startServer() {
   // Setup Vite middleware for development
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true, hmr: false, ws: false },
+      server: { middlewareMode: true, hmr: false, ws: false, allowedHosts: true },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -24759,11 +26962,11 @@ async function startServer() {
   }
 
   const PORT = Number(process.env.PORT || 3000);
-  // Keep persistent HTTP connections warm behind Cloudflare / Cloud Run / Nginx reverse proxies (asliworkspace.tech)
+  // Keep persistent HTTP connections warm behind Cloudflare / Cloud Run / Nginx reverse proxies (aslispace.tech)
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`ASLI Workspace server running on port ${PORT}`);
+    console.log(`aslispace server running on port ${PORT}`);
     void ensurePostgresHydrated();
   });
 

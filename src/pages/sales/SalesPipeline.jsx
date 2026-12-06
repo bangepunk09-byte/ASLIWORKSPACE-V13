@@ -762,7 +762,7 @@ export default function SalesPipeline() {
     if (!dealObj?.id || dealObj.stage === nextStage) return;
     if (nextStage === "closed_lost" && !dealObj.lost_reason) {
       setSelectedDealId(dealObj.id);
-      toast.info(t("sales_info_closed_lost_reason_req", "Untuk memindahkan ke Closed Lost, mohon isi alasan batal di panel detail."));
+      toast.info(t("sales_info_closed_lost_reason_req", "Untuk memindahkan ke Loss Client, mohon isi alasan batal di panel detail."));
       return;
     }
     const prevStage = dealObj.stage;
@@ -2667,7 +2667,7 @@ export default function SalesPipeline() {
             <h2 className="text-sm font-extrabold text-ink">
               {t(
                 "sales_cycle_tab_title",
-                "Siklus Pendampingan Klien Aktif (Closed Won) & Jadwal Sapa Ulang (Closed Lost / Nurture)"
+                "Siklus Pendampingan Klien Aktif (Existing Client) & Jadwal Sapa Ulang (Loss Client / Nurture)"
               )}
             </h2>
             <p className="text-xs text-sub">

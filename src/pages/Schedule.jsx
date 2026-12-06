@@ -896,7 +896,7 @@ export default function Schedule() {
           const gcalRes = await createEvent(
             {
               summary: form.title,
-              description: `${form.description || ""}\n\nASLI Workspace Scheduled Meeting`.trim(),
+              description: `${form.description || ""}\n\naslispace Scheduled Meeting`.trim(),
               location: form.location || (form.location_type === "online" ? "Google Meet" : "Ruang Rapat Utama"),
               start: { dateTime: startIso, timeZone: "Asia/Jakarta" },
               end: { dateTime: endIso, timeZone: "Asia/Jakarta" },

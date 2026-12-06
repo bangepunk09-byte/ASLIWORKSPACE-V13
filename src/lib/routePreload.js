@@ -1,6 +1,7 @@
 import { api, fileUrl } from "./api";
 import { hydratePostsCache } from "./workspaceCaches";
 import { prewarmImages } from "./imagePreloader";
+import { OWNER_CONSOLE_PATH } from "./roomContext";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
 export const routeLoaders = {
@@ -23,7 +24,7 @@ export const routeLoaders = {
   "/settings": () => import("../pages/Settings"),
   "/onboarding": () => import("../pages/Onboarding"),
   "/setup": () => import("../pages/RoomSetupWizard"),
-  "/platform-owner": () => import("../pages/PlatformOwnerConsole"),
+  [OWNER_CONSOLE_PATH]: () => import("../pages/PlatformOwnerConsole"),
 };
 
 const prefetched = new Set();
@@ -138,6 +139,9 @@ let allRoutesPreloaded = false;
 export function preloadAllRoutes() {
   if (allRoutesPreloaded) return;
   allRoutesPreloaded = true;
+  if (import.meta.env.DEV) {
+    return;
+  }
   if (typeof navigator !== "undefined" && navigator.connection) {
     const conn = navigator.connection;
     if (conn.saveData || conn.effectiveType === "slow-2g" || conn.effectiveType === "2g") {
@@ -161,7 +165,6 @@ export function preloadAllRoutes() {
     "/archives",
     "/marketplace",
     "/people",
-    "/platform-owner",
   ];
   const BATCH_SIZE = 4;
   const runBatch = (idx) => {

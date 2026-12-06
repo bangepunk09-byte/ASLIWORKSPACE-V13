@@ -1026,7 +1026,7 @@ export default function SalesDashboardOverview({
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_active", "Deal Aktif")}</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_value", "Nilai Pipeline")}</th>
                 <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_stalled", "Tertahan SLA")}</th>
-                <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_won", "Closed Won")}</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_won", "Existing Client")}</th>
                 <th className="py-2.5 pl-3 pr-3 text-right whitespace-nowrap">{t("sales_dash_pic_col_winrate", "Win Rate")}</th>
               </tr>
             </thead>
@@ -1096,7 +1096,7 @@ export default function SalesDashboardOverview({
 
       {computed.lifecycleDeals.length === 0 ? (
         <p className="py-6 text-center text-xs text-sub">
-          {t("sales_dash_lifecycle_empty", "Belum ada klien Closed Won yang masuk siklus retensi & upsell.")}
+          {t("sales_dash_lifecycle_empty", "Belum ada klien Existing Client yang masuk siklus retensi & upsell.")}
         </p>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
@@ -1206,6 +1206,19 @@ export default function SalesDashboardOverview({
             deal={selectedDealId ? selectedDeal : null}
             directory={directory}
             customBottlenecks={overview?.settings?.custom_bottlenecks || []}
+            onCustomBottlenecksChanged={(nextCustom) => {
+              setOverview((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      settings: {
+                        ...(prev.settings || {}),
+                        custom_bottlenecks: nextCustom,
+                      },
+                    }
+                  : prev
+              );
+            }}
             me={me}
             canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
             onClose={() => {

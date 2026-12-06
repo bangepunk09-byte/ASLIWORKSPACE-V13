@@ -43,7 +43,7 @@ const STICKY_THEMES = {
   },
   rose: {
     card: "bg-rose-50/90 border-rose-200/90 dark:bg-rose-950/35 dark:border-rose-800/70",
-    topBar: "#F43F5E",
+    topBar: "#FF5364",
     badge: "bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200",
     barFill: "bg-rose-500",
     checkBg: "bg-rose-500 border-rose-500 text-white",

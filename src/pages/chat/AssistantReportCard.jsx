@@ -70,7 +70,7 @@ function dedupeRoleDivision(raw = "") {
 
 /**
  * Safely collapses exact duplicate pairs like "Sales · Sales" -> "Sales"
- * without altering normal structured subtitles like "ASLI WORKSPACE · 29 Nov 2026".
+ * without altering normal structured subtitles like "aslispace · 29 Nov 2026".
  */
 function collapseDuplicateSubtitle(raw = "") {
   const s = String(raw || "").trim();

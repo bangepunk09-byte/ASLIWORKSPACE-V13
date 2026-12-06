@@ -614,6 +614,51 @@ function buildChunksFromBackup(backupPayload: any): PreparedChunk[] {
   const data = backupPayload?.data || {};
   const chunks: PreparedChunk[] = [];
 
+  // Privacy guard: never mirror private 1-on-1 DMs, private Asli Assistant chats,
+  // personal Google Calendar synced events, or secret user preferences into shared Firestore docs
+  const rawConversations = Array.isArray(data.conversations) ? data.conversations : [];
+  const privateConvIds = new Set<string>();
+  const sharedConversations = rawConversations.filter((c: any) => {
+    if (!c || !c.id) return false;
+    const cid = String(c.id);
+    if (c.type === 'dm' || cid.startsWith('conv_circle_') || cid.startsWith('dm_')) {
+      privateConvIds.add(cid);
+      return false;
+    }
+    return true;
+  });
+  const sharedMessages = (Array.isArray(data.messages) ? data.messages : []).filter((m: any) => {
+    if (!m) return false;
+    const cid = String(m.conversation_id || '');
+    if (!cid || privateConvIds.has(cid) || cid.startsWith('conv_circle_') || cid.startsWith('dm_')) {
+      return false;
+    }
+    return true;
+  });
+  const sharedMeetings = (Array.isArray(data.meetings) ? data.meetings : []).filter((m: any) => {
+    if (!m) return false;
+    if (m.is_gcal || m.sync_source === 'gcal_oauth' || m.sync_source === 'gcal_ics') {
+      return false;
+    }
+    return true;
+  });
+  const sanitizedUsers = (Array.isArray(data.users) ? data.users : []).map((u: any) => {
+    if (!u || typeof u !== 'object') return u;
+    const {
+      password: _pw,
+      password_hash: _pwh,
+      google_access_token: _gat,
+      google_refresh_token: _grt,
+      gcal_token: _gt,
+      gcal_ics_url: _giu,
+      gcal_ics_url_enc: _giue,
+      recovery_key: _rk,
+      recovery_key_enc: _rke,
+      ...safeUser
+    } = u;
+    return safeUser;
+  });
+
   chunks.push({
     chunkId: 'core_0',
     section: 'core',
@@ -637,23 +682,23 @@ function buildChunksFromBackup(backupPayload: any): PreparedChunk[] {
     }) as Record<string, unknown>,
   });
 
-  chunks.push(...splitArrayIntoChunks('users', 'users', data.users || []));
+  chunks.push(...splitArrayIntoChunks('users', 'users', sanitizedUsers));
   chunks.push(...splitArrayIntoChunks('users', 'access_requests', data.access_requests || []));
   chunks.push(...splitArrayIntoChunks('users', 'invitations', data.invitations || []));
   chunks.push(...splitArrayIntoChunks('tasks', 'tasks', data.tasks || []));
   chunks.push(...splitArrayIntoChunks('tasks', 'projects', data.projects || []));
   chunks.push(...splitArrayIntoChunks('tasks', 'reminders', data.reminders || []));
   chunks.push(...splitArrayIntoChunks('tasks', 'task_automations', data.task_automations || []));
-  chunks.push(...splitArrayIntoChunks('conversations', 'conversations', data.conversations || []));
+  chunks.push(...splitArrayIntoChunks('conversations', 'conversations', sharedConversations));
   chunks.push(...splitArrayIntoChunks('conversations', 'groups', data.groups || []));
   chunks.push(...splitArrayIntoChunks('conversations', 'polls', data.polls || []));
-  chunks.push(...splitArrayIntoChunks('messages', 'messages', data.messages || []));
+  chunks.push(...splitArrayIntoChunks('messages', 'messages', sharedMessages));
   chunks.push(...splitArrayIntoChunks('posts', 'posts', data.posts || []));
   chunks.push(
     ...splitArrayIntoChunks('extra', 'notifications', data.notifications || []),
     ...splitArrayIntoChunks('extra', 'activity', data.activity || []),
     ...splitArrayIntoChunks('extra', 'audit_logs', data.audit_logs || []),
-    ...splitArrayIntoChunks('extra', 'meetings', data.meetings || []),
+    ...splitArrayIntoChunks('extra', 'meetings', sharedMeetings),
     ...splitArrayIntoChunks('extra', 'circle_notes', data.circle_notes || []),
     ...splitArrayIntoChunks('extra', 'marketplace_listings', data.marketplace_listings || []),
     ...splitArrayIntoChunks('extra', 'marketplace_orders', data.marketplace_orders || []),
@@ -964,7 +1009,7 @@ export async function saveBackupToFirestore(backupPayload: any, customLabel?: st
   const rawSummary = backupPayload?.summary || computePayloadSummary(backupPayload);
   const summary = (sanitizeFirestoreValue(rawSummary) || {}) as Record<string, unknown>;
   const label = (customLabel || `Backup ${new Date().toLocaleString('id-ID')}`).slice(0, 120);
-  const workspaceName = String(backupPayload?.workspace_name || 'ASLI Workspace').slice(0, 120);
+  const workspaceName = String(backupPayload?.workspace_name || 'aslispace').slice(0, 120);
 
   const backupDocPath = `workspaceBackups/${backupId}`;
   await guardedFirestoreWrite(
@@ -1047,7 +1092,7 @@ function mapBackupDocToRecord(id: string, data: any): CloudBackupRecord {
     id,
     ownerUid: String(data.ownerUid || ''),
     ownerEmail: String(data.ownerEmail || ''),
-    workspaceName: String(data.workspaceName || 'ASLI Workspace'),
+    workspaceName: String(data.workspaceName || 'aslispace'),
     label: String(data.label || id),
     version: Number(data.version || 2),
     chunkCount: Number(data.chunkCount || 0),
@@ -1171,7 +1216,7 @@ export async function saveLiveSyncToFirestore(
     const primaryLabel = teamEligible
       ? '[Live Sync Tim] Data Workspace Bersama'
       : '[Auto Live Sync] Data Workspace Terkini';
-    const workspaceName = String(payloadToSave?.workspace_name || 'ASLI Workspace').slice(0, 120);
+    const workspaceName = String(payloadToSave?.workspace_name || 'aslispace').slice(0, 120);
 
     let existingHeaderData: any = null;
     try {
@@ -1426,10 +1471,10 @@ async function loadBackupFromFirestoreOptional(
   }
 
   return {
-    app: 'ASLI Workspace',
+    app: 'aslispace',
     version: headerData.version || 2,
     revision: Number(headerData.revision ?? reconstructedData.revision ?? 0),
-    workspace_name: headerData.workspaceName || 'ASLI Workspace',
+    workspace_name: headerData.workspaceName || 'aslispace',
     summary: headerData.summary || {},
     data: reconstructedData,
     uploaded_files_base64: uploadedFilesBase64,

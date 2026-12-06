@@ -256,7 +256,7 @@ export function AppProvider({ children }) {
       if (rid !== DEFAULT_ROOM_SLUG) return [];
     } catch {}
     return [
-      { id: "lbl_asliri", name: "ASLI RI", color: "#EF4444" },
+      { id: "lbl_asliri", name: "ASLI RI", color: "#FF5364" },
       { id: "lbl_tixfly", name: "TIXFLY", color: "#8B5CF6" },
       { id: "lbl_internal", name: "INTERNAL", color: "#1E293B" }
     ];
@@ -307,6 +307,16 @@ export function AppProvider({ children }) {
     } catch {}
     return INITIAL_UNITS;
   });
+  const [platformNotices, setPlatformNotices] = useState({
+    announcements: [],
+    maintenance: { enabled: false, scope: null, message: "" },
+    ads: [],
+  });
+  const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState([]);
+  const dismissPlatformAnnouncement = useCallback((id) => {
+    if (!id) return;
+    setDismissedAnnouncementIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }, []);
   const subs = useRef(new Set());
   const sock = useRef(null);
   /** @type {import("react").MutableRefObject<((force?: boolean) => Promise<void>) | null>} */
@@ -748,6 +758,17 @@ export function AppProvider({ children }) {
         if (typeof bootData.can_access_archives === "boolean") {
           setServerCanAccessArchives(bootData.can_access_archives);
         }
+        if (bootData.platform_notices && typeof bootData.platform_notices === "object") {
+          setPlatformNotices((prev) => ({
+            announcements: Array.isArray(bootData.platform_notices.announcements)
+              ? bootData.platform_notices.announcements
+              : prev.announcements || [],
+            maintenance: bootData.platform_notices.maintenance || prev.maintenance || { enabled: false, scope: null, message: "" },
+            ads: Array.isArray(bootData.platform_notices.ads)
+              ? bootData.platform_notices.ads
+              : prev.ads || [],
+          }));
+        }
         recordBootstrapDashboardData(currentUid, bootData);
         subs.current.forEach((fn) =>
           fn({
@@ -821,6 +842,17 @@ export function AppProvider({ children }) {
       }
       if (Array.isArray(data.drive_shortcuts)) {
         setCachedDriveShortcuts(data.drive_shortcuts);
+      }
+      if (data.platform_notices && typeof data.platform_notices === "object") {
+        setPlatformNotices((prev) => ({
+          announcements: Array.isArray(data.platform_notices.announcements)
+            ? data.platform_notices.announcements
+            : prev.announcements || [],
+          maintenance: data.platform_notices.maintenance || prev.maintenance || { enabled: false, scope: null, message: "" },
+          ads: Array.isArray(data.platform_notices.ads)
+            ? data.platform_notices.ads
+            : prev.ads || [],
+        }));
       }
       scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs", rid), mergedPrefs);
     } catch (err) {
@@ -990,8 +1022,11 @@ export function AppProvider({ children }) {
     }
   }, [me?.user_id, session?.token, loadAll]);
 
-  // Reactive Cloud Firestore sync status + automatic persistent mirror (deferred after first paint so 556KB Firebase SDK never delays Dashboard boot)
+  // Reactive Cloud Firestore sync status + automatic persistent mirror (deferred after first paint & only when authenticated)
   useEffect(() => {
+    if (!me?.user_id) {
+      return undefined;
+    }
     let cancelled = false;
     let fbSyncTimer = null;
     let unsubStatus = null;
@@ -1029,16 +1064,6 @@ export function AppProvider({ children }) {
         attachFirebaseListeners();
       }
     }, 2400);
-
-    if (!me?.user_id) {
-      return () => {
-        cancelled = true;
-        clearTimeout(bootDeferTimer);
-        if (fbSyncTimer) clearTimeout(fbSyncTimer);
-        unsubStatus?.();
-        unsubFb?.();
-      };
-    }
 
     const intervalId = setInterval(() => {
       loadPersistentMirror()
@@ -1598,6 +1623,35 @@ export function AppProvider({ children }) {
           if (evt.data?.marketplace_enabled !== undefined) {
             prefetchMarketplaceStateLazy(me?.user_id);
           }
+        }
+        if (evt.type === "platform:announcements") {
+          setPlatformNotices((prev) => ({
+            ...prev,
+            announcements: Array.isArray(evt.data) ? evt.data : [],
+          }));
+        }
+        if (evt.type === "platform:maintenance") {
+          setPlatformNotices((prev) => ({
+            ...prev,
+            maintenance: evt.data || { enabled: false, scope: null, message: "" },
+          }));
+        }
+        if (evt.type === "platform:ads") {
+          setPlatformNotices((prev) => ({
+            ...prev,
+            ads: Array.isArray(evt.data) ? evt.data : [],
+          }));
+        }
+        if (evt.type === "user:force_logout") {
+          const curMe = meRef.current;
+          const targetUid = String(evt.user_id || "").trim();
+          if (curMe && targetUid && curMe.user_id === targetUid) {
+            invalidateApiGetCache();
+            clearChatCache();
+            setSession(null);
+            toast.error(evt.reason || "Sesi login Anda dicabut. Silakan masuk kembali.");
+          }
+          return;
         }
         if (evt.type === "user:removed") {
           const curMe = meRef.current;
@@ -2214,8 +2268,11 @@ export function AppProvider({ children }) {
       gpsStatus,
       gpsActivating,
       activateLiveGpsNow,
+      platformNotices,
+      dismissedAnnouncementIds,
+      dismissPlatformAnnouncement,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

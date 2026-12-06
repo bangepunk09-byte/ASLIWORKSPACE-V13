@@ -321,7 +321,7 @@ export default function RoomSetupWizard() {
             className="text-3xl sm:text-4xl lg:text-[42px] font-extrabold tracking-tight text-ink leading-tight animate-oobe-welcome"
             data-testid="room-welcome-heading"
           >
-            {tr("onb_setup_welcome_title", "Welcome to ASLIWORKSPACE")}{" "}
+            {tr("onb_setup_welcome_title", "Welcome to aslispace")}{" "}
             <span className="inline-block" aria-hidden="true" title={seasonalTheme?.name || undefined}>
               {seasonalTheme?.emoji || "👋"}
             </span>
@@ -379,7 +379,7 @@ export default function RoomSetupWizard() {
           <Logo size={36} ws={ws} />
           <div className="min-w-0">
             <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-              ASLIWORKSPACE · {canConfigureWorkspaceModules ? tr("onb_setup_header_new_room", "Setup Room Baru") : tr("onb_setup_header_personal", "Personalisasi Akun")}
+              aslispace · {canConfigureWorkspaceModules ? tr("onb_setup_header_new_room", "Setup Room Baru") : tr("onb_setup_header_personal", "Personalisasi Akun")}
             </p>
             <p className="truncate text-sm font-extrabold text-ink">
               {ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}

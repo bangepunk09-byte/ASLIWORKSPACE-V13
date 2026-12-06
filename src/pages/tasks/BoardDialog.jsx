@@ -7,7 +7,7 @@ import { Avatar } from "../../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 
-const COLORS = ["#F87171", "#FB923C", "#FACC15", "#4ADE80", "#60A5FA", "#A78BFA", "#F472B6", "#2DD4BF"];
+const COLORS = ["#FF5364", "#FB923C", "#FACC15", "#4ADE80", "#60A5FA", "#A78BFA", "#F472B6", "#2DD4BF"];
 
 export default function BoardDialog({ board, onClose, onSaved }) {
   const { users, me, isAdmin, t } = useApp();
@@ -55,10 +55,10 @@ export default function BoardDialog({ board, onClose, onSaved }) {
         (u.department || "").toLowerCase().includes(q.toLowerCase()))
   );
 
-  const isOfficialDiv = Boolean(board?.id && String(board.id).startsWith("brd_div_"));
   const isProtectedSales = Boolean(
     board?.is_protected || board?.id === "board_sales_pipeline" || board?.system_key === "sales_pipeline"
   );
+  const isOfficialDiv = Boolean((board?.id && String(board.id).startsWith("brd_div_")) || isProtectedSales);
   const canDeleteBoard = Boolean(
     board?.id && !isOfficialDiv && !isProtectedSales && (isAdmin || board.created_by === me?.user_id)
   );
@@ -261,13 +261,13 @@ export default function BoardDialog({ board, onClose, onSaved }) {
         <div className="mt-4 flex items-center justify-between gap-3 pt-4 border-t">
           {canDeleteBoard ? (
             confirmDelete ? (
-              <div className="flex items-center gap-1.5 bg-rose-50 dark:bg-rose-950/30 p-1 rounded-xl">
-                <span className="text-xs text-rose-600 font-bold px-1">{t("board_delete_confirm_q", "Yakin hapus?")}</span>
+              <div className="flex items-center gap-1.5 bg-[#FF5364]/10 p-1 rounded-full">
+                <span className="text-xs text-[#FF5364] font-bold px-2">{t("board_delete_confirm_q", "Yakin hapus?")}</span>
                 <button
                   type="button"
                   onClick={del}
                   disabled={busy}
-                  className="rounded-full bg-rose-500 px-3 py-1 text-xs font-semibold text-white hover:bg-rose-600 disabled:opacity-50"
+                  className="btn-accent h-8 rounded-full bg-[#FF5364] px-3 text-xs font-semibold text-white hover:bg-[#e64454] disabled:opacity-50 cursor-pointer"
                   data-testid="board-delete-confirm"
                 >
                   {t("board_delete_confirm_yes", "Ya")}
@@ -275,7 +275,7 @@ export default function BoardDialog({ board, onClose, onSaved }) {
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(false)}
-                  className="rounded-full border bg-surface px-3 py-1 text-xs font-semibold hover:bg-surface2"
+                  className="btn-ghost h-8 rounded-full border bg-surface px-3 text-xs font-semibold hover:bg-surface2 cursor-pointer"
                 >
                   {t("board_delete_confirm_cancel", "Batal")}
                 </button>
@@ -285,7 +285,7 @@ export default function BoardDialog({ board, onClose, onSaved }) {
                 type="button"
                 onClick={() => setConfirmDelete(true)}
                 disabled={busy}
-                className="btn-ghost flex h-11 items-center gap-1.5 rounded-full border px-4 text-xs font-semibold text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/20 disabled:opacity-50"
+                className="btn-ghost flex h-11 items-center gap-1.5 rounded-full border border-[#FF5364]/35 px-4 text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/10 disabled:opacity-50 cursor-pointer"
                 data-testid="board-delete-btn"
               >
                 <Trash2 size={14} /> {t("board_delete_btn", "Hapus")}

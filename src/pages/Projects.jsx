@@ -250,7 +250,7 @@ function projectsCacheKey(uid) {
 function readCachedProjects(uid) {
   if (!uid) return [];
   if (GLOBAL_PROJECTS_CACHE_UID === uid && Array.isArray(GLOBAL_PROJECTS_CACHE)) {
-    return GLOBAL_PROJECTS_CACHE;
+    return GLOBAL_PROJECTS_CACHE.filter((p) => !isProtectedSalesPipelineProject(p));
   }
   try {
     const key = projectsCacheKey(uid);
@@ -258,9 +258,10 @@ function readCachedProjects(uid) {
     if (cached) {
       const parsed = JSON.parse(cached);
       if (Array.isArray(parsed)) {
-        GLOBAL_PROJECTS_CACHE = parsed;
+        const clean = parsed.filter((p) => !isProtectedSalesPipelineProject(p));
+        GLOBAL_PROJECTS_CACHE = clean;
         GLOBAL_PROJECTS_CACHE_UID = uid;
-        return parsed;
+        return clean;
       }
     }
   } catch {}
@@ -455,8 +456,9 @@ export default function Projects() {
   const fetchProjects = () => {
     api.get("/projects").then((r) => {
       if (Array.isArray(r.data)) {
-        setList(r.data);
-        writeCachedProjects(uid, r.data);
+        const clean = r.data.filter((p) => !isProtectedSalesPipelineProject(p));
+        setList(clean);
+        writeCachedProjects(uid, clean);
       }
     }).catch(() => {});
   };

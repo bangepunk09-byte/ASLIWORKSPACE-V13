@@ -734,7 +734,7 @@ function buildOfferingEmailHtml(opts: {
         <table role="presentation" width="620" cellspacing="0" cellpadding="0" style="max-width:620px;width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;overflow:hidden;">
           <tr>
             <td style="padding:26px 32px 18px;border-bottom:1px solid #f1f5f9;">
-              <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#e11d48;">OFFICIAL OFFERING LETTER</div>
+              <div style="font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#FF5364;">OFFICIAL OFFERING LETTER</div>
               <h1 style="margin:6px 0 4px;font-size:21px;line-height:1.3;color:#0f172a;">Penawaran Kerja — ${escapeHtml(opts.position)}</h1>
               <p style="margin:0;font-size:13px;color:#475569;">${escapeHtml(opts.workspaceName)} · Divisi ${escapeHtml(opts.department || "Umum")}</p>
             </td>
@@ -773,7 +773,7 @@ function buildOfferingEmailHtml(opts: {
                       ${opts.validUntil ? `
                       <tr>
                         <td style="padding:3px 0;font-size:13px;color:#475569;">Batas Waktu Respon</td>
-                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#e11d48;">${escapeHtml(formatShortDateServer(opts.validUntil))}</td>
+                        <td align="right" style="padding:3px 0;font-size:13px;font-weight:700;color:#FF5364;">${escapeHtml(formatShortDateServer(opts.validUntil))}</td>
                       </tr>` : ""}
                     </table>
                   </td>
@@ -797,7 +797,7 @@ function buildOfferingEmailHtml(opts: {
                       </tr>` : ""}
                       <tr>
                         <td style="padding:10px 0 4px;border-top:1px solid #cbd5e1;font-size:14px;font-weight:700;color:#0f172a;">Total Paket Bulanan</td>
-                        <td align="right" style="padding:10px 0 4px;border-top:1px solid #cbd5e1;font-size:17px;font-weight:800;color:#e11d48;font-variant-numeric:tabular-nums;">${escapeHtml(formatRupiahServer(opts.totalMonthly))}</td>
+                        <td align="right" style="padding:10px 0 4px;border-top:1px solid #cbd5e1;font-size:17px;font-weight:800;color:#FF5364;font-variant-numeric:tabular-nums;">${escapeHtml(formatRupiahServer(opts.totalMonthly))}</td>
                       </tr>
                       <tr>
                         <td style="padding:2px 0 0;font-size:12px;color:#64748b;">Estimasi Tahunan (13x termasuk THR)</td>
@@ -1916,7 +1916,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       return res.status(400).json({ detail: "Email calon karyawan belum valid atau kosong." });
     }
 
-    const wsName = String(db.workspace?.name || "ASLI Workspace").trim();
+    const wsName = String(db.workspace?.name || "aslispace").trim();
     const empLabelMap: Record<string, string> = {
       "Full-time": "Penuh Waktu",
       "Part-time": "Paruh Waktu",
@@ -2066,7 +2066,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     );
 
     res.json({
-      workspace_name: db.workspace?.name || "ASLI Workspace",
+      workspace_name: db.workspace?.name || "aslispace",
       workspace_logo_file_id: db.workspace?.logo_file_id || null,
       custom_copywriting: db.workspace?.custom_copywriting || {},
       candidate_name: offering.candidate_name,

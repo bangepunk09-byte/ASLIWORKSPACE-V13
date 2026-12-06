@@ -77,7 +77,7 @@ export default function PublicOfferingPage() {
         const copyMap = d.custom_copywriting || d.workspace?.custom_copywriting || {};
         setCustomCopy(copyMap && typeof copyMap === "object" ? copyMap : {});
         setOffering(off);
-        setWorkspace(d.workspace || { name: d.workspace_name || "ASLI Workspace" });
+        setWorkspace(d.workspace || { name: d.workspace_name || "aslispace" });
         setSimAmount(
           Number(off?.total_monthly_salary || off?.offered_total_salary || off?.offered_base_salary || 0)
         );
@@ -213,7 +213,7 @@ export default function PublicOfferingPage() {
           <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
             <div>
               <p className="text-[11px] font-bold uppercase tracking-widest text-rose-600">
-                {workspace?.brand_name || workspace?.name || "ASLI Workspace"} · {tr("hr_pub_offer_eyebrow", "Offering Letter")}
+                {workspace?.brand_name || workspace?.name || "aslispace"} · {tr("hr_pub_offer_eyebrow", "Offering Letter")}
               </p>
               <h1 className="mt-1.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
                 {tr("hr_pub_offer_greeting", "Halo,")} {offering.candidate_name}

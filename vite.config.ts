@@ -22,8 +22,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'ASLI Workspace',
-          short_name: 'ASLI',
+          name: 'aslispace',
+          short_name: 'aslispace',
           description:
             'Enterprise collaboration portal with Google Auth, Calendar, and Drive integration.',
           theme_color: '#ffffff',
@@ -165,6 +165,41 @@ export default defineConfig(() => {
         },
       }),
     ],
+    optimizeDeps: {
+      include: [
+        'react',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
+        'react-dom',
+        'react-dom/client',
+        'react-router-dom',
+        'lucide-react',
+        'axios',
+        'clsx',
+        'tailwind-merge',
+        'class-variance-authority',
+        'date-fns',
+        'date-fns/locale',
+        'dayjs',
+        'dompurify',
+        'firebase/app',
+        'firebase/auth',
+        'firebase/firestore',
+        'recharts',
+        '@radix-ui/react-checkbox',
+        '@radix-ui/react-context-menu',
+        '@radix-ui/react-dialog',
+        '@radix-ui/react-dropdown-menu',
+        '@radix-ui/react-popover',
+        '@radix-ui/react-scroll-area',
+        '@radix-ui/react-select',
+        '@radix-ui/react-separator',
+        '@radix-ui/react-slot',
+        '@radix-ui/react-switch',
+        '@radix-ui/react-tabs',
+        '@radix-ui/react-tooltip',
+      ],
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, 'src'),
@@ -216,6 +251,7 @@ export default defineConfig(() => {
       },
     },
     server: {
+      allowedHosts: true,
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

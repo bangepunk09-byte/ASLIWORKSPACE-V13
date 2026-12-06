@@ -2,11 +2,19 @@ import { AsyncLocalStorage } from "async_hooks";
 import crypto from "crypto";
 import fs from "fs";
 import path from "path";
-import { hashPassword, verifyPassword, signSessionToken, verifySessionToken, validatePasswordPolicy } from "./security.js";
+import {
+  signSessionToken,
+  verifySessionToken,
+  encryptDbSensitiveSnapshot,
+  decryptDbSensitiveInPlace,
+} from "./security.js";
 
 export const DEFAULT_ROOM_SLUG = "asli-workspace";
-export const PLATFORM_OWNER_DEFAULT_EMAIL = "owner@asliworkspace.id";
-export const PLATFORM_OWNER_DEFAULT_PASS = "AsliOwner2026!";
+export const LEGACY_REMOVED_OWNER_EMAIL = "owner@asliworkspace.id";
+export const INITIAL_PLATFORM_OWNER_EMAILS = [
+  { email: "saeful.rohman@asliri.id", name: "Saeful Rohman" },
+  { email: "bangepunk09@gmail.com", name: "Bang Epunk" },
+];
 
 export interface SaaSPlan {
   id: string;
@@ -36,12 +44,68 @@ export interface RoomMeta {
   created_at: string;
   last_active_at: string;
   expires_at?: string;
+  max_members_override?: number | null;
+  storage_mb_override?: number | null;
+  maintenance_mode?: boolean;
+  maintenance_message?: string;
   telemetry: {
     req_24h: number;
     errors_4xx: number;
     errors_5xx: number;
     last_request_at: string;
   };
+}
+
+export interface PlatformAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  severity: "info" | "warning" | "maintenance";
+  target_scope: "all" | "selected" | "rooms";
+  target_slugs: string[];
+  is_active: boolean;
+  created_by: string;
+  created_at: string;
+  expires_at?: string | null;
+}
+
+export interface GlobalMaintenanceConfig {
+  enabled: boolean;
+  message: string;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export interface PlatformAdPlacement {
+  id: string;
+  placement: "beranda_sidebar";
+  title: string;
+  caption: string;
+  sponsor_label: string;
+  cta_label: string;
+  cta_url: string;
+  image_url: string;
+  image_file_id?: string | null;
+  aspect_ratio: "4:5";
+  target_scope: "all" | "selected";
+  target_slugs: string[];
+  is_active: boolean;
+  priority: number;
+  expires_at?: string | null;
+  clicks: number;
+  created_by: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface PlatformAuditEntry {
+  id: string;
+  timestamp: string;
+  actor_email: string;
+  action: string;
+  category: "auth" | "room" | "user" | "billing" | "security" | "broadcast" | "ads" | "system";
+  target: string;
+  detail: string;
 }
 
 export interface SaaSTransaction {
@@ -298,16 +362,21 @@ export function createFreshRoomDb(params: {
       : [];
 
   const boardPalette = ["#10B981", "#F59E0B", "#06B6D4", "#14B8A6", "#6366F1", "#F97316", "#EC4899"];
-  const boards = cleanDivisions.map((d, idx) => ({
-    id: `brd_div_${d.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
-    name: d,
-    department: d,
-    color: boardPalette[idx % boardPalette.length],
-    board_type: "department",
-    is_collaborative: false,
-    invited_member_ids: [],
-    member_ids: [],
-  }));
+  const boards = cleanDivisions.map((d, idx) => {
+    const slug = d.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const isSales = slug === "sales";
+    return {
+      id: isSales ? "board_sales_pipeline" : `brd_div_${slug}`,
+      name: isSales ? "Sales Pipeline" : d,
+      department: d,
+      color: isSales ? "#FF5364" : boardPalette[idx % boardPalette.length],
+      board_type: "department",
+      is_collaborative: false,
+      ...(isSales ? { system_key: "sales_pipeline", is_protected: true } : {}),
+      invited_member_ids: [],
+      member_ids: [],
+    };
+  });
 
   const orgUnits = cleanDivisions.map((d, idx) => ({
     id: `unit_${d.toLowerCase().replace(/[^a-z0-9]+/g, "_")}`,
@@ -335,7 +404,7 @@ export function createFreshRoomDb(params: {
     workspace: {
       id: `ws_${params.slug}`,
       slug: params.slug,
-      app_name: "ASLIWORKSPACE",
+      app_name: "aslispace",
       name: params.workspaceName,
       brand_name: params.workspaceName,
       assistant_name: "Asli",
@@ -359,6 +428,7 @@ export function createFreshRoomDb(params: {
       hr_enabled: true,
       sales_enabled: true,
       marketplace_enabled: true,
+      asli_assistant_enabled: true,
       onboarding_setup_completed: false,
       marketplace_seeded: true,
       marketplace_config: {
@@ -403,8 +473,8 @@ export function createFreshRoomDb(params: {
         is_demo: false,
         is_bot: true,
         status: "active",
-        avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364",
-        picture: "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364",
+        avatar: "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364",
+        picture: "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364",
       },
     ],
     labels: [],
@@ -493,37 +563,36 @@ export class SaaSPlatformManager {
     email: string;
     name: string;
     role: "superpower_admin";
-    password_hash?: string;
     token_version?: number;
     job_title?: string;
     phone?: string;
     updated_at?: string;
     last_login_at?: string;
-    password_updated_at?: string;
   }> = [
     {
-      email: PLATFORM_OWNER_DEFAULT_EMAIL,
-      name: "Superpower Admin",
-      role: "superpower_admin",
-      job_title: "Superpower Platform Owner",
-      token_version: 1,
-      password_hash: hashPassword(PLATFORM_OWNER_DEFAULT_PASS),
-    },
-    {
-      email: "be.creativestudio21@gmail.com",
-      name: "Platform Owner",
-      role: "superpower_admin",
-      job_title: "Superpower Platform Owner",
-      token_version: 1,
-    },
-    {
-      email: "saeful@asliri.id",
+      email: "saeful.rohman@asliri.id",
       name: "Saeful Rohman",
       role: "superpower_admin",
       job_title: "Superpower Platform Owner",
       token_version: 1,
     },
+    {
+      email: "bangepunk09@gmail.com",
+      name: "Bang Epunk",
+      role: "superpower_admin",
+      job_title: "Superpower Platform Owner",
+      token_version: 1,
+    },
   ];
+  ownerMigrationV2Applied = false;
+  announcements: PlatformAnnouncement[] = [];
+  adPlacements: PlatformAdPlacement[] = [];
+  adsMockupSeeded = false;
+  maintenanceConfig: GlobalMaintenanceConfig = {
+    enabled: false,
+    message: "Sistem sedang menjalani pemeliharaan terjadwal. Beberapa fitur penulisan data sementara dibatasi.",
+  };
+  auditLogs: PlatformAuditEntry[] = [];
   snapshots: PlatformSnapshot[] = [];
   minuteTelemetryBuckets = new Map<number, { requests: number; errors_4xx: number; errors_5xx: number; online_users: number }>();
   hourTelemetryBuckets = new Map<number, { requests: number; errors_4xx: number; errors_5xx: number; online_users: number }>();
@@ -538,10 +607,152 @@ export class SaaSPlatformManager {
     this.hadExistingLocalStateOnBoot = fs.existsSync(this.platformStateFile);
     this.roomDbs.set(DEFAULT_ROOM_SLUG, defaultDb);
     this.loadPlatformState();
+    const migrated = this.applyGoogleOnlyOwnerMigrationIfNeeded();
+    const seededAds = this.ensureDefaultAdMockupSeeded();
     this.ensureDefaultRoomSeed();
-    if (!fs.existsSync(this.platformStateFile)) {
+    if (!fs.existsSync(this.platformStateFile) || migrated || seededAds) {
       this.savePlatformState();
     }
+  }
+
+  private ensureDefaultAdMockupSeeded(): boolean {
+    if (this.adsMockupSeeded || this.adPlacements.length > 0) {
+      let changed = false;
+      if (!this.adsMockupSeeded) {
+        this.adsMockupSeeded = true;
+        changed = true;
+      }
+      // Upgrade initial system-seeded mockup label & default CTA URL
+      const defaultMock = this.adPlacements.find(
+        (ad) => ad && ad.id === "ad_beranda_mockup_1" && ad.created_by === "system"
+      );
+      if (defaultMock) {
+        if (defaultMock.sponsor_label === "Sponsored") {
+          defaultMock.sponsor_label = "Sorotan";
+          changed = true;
+        }
+        if (!defaultMock.cta_url || defaultMock.cta_url === "https://asliworkspace.tech") {
+          defaultMock.cta_url = "https://aslispace.tech";
+          defaultMock.cta_label = defaultMock.cta_label || "Pelajari Selengkapnya";
+          changed = true;
+        }
+      }
+      return changed;
+    }
+    this.adPlacements = [
+      {
+        id: "ad_beranda_mockup_1",
+        placement: "beranda_sidebar",
+        title: "Kolaborasi Tim Lebih Terarah",
+        caption:
+          "Ruang placement vertikal 4:5 tepat di bawah Topik & Diskusi Hangat. Superpower Admin dapat mengganti visual (JPG, PNG, WebP, GIF), caption, tombol CTA, serta target room kapan saja melalui Platform Owner Console.",
+        sponsor_label: "Sorotan",
+        cta_label: "Pelajari Selengkapnya",
+        cta_url: "https://aslispace.tech",
+        image_url: "__default_mockup__",
+        image_file_id: null,
+        aspect_ratio: "4:5",
+        target_scope: "all",
+        target_slugs: [],
+        is_active: true,
+        priority: 10,
+        expires_at: null,
+        clicks: 0,
+        created_by: "system",
+        created_at: new Date().toISOString(),
+      },
+    ];
+    this.adsMockupSeeded = true;
+    return true;
+  }
+
+  private sanitizeOwnersListInPlace() {
+    const seen = new Set<string>();
+    const cleaned: typeof this.platformOwners = [];
+    for (const raw of this.platformOwners || []) {
+      const email = String(raw?.email || "").toLowerCase().trim();
+      if (!email || !email.includes("@")) continue;
+      if (email === LEGACY_REMOVED_OWNER_EMAIL) continue;
+      if (seen.has(email)) continue;
+      seen.add(email);
+      cleaned.push({
+        email,
+        name: String(raw?.name || email.split("@")[0]).trim() || "Platform Owner",
+        role: "superpower_admin",
+        token_version: Number(raw?.token_version || 1),
+        job_title: raw?.job_title || "Superpower Platform Owner",
+        phone: raw?.phone || "",
+        updated_at: raw?.updated_at,
+        last_login_at: raw?.last_login_at,
+      });
+    }
+    this.platformOwners = cleaned;
+  }
+
+  private applyGoogleOnlyOwnerMigrationIfNeeded(): boolean {
+    let changed = false;
+    const hadPasswordHash = (this.platformOwners || []).some((o: any) => Boolean(o?.password_hash));
+    const hadLegacyRoot = (this.platformOwners || []).some(
+      (o) => String(o?.email || "").toLowerCase().trim() === LEGACY_REMOVED_OWNER_EMAIL
+    );
+    this.sanitizeOwnersListInPlace();
+    if (hadPasswordHash || hadLegacyRoot) changed = true;
+
+    if (!this.ownerMigrationV2Applied) {
+      // Remove legacy seeded defaults that were replaced by the requested owners
+      const legacySeedsToDrop = new Set([
+        LEGACY_REMOVED_OWNER_EMAIL,
+        "be.creativestudio21@gmail.com",
+        "saeful@asliri.id",
+      ]);
+      const filtered = this.platformOwners.filter(
+        (o) => !legacySeedsToDrop.has(o.email.toLowerCase().trim())
+      );
+      this.platformOwners = filtered;
+      for (const reqOwner of INITIAL_PLATFORM_OWNER_EMAILS) {
+        if (!this.platformOwners.some((o) => o.email.toLowerCase().trim() === reqOwner.email)) {
+          this.platformOwners.push({
+            email: reqOwner.email,
+            name: reqOwner.name,
+            role: "superpower_admin",
+            job_title: "Superpower Platform Owner",
+            token_version: 1,
+            updated_at: new Date().toISOString(),
+          });
+        }
+      }
+      this.ownerMigrationV2Applied = true;
+      changed = true;
+    }
+
+    if (this.platformOwners.length === 0) {
+      this.platformOwners = INITIAL_PLATFORM_OWNER_EMAILS.map((reqOwner) => ({
+        email: reqOwner.email,
+        name: reqOwner.name,
+        role: "superpower_admin",
+        job_title: "Superpower Platform Owner",
+        token_version: 1,
+      }));
+      changed = true;
+    }
+    return changed;
+  }
+
+  recordAudit(entry: Omit<PlatformAuditEntry, "id" | "timestamp">) {
+    const item: PlatformAuditEntry = {
+      id: `aud_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      timestamp: new Date().toISOString(),
+      actor_email: String(entry.actor_email || "system").toLowerCase().trim(),
+      action: String(entry.action || "UNKNOWN").trim(),
+      category: entry.category || "system",
+      target: String(entry.target || "-").slice(0, 140),
+      detail: String(entry.detail || "").slice(0, 400),
+    };
+    this.auditLogs.unshift(item);
+    if (this.auditLogs.length > 500) {
+      this.auditLogs = this.auditLogs.slice(0, 500);
+    }
+    return item;
   }
 
   setPersistenceHandlers(handlers: SaaSPersistenceHandlers) {
@@ -556,6 +767,12 @@ export class SaaSPlatformManager {
       transactions: this.transactions,
       governance: this.governance,
       platformOwners: this.platformOwners,
+      ownerMigrationV2Applied: this.ownerMigrationV2Applied,
+      announcements: this.announcements,
+      adPlacements: this.adPlacements,
+      adsMockupSeeded: this.adsMockupSeeded,
+      maintenanceConfig: this.maintenanceConfig,
+      auditLogs: this.auditLogs.slice(0, 500),
       snapshots: this.snapshots,
       platformRevision: this.platformRevision,
     };
@@ -575,7 +792,14 @@ export class SaaSPlatformManager {
     if (this.hadExistingLocalStateOnBoot) return true;
     if (Object.keys(this.roomsMeta).some((s) => s !== DEFAULT_ROOM_SLUG)) return true;
     if (this.exportNonDefaultRooms().length > 0) return true;
-    if (this.transactions.length > 0 || this.snapshots.length > 0) return true;
+    if (
+      this.transactions.length > 0 ||
+      this.snapshots.length > 0 ||
+      this.announcements.length > 0 ||
+      this.adPlacements.length > 0 ||
+      this.auditLogs.length > 0
+    )
+      return true;
     return false;
   }
 
@@ -608,28 +832,38 @@ export class SaaSPlatformManager {
         if (parsed.governance && typeof parsed.governance === "object") {
           this.governance = { ...this.governance, ...parsed.governance };
         }
+        if (typeof parsed.ownerMigrationV2Applied === "boolean") {
+          this.ownerMigrationV2Applied = parsed.ownerMigrationV2Applied;
+        }
         if (Array.isArray(parsed.platformOwners) && parsed.platformOwners.length > 0) {
           this.platformOwners = parsed.platformOwners;
-          const defOwner = this.platformOwners.find(
-            (o) => o.email.toLowerCase() === PLATFORM_OWNER_DEFAULT_EMAIL
-          );
-          if (!defOwner) {
-            this.platformOwners.unshift({
-              email: PLATFORM_OWNER_DEFAULT_EMAIL,
-              name: "Superpower Admin",
-              role: "superpower_admin",
-              job_title: "Superpower Platform Owner",
-              token_version: 1,
-              password_hash: hashPassword(PLATFORM_OWNER_DEFAULT_PASS),
-            });
-          } else if (!defOwner.password_hash) {
-            defOwner.password_hash = hashPassword(PLATFORM_OWNER_DEFAULT_PASS);
-          }
+        }
+        if (Array.isArray(parsed.announcements)) {
+          this.announcements = parsed.announcements;
+        }
+        if (typeof parsed.adsMockupSeeded === "boolean") {
+          this.adsMockupSeeded = parsed.adsMockupSeeded;
+        }
+        if (Array.isArray(parsed.adPlacements)) {
+          this.adPlacements = parsed.adPlacements;
+        }
+        if (parsed.maintenanceConfig && typeof parsed.maintenanceConfig === "object") {
+          this.maintenanceConfig = {
+            enabled: Boolean(parsed.maintenanceConfig.enabled),
+            message: String(parsed.maintenanceConfig.message || this.maintenanceConfig.message),
+            updated_at: parsed.maintenanceConfig.updated_at,
+            updated_by: parsed.maintenanceConfig.updated_by,
+          };
+        }
+        if (Array.isArray(parsed.auditLogs)) {
+          this.auditLogs = parsed.auditLogs.slice(0, 500);
         }
         if (Array.isArray(parsed.snapshots)) {
           this.snapshots = parsed.snapshots;
         }
       }
+      this.applyGoogleOnlyOwnerMigrationIfNeeded();
+      this.ensureDefaultAdMockupSeeded();
 
       this.platformRevision = Math.max(
         this.platformRevision,
@@ -654,17 +888,19 @@ export class SaaSPlatformManager {
             status: "active",
             plan_id: roomData.workspace?.subscription?.plan_id || "free_starter",
             billing_cycle: roomData.workspace?.subscription?.billing_cycle || "monthly",
-            owner_email: String(admin?.email || PLATFORM_OWNER_DEFAULT_EMAIL).toLowerCase(),
+            owner_email: String(admin?.email || "saeful.rohman@asliri.id").toLowerCase(),
             owner_name: String(admin?.name || "Super Admin"),
             created_at: roomData.last_mutated_at || nowIso,
             last_active_at: roomData.last_mutated_at || nowIso,
             telemetry: { req_24h: 0, errors_4xx: 0, errors_5xx: 0, last_request_at: nowIso },
           };
         }
+        decryptDbSensitiveInPlace(roomData, this.masterKey);
         try {
           const fp = this.roomDbFilePath(slug);
           const tmp = `${fp}.tmp`;
-          fs.writeFileSync(tmp, JSON.stringify(roomData), "utf-8");
+          const encryptedSnapshot = encryptDbSensitiveSnapshot(roomData, this.masterKey);
+          fs.writeFileSync(tmp, JSON.stringify(encryptedSnapshot), "utf-8");
           fs.renameSync(tmp, fp);
         } catch {}
       }
@@ -694,9 +930,9 @@ export class SaaSPlatformManager {
       this.defaultDb.workspace = {};
     }
     this.defaultDb.workspace.slug = DEFAULT_ROOM_SLUG;
-    this.defaultDb.workspace.app_name = "ASLIWORKSPACE";
-    if (!this.defaultDb.workspace.name || /^asli(\s+workspace)?$/i.test(String(this.defaultDb.workspace.name).trim())) {
-      this.defaultDb.workspace.name = "ASLI WORKSPACE";
+    this.defaultDb.workspace.app_name = "aslispace";
+    if (!this.defaultDb.workspace.name || /^asli(\s*workspace)?$/i.test(String(this.defaultDb.workspace.name).trim())) {
+      this.defaultDb.workspace.name = "aslispace";
     }
     if (!this.defaultDb.workspace.subscription) {
       this.defaultDb.workspace.subscription = {
@@ -715,7 +951,7 @@ export class SaaSPlatformManager {
     const superAdmin = (this.defaultDb.users || []).find((u: any) => u?.role === "super_admin");
     this.roomsMeta[DEFAULT_ROOM_SLUG] = {
       slug: DEFAULT_ROOM_SLUG,
-      name: String(this.defaultDb.workspace.name || "ASLI WORKSPACE"),
+      name: String(this.defaultDb.workspace.name || "aslispace"),
       brand_name: String(this.defaultDb.workspace.brand_name || "ASLI"),
       invite_code: existing?.invite_code || "ASLI-MAIN",
       custom_domain: existing?.custom_domain || "",
@@ -757,22 +993,31 @@ export class SaaSPlatformManager {
           if (parsed.governance && typeof parsed.governance === "object") {
             this.governance = { ...this.governance, ...parsed.governance };
           }
+          if (typeof parsed.ownerMigrationV2Applied === "boolean") {
+            this.ownerMigrationV2Applied = parsed.ownerMigrationV2Applied;
+          }
           if (Array.isArray(parsed.platformOwners) && parsed.platformOwners.length > 0) {
             this.platformOwners = parsed.platformOwners;
-            // Ensure default superpower owner always has password_hash
-            const defOwner = this.platformOwners.find(
-              (o) => o.email.toLowerCase() === PLATFORM_OWNER_DEFAULT_EMAIL
-            );
-            if (!defOwner) {
-              this.platformOwners.unshift({
-                email: PLATFORM_OWNER_DEFAULT_EMAIL,
-                name: "Superpower Admin",
-                role: "superpower_admin",
-                password_hash: hashPassword(PLATFORM_OWNER_DEFAULT_PASS),
-              });
-            } else if (!defOwner.password_hash) {
-              defOwner.password_hash = hashPassword(PLATFORM_OWNER_DEFAULT_PASS);
-            }
+          }
+          if (Array.isArray(parsed.announcements)) {
+            this.announcements = parsed.announcements;
+          }
+          if (typeof parsed.adsMockupSeeded === "boolean") {
+            this.adsMockupSeeded = parsed.adsMockupSeeded;
+          }
+          if (Array.isArray(parsed.adPlacements)) {
+            this.adPlacements = parsed.adPlacements;
+          }
+          if (parsed.maintenanceConfig && typeof parsed.maintenanceConfig === "object") {
+            this.maintenanceConfig = {
+              enabled: Boolean(parsed.maintenanceConfig.enabled),
+              message: String(parsed.maintenanceConfig.message || this.maintenanceConfig.message),
+              updated_at: parsed.maintenanceConfig.updated_at,
+              updated_by: parsed.maintenanceConfig.updated_by,
+            };
+          }
+          if (Array.isArray(parsed.auditLogs)) {
+            this.auditLogs = parsed.auditLogs.slice(0, 500);
           }
           if (Array.isArray(parsed.snapshots)) {
             this.snapshots = parsed.snapshots;
@@ -791,6 +1036,7 @@ export class SaaSPlatformManager {
         if (fs.existsSync(fp)) {
           const parsedRoom = JSON.parse(fs.readFileSync(fp, "utf-8"));
           if (parsedRoom && typeof parsedRoom === "object") {
+            decryptDbSensitiveInPlace(parsedRoom, this.masterKey);
             this.roomDbs.set(slug, parsedRoom);
           }
         }
@@ -810,6 +1056,7 @@ export class SaaSPlatformManager {
         try {
           const parsedRoom = JSON.parse(fs.readFileSync(path.join(this.rootDir, file), "utf-8"));
           if (parsedRoom && typeof parsedRoom === "object") {
+            decryptDbSensitiveInPlace(parsedRoom, this.masterKey);
             this.roomDbs.set(slug, parsedRoom);
             const admin = (parsedRoom.users || []).find((u: any) => u?.role === "super_admin" && !u?.is_bot) || (parsedRoom.users || []).find((u: any) => !u?.is_bot);
             const nowIso = new Date().toISOString();
@@ -822,7 +1069,7 @@ export class SaaSPlatformManager {
               status: "active",
               plan_id: parsedRoom.workspace?.subscription?.plan_id || "free_starter",
               billing_cycle: parsedRoom.workspace?.subscription?.billing_cycle || "monthly",
-              owner_email: String(admin?.email || PLATFORM_OWNER_DEFAULT_EMAIL).toLowerCase(),
+              owner_email: String(admin?.email || "saeful.rohman@asliri.id").toLowerCase(),
               owner_name: String(admin?.name || "Super Admin"),
               created_at: parsedRoom.last_mutated_at || nowIso,
               last_active_at: parsedRoom.last_mutated_at || nowIso,
@@ -892,7 +1139,8 @@ export class SaaSPlatformManager {
       try {
         const fp = this.roomDbFilePath(clean);
         const tmp = `${fp}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify(roomDb), "utf-8");
+        const encryptedSnapshot = encryptDbSensitiveSnapshot(roomDb, this.masterKey);
+        fs.writeFileSync(tmp, JSON.stringify(encryptedSnapshot), "utf-8");
         fs.renameSync(tmp, fp);
       } catch (e) {
         console.warn(`[SaaSPlatform] Failed saving room ${clean}:`, e);
@@ -1169,12 +1417,14 @@ export class SaaSPlatformManager {
     const meta = this.getRoomMeta(slug);
     const planId = rdb.workspace?.subscription?.plan_id || meta?.plan_id || "free_starter";
     const plan = this.getPlanById(planId);
+    const overrideMax = Number(meta?.max_members_override || 0);
+    const effectiveMax = overrideMax > 0 ? overrideMax : plan.max_members;
     const current = this.getRoomActiveMemberCount(slug);
-    if (!this.governance.enforce_free_quota && plan.id === "free_starter") {
-      return { exceeded: false, current, max: plan.max_members, plan };
+    if (!this.governance.enforce_free_quota && plan.id === "free_starter" && overrideMax <= 0) {
+      return { exceeded: false, current, max: effectiveMax, plan };
     }
-    const exceeded = plan.max_members > 0 && current >= plan.max_members;
-    return { exceeded, current, max: plan.max_members, plan };
+    const exceeded = effectiveMax > 0 && current >= effectiveMax;
+    return { exceeded, current, max: effectiveMax, plan };
   }
 
   isPlatformOwnerEmail(email: string): boolean {
@@ -1192,13 +1442,11 @@ export class SaaSPlatformManager {
     email: string;
     name: string;
     role: "superpower_admin";
-    password_hash?: string;
     token_version?: number;
     job_title?: string;
     phone?: string;
     updated_at?: string;
     last_login_at?: string;
-    password_updated_at?: string;
   }) {
     return {
       email: owner.email,
@@ -1206,11 +1454,10 @@ export class SaaSPlatformManager {
       role: owner.role || "superpower_admin",
       job_title: owner.job_title || "Superpower Platform Owner",
       phone: owner.phone || "",
-      has_password: Boolean(owner.password_hash),
+      auth_mode: "google_oauth_only",
       token_version: Number(owner.token_version || 1),
       updated_at: owner.updated_at || null,
       last_login_at: owner.last_login_at || null,
-      password_updated_at: owner.password_updated_at || null,
     };
   }
 
@@ -1244,14 +1491,6 @@ export class SaaSPlatformManager {
     return this.sanitizeOwnerProfile(owner);
   }
 
-  verifyOwnerCredentials(email: string, password: string) {
-    const owner = this.getOwnerRecord(email);
-    if (!owner || !owner.password_hash) return { ok: false };
-    const res = verifyPassword(String(password || ""), { password_hash: owner.password_hash });
-    if (!res.valid) return { ok: false };
-    return { ok: true, owner: this.sanitizeOwnerProfile(owner) };
-  }
-
   updateOwnerProfile(email: string, patch: { name?: string; job_title?: string; phone?: string }) {
     const owner = this.getOwnerRecord(email);
     if (!owner) return { ok: false, error: "Akun Platform Owner tidak ditemukan." };
@@ -1271,61 +1510,21 @@ export class SaaSPlatformManager {
     return { ok: true, owner: this.sanitizeOwnerProfile(owner) };
   }
 
-  changeOwnerPassword(
-    email: string,
-    input: { current_password?: string; new_password: string; revoke_other_sessions?: boolean }
-  ) {
-    const owner = this.getOwnerRecord(email);
-    if (!owner) return { ok: false, error: "Akun Platform Owner tidak ditemukan." };
-    if (owner.password_hash) {
-      const check = verifyPassword(String(input.current_password || ""), { password_hash: owner.password_hash });
-      if (!check.valid) {
-        return { ok: false, error: "Passkey / kata sandi saat ini tidak sesuai." };
-      }
-    }
-    const policy = validatePasswordPolicy(String(input.new_password || ""));
-    if (!policy.ok) {
-      return { ok: false, error: policy.detail || "Passkey baru tidak memenuhi syarat keamanan." };
-    }
-    if (String(input.new_password || "").length < 8) {
-      return { ok: false, error: "Passkey Platform Owner minimal 8 karakter." };
-    }
-    owner.password_hash = hashPassword(String(input.new_password));
-    owner.password_updated_at = new Date().toISOString();
-    owner.updated_at = owner.password_updated_at;
-    if (input.revoke_other_sessions !== false) {
-      owner.token_version = Number(owner.token_version || 1) + 1;
-    }
-    this.savePlatformState();
-    const token = this.signOwnerToken(owner.email, owner.name);
-    return { ok: true, token, owner: this.sanitizeOwnerProfile(owner) };
-  }
-
-  resetOwnerPasskey(email: string) {
-    const owner = this.getOwnerRecord(email);
-    if (!owner) return { ok: false, error: "Akun Platform Owner tidak ditemukan." };
-    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%";
-    const bytes = crypto.randomBytes(14);
-    let generated = "";
-    for (let i = 0; i < 14; i++) {
-      generated += chars[bytes[i] % chars.length];
-    }
-    owner.password_hash = hashPassword(generated);
-    owner.password_updated_at = new Date().toISOString();
-    owner.updated_at = owner.password_updated_at;
-    owner.token_version = Number(owner.token_version || 1) + 1;
-    this.savePlatformState();
-    const token = this.signOwnerToken(owner.email, owner.name);
-    return { ok: true, generated_passkey: generated, token, owner: this.sanitizeOwnerProfile(owner) };
-  }
-
-  revokeOwnerSessions(email: string) {
+  revokeOwnerSessions(email: string, actorEmail?: string) {
     const owner = this.getOwnerRecord(email);
     if (!owner) return { ok: false, error: "Akun Platform Owner tidak ditemukan." };
     owner.token_version = Number(owner.token_version || 1) + 1;
     owner.updated_at = new Date().toISOString();
+    this.recordAudit({
+      actor_email: actorEmail || owner.email,
+      action: "REVOKE_OWNER_SESSIONS",
+      category: "security",
+      target: owner.email,
+      detail: `Mencabut seluruh token sesi aktif untuk owner ${owner.email} (v${owner.token_version}).`,
+    });
     this.savePlatformState();
-    const token = this.signOwnerToken(owner.email, owner.name);
+    const isSelf = actorEmail && actorEmail.toLowerCase().trim() === owner.email.toLowerCase().trim();
+    const token = isSelf ? this.signOwnerToken(owner.email, owner.name) : undefined;
     return { ok: true, token, owner: this.sanitizeOwnerProfile(owner) };
   }
 
@@ -1344,16 +1543,23 @@ export class SaaSPlatformManager {
           last_request_at: new Date().toISOString(),
         };
       }
+      this.recordAudit({
+        actor_email: owner.email,
+        action: "RESET_TELEMETRY",
+        category: "system",
+        target: "platform_telemetry",
+        detail: "Mereset seluruh metrik trafik dan error counter sementara.",
+      });
       this.savePlatformState();
       return { ok: true, owner: this.sanitizeOwnerProfile(owner) };
     }
 
     owner.name =
-      owner.email.toLowerCase() === PLATFORM_OWNER_DEFAULT_EMAIL
-        ? "Superpower Admin"
-        : owner.email.toLowerCase() === "saeful@asliri.id"
+      owner.email.toLowerCase() === "saeful.rohman@asliri.id"
         ? "Saeful Rohman"
-        : "Platform Owner";
+        : owner.email.toLowerCase() === "bangepunk09@gmail.com"
+        ? "Bang Epunk"
+        : owner.email.split("@")[0];
     owner.job_title = "Superpower Platform Owner";
     owner.phone = "";
     owner.updated_at = new Date().toISOString();
@@ -1365,11 +1571,18 @@ export class SaaSPlatformManager {
       security_anomaly_alert: true,
       soft_delete_grace: true,
     };
+    this.recordAudit({
+      actor_email: owner.email,
+      action: "RESET_DEFAULTS",
+      category: "system",
+      target: "profile_and_governance",
+      detail: "Memulihkan profil owner & kebijakan tata kelola SaaS ke standar awal.",
+    });
     this.savePlatformState();
     return { ok: true, owner: this.sanitizeOwnerProfile(owner), governance: this.governance };
   }
 
-  addPlatformOwnerAccount(rawEmail: string, rawName?: string) {
+  addPlatformOwnerAccount(rawEmail: string, rawName?: string, actorEmail?: string) {
     const cleanEmail = String(rawEmail || "").toLowerCase().trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       return { ok: false, error: "Format email Google tidak valid." };
@@ -1386,6 +1599,13 @@ export class SaaSPlatformManager {
       token_version: 1,
       updated_at: new Date().toISOString(),
     });
+    this.recordAudit({
+      actor_email: actorEmail || cleanEmail,
+      action: "ADD_PLATFORM_OWNER",
+      category: "security",
+      target: cleanEmail,
+      detail: `Menambahkan akun Google ${cleanEmail} (${cleanName}) sebagai Platform Owner.`,
+    });
     this.savePlatformState();
     return { ok: true, platform_owners: this.platformOwners.map((o) => this.sanitizeOwnerProfile(o)) };
   }
@@ -1396,9 +1616,6 @@ export class SaaSPlatformManager {
     if (cleanTarget === cleanActor) {
       return { ok: false, error: "Anda tidak dapat menghapus akun yang sedang aktif digunakan." };
     }
-    if (cleanTarget === PLATFORM_OWNER_DEFAULT_EMAIL) {
-      return { ok: false, error: "Akun root owner@asliworkspace.id tidak dapat dihapus." };
-    }
     if (this.platformOwners.length <= 1) {
       return { ok: false, error: "Minimal harus ada 1 akun Platform Owner aktif." };
     }
@@ -1407,6 +1624,13 @@ export class SaaSPlatformManager {
     if (this.platformOwners.length === before) {
       return { ok: false, error: "Akun Platform Owner tidak ditemukan." };
     }
+    this.recordAudit({
+      actor_email: cleanActor,
+      action: "REMOVE_PLATFORM_OWNER",
+      category: "security",
+      target: cleanTarget,
+      detail: `Mencabut akses Platform Owner dari email ${cleanTarget}.`,
+    });
     this.savePlatformState();
     return { ok: true, platform_owners: this.platformOwners.map((o) => this.sanitizeOwnerProfile(o)) };
   }
@@ -1640,6 +1864,264 @@ export class SaaSPlatformManager {
     };
   }
 
+  getActiveAnnouncementsForRoom(slug: string): PlatformAnnouncement[] {
+    const clean = slugifyRoom(slug);
+    const nowMs = Date.now();
+    return this.announcements.filter((a) => {
+      if (!a || !a.is_active) return false;
+      if (a.expires_at && new Date(a.expires_at).getTime() <= nowMs) return false;
+      if (a.target_scope === "all") return true;
+      return Array.isArray(a.target_slugs) && a.target_slugs.includes(clean);
+    });
+  }
+
+  sanitizeAdTargetUrl(raw: unknown): string {
+    const s = String(raw || "").trim();
+    if (!s) return "";
+    try {
+      const parsed = new URL(s);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.toString().slice(0, 500);
+      }
+    } catch {}
+    return "";
+  }
+
+  sanitizeAdImageUrl(raw: unknown): string {
+    const s = String(raw || "").trim();
+    if (!s || s === "__default_mockup__") return "__default_mockup__";
+    if (/^\/api\/platform-ads\/file\/adfile_[a-zA-Z0-9_-]{6,80}$/.test(s)) {
+      return s;
+    }
+    try {
+      const parsed = new URL(s);
+      if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+        return parsed.toString().slice(0, 700);
+      }
+    } catch {}
+    return "__default_mockup__";
+  }
+
+  getActiveAdsForRoom(slug: string, placement: "beranda_sidebar" = "beranda_sidebar") {
+    const clean = slugifyRoom(slug);
+    const nowMs = Date.now();
+    return this.adPlacements
+      .filter((ad) => {
+        if (!ad || !ad.is_active) return false;
+        if ((ad.placement || "beranda_sidebar") !== placement) return false;
+        if (ad.expires_at && new Date(ad.expires_at).getTime() <= nowMs) return false;
+        if (ad.target_scope === "all") return true;
+        return Array.isArray(ad.target_slugs) && ad.target_slugs.includes(clean);
+      })
+      .sort((a, b) => {
+        const diff = Number(b.priority || 0) - Number(a.priority || 0);
+        if (diff !== 0) return diff;
+        return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
+      })
+      .map((ad) => ({
+        id: ad.id,
+        placement: ad.placement || "beranda_sidebar",
+        title: ad.title || "",
+        caption: ad.caption || "",
+        sponsor_label: ad.sponsor_label || "Sorotan",
+        cta_label: ad.cta_label || "",
+        cta_url: this.sanitizeAdTargetUrl(ad.cta_url),
+        image_url: this.sanitizeAdImageUrl(ad.image_url),
+        aspect_ratio: "4:5" as const,
+        priority: Number(ad.priority || 0),
+        updated_at: ad.updated_at || ad.created_at,
+      }));
+  }
+
+  recordAdClick(adId: string, slug: string): boolean {
+    const cleanSlug = slugifyRoom(slug);
+    const nowMs = Date.now();
+    const ad = this.adPlacements.find((item) => {
+      if (!item || item.id !== adId || !item.is_active) return false;
+      if (item.expires_at && new Date(item.expires_at).getTime() <= nowMs) return false;
+      return item.target_scope === "all" || (Array.isArray(item.target_slugs) && item.target_slugs.includes(cleanSlug));
+    });
+    if (!ad) return false;
+    ad.clicks = Number(ad.clicks || 0) + 1;
+    this.savePlatformState();
+    return true;
+  }
+
+  getEffectiveMaintenanceForRoom(slug: string): { enabled: boolean; scope: "global" | "room" | null; message: string } {
+    if (this.maintenanceConfig.enabled) {
+      return {
+        enabled: true,
+        scope: "global",
+        message: this.maintenanceConfig.message || "Platform sedang dalam mode pemeliharaan terjadwal.",
+      };
+    }
+    const clean = slugifyRoom(slug);
+    const meta = this.roomsMeta[clean];
+    if (meta?.maintenance_mode) {
+      return {
+        enabled: true,
+        scope: "room",
+        message: meta.maintenance_message || `Workspace ${meta.name} sedang dalam pemeliharaan sementara.`,
+      };
+    }
+    return { enabled: false, scope: null, message: "" };
+  }
+
+  inspectRoomDetails(slug: string) {
+    const clean = slugifyRoom(slug);
+    const meta = this.roomsMeta[clean];
+    if (!meta) return null;
+    const rdb = this.getRoomDb(clean);
+    const plan = this.getPlanById(rdb.workspace?.subscription?.plan_id || meta.plan_id);
+    const maxMembersOverride = Number(meta.max_members_override || 0) || null;
+    const storageMbOverride = Number(meta.storage_mb_override || 0) || null;
+    const effectiveMaxMembers = maxMembersOverride || plan.max_members;
+    const effectiveStorageMb = storageMbOverride || plan.storage_mb;
+    const storageMb = this.getRoomStorageUsedMb(clean, true);
+    const members = (Array.isArray(rdb.users) ? rdb.users : [])
+      .filter((u: any) => u && !u.is_bot && u.role !== "assistant")
+      .map((u: any) => ({
+        user_id: u.user_id,
+        name: u.name || u.email,
+        email: u.email || "",
+        role: u.role || "employee",
+        department: u.department || "-",
+        status: u.status || "active",
+        online: Boolean(u.online),
+        auth_provider: u.auth_provider || "google",
+        last_seen: u.last_seen || u.updated_at || null,
+        token_version: Number(u.token_version || 1),
+        avatar: u.avatar || u.picture || "",
+      }));
+
+    const boards = Array.isArray(rdb.boards) ? rdb.boards : [];
+    const tasks = Array.isArray(rdb.tasks) ? rdb.tasks : [];
+    const activeAnnouncements = this.getActiveAnnouncementsForRoom(clean);
+
+    return {
+      slug: clean,
+      meta: {
+        ...meta,
+        name: String(rdb.workspace?.name || meta.name),
+        plan_id: plan.id,
+        plan_name: plan.name,
+        max_members: effectiveMaxMembers,
+        plan_max_members: plan.max_members,
+        max_members_override: maxMembersOverride,
+        storage_quota_mb: effectiveStorageMb,
+        plan_storage_mb: plan.storage_mb,
+        storage_mb_override: storageMbOverride,
+        storage_mb: storageMb,
+        storage_kb: Math.round(storageMb * 1024),
+        expires_at: meta.expires_at || rdb.workspace?.subscription?.expires_at || null,
+        maintenance_mode: Boolean(meta.maintenance_mode),
+        maintenance_message: meta.maintenance_message || "",
+      },
+      modules: {
+        sales_enabled: rdb.workspace?.sales_enabled !== false,
+        hr_enabled: rdb.workspace?.hr_enabled !== false,
+        marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
+        asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
+      },
+      stats: {
+        total_members: members.length,
+        active_members: members.filter((m) => m.status === "active").length,
+        online_members: members.filter((m) => m.status === "active" && m.online).length,
+        boards_count: boards.length,
+        tasks_count: tasks.length,
+        projects_count: Array.isArray(rdb.projects) ? rdb.projects.length : 0,
+        files_count: rdb.files && typeof rdb.files === "object" ? Object.keys(rdb.files).length : 0,
+      },
+      members,
+      active_announcements: activeAnnouncements,
+    };
+  }
+
+  searchUsersAcrossRooms(query = "", roomFilter = "", roleFilter = "") {
+    const q = String(query || "").toLowerCase().trim();
+    const cleanRoom = roomFilter ? slugifyRoom(roomFilter) : "";
+    const cleanRole = String(roleFilter || "").toLowerCase().trim();
+    const results: Array<{
+      user_id: string;
+      name: string;
+      email: string;
+      role: string;
+      department: string;
+      status: string;
+      online: boolean;
+      auth_provider: string;
+      last_seen: string | null;
+      token_version: number;
+      avatar: string;
+      room_slug: string;
+      room_name: string;
+      room_status: string;
+    }> = [];
+
+    for (const [slug, meta] of Object.entries(this.roomsMeta)) {
+      if (cleanRoom && slug !== cleanRoom) continue;
+      const rdb = this.getRoomDb(slug);
+      const roomName = String(rdb.workspace?.name || meta.name || slug);
+      for (const u of Array.isArray(rdb.users) ? rdb.users : []) {
+        if (!u || u.is_bot || u.role === "assistant") continue;
+        if (cleanRole && String(u.role || "").toLowerCase() !== cleanRole) continue;
+        if (q) {
+          const hay = `${u.name || ""} ${u.email || ""} ${u.department || ""} ${u.role || ""} ${roomName} ${slug}`.toLowerCase();
+          if (!hay.includes(q)) continue;
+        }
+        results.push({
+          user_id: u.user_id,
+          name: u.name || u.email || "User",
+          email: u.email || "",
+          role: u.role || "employee",
+          department: u.department || "-",
+          status: u.status || "active",
+          online: Boolean(u.online),
+          auth_provider: u.auth_provider || "google",
+          last_seen: u.last_seen || u.updated_at || null,
+          token_version: Number(u.token_version || 1),
+          avatar: u.avatar || u.picture || "",
+          room_slug: slug,
+          room_name: roomName,
+          room_status: meta.status || "active",
+        });
+      }
+    }
+
+    results.sort((a, b) => {
+      if (a.online !== b.online) return a.online ? -1 : 1;
+      return String(a.name || "").localeCompare(String(b.name || ""), "id");
+    });
+
+    return results.slice(0, 200);
+  }
+
+  revokeWorkspaceUserSessions(slug: string, userId: string, actorEmail: string) {
+    const clean = slugifyRoom(slug);
+    const meta = this.roomsMeta[clean];
+    if (!meta) return { ok: false, error: "Room tidak ditemukan." };
+    const rdb = this.getRoomDb(clean);
+    const targetUser = (Array.isArray(rdb.users) ? rdb.users : []).find((u: any) => u && u.user_id === userId);
+    if (!targetUser) return { ok: false, error: "Pengguna tidak ditemukan di room tersebut." };
+
+    targetUser.token_version = Number(targetUser.token_version || 1) + 1;
+    targetUser.online = false;
+    if (clean === DEFAULT_ROOM_SLUG) {
+      // Caller (server.ts) persists defaultDb immediately as needed
+    } else {
+      this.scheduleSaveRoomDb(clean, true);
+    }
+    this.recordAudit({
+      actor_email: actorEmail,
+      action: "FORCE_LOGOUT_USER",
+      category: "user",
+      target: `${targetUser.email || userId} @ ${clean}`,
+      detail: `Mencabut seluruh sesi login aktif untuk ${targetUser.name || userId} (${targetUser.email || "-"}) di /w/${clean}.`,
+    });
+    this.savePlatformState();
+    return { ok: true, user_id: userId, room_slug: clean, email: targetUser.email || "", token_version: targetUser.token_version };
+  }
+
   buildDashboardPayload() {
     const roomRows = Object.entries(this.roomsMeta).map(([slug, meta]) => {
       const rdb = this.getRoomDb(slug);
@@ -1648,21 +2130,39 @@ export class SaaSPlatformManager {
       const onlineUsers = activeUsers.filter((u: any) => u.online);
       const pendingApprovals = (rdb.access_requests || []).filter((r: any) => r?.status === "pending").length;
       const plan = this.getPlanById(rdb.workspace?.subscription?.plan_id || meta.plan_id);
+      const maxMembersOverride = Number(meta.max_members_override || 0) || null;
+      const storageMbOverride = Number(meta.storage_mb_override || 0) || null;
+      const effectiveMaxMembers = maxMembersOverride || plan.max_members;
+      const effectiveStorageMb = storageMbOverride || plan.storage_mb;
       const storageMb = this.getRoomStorageUsedMb(slug);
       return {
         ...meta,
         name: String(rdb.workspace?.name || meta.name),
         plan_id: plan.id,
         plan_name: plan.name,
-        max_members: plan.max_members,
-        storage_quota_mb: plan.storage_mb,
+        max_members: effectiveMaxMembers,
+        plan_max_members: plan.max_members,
+        max_members_override: maxMembersOverride,
+        storage_quota_mb: effectiveStorageMb,
+        plan_storage_mb: plan.storage_mb,
+        storage_mb_override: storageMbOverride,
         active_members: activeUsers.length,
         online_members: onlineUsers.length,
         pending_approvals: pendingApprovals,
         tasks_count: Array.isArray(rdb.tasks) ? rdb.tasks.length : 0,
+        boards_count: Array.isArray(rdb.boards) ? rdb.boards.length : 0,
         messages_count: Array.isArray(rdb.messages) ? rdb.messages.length : 0,
         storage_mb: storageMb,
         storage_kb: Math.round(storageMb * 1024),
+        maintenance_mode: Boolean(meta.maintenance_mode),
+        maintenance_message: meta.maintenance_message || "",
+        expires_at: meta.expires_at || rdb.workspace?.subscription?.expires_at || null,
+        modules: {
+          sales_enabled: rdb.workspace?.sales_enabled !== false,
+          hr_enabled: rdb.workspace?.hr_enabled !== false,
+          marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
+          asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
+        },
       };
     });
 
@@ -1722,6 +2222,12 @@ export class SaaSPlatformManager {
         storage_kb: totalStorageKb,
         req_24h: totalReq24h,
         snapshot_count: this.snapshots.length,
+        active_announcements_count: this.announcements.filter(
+          (a) => a.is_active && (!a.expires_at || new Date(a.expires_at).getTime() > nowMs)
+        ).length,
+        active_ads_count: this.adPlacements.filter(
+          (ad) => ad.is_active && (!ad.expires_at || new Date(ad.expires_at).getTime() > nowMs)
+        ).length,
       },
       realtime_series: realtimeSeries,
       hourly_series: hourlySeries,
@@ -1731,6 +2237,10 @@ export class SaaSPlatformManager {
       gateway: this.getGatewayStatusInfo(),
       governance: this.governance,
       platform_owners: this.platformOwners.map((o) => this.sanitizeOwnerProfile(o)),
+      announcements: this.announcements,
+      ad_placements: this.adPlacements,
+      maintenance: this.maintenanceConfig,
+      audit_logs: this.auditLogs.slice(0, 120),
       snapshots: this.snapshots,
     };
   }

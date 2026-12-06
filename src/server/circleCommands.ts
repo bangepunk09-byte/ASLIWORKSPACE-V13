@@ -14,6 +14,11 @@ import {
   type AssistantAccessScope
 } from "./assistantAccess";
 import { computeEmployeeLeaveStats, canAccessHrHubServer } from "./hrHub";
+import {
+  collectUserDailyWorkItems,
+  buildDailyTaskBriefingPayload,
+  isManualDailyTasksQuery
+} from "./dailyTaskBriefing";
 
 const WIB_OFFSET_MS = 7 * 3600000;
 
@@ -308,7 +313,7 @@ function getGuideResponse(topicRaw: string): string {
   }
 
   return [
-    `📘 **Product Knowledge Center — ASLI Workspace**`,
+    `📘 **Product Knowledge Center — aslispace**`,
     ``,
     `1. **Manajemen Tugas 4-View** — Board Kanban, List (kustomisasi kolom), Timeline Gantt, dan Calendar.`,
     `2. **Kolaborasi Real-Time** — DM, Grup Divisi Terverifikasi, Polling, Stiker Kustom, Beranda Feed & Hashtag Trending.`,
@@ -515,6 +520,21 @@ export async function tryExecuteCircleCommand(params: {
       handled: true,
       text: textLines.join("\n"),
       report
+    };
+  }
+
+  // =========================================================================
+  // 1c. "Tugas hari ini" / /tugas-hari-ini — Daftar Tugas Pribadi Hari Ini
+  // =========================================================================
+  if (isManualDailyTasksQuery(trimmed, mutDb, actorId)) {
+    const targetUser =
+      (Array.isArray(mutDb.users) ? mutDb.users : []).find((u: any) => u && u.user_id === actorId) || senderUser;
+    const work = collectUserDailyWorkItems(mutDb, targetUser, now);
+    const payload = buildDailyTaskBriefingPayload(work, "manual");
+    return {
+      handled: true,
+      text: payload.text,
+      report: payload.report
     };
   }
 

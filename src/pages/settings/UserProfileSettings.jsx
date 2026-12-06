@@ -254,7 +254,7 @@ export function UserProfileSettings() {
     <Card title={t("profile_full_data_title", "Data Diri Lengkap")} testid="user-profile-settings-card">
       <form onSubmit={handleSave} className="space-y-4 pt-1">
         <p className="text-xs text-sub leading-relaxed">
-          {t("profile_full_data_desc", "Ubah informasi profil dan data diri Anda yang akan dilihat oleh rekan kerja di seluruh workspace ASLI.")}
+          {t("profile_full_data_desc", "Ubah informasi profil dan data diri Anda yang akan dilihat oleh rekan kerja di seluruh aslispace.")}
         </p>
 
         {/* Avatar Upload & Preset Selector */}
@@ -518,7 +518,7 @@ export function UserProfileSettings() {
       <form onSubmit={handleChangePassword} className="space-y-4 pt-1">
         <p className="text-xs text-sub leading-relaxed">
           {hasPassword
-            ? t("profile_security_desc_has_pw", "Perbarui password akun Anda secara berkala untuk menjaga keamanan akses ke workspace ASLI.")
+            ? t("profile_security_desc_has_pw", "Perbarui password akun Anda secara berkala untuk menjaga keamanan akses ke aslispace.")
             : t("profile_security_desc_no_pw", "Akun Anda belum memiliki password lokal. Buat password di bawah ini agar Anda bisa login menggunakan Email & Password.")}
         </p>
 

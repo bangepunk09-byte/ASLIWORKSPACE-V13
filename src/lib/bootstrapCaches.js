@@ -5,7 +5,17 @@ import { getActiveRoomSlug, roomStorageKey } from "./roomContext";
 // ---- Shared Tasks & Boards Workspace Cache ----
 export const DEFAULT_BOARDS = [
   { id: "brd_div_marketing", name: "Marketing", department: "Marketing", color: "#10B981", is_accessible: true },
-  { id: "brd_div_sales", name: "Sales", department: "Sales", color: "#F59E0B", is_accessible: true },
+  {
+    id: "board_sales_pipeline",
+    name: "Sales Pipeline",
+    department: "Sales",
+    board_type: "department",
+    is_collaborative: false,
+    system_key: "sales_pipeline",
+    is_protected: true,
+    color: "#FF5364",
+    is_accessible: true,
+  },
   { id: "brd_div_it", name: "IT", department: "IT", color: "#06B6D4", is_accessible: true },
   { id: "brd_div_finance", name: "Finance", department: "Finance", color: "#14B8A6", is_accessible: true },
   { id: "brd_div_legal", name: "Legal", department: "Legal", color: "#6366F1", is_accessible: true },
@@ -27,17 +37,32 @@ export function hydrateTasksWorkspaceCache({ tasks, boards, allBoards, projects 
     TASKS_CACHE_BOX.tasks = tasks.map((t) => enforceTaskApprovalInvariant(t));
   }
   if (Array.isArray(boards)) {
+    const hasCanonicalSales = boards.some(
+      (b) => b && (b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+    );
     const clean = boards
-      .filter((b) => b && b.id !== "brd_1")
+      .filter((b) => b && b.id !== "brd_1" && !(hasCanonicalSales && b.id === "brd_div_sales"))
       .map((b) => ({ ...b, is_accessible: b.is_accessible ?? true }));
     TASKS_CACHE_BOX.boards = clean;
     scheduleJsonStorageWrite(roomStorageKey("circle_boards_cache", rid), clean);
   }
   if (Array.isArray(allBoards)) {
-    TASKS_CACHE_BOX.allBoards = allBoards;
+    const hasCanonicalAllSales = allBoards.some(
+      (b) => b && (b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+    );
+    TASKS_CACHE_BOX.allBoards = allBoards.filter(
+      (b) => b && b.id !== "brd_1" && !(hasCanonicalAllSales && b.id === "brd_div_sales")
+    );
   }
   if (Array.isArray(projects)) {
-    TASKS_CACHE_BOX.projects = Object.fromEntries(projects.map((p) => [p.id, p]));
+    const cleanProjects = projects.filter(
+      (p) =>
+        p &&
+        p.id !== "prj_board_sales_pipeline" &&
+        p.board_id !== "board_sales_pipeline" &&
+        p.system_key !== "sales_pipeline"
+    );
+    TASKS_CACHE_BOX.projects = Object.fromEntries(cleanProjects.map((p) => [p.id, p]));
   }
 }
 

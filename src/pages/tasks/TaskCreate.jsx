@@ -147,7 +147,7 @@ function CheckpointCreator({
             <button
               type="button"
               onClick={() => onChange([])}
-              className="text-[11px] text-rose-500 hover:underline"
+              className="text-[11px] font-semibold text-[#FF5364] hover:underline cursor-pointer"
             >
               {tr("cp_clear_all", "Hapus Semua")}
             </button>
@@ -203,7 +203,7 @@ function CheckpointCreator({
                   <button
                     type="button"
                     onClick={() => remove(c.id || idx)}
-                    className="text-sub hover:text-rose-500 p-1 transition-colors shrink-0"
+                    className="text-sub hover:text-[#FF5364] p-1 transition-colors shrink-0 cursor-pointer"
                     aria-label="Hapus checkpoint"
                   >
                     <X size={14} />
@@ -502,7 +502,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                   clearTaskCreateDraft();
                   setF(applyBoardDefaults(blank(me, defaults), boards));
                 }}
-                className="text-xs font-semibold text-sub hover:text-rose-600 transition-colors cursor-pointer"
+                className="btn-ghost h-8 rounded-full px-3 text-xs font-semibold text-sub hover:text-[#FF5364] transition-colors cursor-pointer"
                 data-testid="task-create-clear-draft-btn"
               >
                 {tr("draft_reset_form", "Reset draf")}
@@ -769,7 +769,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                           toast.error(tr("task_invalid_url_err", "Masukkan URL yang valid"));
                         }
                       }}
-                      className="rounded-xl border px-3 text-sm font-semibold hover:bg-surface2 cursor-pointer"
+                      className="btn-ghost h-10 rounded-xl border bg-surface px-3.5 text-xs sm:text-sm font-semibold hover:bg-surface2 cursor-pointer whitespace-nowrap"
                       data-testid="task-add-link-btn"
                     >
                       {tr("task_add_link_btn", "Tambah")}

@@ -95,7 +95,7 @@ export const WORK_ANNIVERSARY_THEME = {
   emoji: "🥳",
   particleType: "confetti",
   paletteLight: ["#FF5364", "#F59E0B", "#10B981", "#3B82F6"],
-  paletteDark: ["#FB7185", "#FBBF24", "#34D399", "#60A5FA"],
+  paletteDark: ["#FF5364", "#FBBF24", "#34D399", "#60A5FA"],
   priority: 5,
 };
 
@@ -106,7 +106,7 @@ export const SEASONAL_THEMES = [
     emoji: "🥳",
     particleType: "confetti",
     paletteLight: ["#F59E0B", "#FF5364", "#3B82F6", "#10B981"],
-    paletteDark: ["#FBBF24", "#FB7185", "#60A5FA", "#34D399"],
+    paletteDark: ["#FBBF24", "#FF5364", "#60A5FA", "#34D399"],
     getDateForYear: (year) => [year, 1, 1],
     priority: 2,
   },
@@ -115,8 +115,8 @@ export const SEASONAL_THEMES = [
     name: "Tahun Baru Imlek",
     emoji: "🧧",
     particleType: "petals",
-    paletteLight: ["#E11D48", "#F43F5E", "#F59E0B"],
-    paletteDark: ["#FB7185", "#FDA4AF", "#FBBF24"],
+    paletteLight: ["#FF5364", "#FF7382", "#F59E0B"],
+    paletteDark: ["#FF5364", "#FF9DA8", "#FBBF24"],
     getDateForYear: (year) => {
       const pair = VARIABLE_HOLIDAY_DATES.imlek[year];
       return pair ? [year, pair[0], pair[1]] : null;
@@ -203,8 +203,8 @@ export const SEASONAL_THEMES = [
     name: "Hari Kemerdekaan RI",
     emoji: "🇮🇩",
     particleType: "confetti",
-    paletteLight: ["#DC2626", "#EF4444", "#FFFFFF", "#FCA5A5"],
-    paletteDark: ["#EF4444", "#F87171", "#FFFFFF", "#FECACA"],
+    paletteLight: ["#FF5364", "#FF7382", "#FFFFFF", "#FFC7CE"],
+    paletteDark: ["#FF5364", "#FF7382", "#FFFFFF", "#FFE2E6"],
     getDateForYear: (year) => [year, 8, 17],
     priority: 3,
   },

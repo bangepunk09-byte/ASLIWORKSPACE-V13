@@ -1,11 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown, Eye, EyeOff, Plus, ArrowUpDown, Pencil, Maximize2, Link2, Layers, LayoutList, Calendar, Check } from "lucide-react";
+import { ChevronDown, ChevronRight, Columns3, ArrowUp, ArrowDown, Eye, EyeOff, Plus, ArrowUpDown, Pencil, Maximize2, Link2, Layers, LayoutList, Calendar, Check, ExternalLink, Copy, CheckSquare, Square, Archive, ArchiveRestore, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
-import { PRIORITY, fmtDate, Avatar, AvatarStack, getTaskCompliance, getTaskComplianceDetail } from "../../components/common";
+import { PRIORITY, fmtDate, Avatar, AvatarStack, AccentButton, GhostButton, getTaskCompliance, getTaskComplianceDetail } from "../../components/common";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
+import { playSound } from "../../lib/sound";
+import { recordDeletedTaskIds } from "../../lib/persistentMirror";
 import { TaskCard } from "./Board";
 import { ItemPicker, ItemChip, getItemMeta, getItemTypesForDivision, itemStyle, getPendingAssigneeIdSet } from "./fields";
 import { getBoardAssigneeScope } from "./boardScope";
@@ -224,7 +227,7 @@ function LinkCell({ t, patch, tr }) {
   return (
     <div className="flex h-7 items-center gap-1 px-1.5">
       <Link2 size={12} className="shrink-0 text-sub print:hidden" />
-      <a href={href} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-xs font-medium text-[#E11D48] underline dark:text-[#FF5364] hover:opacity-80" data-testid={`sheet-link-${t.id}`}>
+      <a href={href} target="_blank" rel="noreferrer" className="min-w-0 flex-1 truncate text-xs font-medium text-[#FF5364] underline hover:opacity-80" data-testid={`sheet-link-${t.id}`}>
         {v.replace(/^https?:\/\//i, "")}
       </a>
       <button onClick={() => setEdit(true)} className="shrink-0 text-sub opacity-0 group-hover:opacity-100 print:hidden" aria-label={tr("table_edit_link", "Edit link")} data-testid={`sheet-link-edit-${t.id}`}>
@@ -738,7 +741,7 @@ const Cell = memo(function Cell({
             val === "On time"
               ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
               : val === "Overdue"
-              ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+              ? "bg-[#FF5364]/12 text-[#FF5364] dark:bg-[#FF5364]/20 dark:text-[#FF7886]"
               : "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
           }`}
           triggerTitle={detail}
@@ -748,7 +751,7 @@ const Cell = memo(function Cell({
               <div className="flex items-center gap-1.5 min-w-0">
                 <span
                   className={`h-2 w-2 rounded-full shrink-0 ${
-                    val === "On time" ? "bg-emerald-500" : val === "Overdue" ? "bg-rose-500" : "bg-amber-500"
+                    val === "On time" ? "bg-emerald-500" : val === "Overdue" ? "bg-[#FF5364]" : "bg-amber-500"
                   }`}
                 />
                 <span className="truncate flex-1 text-left font-bold">{valLabel}</span>
@@ -768,13 +771,13 @@ const Cell = memo(function Cell({
                     val === "On time"
                       ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
                       : val === "Overdue"
-                      ? "bg-rose-100 text-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                      ? "bg-[#FF5364]/12 text-[#FF5364] dark:bg-[#FF5364]/20 dark:text-[#FF7886]"
                       : "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
-                      val === "On time" ? "bg-emerald-500" : val === "Overdue" ? "bg-rose-500" : "bg-amber-500"
+                      val === "On time" ? "bg-emerald-500" : val === "Overdue" ? "bg-[#FF5364]" : "bg-amber-500"
                     }`}
                   />
                   {valLabel}
@@ -840,10 +843,10 @@ const Cell = memo(function Cell({
                           progress: nextDone ? 100 : taskItem.progress
                         });
                       }}
-                      className={`w-full rounded-xl py-1.5 text-center font-bold text-xs transition-colors cursor-pointer ${
+                      className={`w-full py-1.5 text-center font-bold text-xs transition-colors cursor-pointer ${
                         isDone
-                          ? "bg-surface2 hover:bg-surface2/80 text-ink"
-                          : "bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs"
+                          ? "btn-ghost h-8 px-3 justify-center"
+                          : "h-8 rounded-[var(--btn-radius)] bg-emerald-500 hover:bg-emerald-600 text-white shadow-xs"
                       }`}
                     >
                       {cp
@@ -895,15 +898,15 @@ export function ColumnMenu({ cols, cfg, save }) {
   const toggle = (k) => save({ ...cfg, hidden: (cfg.hidden || []).includes(k) ? cfg.hidden.filter((x) => x !== k) : [...(cfg.hidden || []), k] });
   const add = async () => { try { await api.put("/settings/task-config", { task_fields: [...(ws.task_fields || []), { name }] }); setName(""); reloadWs(); toast.success(t("table_custom_col_added", "Kolom berhasil ditambahkan")); } catch (e) { toast.error(errMsg(e)); } };
   return (
-    <Popover><PopoverTrigger asChild><button className="inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs text-ink hover:bg-surface2 outline-none focus:outline-none focus:border-brand cursor-pointer" data-testid="list-columns-btn"><Columns3 size={14} className="text-sub" /><span>{t("table_columns_btn", "Kolom")}</span></button></PopoverTrigger>
+    <Popover><PopoverTrigger asChild><button type="button" className="btn-ghost inline-flex h-10 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold transition-colors shadow-xs text-ink hover:bg-surface2 outline-none focus:outline-none focus:border-brand cursor-pointer" data-testid="list-columns-btn"><Columns3 size={14} className="text-sub" /><span>{t("table_columns_btn", "Kolom")}</span></button></PopoverTrigger>
       <PopoverContent className="w-72 bg-surface p-2 shadow-xl rounded-2xl border outline-none focus:outline-none" align="end">
         <div className="max-h-72 overflow-y-auto">{cols.map(([k, l], i) => (
           <div key={`col_${k}`} className="flex items-center gap-1 rounded-xl px-2 py-1 text-sm hover:bg-surface2"><span className={`flex-1 ${(cfg.hidden || []).includes(k) ? "text-sub line-through" : ""}`}>{getColLabel(t, k, l)}</span>
-            <button onClick={() => move(k, -1)} disabled={!i} className="text-sub disabled:opacity-30 p-1 hover:text-ink" aria-label="Geser ke atas"><ArrowUp size={13} /></button>
-            <button onClick={() => move(k, 1)} className="text-sub p-1 hover:text-ink" aria-label="Geser ke bawah"><ArrowDown size={13} /></button>
-            <button onClick={() => toggle(k)} className="text-sub p-1 hover:text-ink" aria-label="Tampilkan atau sembunyikan kolom" data-testid={`toggle-col-${k}`}>{(cfg.hidden || []).includes(k) ? <EyeOff size={13} /> : <Eye size={13} />}</button></div>))}</div>
-        {isManager && <div className="mt-2 flex gap-1 border-t pt-2"><input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("table_custom_col_ph", "Kolom kustom baru")} className="h-8 flex-1 rounded-lg border bg-surface2 px-3 text-xs" data-testid="custom-column-input" /><button onClick={add} disabled={!name.trim()} className="btn-accent flex h-8 w-8 items-center justify-center disabled:opacity-40" aria-label="Tambah kolom" data-testid="custom-column-add"><Plus size={14} /></button></div>}
-        <button onClick={() => save({ hidden: DEFAULT_HIDDEN, order: undefined })} className="mt-2 w-full text-xs font-semibold text-brand hover:underline p-1">{t("table_reset_columns", "Reset Kolom")}</button>
+            <button type="button" onClick={() => move(k, -1)} disabled={!i} className="text-sub disabled:opacity-30 p-1 rounded-lg hover:bg-surface hover:text-ink cursor-pointer" aria-label="Geser ke atas"><ArrowUp size={13} /></button>
+            <button type="button" onClick={() => move(k, 1)} className="text-sub p-1 rounded-lg hover:bg-surface hover:text-ink cursor-pointer" aria-label="Geser ke bawah"><ArrowDown size={13} /></button>
+            <button type="button" onClick={() => toggle(k)} className="text-sub p-1 rounded-lg hover:bg-surface hover:text-ink cursor-pointer" aria-label="Tampilkan atau sembunyikan kolom" data-testid={`toggle-col-${k}`}>{(cfg.hidden || []).includes(k) ? <EyeOff size={13} /> : <Eye size={13} />}</button></div>))}</div>
+        {isManager && <div className="mt-2 flex gap-1 border-t pt-2"><input value={name} onChange={(e) => setName(e.target.value)} placeholder={t("table_custom_col_ph", "Kolom kustom baru")} className="h-8 flex-1 rounded-lg border bg-surface2 px-3 text-xs" data-testid="custom-column-input" /><button type="button" onClick={add} disabled={!name.trim()} className="btn-accent flex h-8 w-8 items-center justify-center disabled:opacity-40 cursor-pointer" aria-label="Tambah kolom" data-testid="custom-column-add"><Plus size={14} /></button></div>}
+        <button type="button" onClick={() => save({ hidden: DEFAULT_HIDDEN, order: undefined })} className="btn-ghost mt-2 flex h-8 w-full items-center justify-center rounded-xl text-xs font-semibold text-[#FF5364] hover:bg-[#FF5364]/10 cursor-pointer">{t("table_reset_columns", "Reset Kolom")}</button>
       </PopoverContent></Popover>
   );
 }
@@ -951,7 +954,9 @@ const VirtualizedGroupBody = memo(function VirtualizedGroupBody({
   labelMap,
   ws,
   t,
-  onAddRow
+  onAddRow,
+  ctxRowKey,
+  onRowContextMenu
 }) {
   const tbodyRef = useRef(null);
   const [isPrinting, setIsPrinting] = useState(false);
@@ -1024,17 +1029,31 @@ const VirtualizedGroupBody = memo(function VirtualizedGroupBody({
         const i = startIdx + offset;
         const taskItem = row.task;
         const on = selectedSet.has(taskItem.id);
+        const isCtxTarget = ctxRowKey === row.rowKey;
         const sKey = `${taskItem.board_id || ""}::${taskItem.project_id || ""}::${taskItem.department || ""}`;
         const scopeEntry = scopeByKey.get(sKey) || { assigneeScope: { scopeLabel: "", emptyMessage: "", ids: [] }, scopedAssignUsers: humanUsers };
         return (
-          <tr key={`${groupKey}_row_${row.rowKey}`} className={`task-list-row group border-b ${on ? "bg-soft-red" : i % 2 ? "bg-[var(--s-blue)]/30" : ""} hover:bg-surface2/70`} data-testid={`task-row-${row.rowKey}`}>
+          <tr
+            key={`${groupKey}_row_${row.rowKey}`}
+            onContextMenu={(e) => onRowContextMenu?.(e, row)}
+            className={`task-list-row group border-b transition-colors ${
+              isCtxTarget
+                ? "bg-brand/10 ring-1 ring-inset ring-brand/40"
+                : on
+                ? "bg-soft-red"
+                : i % 2
+                ? "bg-[var(--s-blue)]/30"
+                : ""
+            } hover:bg-surface2/70`}
+            data-testid={`task-row-${row.rowKey}`}
+          >
             <td className="relative border-r p-0 text-center">
               <span className={`text-[11px] text-sub ${on ? "opacity-0 print:opacity-100" : "group-hover:opacity-0 print:group-hover:opacity-100"}`}>{i + 1}</span>
               <input
                 type="checkbox"
                 checked={on}
                 onChange={() => toggleSel(taskItem.id)}
-                className={`absolute inset-0 m-auto h-4 w-4 accent-[var(--c-accent)] print:hidden ${on ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+                className={`absolute inset-0 m-auto h-4 w-4 accent-[var(--c-accent)] print:hidden cursor-pointer ${on ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
                 aria-label="Pilih tugas"
                 data-testid={`select-task-${row.rowKey}`}
               />
@@ -1084,6 +1103,7 @@ const ListView = memo(function ListView({
   setSelected,
   reload,
   onPatchTask,
+  onDeleteTask,
   groupBy,
   boardId,
   reportMode: controlledReportMode,
@@ -1112,6 +1132,10 @@ const ListView = memo(function ListView({
   const [localReportMode, setLocalReportMode] = useState("checkpoint"); // "checkpoint" (3 stages = 3 PIC rows) | "card" (1 card = 1 row)
   const reportMode = controlledReportMode ?? localReportMode;
   const setReportMode = onReportModeChange ?? setLocalReportMode;
+  const [ctxMenu, setCtxMenu] = useState(null);
+  const ctxMenuRef = useRef(null);
+  const [confirmDeleteTask, setConfirmDeleteTask] = useState(null);
+  const [deletingBusy, setDeletingBusy] = useState(false);
   const cfg = prefs.task_sheet || { hidden: DEFAULT_HIDDEN };
 
   const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
@@ -1194,11 +1218,85 @@ const ListView = memo(function ListView({
         const names = invited.map((x) => x.name).filter(Boolean).join(", ");
         toast.info(`PIC ditambahkan (${names}). Konfirmasi penugasan telah dikirim via pesan langsung.`);
       }
+      return true;
     } catch (e) {
       toast.error(errMsg(e));
       reload();
+      return false;
     }
   }, [onPatchTask, reload, me?.user_id, userMap]);
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = (ev) => {
+      if (ev?.type === "mousedown" && ctxMenuRef.current?.contains(ev.target)) return;
+      setCtxMenu(null);
+    };
+    const onKey = (ev) => {
+      if (ev.key === "Escape") setCtxMenu(null);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("scroll", close, { capture: true, passive: true });
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("scroll", close, { capture: true });
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [ctxMenu]);
+
+  const handleRowContextMenu = useCallback((e, row) => {
+    if (!row?.task) return;
+    const targetEl = e.target;
+    if (
+      targetEl instanceof HTMLInputElement ||
+      targetEl instanceof HTMLTextAreaElement ||
+      (targetEl instanceof HTMLElement && targetEl.isContentEditable)
+    ) {
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    const menuW = 248;
+    const menuH = 264;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 768;
+    const x = Math.max(10, Math.min(e.clientX, vw - menuW - 10));
+    const y = Math.max(10, Math.min(e.clientY, vh - menuH - 10));
+    setCtxMenu({
+      x,
+      y,
+      task: row.task,
+      rowKey: row.rowKey,
+      cp: row.cp || null,
+      cpIndex: row.cpIndex || 0,
+      cpTotal: row.cpTotal || 0
+    });
+  }, []);
+
+  const executeDeleteTask = async () => {
+    if (!confirmDeleteTask?.id || deletingBusy) return;
+    setDeletingBusy(true);
+    try {
+      if (onDeleteTask) {
+        await onDeleteTask(confirmDeleteTask);
+      } else {
+        await api.delete(`/tasks/${confirmDeleteTask.id}`);
+        recordDeletedTaskIds([confirmDeleteTask.id]);
+        setSelected((prev) => prev.filter((id) => id !== confirmDeleteTask.id));
+        reload?.();
+      }
+      playSound("trash");
+      toast.success(`${t("task_delete_success", "Tugas berhasil dihapus permanen")} (${confirmDeleteTask.title})`);
+      setConfirmDeleteTask(null);
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menghapus tugas"));
+    } finally {
+      setDeletingBusy(false);
+    }
+  };
 
   const humanUsers = useMemo(
     () => users.filter((u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
@@ -1415,7 +1513,7 @@ const ListView = memo(function ListView({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 w-full sm:w-auto items-center justify-between sm:justify-start gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer min-w-0"
+                    className="btn-ghost group inline-flex h-10 w-full sm:w-auto items-center justify-between sm:justify-start gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer min-w-0"
                     data-testid="list-month-btn"
                   >
                     <span className="inline-flex items-center gap-1.5 min-w-0">
@@ -1460,7 +1558,7 @@ const ListView = memo(function ListView({
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    className="group inline-flex h-10 w-full sm:w-auto items-center justify-between sm:justify-start gap-1.5 rounded-full border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
+                    className="btn-ghost group inline-flex h-10 w-full sm:w-auto items-center justify-between sm:justify-start gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-2xs transition-colors duration-120 hover:bg-surface2 focus-visible:outline-none focus-visible:border-brand whitespace-nowrap shrink-0 cursor-pointer tabular-nums"
                     data-testid="list-year-btn"
                   >
                     <span className="inline-flex items-center gap-1.5">
@@ -1510,24 +1608,24 @@ const ListView = memo(function ListView({
           {!archivedLoading && periodLabel && (
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2 print:hidden">
               {!isCurrentPeriod && onResetToCurrentPeriod && (
-                <button
+                <GhostButton
                   type="button"
                   onClick={onResetToCurrentPeriod}
-                  className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+                  className="h-9 rounded-full px-4 text-xs font-semibold"
                   data-testid="list-reset-current-period-btn"
                 >
                   {t("tasks_period_back_current", "Bulan Berjalan")}
-                </button>
+                </GhostButton>
               )}
               {reportMonth !== "all" && onReportMonthChange && (
-                <button
+                <GhostButton
                   type="button"
                   onClick={() => onReportMonthChange("all")}
-                  className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+                  className="h-9 rounded-full px-4 text-xs font-semibold"
                   data-testid="list-show-all-months-btn"
                 >
                   {t("tasks_period_show_all_months", "Lihat Semua Bulan")}
-                </button>
+                </GhostButton>
               )}
             </div>
           )}
@@ -1540,7 +1638,7 @@ const ListView = memo(function ListView({
           return (
             <section key={key} data-testid={`list-group-${key}`}>
               {name && (
-                <button onClick={() => setCollapsed({ ...collapsed, [key]: !collapsed[key] })} className="mb-2 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left" style={{ background: color }}>
+                <button type="button" onClick={() => setCollapsed({ ...collapsed, [key]: !collapsed[key] })} className="mb-2 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left cursor-pointer" style={{ background: color }}>
                   {collapsed[key] ? <ChevronRight size={15} className="print:hidden" /> : <ChevronDown size={15} className="print:hidden" />}
                   <span className="text-sm font-bold text-[#20283B] dark:text-ink">{name}</span>
                   <span className="rounded-full bg-surface px-2 text-xs font-semibold">{rows.length}</span>
@@ -1563,7 +1661,7 @@ const ListView = memo(function ListView({
                               type="checkbox"
                               checked={uniqueTaskIds.length > 0 && uniqueTaskIds.every((id) => selectedSet.has(id))}
                               onChange={(e) => setSelected(e.target.checked ? [...new Set([...selected, ...uniqueTaskIds])] : selected.filter((x) => !uniqueTaskIds.includes(x)))}
-                              className="accent-[var(--c-accent)] print:hidden"
+                              className="accent-[var(--c-accent)] print:hidden cursor-pointer"
                               aria-label="Pilih semua"
                               data-testid={`select-all-${key}`}
                             />
@@ -1571,7 +1669,7 @@ const ListView = memo(function ListView({
                           </th>
                           {visible.map(([k, l], idx) => (
                             <th key={`${key}_th_${k || idx}`} className="border-b border-r px-2 py-2 last:border-r-0">
-                              <button onClick={() => setSort({ k, dir: sort.k === k ? -sort.dir : 1 })} className="flex w-full min-w-0 items-center gap-1 text-xs font-bold text-ink" data-testid={`sort-${k}`}>
+                              <button type="button" onClick={() => setSort({ k, dir: sort.k === k ? -sort.dir : 1 })} className="flex w-full min-w-0 items-center gap-1 text-xs font-bold text-ink cursor-pointer" data-testid={`sort-${k}`}>
                                 <span className="truncate">{l}</span>
                                 <ArrowUpDown size={10} className={`shrink-0 print:hidden ${sort.k === k ? "text-brand" : "opacity-30"}`} />
                               </button>
@@ -1599,16 +1697,192 @@ const ListView = memo(function ListView({
                         ws={ws}
                         t={t}
                         onAddRow={(title) => addRow(key, title)}
+                        ctxRowKey={ctxMenu?.rowKey || null}
+                        onRowContextMenu={handleRowContextMenu}
                       />
                     </table>
                   </div>
-                  {rows.length > lim && <button onClick={() => setLimit({ ...limit, [key]: lim + 200 })} className="mt-2 text-sm font-semibold text-brand print:hidden">{t("table_show_more_prefix", "Tampilkan")} {rows.length - lim} {t("table_more_suffix", "lainnya")}</button>}
+                  {rows.length > lim && (
+                    <GhostButton type="button" onClick={() => setLimit({ ...limit, [key]: lim + 200 })} className="mt-2 h-9 rounded-full px-4 text-xs font-semibold text-brand print:hidden">
+                      {t("table_show_more_prefix", "Tampilkan")} {rows.length - lim} {t("table_more_suffix", "lainnya")}
+                    </GhostButton>
+                  )}
                 </>
               )}
             </section>
           );
         })}
       </div>
+
+      {/* Right-Click Row Context Menu */}
+      {ctxMenu && (() => {
+        const target = ctxMenu.task;
+        const isSelected = selectedSet.has(target.id);
+        const isArchived = Boolean(target.archived);
+        const canDeleteTask = Boolean(me?.user_id && getReqIds(target).includes(me.user_id));
+        const stageTag = ctxMenu.cp ? ` · ${t("table_stage_prefix", "Tahap")} ${ctxMenu.cpIndex + 1}/${ctxMenu.cpTotal}` : "";
+        return (
+          <div
+            ref={ctxMenuRef}
+            style={{ top: ctxMenu.y, left: ctxMenu.x }}
+            onMouseDown={(e) => e.stopPropagation()}
+            onContextMenu={(e) => e.preventDefault()}
+            className="fixed z-[300] w-60 rounded-2xl border border-border bg-surface p-1.5 text-ink shadow-xl shadow-slate-900/12 dark:shadow-black/45 animate-in fade-in zoom-in-95 duration-100 print:hidden"
+            role="menu"
+            data-testid="task-list-context-menu"
+          >
+            <div className="mb-1 border-b border-border/60 px-2.5 py-1.5">
+              <p className="truncate text-[11px] font-bold text-sub">
+                {target.number_str || "TSK"}{stageTag}{isArchived ? ` · ${t("tasks_view_archived", "Arsip")}` : ""}
+              </p>
+              <p className="truncate text-xs font-semibold text-ink">{target.title}</p>
+            </div>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null);
+                onOpen(target.id);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+              data-testid="list-ctx-open"
+            >
+              <ExternalLink size={14} className="text-sub shrink-0" />
+              <span className="truncate">{t("table_ctx_open", "Buka Detail Tugas")}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const textToCopy = target.number_str || (target.number ? `#${target.number}` : target.id);
+                setCtxMenu(null);
+                navigator.clipboard?.writeText(textToCopy).catch(() => {});
+                toast.success(`ID ${textToCopy} berhasil disalin`);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+              data-testid="list-ctx-copy-id"
+            >
+              <Copy size={14} className="text-sub shrink-0" />
+              <span className="truncate">{t("table_ctx_copy_id", "Salin ID Tugas")}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setCtxMenu(null);
+                toggleSel(target.id);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+              data-testid="list-ctx-select"
+            >
+              {isSelected ? <CheckSquare size={14} className="text-brand shrink-0" /> : <Square size={14} className="text-sub shrink-0" />}
+              <span className="truncate">{isSelected ? t("table_ctx_deselect", "Batal Pilih") : t("table_ctx_select", "Pilih Baris")}</span>
+            </button>
+
+            <div className="-mx-0.5 my-1 h-px bg-border/60" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={async () => {
+                setCtxMenu(null);
+                playSound("click");
+                const nextArchived = !isArchived;
+                const ok = await patch(target, {
+                  archived: nextArchived,
+                  ...(nextArchived ? { archived_at: new Date().toISOString() } : {})
+                });
+                if (ok) {
+                  toast.success(
+                    nextArchived
+                      ? `${t("task_archive_success", "Tugas berhasil diarsipkan")} (${target.title})`
+                      : `${t("task_restore_success", "Tugas berhasil dipulihkan dari arsip")} (${target.title})`
+                  );
+                }
+              }}
+              className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition-colors cursor-pointer"
+              data-testid="list-ctx-archive"
+            >
+              {isArchived ? <ArchiveRestore size={14} className="shrink-0" /> : <Archive size={14} className="shrink-0" />}
+              <span className="truncate">{isArchived ? t("table_ctx_restore", "Pulihkan dari Arsip") : t("table_ctx_archive", "Arsipkan Tugas")}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canDeleteTask}
+              title={canDeleteTask ? t("table_ctx_delete", "Hapus Tugas") : "Hanya requestor yang dapat menghapus tugas ini"}
+              onClick={() => {
+                if (!canDeleteTask) return;
+                setCtxMenu(null);
+                setConfirmDeleteTask(target);
+              }}
+              className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                canDeleteTask
+                  ? "text-[#FF5364] hover:bg-[#FF5364]/10 cursor-pointer"
+                  : "text-sub/60 opacity-60 cursor-not-allowed"
+              }`}
+              data-testid="list-ctx-delete"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Trash2 size={14} className="shrink-0" />
+                <span className="truncate">{t("table_ctx_delete", "Hapus Tugas")}</span>
+              </span>
+              {!canDeleteTask && (
+                <span className="shrink-0 text-[10px] font-medium text-sub">
+                  {t("table_ctx_delete_req_only", "Hanya requestor")}
+                </span>
+              )}
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Permanent Task Delete Confirmation Dialog */}
+      <Dialog open={Boolean(confirmDeleteTask)} onOpenChange={(v) => !v && !deletingBusy && setConfirmDeleteTask(null)}>
+        <DialogContent className="bg-surface rounded-3xl max-w-sm" data-testid="list-task-delete-dialog">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#FF5364]/12 text-[#FF5364]">
+                <Trash2 size={16} />
+              </span>
+              <span>{t("task_delete_confirm_title", "Hapus Tugas Permanen?")}</span>
+            </DialogTitle>
+            <DialogDescription className="pt-1 text-xs leading-relaxed">
+              Tugas{" "}
+              {confirmDeleteTask?.number_str ? <b className="text-ink">{confirmDeleteTask.number_str} · </b> : null}
+              <b className="text-ink">"{confirmDeleteTask?.title}"</b>{" "}
+              {Array.isArray(confirmDeleteTask?.checkpoints) && confirmDeleteTask.checkpoints.length > 0
+                ? `beserta ${confirmDeleteTask.checkpoints.length} tahap checkpoint di dalamnya `
+                : ""}
+              akan dihapus permanen dan tidak dapat dipulihkan.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-2 pt-2">
+            <GhostButton
+              type="button"
+              disabled={deletingBusy}
+              onClick={() => setConfirmDeleteTask(null)}
+              className="h-9 rounded-full px-4 text-xs font-semibold"
+              data-testid="cancel-list-task-delete-btn"
+            >
+              {t("tasks_cancel_btn", "Batal")}
+            </GhostButton>
+            <AccentButton
+              type="button"
+              disabled={deletingBusy}
+              onClick={executeDeleteTask}
+              className="h-9 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-4 text-xs font-semibold text-white whitespace-nowrap"
+              data-testid="confirm-list-task-delete-btn"
+            >
+              {deletingBusy ? t("common_deleting", "Menghapus...") : t("task_delete_confirm_btn", "Ya, Hapus Permanen")}
+            </AccentButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 });

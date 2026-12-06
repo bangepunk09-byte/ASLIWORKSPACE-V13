@@ -7,31 +7,44 @@ import {
   AlertTriangle,
   ArchiveRestore,
   ArrowLeft,
-  Building2,
   Check,
   CheckCircle2,
   Copy,
+  Cpu,
   CreditCard,
+  Database,
   Download,
   ExternalLink,
-  Eye,
-  EyeOff,
   HardDrive,
+  Image as ImageIcon,
   KeyRound,
   Layers,
   Lock,
   LogOut,
+  Megaphone,
   Package,
+  Pencil,
+  Plus,
   RefreshCw,
   RotateCcw,
+  ScrollText,
+  Search,
+  Server,
+  Shield,
   ShieldCheck,
+  Sliders,
   Smartphone,
   Trash2,
   TrendingUp,
+  Upload,
   UserCog,
   UserPlus,
+  UserX,
   Users,
   Wallet,
+  Wifi,
+  Wrench,
+  X,
 } from "lucide-react";
 import {
   ResponsiveContainer,
@@ -47,25 +60,45 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
-import { googleBasicSignIn } from "../lib/auth";
+import { googleBasicSignIn, waitForFirebaseCurrentUser } from "../lib/auth";
 import { getPlatformOwnerCachedUser, getPlatformOwnerToken, setPlatformOwnerSession } from "../lib/roomContext";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 import { IdrCurrencyInput } from "../components/ui/idr-currency-input";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
-import { PasswordStrengthMeter } from "../components/PasswordStrengthMeter";
 import { ExpandWidthButton } from "../components/common";
+import NotFoundPage from "../components/NotFoundPage";
+import { SidebarAdCard, resolveAdImageSrc } from "../components/SidebarAdPlacement";
 import { DEFAULT_BG, bgLayer } from "../lib/theme";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 
-const SIDEBAR_TABS = [
-  { id: "rooms", key: "admin_owner_tab_rooms", label: "Overview & Rooms", icon: Layers },
-  { id: "plans", key: "admin_owner_tab_plans", label: "Paket & Harga SaaS", icon: Package },
-  { id: "gateway", key: "admin_owner_tab_gateway", label: "Payment Gateway & Transaksi", icon: CreditCard },
-  { id: "telemetry", key: "admin_owner_tab_telemetry", label: "Trafik & Telemetri", icon: Activity },
-  { id: "backup", key: "admin_owner_tab_backup", label: "Backup & Recovery", icon: ArchiveRestore },
-  { id: "governance", key: "admin_owner_tab_governance", label: "Tata Kelola SaaS", icon: ShieldCheck },
-  { id: "account", key: "admin_owner_tab_account", label: "Pengaturan Akun", icon: UserCog },
+const SIDEBAR_GROUPS = [
+  {
+    groupLabel: "Operasional Tenant",
+    items: [
+      { id: "rooms", key: "admin_owner_tab_rooms", label: "Overview & Rooms", icon: Layers },
+      { id: "users", key: "admin_owner_tab_users", label: "Direktori Pengguna", icon: Users },
+      { id: "broadcast", key: "admin_owner_tab_broadcast", label: "Siaran & Maintenance", icon: Megaphone },
+    ],
+  },
+  {
+    groupLabel: "Komersial & Billing",
+    items: [
+      { id: "ads", key: "admin_owner_tab_ads", label: "Placement Ads (4:5)", icon: ImageIcon },
+      { id: "plans", key: "admin_owner_tab_plans", label: "Paket & Harga SaaS", icon: Package },
+      { id: "gateway", key: "admin_owner_tab_gateway", label: "Payment Gateway & Transaksi", icon: CreditCard },
+    ],
+  },
+  {
+    groupLabel: "Sistem & Keamanan",
+    items: [
+      { id: "telemetry", key: "admin_owner_tab_telemetry", label: "Trafik & Infrastruktur", icon: Activity },
+      { id: "backup", key: "admin_owner_tab_backup", label: "Backup & Recovery", icon: ArchiveRestore },
+      { id: "security", key: "admin_owner_tab_security", label: "Keamanan & Audit Log", icon: Shield },
+      { id: "governance", key: "admin_owner_tab_governance", label: "Tata Kelola SaaS", icon: ShieldCheck },
+      { id: "account", key: "admin_owner_tab_account", label: "Pengaturan Akun", icon: UserCog },
+    ],
+  },
 ];
 
 const ALL_PAYMENT_CHANNELS = [
@@ -160,8 +193,40 @@ const GOVERNANCE_CARDS = [
   },
 ];
 
+const AUDIT_CATEGORY_OPTIONS = [
+  { value: "all", label: "Semua Kategori" },
+  { value: "security", label: "Keamanan & Auth" },
+  { value: "room", label: "Manajemen Room" },
+  { value: "user", label: "Sesi Pengguna" },
+  { value: "billing", label: "Billing & Paket" },
+  { value: "broadcast", label: "Siaran Pengumuman" },
+  { value: "ads", label: "Placement Ads" },
+  { value: "system", label: "Sistem & Backup" },
+];
+
+const ROLE_OPTIONS = [
+  { value: "", label: "Semua Peran" },
+  { value: "super_admin", label: "Super Admin" },
+  { value: "workspace_admin", label: "Workspace Admin" },
+  { value: "department_manager", label: "Department Manager" },
+  { value: "project_manager", label: "Project Manager" },
+  { value: "employee", label: "Anggota Tim" },
+];
+
 function formatIdr(num) {
   return `Rp ${Number(num || 0).toLocaleString("id-ID")}`;
+}
+
+function formatUptime(totalSec) {
+  const sec = Math.max(0, Math.floor(Number(totalSec || 0)));
+  const d = Math.floor(sec / 86400);
+  const h = Math.floor((sec % 86400) / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (d > 0) return `${d}h ${h}j ${m}m`;
+  if (h > 0) return `${h}j ${m}m ${s}d`;
+  if (m > 0) return `${m}m ${s}d`;
+  return `${s}d`;
 }
 
 function getIndoGreeting(tr = (_k, fb) => fb) {
@@ -213,9 +278,8 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
               <h2 className="text-base font-extrabold text-ink">
                 {tr("admin_owner_chart_title", "Grafik Analitik Penggunaan Realtime")}
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                {tr("admin_owner_chart_live", "Live")}{lastUpdatedAt ? ` · ${lastUpdatedAt}` : ""}
+              <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                · {tr("admin_owner_chart_live", "Live")}{lastUpdatedAt ? ` · ${lastUpdatedAt}` : ""}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-sub">
@@ -235,7 +299,7 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
               type="button"
               onClick={() => onChangeRange(tab.id)}
               data-testid={`analytics-range-${tab.id}`}
-              className={`h-8 rounded-xl px-3 text-xs font-bold transition-colors duration-75 ease-out cursor-pointer ${
+              className={`h-8 rounded-xl px-3 text-xs font-bold whitespace-nowrap shrink-0 transition-colors duration-75 ease-out cursor-pointer ${
                 chartRange === tab.id
                   ? "bg-surface text-ink shadow-2xs"
                   : "text-sub hover:text-ink hover:bg-surface/50"
@@ -247,7 +311,6 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
         </div>
       </div>
 
-      {/* Quick summary strip */}
       <div className="grid grid-cols-3 gap-3">
         <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
           <p className="text-[11px] font-semibold text-sub">
@@ -273,7 +336,6 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
         </div>
       </div>
 
-      {/* Chart Canvas */}
       <div className={compact ? "h-[240px] w-full" : "h-[290px] w-full"}>
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={compact ? 220 : 260}>
           {chartRange === "rooms" ? (
@@ -368,14 +430,11 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
 
 export default function PlatformOwnerConsole() {
   const navigate = useNavigate();
-  const { t: tr } = useApp();
+  const { t: tr, me, session } = useApp();
   const seasonalTheme = useSeasonalTheme();
   const [ownerToken, setOwnerToken] = useState(() => getPlatformOwnerToken());
   const [ownerUser, setOwnerUser] = useState(() => getPlatformOwnerCachedUser());
-
-  // Auth form state
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [authState, setAuthState] = useState(() => (getPlatformOwnerToken() ? "authorized" : "checking"));
   const [busyAuth, setBusyAuth] = useState(false);
 
   // Dashboard state
@@ -394,17 +453,80 @@ export default function PlatformOwnerConsole() {
   const [chartRange, setChartRange] = useState("realtime");
   const [lastUpdatedAt, setLastUpdatedAt] = useState("");
 
-  // Account Settings state
+  // Rooms tab filters & inline delete confirmation
+  const [roomSearch, setRoomSearch] = useState("");
+  const [roomStatusFilter, setRoomStatusFilter] = useState("all");
+  const [confirmDeleteRoomSlug, setConfirmDeleteRoomSlug] = useState("");
+
+  // Deep Room Inspector Drawer state
+  const [inspectSlug, setInspectSlug] = useState("");
+  const [inspectLoading, setInspectLoading] = useState(false);
+  const [inspectData, setInspectData] = useState(null);
+  const [inspectDraft, setInspectDraft] = useState({
+    max_members_override: "",
+    storage_mb_override: "",
+    expires_at: "",
+    custom_domain: "",
+    sales_enabled: true,
+    hr_enabled: true,
+    marketplace_enabled: true,
+    asli_assistant_enabled: true,
+    maintenance_mode: false,
+    maintenance_message: "",
+  });
+
+  // Cross-room Users Directory state
+  const [userSearch, setUserSearch] = useState("");
+  const [userRoomFilter, setUserRoomFilter] = useState("");
+  const [userRoleFilter, setUserRoleFilter] = useState("");
+  const [usersDirectory, setUsersDirectory] = useState([]);
+  const [usersLoading, setUsersLoading] = useState(false);
+
+  // Broadcast & Maintenance state
+  const [globalMaintEnabled, setGlobalMaintEnabled] = useState(false);
+  const [globalMaintMessage, setGlobalMaintMessage] = useState("");
+  const [annTitle, setAnnTitle] = useState("");
+  const [annMessage, setAnnMessage] = useState("");
+  const [annSeverity, setAnnSeverity] = useState("info");
+  const [annScope, setAnnScope] = useState("all");
+  const [annSelectedSlugs, setAnnSelectedSlugs] = useState([]);
+  const [annExpiresAt, setAnnExpiresAt] = useState("");
+
+  // Placement Ads (4:5 vertical sidebar — Superpower Admin only)
+  const [adEditingId, setAdEditingId] = useState("");
+  const [adTitle, setAdTitle] = useState("");
+  const [adCaption, setAdCaption] = useState("");
+  const [adSponsorLabel, setAdSponsorLabel] = useState("Sorotan");
+  const [adCtaLabel, setAdCtaLabel] = useState("Pelajari Selengkapnya");
+  const [adCtaUrl, setAdCtaUrl] = useState("");
+  const [adImageUrl, setAdImageUrl] = useState("__default_mockup__");
+  const [adScope, setAdScope] = useState("all");
+  const [adSelectedSlugs, setAdSelectedSlugs] = useState([]);
+  const [adPriority, setAdPriority] = useState("10");
+  const [adExpiresAt, setAdExpiresAt] = useState("");
+  const [adIsActive, setAdIsActive] = useState(true);
+  const [adUploading, setAdUploading] = useState(false);
+  const adFileInputRef = useRef(null);
+
+  // Security & Audit Logs state
+  const [auditCatFilter, setAuditCatFilter] = useState("all");
+  const [auditSearch, setAuditSearch] = useState("");
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
+
+  // System Health & Runtime state
+  const [sysHealth, setSysHealth] = useState(null);
+  const [sysHealthLoading, setSysHealthLoading] = useState(false);
+
+  // Backup snapshot inline delete confirm
+  const [confirmDeleteSnapId, setConfirmDeleteSnapId] = useState("");
+
+  // Account Settings state (Google OAuth only — no password/passkey)
   const [accountName, setAccountName] = useState(() => ownerUser?.name || "");
-  const [accountJobTitle, setAccountJobTitle] = useState(() => ownerUser?.job_title || tr("admin_owner_default_job_title", "Superpower Platform Owner"));
+  const [accountJobTitle, setAccountJobTitle] = useState(
+    () => ownerUser?.job_title || tr("admin_owner_default_job_title", "Superpower Platform Owner")
+  );
   const [accountPhone, setAccountPhone] = useState(() => ownerUser?.phone || "");
-  const [currentPass, setCurrentPass] = useState("");
-  const [newPass, setNewPass] = useState("");
-  const [confirmPass, setConfirmPass] = useState("");
-  const [showCurrentPass, setShowCurrentPass] = useState(false);
-  const [showNewPass, setShowNewPass] = useState(false);
-  const [revokeOthersOnPassChange, setRevokeOthersOnPassChange] = useState(true);
-  const [generatedPasskey, setGeneratedPasskey] = useState("");
   const [confirmResetAction, setConfirmResetAction] = useState(null);
   const [newOwnerEmail, setNewOwnerEmail] = useState("");
   const [newOwnerName, setNewOwnerName] = useState("");
@@ -412,10 +534,15 @@ export default function PlatformOwnerConsole() {
   const mainScrollRef = useRef(null);
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_platform_owner_wide_layout");
 
-  const sidebarTabOptions = useMemo(
-    () => SIDEBAR_TABS.map((t) => ({ value: t.id, label: tr(t.key, t.label) })),
+  const sidebarTabGroups = useMemo(
+    () =>
+      SIDEBAR_GROUPS.map((g) => ({
+        label: g.groupLabel,
+        options: g.items.map((t) => ({ value: t.id, label: tr(t.key, t.label) })),
+      })),
     [tr]
   );
+
   const roomPlanOptions = useMemo(
     () =>
       (data?.plans || []).map((p) => ({
@@ -425,9 +552,86 @@ export default function PlatformOwnerConsole() {
     [data?.plans]
   );
 
+  const workspaceIsOwner = Boolean(me?.is_platform_owner || session?.user?.is_platform_owner);
+
+  // Stealth 404 & Google OAuth verification gate
+  useEffect(() => {
+    if (ownerToken) {
+      setAuthState("authorized");
+      return;
+    }
+    let cancelled = false;
+    setAuthState("checking");
+
+    (async () => {
+      try {
+        const fb = await waitForFirebaseCurrentUser(1600);
+        if (cancelled) return;
+        if (fb?.idToken) {
+          const res = await api.post("/platform-owner/auth", {
+            mode: "google",
+            idToken: fb.idToken,
+          });
+          if (cancelled) return;
+          setPlatformOwnerSession(res.data.token, res.data.owner);
+          setOwnerToken(res.data.token);
+          setOwnerUser(res.data.owner);
+          setAuthState("authorized");
+          return;
+        }
+      } catch {
+        if (cancelled) return;
+        setAuthState("not_found");
+        return;
+      }
+
+      if (cancelled) return;
+      if (workspaceIsOwner) {
+        setAuthState("needs_google_verify");
+      } else {
+        setAuthState("not_found");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [ownerToken, workspaceIsOwner]);
+
+  const handleGoogleOwnerSignIn = async () => {
+    setBusyAuth(true);
+    try {
+      const authRes = await googleBasicSignIn();
+      const fbUser = authRes?.user || authRes;
+      const tokenVal = authRes?.idToken || (await fbUser?.getIdToken?.().catch(() => "")) || "";
+      if (!tokenVal) {
+        throw new Error("Token verifikasi Google OAuth tidak ditemukan.");
+      }
+      const res = await api.post("/platform-owner/auth", {
+        mode: "google",
+        idToken: tokenVal,
+      });
+      setPlatformOwnerSession(res.data.token, res.data.owner);
+      setOwnerToken(res.data.token);
+      setOwnerUser(res.data.owner);
+      setAuthState("authorized");
+      toast.success(tr("admin_owner_google_auth_ok", "Terautentikasi sebagai Platform Owner!"));
+    } catch (err) {
+      if (err?.response?.status === 403) {
+        setAuthState("not_found");
+        return;
+      }
+      toast.error(errMsg(err, tr("admin_owner_google_no_access", "Akun Google tidak memiliki akses Platform Owner.")));
+    } finally {
+      setBusyAuth(false);
+    }
+  };
+
   const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab);
     setConfirmResetAction(null);
+    setConfirmDeleteRoomSlug("");
+    setConfirmDeleteSnapId("");
     if (mainScrollRef.current) {
       mainScrollRef.current.scrollTop = 0;
     }
@@ -437,6 +641,15 @@ export default function PlatformOwnerConsole() {
     (tok = ownerToken) => ({ "X-Platform-Owner-Token": tok }),
     [ownerToken]
   );
+
+  const handleUnauthorized = useCallback(() => {
+    setPlatformOwnerSession(null, null);
+    setOwnerToken(null);
+    setOwnerUser(null);
+    setData(null);
+    setAuthState(workspaceIsOwner ? "needs_google_verify" : "not_found");
+    toast.error(tr("admin_owner_session_expired", "Sesi Platform Owner berakhir. Silakan verifikasi ulang akun Google."));
+  }, [tr, workspaceIsOwner]);
 
   const loadDashboard = useCallback(
     async (tok = ownerToken, { silent = false } = {}) => {
@@ -451,7 +664,9 @@ export default function PlatformOwnerConsole() {
             setOwnerUser(res.data.owner);
             setPlatformOwnerSession(tok, res.data.owner);
             setAccountName(res.data.owner.name || "");
-            setAccountJobTitle(res.data.owner.job_title || tr("admin_owner_default_job_title", "Superpower Platform Owner"));
+            setAccountJobTitle(
+              res.data.owner.job_title || tr("admin_owner_default_job_title", "Superpower Platform Owner")
+            );
             setAccountPhone(res.data.owner.phone || "");
           } else {
             setOwnerUser((prev) => {
@@ -477,13 +692,17 @@ export default function PlatformOwnerConsole() {
                 : ["qris", "va_bca", "va_mandiri", "va_bni", "gopay", "ovo", "dana"],
             });
           }
+          if (res.data?.maintenance) {
+            setGlobalMaintEnabled(Boolean(res.data.maintenance.enabled));
+            setGlobalMaintMessage(res.data.maintenance.message || "");
+          }
+          if (Array.isArray(res.data?.audit_logs)) {
+            setAuditLogs(res.data.audit_logs);
+          }
         }
       } catch (err) {
         if (err?.response?.status === 401) {
-          setPlatformOwnerSession(null, null);
-          setOwnerToken(null);
-          setOwnerUser(null);
-          toast.error(tr("admin_owner_session_expired", "Sesi Platform Owner berakhir. Silakan masuk kembali."));
+          handleUnauthorized();
         } else if (!silent) {
           toast.error(errMsg(err, tr("admin_owner_load_err", "Gagal memuat data Platform Owner Console.")));
         }
@@ -491,7 +710,7 @@ export default function PlatformOwnerConsole() {
         if (!silent) setLoading(false);
       }
     },
-    [ownerHeaders, ownerToken, tr]
+    [ownerHeaders, ownerToken, tr, handleUnauthorized]
   );
 
   useEffect(() => {
@@ -504,49 +723,501 @@ export default function PlatformOwnerConsole() {
     return () => clearInterval(id);
   }, [ownerToken, loadDashboard]);
 
-  const handlePasswordAuth = async (e) => {
-    e.preventDefault();
-    setBusyAuth(true);
+  // Fetch cross-room users directory when on users tab
+  const loadUsersDirectory = useCallback(async () => {
+    if (!ownerToken) return;
+    setUsersLoading(true);
     try {
-      const res = await api.post("/platform-owner/auth", {
-        mode: "password",
-        email: email.trim(),
-        password,
+      const params = new URLSearchParams();
+      if (userSearch.trim()) params.set("q", userSearch.trim());
+      if (userRoomFilter) params.set("room", userRoomFilter);
+      if (userRoleFilter) params.set("role", userRoleFilter);
+      const res = await api.get(`/platform-owner/users?${params.toString()}`, {
+        headers: ownerHeaders(),
+        noCache: true,
       });
-      setPlatformOwnerSession(res.data.token, res.data.owner);
-      setOwnerToken(res.data.token);
-      setOwnerUser(res.data.owner);
-      toast.success(tr("admin_owner_login_success", "Berhasil masuk ke Platform Owner Console!"));
+      setUsersDirectory(Array.isArray(res.data?.users) ? res.data.users : []);
     } catch (err) {
-      toast.error(errMsg(err, tr("admin_owner_invalid_creds", "Kredensial Superpower Admin tidak valid.")));
+      if (err?.response?.status === 401) handleUnauthorized();
+      else toast.error(errMsg(err, "Gagal memuat direktori pengguna lintas room."));
     } finally {
-      setBusyAuth(false);
+      setUsersLoading(false);
+    }
+  }, [ownerToken, userSearch, userRoomFilter, userRoleFilter, ownerHeaders, handleUnauthorized]);
+
+  useEffect(() => {
+    if (activeTab !== "users" || !ownerToken) return;
+    const t = setTimeout(() => {
+      loadUsersDirectory();
+    }, 180);
+    return () => clearTimeout(t);
+  }, [activeTab, ownerToken, loadUsersDirectory]);
+
+  // Fetch audit logs when on security tab
+  const loadAuditLogs = useCallback(async () => {
+    if (!ownerToken) return;
+    setAuditLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (auditCatFilter && auditCatFilter !== "all") params.set("category", auditCatFilter);
+      if (auditSearch.trim()) params.set("q", auditSearch.trim());
+      const res = await api.get(`/platform-owner/audit-logs?${params.toString()}`, {
+        headers: ownerHeaders(),
+        noCache: true,
+      });
+      setAuditLogs(Array.isArray(res.data?.logs) ? res.data.logs : []);
+    } catch (err) {
+      if (err?.response?.status === 401) handleUnauthorized();
+      else toast.error(errMsg(err, "Gagal memuat log audit platform."));
+    } finally {
+      setAuditLoading(false);
+    }
+  }, [ownerToken, auditCatFilter, auditSearch, ownerHeaders, handleUnauthorized]);
+
+  useEffect(() => {
+    if (activeTab !== "security" || !ownerToken) return;
+    const t = setTimeout(() => {
+      loadAuditLogs();
+    }, 160);
+    return () => clearTimeout(t);
+  }, [activeTab, ownerToken, loadAuditLogs]);
+
+  // Fetch system health when on telemetry tab
+  const loadSystemHealth = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!ownerToken) return;
+      if (!silent) setSysHealthLoading(true);
+      try {
+        const res = await api.get("/platform-owner/system-health", {
+          headers: ownerHeaders(),
+          noCache: true,
+        });
+        setSysHealth(res.data);
+      } catch (err) {
+        if (err?.response?.status === 401) handleUnauthorized();
+        else if (!silent) toast.error(errMsg(err, "Gagal memuat status kesehatan server."));
+      } finally {
+        if (!silent) setSysHealthLoading(false);
+      }
+    },
+    [ownerToken, ownerHeaders, handleUnauthorized]
+  );
+
+  useEffect(() => {
+    if (activeTab !== "telemetry" || !ownerToken) return;
+    loadSystemHealth();
+    const id = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      loadSystemHealth({ silent: true });
+    }, 5000);
+    return () => clearInterval(id);
+  }, [activeTab, ownerToken, loadSystemHealth]);
+
+  // Deep Room Inspector open/refresh
+  const openRoomInspector = useCallback(
+    async (slug) => {
+      if (!ownerToken || !slug) return;
+      setInspectSlug(slug);
+      setInspectLoading(true);
+      try {
+        const res = await api.get(`/platform-owner/rooms/${encodeURIComponent(slug)}/inspect`, {
+          headers: ownerHeaders(),
+          noCache: true,
+        });
+        setInspectData(res.data);
+        const m = res.data?.meta || {};
+        const mods = res.data?.modules || {};
+        setInspectDraft({
+          max_members_override: m.max_members_override ? String(m.max_members_override) : "",
+          storage_mb_override: m.storage_mb_override ? String(m.storage_mb_override) : "",
+          expires_at: m.expires_at ? String(m.expires_at).slice(0, 10) : "",
+          custom_domain: m.custom_domain || "",
+          sales_enabled: mods.sales_enabled !== false,
+          hr_enabled: mods.hr_enabled !== false,
+          marketplace_enabled: mods.marketplace_enabled !== false,
+          asli_assistant_enabled: mods.asli_assistant_enabled !== false,
+          maintenance_mode: Boolean(m.maintenance_mode),
+          maintenance_message: m.maintenance_message || "",
+        });
+      } catch (err) {
+        if (err?.response?.status === 401) handleUnauthorized();
+        else toast.error(errMsg(err, "Gagal membuka inspektor room."));
+        setInspectSlug("");
+      } finally {
+        setInspectLoading(false);
+      }
+    },
+    [ownerToken, ownerHeaders, handleUnauthorized]
+  );
+
+  const handleSaveInspectSettings = async (e) => {
+    e.preventDefault();
+    if (!inspectSlug) return;
+    setBusyAction(`inspect_save_${inspectSlug}`);
+    try {
+      const payload = {
+        max_members_override: inspectDraft.max_members_override.trim()
+          ? Number(inspectDraft.max_members_override)
+          : null,
+        storage_mb_override: inspectDraft.storage_mb_override.trim()
+          ? Number(inspectDraft.storage_mb_override)
+          : null,
+        expires_at: inspectDraft.expires_at ? `${inspectDraft.expires_at}T23:59:59.000Z` : "",
+        custom_domain: inspectDraft.custom_domain.trim(),
+        modules: {
+          sales_enabled: Boolean(inspectDraft.sales_enabled),
+          hr_enabled: Boolean(inspectDraft.hr_enabled),
+          marketplace_enabled: Boolean(inspectDraft.marketplace_enabled),
+          asli_assistant_enabled: Boolean(inspectDraft.asli_assistant_enabled),
+        },
+        maintenance_mode: Boolean(inspectDraft.maintenance_mode),
+        maintenance_message: inspectDraft.maintenance_message.trim(),
+      };
+      const res = await api.patch(`/platform-owner/rooms/${encodeURIComponent(inspectSlug)}`, payload, {
+        headers: ownerHeaders(),
+      });
+      if (res.data?.inspected) {
+        setInspectData(res.data.inspected);
+      }
+      toast.success(`Konfigurasi room "${inspectSlug}" berhasil disimpan!`);
+      await loadDashboard(ownerToken, { silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menyimpan konfigurasi inspektor room."));
+    } finally {
+      setBusyAction("");
     }
   };
 
-  const handleGoogleOwnerSignIn = async () => {
-    setBusyAuth(true);
+  const handleRegenerateInvite = async () => {
+    if (!inspectSlug) return;
+    setBusyAction(`regen_${inspectSlug}`);
     try {
-      const authRes = await googleBasicSignIn();
-      const fbUser = authRes?.user || authRes;
-      const emailVal = String(authRes?.email || fbUser?.email || "").trim().toLowerCase();
-      const tokenVal = authRes?.idToken || (await fbUser?.getIdToken?.().catch(() => "")) || "";
-      if (!emailVal) {
-        throw new Error(tr("admin_owner_google_no_email", "Akun Google tidak mengembalikan email yang valid."));
-      }
-      const res = await api.post("/platform-owner/auth", {
-        mode: "google",
-        email: emailVal,
-        idToken: tokenVal,
-      });
-      setPlatformOwnerSession(res.data.token, res.data.owner);
-      setOwnerToken(res.data.token);
-      setOwnerUser(res.data.owner);
-      toast.success(tr("admin_owner_google_auth_ok", "Terautentikasi sebagai Platform Owner!"));
+      const res = await api.patch(
+        `/platform-owner/rooms/${encodeURIComponent(inspectSlug)}`,
+        { regenerate_invite: true },
+        { headers: ownerHeaders() }
+      );
+      if (res.data?.inspected) setInspectData(res.data.inspected);
+      toast.success("Kode undangan baru berhasil digenerate!");
+      await loadDashboard(ownerToken, { silent: true });
     } catch (err) {
-      toast.error(errMsg(err, tr("admin_owner_google_no_access", "Akun Google tidak memiliki akses Platform Owner.")));
+      toast.error(errMsg(err, "Gagal regenerasi kode undangan."));
     } finally {
-      setBusyAuth(false);
+      setBusyAction("");
+    }
+  };
+
+  const handleForceLogoutUser = async (slug, userId, labelName) => {
+    setBusyAction(`kick_${slug}_${userId}`);
+    try {
+      await api.post(
+        `/platform-owner/users/${encodeURIComponent(slug)}/${encodeURIComponent(userId)}/revoke-session`,
+        {},
+        { headers: ownerHeaders() }
+      );
+      toast.success(`Sesi aktif "${labelName || userId}" di /w/${slug} telah dicabut.`);
+      if (inspectSlug === slug) {
+        await openRoomInspector(slug);
+      }
+      if (activeTab === "users") {
+        await loadUsersDirectory();
+      }
+      await loadDashboard(ownerToken, { silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mencabut sesi pengguna."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleSaveGlobalMaintenance = async (e) => {
+    e.preventDefault();
+    setBusyAction("save_maint");
+    try {
+      const res = await api.put(
+        "/platform-owner/maintenance",
+        {
+          enabled: Boolean(globalMaintEnabled),
+          message: globalMaintMessage.trim(),
+        },
+        { headers: ownerHeaders() }
+      );
+      if (res.data?.maintenance) {
+        setGlobalMaintEnabled(Boolean(res.data.maintenance.enabled));
+        setGlobalMaintMessage(res.data.maintenance.message || "");
+      }
+      toast.success(
+        globalMaintEnabled
+          ? "Mode Maintenance Global AKTIF di seluruh workspace."
+          : "Mode Maintenance Global dinonaktifkan."
+      );
+      await loadDashboard(ownerToken, { silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menyimpan pengaturan maintenance global."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handlePublishAnnouncement = async (e) => {
+    e.preventDefault();
+    if (!annTitle.trim() || !annMessage.trim()) {
+      toast.error("Judul dan pesan pengumuman wajib diisi.");
+      return;
+    }
+    if (annScope === "selected" && annSelectedSlugs.length === 0) {
+      toast.error("Pilih minimal satu workspace room target.");
+      return;
+    }
+    setBusyAction("publish_ann");
+    try {
+      const res = await api.post(
+        "/platform-owner/announcements",
+        {
+          title: annTitle.trim(),
+          message: annMessage.trim(),
+          severity: annSeverity,
+          target_scope: annScope,
+          target_slugs: annScope === "selected" ? annSelectedSlugs : [],
+          expires_at: annExpiresAt ? `${annExpiresAt}T23:59:59.000Z` : null,
+        },
+        { headers: ownerHeaders() }
+      );
+      setData((prev) => (prev ? { ...prev, announcements: res.data.announcements } : prev));
+      setAnnTitle("");
+      setAnnMessage("");
+      setAnnExpiresAt("");
+      setAnnSelectedSlugs([]);
+      toast.success("Pengumuman platform berhasil disiarkan secara real-time!");
+      await loadDashboard(ownerToken, { silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menerbitkan pengumuman platform."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleToggleAnnouncement = async (id, nextActive) => {
+    setBusyAction(`ann_tog_${id}`);
+    try {
+      const res = await api.patch(
+        `/platform-owner/announcements/${encodeURIComponent(id)}`,
+        { is_active: nextActive },
+        { headers: ownerHeaders() }
+      );
+      setData((prev) => (prev ? { ...prev, announcements: res.data.announcements } : prev));
+      toast.success(nextActive ? "Pengumuman diaktifkan kembali." : "Pengumuman dinonaktifkan.");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal memperbarui status pengumuman."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleDeleteAnnouncement = async (id) => {
+    setBusyAction(`ann_del_${id}`);
+    try {
+      const res = await api.delete(`/platform-owner/announcements/${encodeURIComponent(id)}`, {
+        headers: ownerHeaders(),
+      });
+      setData((prev) => (prev ? { ...prev, announcements: res.data.announcements } : prev));
+      toast.success("Pengumuman dihapus.");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menghapus pengumuman."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const resetAdForm = () => {
+    setAdEditingId("");
+    setAdTitle("");
+    setAdCaption("");
+    setAdSponsorLabel("Sorotan");
+    setAdCtaLabel("Pelajari Selengkapnya");
+    setAdCtaUrl("");
+    setAdImageUrl("__default_mockup__");
+    setAdScope("all");
+    setAdSelectedSlugs([]);
+    setAdPriority("10");
+    setAdExpiresAt("");
+    setAdIsActive(true);
+  };
+
+  const handleEditAdPlacement = (ad) => {
+    if (!ad) return;
+    setAdEditingId(ad.id);
+    setAdTitle(ad.title || "");
+    setAdCaption(ad.caption || "");
+    setAdSponsorLabel(ad.sponsor_label || "Sorotan");
+    setAdCtaLabel(ad.cta_label || "");
+    setAdCtaUrl(ad.cta_url || "");
+    setAdImageUrl(ad.image_url || "__default_mockup__");
+    setAdScope(ad.target_scope === "selected" ? "selected" : "all");
+    setAdSelectedSlugs(Array.isArray(ad.target_slugs) ? ad.target_slugs : []);
+    setAdPriority(String(ad.priority ?? 10));
+    setAdExpiresAt(ad.expires_at ? String(ad.expires_at).slice(0, 10) : "");
+    setAdIsActive(ad.is_active !== false);
+  };
+
+  const handleUploadAdImage = async (e) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = "";
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error("Ukuran gambar/GIF maksimal 10 MB.");
+      return;
+    }
+    setAdUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.post("/platform-owner/ads/upload", fd, {
+        headers: { ...ownerHeaders(), "Content-Type": "multipart/form-data" },
+      });
+      if (res.data?.url) {
+        setAdImageUrl(res.data.url);
+        toast.success("Gambar 4:5 berhasil diunggah.");
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mengunggah gambar iklan."));
+    } finally {
+      setAdUploading(false);
+    }
+  };
+
+  const handleSaveAdPlacement = async (e) => {
+    e.preventDefault();
+    if (!adCaption.trim() && !adTitle.trim()) {
+      toast.error("Caption atau judul placement ads wajib diisi.");
+      return;
+    }
+    if (adScope === "selected" && adSelectedSlugs.length === 0) {
+      toast.error("Pilih minimal satu workspace room target.");
+      return;
+    }
+    setBusyAction("save_ad");
+    try {
+      const payload = {
+        title: adTitle.trim(),
+        caption: adCaption.trim(),
+        sponsor_label: adSponsorLabel.trim() || "Sorotan",
+        cta_label: adCtaLabel.trim(),
+        cta_url: adCtaUrl.trim(),
+        image_url: adImageUrl.trim() || "__default_mockup__",
+        target_scope: adScope,
+        target_slugs: adScope === "selected" ? adSelectedSlugs : [],
+        priority: Number(adPriority) || 0,
+        expires_at: adExpiresAt ? `${adExpiresAt}T23:59:59.000Z` : null,
+        is_active: adIsActive,
+      };
+      const res = adEditingId
+        ? await api.patch(`/platform-owner/ads/${encodeURIComponent(adEditingId)}`, payload, {
+            headers: ownerHeaders(),
+          })
+        : await api.post("/platform-owner/ads", payload, { headers: ownerHeaders() });
+
+      setData((prev) => (prev ? { ...prev, ad_placements: res.data.ads } : prev));
+      toast.success(
+        adEditingId
+          ? "Placement ads berhasil diperbarui dan langsung tayang!"
+          : "Placement ads 4:5 baru berhasil disimpan!"
+      );
+      resetAdForm();
+      await loadDashboard(ownerToken, { silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menyimpan placement ads."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleToggleAdPlacement = async (id, nextActive) => {
+    setBusyAction(`ad_tog_${id}`);
+    try {
+      const res = await api.patch(
+        `/platform-owner/ads/${encodeURIComponent(id)}`,
+        { is_active: nextActive },
+        { headers: ownerHeaders() }
+      );
+      setData((prev) => (prev ? { ...prev, ad_placements: res.data.ads } : prev));
+      toast.success(nextActive ? "Placement ads diaktifkan." : "Placement ads dijeda.");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal memperbarui status placement ads."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleDeleteAdPlacement = async (id) => {
+    setBusyAction(`ad_del_${id}`);
+    try {
+      const res = await api.delete(`/platform-owner/ads/${encodeURIComponent(id)}`, {
+        headers: ownerHeaders(),
+      });
+      setData((prev) => (prev ? { ...prev, ad_placements: res.data.ads } : prev));
+      if (adEditingId === id) resetAdForm();
+      toast.success("Placement ads dihapus.");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menghapus placement ads."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleDeleteSnapshot = async (snapId) => {
+    setBusyAction(`del_snap_${snapId}`);
+    try {
+      const res = await api.delete(`/platform-owner/snapshots/${encodeURIComponent(snapId)}`, {
+        headers: ownerHeaders(),
+      });
+      setData((prev) => (prev ? { ...prev, snapshots: res.data.snapshots } : prev));
+      setConfirmDeleteSnapId("");
+      toast.success("Snapshot cadangan dihapus.");
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menghapus snapshot."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleRevokeSpecificOwnerSessions = async (targetEmail) => {
+    setBusyAction(`rev_owner_${targetEmail}`);
+    try {
+      const res = await api.post(
+        "/platform-owner/account/revoke-sessions",
+        { email: targetEmail },
+        { headers: ownerHeaders() }
+      );
+      if (res.data?.token && targetEmail.toLowerCase() === ownerUser?.email?.toLowerCase()) {
+        setPlatformOwnerSession(res.data.token, res.data.owner);
+        setOwnerToken(res.data.token);
+        if (res.data?.owner) setOwnerUser(res.data.owner);
+      }
+      toast.success(`Seluruh token sesi untuk ${targetEmail} telah dicabut.`);
+      if (activeTab === "security") await loadAuditLogs();
+      await loadDashboard(ownerToken, { silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mencabut sesi owner."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleDownloadAuditJson = () => {
+    try {
+      const blob = new Blob([JSON.stringify(auditLogs, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `aslispace-platform-audit-${format(new Date(), "yyyyMMdd-HHmm")}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success("Log audit platform berhasil diunduh.");
+    } catch {
+      toast.error("Gagal mengunduh file log audit.");
     }
   };
 
@@ -555,7 +1226,9 @@ export default function PlatformOwnerConsole() {
     setOwnerToken(null);
     setOwnerUser(null);
     setData(null);
+    setAuthState("not_found");
     toast.info(tr("admin_owner_logout_toast", "Keluar dari Platform Owner Console."));
+    navigate("/login", { replace: true });
   };
 
   const handleBackupAll = async () => {
@@ -582,7 +1255,7 @@ export default function PlatformOwnerConsole() {
       const url = URL.createObjectURL(res.data);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `asliworkspace-${slug}-backup.json`;
+      a.download = `aslispace-${slug}-backup.json`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -616,6 +1289,11 @@ export default function PlatformOwnerConsole() {
       await api.delete(`/platform-owner/rooms/${encodeURIComponent(slug)}`, {
         headers: ownerHeaders(),
       });
+      setConfirmDeleteRoomSlug("");
+      if (inspectSlug === slug) {
+        setInspectSlug("");
+        setInspectData(null);
+      }
       toast.success(`${tr("admin_owner_delete_room_ok", "Room dihapus permanen:")} "${slug}"`);
       await loadDashboard();
     } catch (err) {
@@ -661,9 +1339,11 @@ export default function PlatformOwnerConsole() {
   const handleMarkTxPaid = async (txId) => {
     setBusyAction(`tx_${txId}`);
     try {
-      await api.post(`/platform-owner/transactions/${encodeURIComponent(txId)}/mark-paid`, {}, {
-        headers: ownerHeaders(),
-      });
+      await api.post(
+        `/platform-owner/transactions/${encodeURIComponent(txId)}/mark-paid`,
+        {},
+        { headers: ownerHeaders() }
+      );
       toast.success(tr("admin_owner_mark_tx_ok", "Transaksi ditandai lunas & kuota room aktif!"));
       await loadDashboard();
     } catch (err) {
@@ -717,58 +1397,12 @@ export default function PlatformOwnerConsole() {
     }
   };
 
-  const handleChangeOwnerPassword = async (e) => {
-    e.preventDefault();
-    if (!newPass || newPass.length < 8) {
-      toast.error(tr("admin_owner_pass_min_err", "Passkey baru minimal 8 karakter."));
-      return;
-    }
-    if (newPass !== confirmPass) {
-      toast.error(tr("admin_owner_pass_mismatch_err", "Konfirmasi passkey baru tidak cocok."));
-      return;
-    }
-    setBusyAction("save_password");
-    try {
-      const res = await api.put(
-        "/platform-owner/account/password",
-        {
-          current_password: currentPass,
-          new_password: newPass,
-          revoke_other_sessions: revokeOthersOnPassChange,
-        },
-        { headers: ownerHeaders() }
-      );
-      if (res.data?.token) {
-        setPlatformOwnerSession(res.data.token, res.data.owner);
-        setOwnerToken(res.data.token);
-      }
-      if (res.data?.owner) setOwnerUser(res.data.owner);
-      setCurrentPass("");
-      setNewPass("");
-      setConfirmPass("");
-      toast.success(tr("admin_owner_pass_ok", "Passkey keamanan console berhasil diperbarui!"));
-    } catch (err) {
-      toast.error(errMsg(err, tr("admin_owner_pass_err", "Gagal mengganti passkey console.")));
-    } finally {
-      setBusyAction("");
-    }
-  };
-
   const handleConfirmResetAction = async () => {
     if (!confirmResetAction) return;
     const action = confirmResetAction;
     setBusyAction(`reset_${action}`);
     try {
-      if (action === "passkey") {
-        const res = await api.post("/platform-owner/account/reset-passkey", {}, { headers: ownerHeaders() });
-        setGeneratedPasskey(res.data.generated_passkey || "");
-        if (res.data?.token) {
-          setPlatformOwnerSession(res.data.token, res.data.owner);
-          setOwnerToken(res.data.token);
-        }
-        if (res.data?.owner) setOwnerUser(res.data.owner);
-        toast.success(tr("admin_owner_reset_passkey_ok", "Passkey baru berhasil dibuat. Segera salin dan simpan di tempat aman!"));
-      } else if (action === "sessions") {
+      if (action === "sessions") {
         const res = await api.post("/platform-owner/account/revoke-sessions", {}, { headers: ownerHeaders() });
         if (res.data?.token) {
           setPlatformOwnerSession(res.data.token, res.data.owner);
@@ -821,7 +1455,7 @@ export default function PlatformOwnerConsole() {
       setData((prev) => (prev ? { ...prev, platform_owners: res.data.platform_owners } : prev));
       setNewOwnerEmail("");
       setNewOwnerName("");
-      toast.success(tr("admin_owner_add_owner_ok", "Email Superpower Admin baru ditambahkan!"));
+      toast.success(tr("admin_owner_add_owner_ok", "Email Platform Owner baru ditambahkan!"));
     } catch (err) {
       toast.error(errMsg(err, tr("admin_owner_add_owner_err", "Gagal menambahkan akses Platform Owner.")));
     } finally {
@@ -845,13 +1479,52 @@ export default function PlatformOwnerConsole() {
     }
   };
 
-  // Unauthenticated Console Gate
-  if (!ownerToken) {
+  const filteredRooms = useMemo(() => {
+    const list = data?.rooms || [];
+    const q = roomSearch.trim().toLowerCase();
+    return list.filter((room) => {
+      if (roomStatusFilter === "active" && room.status !== "active") return false;
+      if (roomStatusFilter === "suspended" && room.status === "active") return false;
+      if (q) {
+        const hay = `${room.name || ""} ${room.slug || ""} ${room.owner_email || ""} ${room.custom_domain || ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [data?.rooms, roomSearch, roomStatusFilter]);
+
+  const roomSelectOptions = useMemo(
+    () => [
+      { value: "", label: "Semua Workspace Room" },
+      ...(data?.rooms || []).map((r) => ({ value: r.slug, label: `${r.name} (/w/${r.slug})` })),
+    ],
+    [data?.rooms]
+  );
+
+  // Neutral minimal loading screen (never leaks admin copy while checking)
+  if (!ownerToken && authState === "checking") {
     return (
       <div
-        className="flex min-h-screen items-center justify-center bg-background p-4 font-sans tabular-nums"
+        className="flex min-h-screen w-full items-center justify-center bg-background"
+        data-testid="owner-auth-checking"
+      >
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-slate-300 border-t-brand" />
+      </div>
+    );
+  }
+
+  // Stealth 404 for unauthenticated guests or non-owner Google accounts
+  if (!ownerToken && authState === "not_found") {
+    return <NotFoundPage />;
+  }
+
+  // Google-only re-verification gate (ONLY shown if caller's workspace session is already verified as a Platform Owner)
+  if (!ownerToken && authState === "needs_google_verify") {
+    return (
+      <div
+        className="flex min-h-screen items-center justify-center bg-background p-4 font-sans tabular-nums animate-owner-enter"
         style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif' }}
-        data-testid="platform-owner-login"
+        data-testid="platform-owner-google-verify"
       >
         <div className="w-full max-w-md rounded-[28px] border border-slate-200 dark:border-slate-800 bg-surface p-6 sm:p-8 shadow-xl space-y-6">
           <div className="flex items-center justify-between gap-3">
@@ -860,24 +1533,24 @@ export default function PlatformOwnerConsole() {
                 <ShieldCheck size={22} />
               </div>
               <div>
-                <p className="text-sm font-extrabold tracking-tight text-ink">ASLIWORKSPACE</p>
-                <p className="text-xs font-medium text-sub">{tr("admin_owner_login_brand_sub", "Platform Owner Console · Superpower Admin")}</p>
+                <p className="text-sm font-extrabold tracking-tight text-ink">aslispace</p>
+                <p className="text-xs font-medium text-sub">Verifikasi Google Platform Owner</p>
               </div>
             </div>
             <Link
-              to="/login"
-              className="inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs font-semibold text-sub hover:text-ink"
+              to="/"
+              className="inline-flex h-8 items-center gap-1 rounded-full border px-3 text-xs font-semibold text-sub hover:text-ink whitespace-nowrap shrink-0"
             >
-              <ArrowLeft size={13} /> {tr("admin_owner_login_back", "Login")}
+              <ArrowLeft size={13} /> Kembali
             </Link>
           </div>
 
-          <div>
+          <div className="space-y-1.5">
             <h1 className="text-xl font-extrabold tracking-tight text-ink">
-              {tr("admin_owner_login_title", "Akses Control Plane SaaS")}
+              Verifikasi Identitas Google
             </h1>
-            <p className="mt-1 text-xs leading-relaxed text-sub">
-              {tr("admin_owner_login_sub", "Kelola seluruh workspace room, batas kuota member, harga paket berlangganan, dan mode Payment Gateway (Sandbox / Live).")}
+            <p className="text-xs leading-relaxed text-sub">
+              Konfirmasikan akun Google terdaftar ({me?.email || "Owner"}) melalui Google OAuth untuk membuka sesi Control Plane SaaS.
             </p>
           </div>
 
@@ -886,56 +1559,11 @@ export default function PlatformOwnerConsole() {
             disabled={busyAuth}
             onClick={handleGoogleOwnerSignIn}
             data-testid="owner-google-signin-btn"
-            className="flex h-11 w-full items-center justify-center gap-2.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface2/60 px-4 text-xs font-bold text-ink hover:bg-surface2 transition-colors cursor-pointer"
+            className="flex h-11 w-full items-center justify-center gap-2.5 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <KeyRound size={15} className="text-brand" />
-            <span>{tr("admin_owner_login_google_btn", "Masuk dengan Google Platform Owner")}</span>
+            <KeyRound size={15} />
+            <span>{busyAuth ? "Memverifikasi..." : "Verifikasi dengan Google OAuth"}</span>
           </button>
-
-          <div className="relative flex items-center py-1">
-            <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
-            <span className="px-3 text-[11px] font-semibold uppercase tracking-wider text-sub">
-              {tr("admin_owner_login_or", "atau kredensial owner")}
-            </span>
-            <div className="flex-1 border-t border-slate-200 dark:border-slate-800" />
-          </div>
-
-          <form onSubmit={handlePasswordAuth} className="space-y-3.5">
-            <label className="block text-xs font-semibold text-sub">
-              {tr("admin_owner_login_email_label", "Email Superpower Admin")}
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="owner@asliworkspace.id"
-                className="mt-1 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
-                data-testid="owner-email-input"
-              />
-            </label>
-
-            <label className="block text-xs font-semibold text-sub">
-              {tr("admin_owner_login_passkey_label", "Passkey Console")}
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={tr("admin_owner_login_passkey_ph", "Masukkan passkey Superpower Admin")}
-                className="mt-1 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
-                data-testid="owner-password-input"
-              />
-            </label>
-
-            <button
-              type="submit"
-              disabled={busyAuth}
-              data-testid="owner-login-submit-btn"
-              className="h-11 w-full rounded-full bg-brand px-5 text-sm font-bold text-white shadow-sm hover:bg-brand-hover transition-colors duration-100 ease-out disabled:opacity-60 cursor-pointer"
-            >
-              {busyAuth ? tr("admin_owner_login_verifying", "Memverifikasi...") : tr("admin_owner_login_submit", "Masuk ke Control Plane")}
-            </button>
-          </form>
         </div>
       </div>
     );
@@ -954,6 +1582,7 @@ export default function PlatformOwnerConsole() {
     storage_kb: 0,
     req_24h: 0,
     snapshot_count: 0,
+    active_announcements_count: 0,
   };
   const rooms = data?.rooms || [];
   const realtimeSeries = data?.realtime_series || [];
@@ -961,52 +1590,65 @@ export default function PlatformOwnerConsole() {
   const transactions = data?.transactions || [];
   const governance = data?.governance || {};
   const snapshots = data?.snapshots || [];
+  const announcements = data?.announcements || [];
+  const adPlacements = data?.ad_placements || [];
+  const isSuperpowerAdmin = ownerUser?.role === "superpower_admin";
+  const platformOwners = data?.platform_owners || [];
   const ownerDisplayName = ownerUser?.name?.split(" ")?.[0] || tr("admin_owner_default_name", "Owner");
   const indoDate = format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId });
 
   return (
     <div
-      className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] overflow-hidden overscroll-none bg-background text-ink font-sans tabular-nums"
+      className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] overflow-hidden overscroll-none bg-background text-ink font-sans tabular-nums animate-owner-enter"
       style={{ fontFamily: '"Plus Jakarta Sans", system-ui, sans-serif' }}
       data-testid="platform-owner-console"
     >
-      {/* Left Fixed White Sidebar (follows screen height, never scrolls) */}
+      {/* Left Fixed White Sidebar */}
       <aside
         data-testid="owner-fixed-sidebar"
-        className="hidden md:flex fixed inset-y-0 left-0 z-30 w-[256px] h-[100dvh] max-h-[100dvh] shrink-0 flex-col justify-between overflow-hidden overscroll-none border-r border-slate-200/80 dark:border-slate-800 bg-surface p-4 select-none"
+        className="hidden md:flex fixed inset-y-0 left-0 z-30 w-[260px] h-[100dvh] max-h-[100dvh] shrink-0 flex-col justify-between overflow-hidden overscroll-none border-r border-slate-200/80 dark:border-slate-800 bg-surface p-4 select-none"
       >
-        <div className="space-y-4 min-h-0">
-          <div className="flex items-center gap-3 px-2 pt-1">
+        <div className="flex min-h-0 flex-1 flex-col space-y-4">
+          <div className="flex items-center gap-3 px-2 pt-1 shrink-0">
             <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-brand/10 text-brand shrink-0">
               <Layers size={20} />
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-extrabold tracking-tight text-ink">ASLIWORKSPACE</p>
-              <p className="truncate text-[11px] font-medium text-sub">{tr("admin_owner_sidebar_sub", "Control Plane · Owner")}</p>
+              <p className="truncate text-sm font-extrabold tracking-tight text-ink">aslispace</p>
+              <p className="truncate text-[11px] font-medium text-sub">
+                {tr("admin_owner_sidebar_sub", "Control Plane · Owner")}
+              </p>
             </div>
           </div>
 
-          <nav className="space-y-1">
-            {SIDEBAR_TABS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => handleTabChange(item.id)}
-                  data-testid={`owner-nav-${item.id}`}
-                  className={`flex w-full items-center gap-3 rounded-2xl border border-transparent px-3.5 py-2 text-left text-xs font-bold transition-colors duration-75 ease-out cursor-pointer ${
-                    isActive
-                      ? "bg-brand text-white"
-                      : "text-sub hover:bg-surface2 hover:text-ink"
-                  }`}
-                >
-                  <Icon size={16} className={`shrink-0 ${isActive ? "text-white" : ""}`} />
-                  <span className="truncate">{tr(item.key, item.label)}</span>
-                </button>
-              );
-            })}
+          <nav className="min-h-0 flex-1 overflow-y-auto space-y-4 pr-0.5">
+            {SIDEBAR_GROUPS.map((group) => (
+              <div key={group.groupLabel} className="space-y-1">
+                <p className="px-3 text-[11px] font-semibold text-sub">{group.groupLabel}</p>
+                <div className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const isActive = activeTab === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleTabChange(item.id)}
+                        data-testid={`owner-nav-${item.id}`}
+                        className={`flex w-full items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2 text-left text-xs font-bold transition-colors duration-75 ease-out cursor-pointer ${
+                          isActive
+                            ? "bg-brand text-white"
+                            : "text-sub hover:bg-surface2 hover:text-ink"
+                        }`}
+                      >
+                        <Icon size={15} className={`shrink-0 ${isActive ? "text-white" : ""}`} />
+                        <span className="truncate">{tr(item.key, item.label)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
           </nav>
         </div>
 
@@ -1022,18 +1664,16 @@ export default function PlatformOwnerConsole() {
             }`}
             title={tr("admin_owner_account_btn_title", "Buka Pengaturan Akun Owner")}
           >
-            <p className="truncate text-[10px] font-bold uppercase tracking-wider text-sub">
+            <p className="truncate text-[11px] font-bold text-sub">
               {ownerUser?.name || tr("admin_owner_account_fallback_name", "Akun Platform Owner")}
             </p>
-            <p className="mt-0.5 truncate text-xs font-bold text-ink">
-              {ownerUser?.email || "owner@asliworkspace.id"}
-            </p>
+            <p className="mt-0.5 truncate text-xs font-bold text-ink">{ownerUser?.email || "-"}</p>
           </button>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => navigate("/login")}
-              className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-surface px-2.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors duration-75 ease-out cursor-pointer"
+              className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-surface px-2.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors duration-75 ease-out whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft size={13} /> {tr("admin_owner_nav_workspace", "Workspace")}
             </button>
@@ -1041,7 +1681,7 @@ export default function PlatformOwnerConsole() {
               type="button"
               onClick={handleOwnerLogout}
               data-testid="owner-logout-btn"
-              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition-colors duration-75 ease-out cursor-pointer"
+              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition-colors duration-75 ease-out whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut size={13} /> {tr("nav_logout", "Keluar")}
             </button>
@@ -1049,8 +1689,8 @@ export default function PlatformOwnerConsole() {
         </div>
       </aside>
 
-      {/* Main Content with Dashboard-consistent ambient gradient backdrop & independent vertical scroll */}
-      <div className="relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden md:ml-[256px]">
+      {/* Main Content */}
+      <div className="relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden md:ml-[260px]">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
           <div
             className="absolute inset-0"
@@ -1074,1408 +1714,2794 @@ export default function PlatformOwnerConsole() {
             data-wide={wideLayout ? "true" : "false"}
             className="expandable-page-container mx-auto w-full min-w-0 space-y-6 p-4 sm:p-8"
           >
-          {/* Dashboard-Style Hero Header */}
-          <div className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between" data-testid="owner-hero-header">
-            <div className="min-w-0">
-              <p className="text-xs sm:text-sm font-semibold text-sub" data-testid="owner-hero-date">
-                {indoDate}
-              </p>
-              <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words">
-                {getIndoGreeting(tr)}, {ownerDisplayName}{" "}
-                <span aria-hidden="true" title={seasonalTheme?.name || undefined}>
-                  {seasonalTheme?.emoji || "👋"}
-                </span>
-              </h1>
-            </div>
-
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto min-w-0">
-              {/* Mobile quick tab selector (Unified AppSelect) */}
-              <div className="col-span-2 flex md:hidden">
-                <AppSelect
-                  value={activeTab}
-                  onValueChange={handleTabChange}
-                  options={sidebarTabOptions}
-                  placeholder={tr("admin_owner_mobile_menu_ph", "Pilih Menu")}
-                  data-testid="owner-mobile-tab-select"
-                  className="h-10 w-full rounded-full border-slate-200 dark:border-slate-700 bg-surface px-4 text-xs font-bold text-ink shadow-xs hover:bg-surface2"
-                />
-              </div>
-
-              <button
-                type="button"
-                disabled={busyAction === "backup_all"}
-                onClick={handleBackupAll}
-                data-testid="owner-backup-all-btn"
-                className="inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-full bg-brand px-4 sm:px-5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-brand-hover transition-colors duration-100 ease-out disabled:opacity-60 cursor-pointer"
+            {/* Hero + KPI Stagger Container */}
+            <div className="space-y-6 animate-owner-stagger">
+              {/* Hero Header */}
+              <div
+                className="flex flex-col gap-3.5 sm:flex-row sm:items-end sm:justify-between"
+                data-testid="owner-hero-header"
               >
-                <ArchiveRestore size={15} className="shrink-0" />
-                <span className="truncate">{busyAction === "backup_all" ? tr("admin_owner_backing_up", "Membackup...") : tr("admin_owner_backup_all_btn", "Backup Semua Room")}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={loading}
-                onClick={() => loadDashboard()}
-                data-testid="owner-refresh-btn"
-                className="inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-4 text-xs sm:text-sm font-bold text-ink shadow-xs hover:bg-surface2 hover:border-slate-300 dark:hover:border-slate-600 transition-colors duration-100 ease-out cursor-pointer"
-              >
-                <RefreshCw size={14} className={`shrink-0 ${loading ? "animate-spin" : ""}`} />
-                <span className="truncate">{tr("admin_owner_refresh_btn", "Refresh Data")}</span>
-              </button>
-
-              <ExpandWidthButton
-                wideLayout={wideLayout}
-                onToggle={toggleWideLayout}
-                testid="owner-expand-width-btn"
-              />
-            </div>
-          </div>
-          {/* Top 4 KPI Cards (Matches Image 5) */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-sub">{tr("admin_owner_kpi_rooms_title", "Total Workspace Rooms")}</p>
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
-                  <Layers size={15} />
-                </span>
-              </div>
-              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
-                {kpis.total_rooms}
-              </p>
-              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
-                <span className="font-bold text-emerald-600">{kpis.active_rooms} {tr("admin_owner_status_active_lower", "aktif")}</span> ·{" "}
-                {kpis.suspended_rooms} {tr("admin_owner_status_suspended_lower", "suspended")}
-              </p>
-            </div>
-
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-sub">{tr("admin_owner_kpi_users_title", "Pengguna Lintas Room")}</p>
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
-                  <Users size={15} />
-                </span>
-              </div>
-              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
-                {kpis.total_users}
-              </p>
-              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
-                {kpis.online_users} {tr("admin_owner_kpi_online", "online")} · {kpis.pending_approvals} {tr("admin_owner_kpi_pending_approval", "menunggu approval")}
-              </p>
-            </div>
-
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-sub">{tr("admin_owner_kpi_rev_title", "Pendapatan Langganan")}</p>
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
-                  <Wallet size={15} />
-                </span>
-              </div>
-              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
-                {formatIdr(kpis.total_revenue)}
-              </p>
-              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
-                {kpis.paid_tx_count} {tr("admin_owner_kpi_paid_tx", "transaksi lunas")} · {kpis.total_tx_count} {tr("admin_owner_kpi_total_tx", "total")}
-              </p>
-            </div>
-
-            <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
-              <div className="flex items-center justify-between">
-                <p className="text-xs font-semibold text-sub">{tr("admin_owner_kpi_traffic_title", "Trafik & Penyimpanan")}</p>
-                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
-                  <HardDrive size={15} />
-                </span>
-              </div>
-              <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
-                {Number(kpis.storage_kb || 0).toFixed(1)} KB
-              </p>
-              <p className="mt-1 text-xs text-sub font-sans tabular-nums">
-                {kpis.req_24h} {tr("admin_owner_kpi_req24h", "req 24j")} · {kpis.snapshot_count} {tr("admin_owner_kpi_snapshot", "snapshot")}
-              </p>
-            </div>
-          </div>
-
-          {/* TAB 1: Overview & Rooms */}
-          {activeTab === "rooms" && (
-            <div className="space-y-6">
-              <RealtimeAnalyticsCard
-                realtimeSeries={realtimeSeries}
-                hourlySeries={hourlySeries}
-                rooms={rooms}
-                lastUpdatedAt={lastUpdatedAt}
-                chartRange={chartRange}
-                onChangeRange={setChartRange}
-                compact
-                tr={tr}
-              />
-
-              <section
-                className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4"
-                data-testid="owner-rooms-section"
-              >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_rooms_title", "Daftar Workspace Rooms Terisolasi")}</h2>
-                  <p className="text-xs text-sub">
-                    {tr("admin_owner_rooms_sub", "Setiap room berjalan dengan route /w/<slug>, database mandiri, kode undangan, dan kuota paket tersendiri.")}
+                <div className="min-w-0">
+                  <p className="text-xs sm:text-sm font-semibold text-sub" data-testid="owner-hero-date">
+                    {indoDate}
+                    {globalMaintEnabled && (
+                      <span className="ml-2 font-bold text-amber-600">· Mode Maintenance Global Aktif</span>
+                    )}
                   </p>
+                  <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words">
+                    {getIndoGreeting(tr)}, {ownerDisplayName}{" "}
+                    <span aria-hidden="true" title={seasonalTheme?.name || undefined}>
+                      {seasonalTheme?.emoji || "👋"}
+                    </span>
+                  </h1>
+                </div>
+
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto min-w-0">
+                  <div className="col-span-2 flex md:hidden">
+                    <AppSelect
+                      value={activeTab}
+                      onValueChange={handleTabChange}
+                      groups={sidebarTabGroups}
+                      placeholder={tr("admin_owner_mobile_menu_ph", "Pilih Menu")}
+                      data-testid="owner-mobile-tab-select"
+                      className="h-10 w-full rounded-full border-slate-200 dark:border-slate-700 bg-surface px-4 text-xs font-bold text-ink shadow-xs hover:bg-surface2"
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={busyAction === "backup_all"}
+                    onClick={handleBackupAll}
+                    data-testid="owner-backup-all-btn"
+                    className="inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-full bg-brand px-4 sm:px-5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-brand-hover transition-colors duration-100 ease-out disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <ArchiveRestore size={15} className="shrink-0" />
+                    <span className="truncate">
+                      {busyAction === "backup_all"
+                        ? tr("admin_owner_backing_up", "Membackup...")
+                        : tr("admin_owner_backup_all_btn", "Backup Semua Room")}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => loadDashboard()}
+                    data-testid="owner-refresh-btn"
+                    className="inline-flex h-10 w-full sm:w-auto items-center justify-center gap-2 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-4 text-xs sm:text-sm font-bold text-ink shadow-xs hover:bg-surface2 hover:border-slate-300 dark:hover:border-slate-600 transition-colors duration-100 ease-out whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw size={14} className={`shrink-0 ${loading ? "animate-spin" : ""}`} />
+                    <span className="truncate">{tr("admin_owner_refresh_btn", "Refresh Data")}</span>
+                  </button>
+
+                  <ExpandWidthButton
+                    wideLayout={wideLayout}
+                    onToggle={toggleWideLayout}
+                    testid="owner-expand-width-btn"
+                  />
                 </div>
               </div>
 
-              <div className="space-y-3">
-                {rooms.map((room) => (
-                  <div
-                    key={room.slug}
-                    data-testid={`owner-room-row-${room.slug}`}
-                    className="flex flex-col gap-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 lg:flex-row lg:items-center lg:justify-between"
+              {/* Top 4 KPI Cards */}
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-sub">
+                      {tr("admin_owner_kpi_rooms_title", "Total Workspace Rooms")}
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-rose-50 text-brand dark:bg-rose-950/40">
+                      <Layers size={15} />
+                    </span>
+                  </div>
+                  <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{kpis.total_rooms}</p>
+                  <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+                    <span className="font-bold text-emerald-600">
+                      {kpis.active_rooms} {tr("admin_owner_status_active_lower", "aktif")}
+                    </span>{" "}
+                    · {kpis.suspended_rooms} {tr("admin_owner_status_suspended_lower", "suspended")}
+                  </p>
+                </div>
+
+                <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-sub">
+                      {tr("admin_owner_kpi_users_title", "Pengguna Lintas Room")}
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+                      <Users size={15} />
+                    </span>
+                  </div>
+                  <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{kpis.total_users}</p>
+                  <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+                    {kpis.online_users} {tr("admin_owner_kpi_online", "online")} · {kpis.pending_approvals}{" "}
+                    {tr("admin_owner_kpi_pending_approval", "menunggu approval")}
+                  </p>
+                </div>
+
+                <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-sub">
+                      {tr("admin_owner_kpi_rev_title", "Pendapatan Langganan")}
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
+                      <Wallet size={15} />
+                    </span>
+                  </div>
+                  <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
+                    {formatIdr(kpis.total_revenue)}
+                  </p>
+                  <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+                    {kpis.paid_tx_count} {tr("admin_owner_kpi_paid_tx", "transaksi lunas")} · {kpis.total_tx_count}{" "}
+                    {tr("admin_owner_kpi_total_tx", "total")}
+                  </p>
+                </div>
+
+                <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 shadow-2xs">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-semibold text-sub">
+                      {tr("admin_owner_kpi_traffic_title", "Trafik & Penyimpanan")}
+                    </p>
+                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-amber-50 text-amber-600 dark:bg-amber-950/40">
+                      <HardDrive size={15} />
+                    </span>
+                  </div>
+                  <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">
+                    {Number(kpis.storage_kb || 0).toFixed(1)} KB
+                  </p>
+                  <p className="mt-1 text-xs text-sub font-sans tabular-nums">
+                    {kpis.req_24h} {tr("admin_owner_kpi_req24h", "req 24j")} · {kpis.snapshot_count}{" "}
+                    {tr("admin_owner_kpi_snapshot", "snapshot")}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* Active Tab Animated Container */}
+            <div key={activeTab} className="animate-owner-tab">
+              {/* TAB 1: Overview & Rooms */}
+              {activeTab === "rooms" && (
+                <div className="space-y-6">
+                  <RealtimeAnalyticsCard
+                    realtimeSeries={realtimeSeries}
+                    hourlySeries={hourlySeries}
+                    rooms={rooms}
+                    lastUpdatedAt={lastUpdatedAt}
+                    chartRange={chartRange}
+                    onChangeRange={setChartRange}
+                    compact
+                    tr={tr}
+                  />
+
+                  <section
+                    className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4"
+                    data-testid="owner-rooms-section"
                   >
-                    <div className="min-w-0 space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-extrabold text-ink">{room.name}</span>
-                        <span className="rounded-full border bg-surface px-2.5 py-0.5 text-[11px] font-bold text-sub">
-                          /w/{room.slug}
-                        </span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                            room.status === "active"
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-rose-100 text-rose-700"
-                          }`}
-                        >
-                          {room.status === "active" ? tr("admin_owner_status_active", "Aktif") : tr("admin_owner_status_suspended", "Suspended")}
-                        </span>
-                        {room.custom_domain && (
-                          <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-[10px] font-bold text-indigo-700">
-                            {room.custom_domain}
-                          </span>
-                        )}
+                    <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                      <div>
+                        <h2 className="text-base font-extrabold text-ink">
+                          {tr("admin_owner_rooms_title", "Daftar Workspace Rooms Terisolasi")}
+                        </h2>
+                        <p className="text-xs text-sub">
+                          {tr(
+                            "admin_owner_rooms_sub",
+                            "Setiap room berjalan dengan route /w/<slug>, database mandiri, kuota dinamis, dan kontrol modul tersendiri."
+                          )}
+                        </p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-sub font-sans tabular-nums">
-                        <span>{tr("admin_owner_room_owner_label", "Owner:")} <b className="text-ink">{room.owner_email}</b></span>
-                        <span>·</span>
-                        <span>
-                          {tr("admin_owner_room_members_label", "Anggota:")} <b className="text-ink">{room.active_members} / {room.max_members}</b>
-                        </span>
-                        <span>·</span>
-                        <span>{tr("admin_owner_room_storage_label", "Storage:")} <b className="text-ink">{room.storage_kb} KB</b></span>
-                        <span>·</span>
-                        <span className="inline-flex items-center gap-1">
-                          {tr("admin_owner_room_code_label", "Kode:")} <b className="text-brand">{room.invite_code}</b>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard?.writeText(room.invite_code);
-                              toast.success(tr("admin_owner_invite_copied", "Kode undangan disalin."));
-                            }}
-                            className="text-sub hover:text-ink cursor-pointer"
-                            title={tr("admin_owner_copy_invite_title", "Salin kode undangan")}
-                          >
-                            <Copy size={11} />
-                          </button>
-                        </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="relative flex-1 sm:flex-initial sm:w-56">
+                          <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sub" />
+                          <input
+                            type="text"
+                            value={roomSearch}
+                            onChange={(e) => setRoomSearch(e.target.value)}
+                            placeholder="Cari nama, slug, owner..."
+                            data-testid="owner-rooms-search"
+                            className="h-9 w-full rounded-full border border-border bg-surface pl-9 pr-3.5 text-xs font-medium text-ink focus:border-brand"
+                          />
+                        </div>
+
+                        <div className="inline-flex rounded-full border border-slate-200/80 dark:border-slate-800 bg-surface2/70 p-0.5">
+                          {[
+                            { id: "all", label: "Semua" },
+                            { id: "active", label: "Aktif" },
+                            { id: "suspended", label: "Suspended" },
+                          ].map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              onClick={() => setRoomStatusFilter(f.id)}
+                              className={`h-8 rounded-full px-3 text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                                roomStatusFilter === f.id
+                                  ? "bg-surface text-ink shadow-2xs"
+                                  : "text-sub hover:text-ink"
+                              }`}
+                            >
+                              {f.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      <AppSelect
-                        value={room.plan_id}
-                        disabled={busyAction === `room_${room.slug}`}
-                        onValueChange={(val) => handleUpdateRoom(room.slug, { plan_id: val })}
-                        options={roomPlanOptions}
-                        placeholder={tr("admin_owner_room_plan_ph", "Pilih Paket")}
-                        data-testid={`owner-room-plan-${room.slug}`}
-                        className="h-9 min-w-[178px] rounded-full border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink shadow-2xs hover:bg-surface2"
-                      />
+                    {filteredRooms.length === 0 ? (
+                      <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+                        <p className="text-sm font-bold text-ink">Tidak ada workspace room yang cocok</p>
+                        <p className="text-xs text-sub">Coba ubah kata kunci pencarian atau pilih filter status lainnya.</p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        {filteredRooms.map((room) => (
+                          <div
+                            key={room.slug}
+                            data-testid={`owner-room-row-${room.slug}`}
+                            className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between hover:bg-surface2/30 transition-colors"
+                          >
+                            <div className="min-w-0 space-y-1.5">
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                <span className="text-sm font-extrabold text-ink">{room.name}</span>
+                                <span className="text-xs font-medium text-sub font-mono">/w/{room.slug}</span>
+                                <span
+                                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                                    room.status === "active"
+                                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                      : "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
+                                  }`}
+                                >
+                                  {room.status === "active"
+                                    ? tr("admin_owner_status_active", "Aktif")
+                                    : tr("admin_owner_status_suspended", "Suspended")}
+                                </span>
+                                {room.maintenance_mode && (
+                                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                                    Maintenance
+                                  </span>
+                                )}
+                              </div>
 
-                      {room.slug !== "asli-workspace" && (
-                        <button
-                          type="button"
-                          disabled={busyAction === `room_${room.slug}`}
-                          onClick={() =>
-                            handleUpdateRoom(room.slug, {
-                              status: room.status === "active" ? "suspended" : "active",
-                            })
-                          }
-                          className={`h-9 rounded-full border px-3 text-xs font-bold transition-colors duration-100 ease-out cursor-pointer ${
-                            room.status === "active"
-                              ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                              : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
-                          }`}
+                              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-sub font-sans tabular-nums">
+                                <span>
+                                  {tr("admin_owner_room_owner_label", "Owner:")}{" "}
+                                  <b className="text-ink">{room.owner_email}</b>
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {tr("admin_owner_room_members_label", "Anggota:")}{" "}
+                                  <b className="text-ink">
+                                    {room.active_members} / {room.max_members}
+                                  </b>
+                                  {room.max_members_override ? " (override)" : ""}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span>
+                                  {tr("admin_owner_room_storage_label", "Storage:")}{" "}
+                                  <b className="text-ink">{room.storage_kb} KB</b>
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-1">
+                                  {tr("admin_owner_room_code_label", "Kode:")}{" "}
+                                  <b className="text-brand">{room.invite_code}</b>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      navigator.clipboard?.writeText(room.invite_code);
+                                      toast.success(tr("admin_owner_invite_copied", "Kode undangan disalin."));
+                                    }}
+                                    className="text-sub hover:text-ink cursor-pointer"
+                                    title={tr("admin_owner_copy_invite_title", "Salin kode undangan")}
+                                  >
+                                    <Copy size={11} />
+                                  </button>
+                                </span>
+                                {room.custom_domain && (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-medium text-indigo-600 dark:text-indigo-400">
+                                      {room.custom_domain}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              <AppSelect
+                                value={room.plan_id}
+                                disabled={busyAction === `room_${room.slug}`}
+                                onValueChange={(val) => handleUpdateRoom(room.slug, { plan_id: val })}
+                                options={roomPlanOptions}
+                                placeholder={tr("admin_owner_room_plan_ph", "Pilih Paket")}
+                                data-testid={`owner-room-plan-${room.slug}`}
+                                className="h-9 min-w-[168px] rounded-full border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink shadow-2xs hover:bg-surface2"
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() => openRoomInspector(room.slug)}
+                                data-testid={`owner-room-inspect-${room.slug}`}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Sliders size={13} /> Inspeksi
+                              </button>
+
+                              {room.slug !== "asli-workspace" && (
+                                <button
+                                  type="button"
+                                  disabled={busyAction === `room_${room.slug}`}
+                                  onClick={() =>
+                                    handleUpdateRoom(room.slug, {
+                                      status: room.status === "active" ? "suspended" : "active",
+                                    })
+                                  }
+                                  className={`h-9 rounded-full border px-3 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                                    room.status === "active"
+                                      ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
+                                      : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                  }`}
+                                >
+                                  {room.status === "active"
+                                    ? tr("admin_owner_btn_suspend", "Suspend")
+                                    : tr("admin_owner_btn_activate", "Aktifkan")}
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() => handleExportRoom(room.slug)}
+                                disabled={busyAction === `export_${room.slug}`}
+                                className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Download size={13} /> JSON
+                              </button>
+
+                              <Link
+                                to={`/w/${room.slug}/login`}
+                                className="inline-flex h-9 items-center gap-1 rounded-full bg-ink px-3.5 text-xs font-bold text-surface hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors whitespace-nowrap shrink-0"
+                              >
+                                {tr("admin_owner_btn_open", "Buka")} <ExternalLink size={12} />
+                              </Link>
+
+                              {room.slug !== "asli-workspace" &&
+                                (confirmDeleteRoomSlug === room.slug ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteRoomSlug("")}
+                                      className="h-9 rounded-full border border-slate-200 bg-surface px-2.5 text-[11px] font-bold text-sub hover:text-ink cursor-pointer"
+                                    >
+                                      Batal
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={busyAction === `delete_${room.slug}`}
+                                      onClick={() => handleDeleteRoom(room.slug)}
+                                      className="h-9 rounded-full bg-rose-600 px-3 text-[11px] font-bold text-white hover:bg-rose-700 cursor-pointer"
+                                    >
+                                      Hapus
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteRoomSlug(room.slug)}
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors shrink-0 cursor-pointer"
+                                    title={tr("admin_owner_btn_delete_room_title", "Hapus Room Permanen")}
+                                  >
+                                    <Trash2 size={14} />
+                                  </button>
+                                ))}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 2: Direktori Pengguna Lintas Room */}
+              {activeTab === "users" && (
+                <section
+                  className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5"
+                  data-testid="owner-users-section"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-extrabold text-ink">
+                        Direktori Pengguna Lintas Room
+                      </h2>
+                      <p className="text-xs text-sub">
+                        Cari anggota di seluruh workspace room, pantau status koneksi aktif, dan cabut sesi login secara instan bila dibutuhkan.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={loadUsersDirectory}
+                      disabled={usersLoading}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw size={13} className={usersLoading ? "animate-spin" : ""} /> Muat Ulang
+                    </button>
+                  </div>
+
+                  <div className="grid gap-3 md:grid-cols-[1fr_240px_200px]">
+                    <div className="relative">
+                      <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sub" />
+                      <input
+                        type="text"
+                        value={userSearch}
+                        onChange={(e) => setUserSearch(e.target.value)}
+                        placeholder="Cari nama, email, divisi, atau slug room..."
+                        data-testid="owner-users-search-input"
+                        className="h-10 w-full rounded-full border border-border bg-surface pl-9 pr-4 text-xs font-medium text-ink focus:border-brand"
+                      />
+                    </div>
+                    <AppSelect
+                      value={userRoomFilter}
+                      onValueChange={setUserRoomFilter}
+                      options={roomSelectOptions}
+                      placeholder="Semua Room"
+                      className="h-10 w-full rounded-full"
+                    />
+                    <AppSelect
+                      value={userRoleFilter}
+                      onValueChange={setUserRoleFilter}
+                      options={ROLE_OPTIONS}
+                      placeholder="Semua Peran"
+                      className="h-10 w-full rounded-full"
+                    />
+                  </div>
+
+                  {usersLoading && usersDirectory.length === 0 ? (
+                    <div className="space-y-2">
+                      {[1, 2, 3, 4].map((i) => (
+                        <div key={i} className="h-14 rounded-2xl bg-surface2/60 animate-pulse" />
+                      ))}
+                    </div>
+                  ) : usersDirectory.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-200 dark:border-slate-800 p-8 text-center space-y-2">
+                      <p className="text-sm font-bold text-ink">Tidak ada pengguna ditemukan</p>
+                      <p className="text-xs text-sub">Ubah filter pencarian atau pilih workspace room lain.</p>
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                      {usersDirectory.map((u) => (
+                        <div
+                          key={`${u.room_slug}_${u.user_id}`}
+                          className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between hover:bg-surface2/30 transition-colors"
                         >
-                          {room.status === "active" ? tr("admin_owner_btn_suspend", "Suspend") : tr("admin_owner_btn_activate", "Aktifkan")}
-                        </button>
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-full bg-surface2 flex items-center justify-center text-xs font-extrabold text-brand">
+                              {u.avatar ? (
+                                <img
+                                  src={u.avatar}
+                                  alt={u.name}
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover"
+                                />
+                              ) : (
+                                String(u.name || "U").slice(0, 2).toUpperCase()
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate text-xs font-extrabold text-ink">{u.name}</span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    u.online
+                                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                  }`}
+                                >
+                                  {u.online ? "Online" : "Offline"}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 truncate text-[11px] text-sub font-sans tabular-nums">
+                                {u.email || "-"} · /w/{u.room_slug} · {u.role} · {u.department} · Sesi v{u.token_version}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => openRoomInspector(u.room_slug)}
+                              className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-[11px] font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Sliders size={12} /> Room
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyAction === `kick_${u.room_slug}_${u.user_id}`}
+                              onClick={() => handleForceLogoutUser(u.room_slug, u.user_id, u.name)}
+                              data-testid={`owner-force-logout-${u.user_id}`}
+                              className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <UserX size={12} /> Cabut Sesi
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
+
+              {/* TAB 3: Siaran Pengumuman & Mode Maintenance Global */}
+              {activeTab === "broadcast" && (
+                <div className="space-y-6" data-testid="owner-broadcast-section">
+                  {/* Global Maintenance Mode */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-950/40">
+                          <Wrench size={18} />
+                        </span>
+                        <div>
+                          <h2 className="text-base font-extrabold text-ink">Mode Maintenance Global</h2>
+                          <p className="text-xs text-sub">
+                            Saat aktif, seluruh workspace klien beralih ke mode baca-saja sementara dan menampilkan banner pemeliharaan di atas layar.
+                          </p>
+                        </div>
+                      </div>
+                      <label className="flex items-center gap-2.5 text-xs font-bold cursor-pointer">
+                        <span className={globalMaintEnabled ? "text-amber-600" : "text-sub"}>
+                          {globalMaintEnabled ? "Maintenance Aktif" : "Operasional Normal"}
+                        </span>
+                        <Switch
+                          checked={globalMaintEnabled}
+                          onCheckedChange={setGlobalMaintEnabled}
+                          data-testid="owner-global-maintenance-switch"
+                        />
+                      </label>
+                    </div>
+
+                    <form onSubmit={handleSaveGlobalMaintenance} className="flex flex-col sm:flex-row gap-2.5">
+                      <input
+                        type="text"
+                        value={globalMaintMessage}
+                        onChange={(e) => setGlobalMaintMessage(e.target.value)}
+                        placeholder="Pesan pemeliharaan yang tampil ke pengguna workspace..."
+                        className="h-10 flex-1 rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink focus:border-brand"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyAction === "save_maint"}
+                        data-testid="owner-save-maintenance-btn"
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Check size={14} /> Simpan Status Maintenance
+                      </button>
+                    </form>
+                  </section>
+
+                  {/* Publish New Announcement */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-brand dark:bg-rose-950/40">
+                        <Megaphone size={18} />
+                      </span>
+                      <div>
+                        <h2 className="text-base font-extrabold text-ink">Siarkan Pengumuman Lintas Room</h2>
+                        <p className="text-xs text-sub">
+                          Kirim banner pengumuman real-time ke seluruh pengguna di semua workspace atau hanya room tertentu.
+                        </p>
+                      </div>
+                    </div>
+
+                    <form onSubmit={handlePublishAnnouncement} className="space-y-3.5">
+                      <div className="grid gap-3 md:grid-cols-3">
+                        <label className="md:col-span-2 block text-xs font-semibold text-sub">
+                          Judul Pengumuman *
+                          <input
+                            type="text"
+                            required
+                            value={annTitle}
+                            onChange={(e) => setAnnTitle(e.target.value)}
+                            placeholder="Contoh: Pembaruan Fitur & Pemeliharaan Terjadwal"
+                            data-testid="owner-ann-title-input"
+                            className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold text-sub">
+                          Tingkat Prioritas
+                          <div className="mt-1">
+                            <AppSelect
+                              value={annSeverity}
+                              onValueChange={setAnnSeverity}
+                              options={[
+                                { value: "info", label: "Informasi (Biru)" },
+                                { value: "warning", label: "Peringatan (Kuning)" },
+                                { value: "maintenance", label: "Pemeliharaan (Merah)" },
+                              ]}
+                              className="h-10 w-full rounded-full"
+                            />
+                          </div>
+                        </label>
+                      </div>
+
+                      <label className="block text-xs font-semibold text-sub">
+                        Isi Pesan Pengumuman *
+                        <textarea
+                          rows={3}
+                          required
+                          value={annMessage}
+                          onChange={(e) => setAnnMessage(e.target.value)}
+                          placeholder="Tulis informasi penting untuk seluruh pengguna workspace..."
+                          data-testid="owner-ann-message-input"
+                          className="mt-1 w-full rounded-2xl border border-border bg-surface p-3.5 text-xs text-ink resize-none focus:border-brand"
+                        />
+                      </label>
+
+                      <div className="grid gap-3 md:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <p className="text-xs font-semibold text-sub">Target Workspace</p>
+                          <div className="inline-flex rounded-full border border-slate-200 dark:border-slate-800 bg-surface2/60 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setAnnScope("all")}
+                              className={`h-8 rounded-full px-3.5 text-xs font-bold cursor-pointer ${
+                                annScope === "all" ? "bg-surface text-ink shadow-2xs" : "text-sub"
+                              }`}
+                            >
+                              Semua Room
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setAnnScope("selected")}
+                              className={`h-8 rounded-full px-3.5 text-xs font-bold cursor-pointer ${
+                                annScope === "selected" ? "bg-surface text-ink shadow-2xs" : "text-sub"
+                              }`}
+                            >
+                              Room Tertentu
+                            </button>
+                          </div>
+                        </div>
+
+                        <label className="block text-xs font-semibold text-sub">
+                          Berakhir Pada (Opsional)
+                          <input
+                            type="date"
+                            value={annExpiresAt}
+                            onChange={(e) => setAnnExpiresAt(e.target.value)}
+                            className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs text-ink font-sans tabular-nums"
+                          />
+                        </label>
+                      </div>
+
+                      {annScope === "selected" && (
+                        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3.5 space-y-2">
+                          <p className="text-xs font-bold text-ink">Pilih Workspace Target:</p>
+                          <div className="flex flex-wrap gap-2">
+                            {rooms.map((r) => {
+                              const checked = annSelectedSlugs.includes(r.slug);
+                              return (
+                                <button
+                                  key={r.slug}
+                                  type="button"
+                                  onClick={() =>
+                                    setAnnSelectedSlugs((prev) =>
+                                      checked ? prev.filter((x) => x !== r.slug) : [...prev, r.slug]
+                                    )
+                                  }
+                                  className={`h-8 rounded-full border px-3 text-xs font-semibold cursor-pointer transition-colors ${
+                                    checked
+                                      ? "border-brand bg-brand/10 text-brand"
+                                      : "border-slate-200 dark:border-slate-700 bg-surface text-sub hover:text-ink"
+                                  }`}
+                                >
+                                  {r.name}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
                       )}
+
+                      <div className="flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={busyAction === "publish_ann"}
+                          data-testid="owner-publish-ann-btn"
+                          className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Megaphone size={14} /> Siarkan Pengumuman
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  {/* Announcements History */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <h3 className="text-sm font-extrabold text-ink">
+                      Daftar Siaran Pengumuman ({announcements.length})
+                    </h3>
+                    {announcements.length === 0 ? (
+                      <p className="rounded-2xl border border-dashed p-6 text-center text-xs text-sub">
+                        Belum ada pengumuman yang disiarkan ke workspace.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        {announcements.map((ann) => (
+                          <div
+                            key={ann.id}
+                            className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                          >
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-xs font-extrabold text-ink">{ann.title}</span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    ann.severity === "maintenance"
+                                      ? "bg-rose-100 text-rose-700"
+                                      : ann.severity === "warning"
+                                      ? "bg-amber-100 text-amber-800"
+                                      : "bg-blue-100 text-blue-700"
+                                  }`}
+                                >
+                                  {ann.severity}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    ann.is_active
+                                      ? "bg-emerald-100 text-emerald-700"
+                                      : "bg-slate-100 text-slate-600"
+                                  }`}
+                                >
+                                  {ann.is_active ? "Aktif" : "Nonaktif"}
+                                </span>
+                              </div>
+                              <p className="text-xs text-sub">{ann.message}</p>
+                              <p className="text-[11px] text-sub font-sans tabular-nums">
+                                Target:{" "}
+                                {ann.target_scope === "all"
+                                  ? "Semua Room"
+                                  : (ann.target_slugs || []).map((s) => `/w/${s}`).join(", ")}
+                                {" · "}
+                                {new Date(ann.created_at).toLocaleString("id-ID")}
+                              </p>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <Switch
+                                checked={Boolean(ann.is_active)}
+                                disabled={busyAction === `ann_tog_${ann.id}`}
+                                onCheckedChange={(v) => handleToggleAnnouncement(ann.id, v)}
+                              />
+                              <button
+                                type="button"
+                                disabled={busyAction === `ann_del_${ann.id}`}
+                                onClick={() => handleDeleteAnnouncement(ann.id)}
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                title="Hapus pengumuman"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 3B: Placement Ads (4:5 Vertikal di bawah Topik & Diskusi Hangat — Superpower Admin Only) */}
+              {activeTab === "ads" && (
+                <div className="space-y-6" data-testid="owner-ads-section">
+                  {!isSuperpowerAdmin ? (
+                    <section className="rounded-3xl border border-rose-200 bg-rose-50/70 p-6 text-center space-y-2">
+                      <Lock size={20} className="mx-auto text-rose-600" />
+                      <h2 className="text-sm font-extrabold text-rose-900">Akses Khusus Superpower Admin</h2>
+                      <p className="text-xs text-rose-700">
+                        Pengaturan Placement Ads hanya dapat diakses oleh akun dengan peran Superpower Admin.
+                      </p>
+                    </section>
+                  ) : (
+                    <>
+                      <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div>
+                            <h2 className="text-base font-extrabold text-ink">
+                              {adEditingId ? "Edit Placement Ads (4:5)" : "Placement Ads Sidebar Beranda (4:5)"}
+                            </h2>
+                            <p className="text-xs text-sub">
+                              Tampil tepat di bawah kotak Topik &amp; Diskusi Hangat dengan rasio vertikal 4:5 dan caption di bawah gambar · Khusus Superpower Admin.
+                            </p>
+                          </div>
+                          {adEditingId && (
+                            <button
+                              type="button"
+                              onClick={resetAdForm}
+                              className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Plus size={13} /> Buat Placement Baru
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_300px] items-start">
+                          {/* Left: Editor Form */}
+                          <form onSubmit={handleSaveAdPlacement} className="space-y-4">
+                            {/* Image Upload / URL */}
+                            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div>
+                                  <p className="text-xs font-bold text-ink">Gambar / GIF Vertikal (Rasio 4:5)</p>
+                                  <p className="text-[11px] text-sub">
+                                    Rekomendasi 1080×1350 px · Mendukung JPG, PNG, WebP, GIF animasi, AVIF (maks 10 MB)
+                                  </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <input
+                                    ref={adFileInputRef}
+                                    type="file"
+                                    accept="image/jpeg,image/png,image/webp,image/gif,image/avif,.gif"
+                                    onChange={handleUploadAdImage}
+                                    className="hidden"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={adUploading}
+                                    onClick={() => adFileInputRef.current?.click()}
+                                    data-testid="owner-ad-upload-btn"
+                                    className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-4 text-xs font-bold text-white hover:bg-brand-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    <Upload size={13} />
+                                    <span>{adUploading ? "Mengunggah..." : "Unggah Gambar / GIF"}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAdImageUrl("__default_mockup__")}
+                                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink whitespace-nowrap shrink-0 cursor-pointer"
+                                  >
+                                    Pakai Mockup Default
+                                  </button>
+                                </div>
+                              </div>
+
+                              <label className="block text-[11px] font-semibold text-sub">
+                                Atau Tempel URL Gambar (https://...)
+                                <input
+                                  type="text"
+                                  value={adImageUrl === "__default_mockup__" ? "" : adImageUrl}
+                                  onChange={(e) => setAdImageUrl(e.target.value || "__default_mockup__")}
+                                  placeholder="Kosongkan untuk memakai mockup vertikal bawaan, atau tempel URL gambar..."
+                                  className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs text-ink"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <div className="space-y-1.5">
+                                <label className="block text-xs font-semibold text-sub">
+                                  Label Header (Natural)
+                                  <input
+                                    type="text"
+                                    value={adSponsorLabel}
+                                    onChange={(e) => setAdSponsorLabel(e.target.value)}
+                                    placeholder="Sorotan"
+                                    maxLength={50}
+                                    className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs text-ink"
+                                  />
+                                </label>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {["Sorotan", "Rekomendasi", "Info Menarik", "Pilihan Tim", "Partner"].map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => setAdSponsorLabel(preset)}
+                                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
+                                        adSponsorLabel === preset
+                                          ? "bg-brand/10 text-brand font-semibold"
+                                          : "bg-surface2 text-sub hover:text-ink"
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                              <label className="block text-xs font-semibold text-sub">
+                                Judul Singkat (Opsional)
+                                <input
+                                  type="text"
+                                  value={adTitle}
+                                  onChange={(e) => setAdTitle(e.target.value)}
+                                  placeholder="Contoh: Promo Upgrade Growth Team"
+                                  maxLength={120}
+                                  data-testid="owner-ad-title-input"
+                                  className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs text-ink"
+                                />
+                              </label>
+                            </div>
+
+                            <label className="block text-xs font-semibold text-sub">
+                              <span className="flex items-center justify-between">
+                                <span>Caption di Bawah Gambar</span>
+                                <span className="text-[11px] font-normal tabular-nums">{adCaption.length}/500</span>
+                              </span>
+                              <textarea
+                                rows={3}
+                                value={adCaption}
+                                onChange={(e) => setAdCaption(e.target.value)}
+                                maxLength={500}
+                                placeholder="Tulis caption promosi atau informasi yang tampil di bawah gambar vertikal 4:5..."
+                                data-testid="owner-ad-caption-input"
+                                className="mt-1 w-full rounded-2xl border border-border bg-surface p-3.5 text-xs text-ink"
+                              />
+                            </label>
+
+                            <div className="grid gap-3 sm:grid-cols-2">
+                              <label className="block text-xs font-semibold text-sub">
+                                Teks Tombol CTA (Merah)
+                                <input
+                                  type="text"
+                                  value={adCtaLabel}
+                                  onChange={(e) => setAdCtaLabel(e.target.value)}
+                                  placeholder="Contoh: Pelajari Selengkapnya"
+                                  maxLength={50}
+                                  data-testid="owner-ad-cta-label-input"
+                                  className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs text-ink"
+                                />
+                              </label>
+                              <label className="block text-xs font-semibold text-sub">
+                                Link Tujuan Tombol CTA (https://...)
+                                <input
+                                  type="url"
+                                  value={adCtaUrl}
+                                  onChange={(e) => setAdCtaUrl(e.target.value)}
+                                  placeholder="https://contoh.id/promo (kosongkan untuk sembunyikan tombol)"
+                                  data-testid="owner-ad-cta-url-input"
+                                  className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs text-ink"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="grid gap-3 sm:grid-cols-3">
+                              <div className="space-y-1.5">
+                                <span className="block text-xs font-semibold text-sub">Target Workspace</span>
+                                <div className="inline-flex rounded-full bg-surface2 p-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => setAdScope("all")}
+                                    className={`h-8 rounded-full px-3 text-xs font-bold whitespace-nowrap cursor-pointer ${
+                                      adScope === "all" ? "bg-surface text-ink shadow-2xs" : "text-sub"
+                                    }`}
+                                  >
+                                    Semua Room
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setAdScope("selected")}
+                                    className={`h-8 rounded-full px-3 text-xs font-bold whitespace-nowrap cursor-pointer ${
+                                      adScope === "selected" ? "bg-surface text-ink shadow-2xs" : "text-sub"
+                                    }`}
+                                  >
+                                    Room Tertentu
+                                  </button>
+                                </div>
+                              </div>
+
+                              <label className="block text-xs font-semibold text-sub">
+                                Prioritas Urutan
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={999}
+                                  value={adPriority}
+                                  onChange={(e) => setAdPriority(e.target.value)}
+                                  className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs text-ink tabular-nums"
+                                />
+                              </label>
+
+                              <label className="block text-xs font-semibold text-sub">
+                                Berakhir Pada (Opsional)
+                                <input
+                                  type="date"
+                                  value={adExpiresAt}
+                                  onChange={(e) => setAdExpiresAt(e.target.value)}
+                                  className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs text-ink tabular-nums"
+                                />
+                              </label>
+                            </div>
+
+                            {adScope === "selected" && (
+                              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3.5 space-y-2">
+                                <p className="text-xs font-bold text-ink">Pilih Workspace Room Target:</p>
+                                <div className="flex flex-wrap gap-2">
+                                  {rooms.map((r) => {
+                                    const checked = adSelectedSlugs.includes(r.slug);
+                                    return (
+                                      <button
+                                        key={r.slug}
+                                        type="button"
+                                        onClick={() =>
+                                          setAdSelectedSlugs((prev) =>
+                                            checked ? prev.filter((x) => x !== r.slug) : [...prev, r.slug]
+                                          )
+                                        }
+                                        className={`h-8 rounded-full border px-3 text-xs font-semibold cursor-pointer transition-colors ${
+                                          checked
+                                            ? "border-brand bg-brand/10 text-brand"
+                                            : "border-slate-200 dark:border-slate-700 bg-surface text-sub hover:text-ink"
+                                        }`}
+                                      >
+                                        {r.name}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                              <div className="flex items-center gap-2.5">
+                                <Switch checked={adIsActive} onCheckedChange={setAdIsActive} />
+                                <span className="text-xs font-semibold text-ink">
+                                  {adIsActive ? "Langsung Tayang di Sidebar Beranda" : "Simpan sebagai Draf (Nonaktif)"}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                {adEditingId && (
+                                  <button
+                                    type="button"
+                                    onClick={resetAdForm}
+                                    className="inline-flex h-10 items-center rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-4 text-xs font-bold text-sub hover:text-ink whitespace-nowrap cursor-pointer"
+                                  >
+                                    Batal Edit
+                                  </button>
+                                )}
+                                <button
+                                  type="submit"
+                                  disabled={busyAction === "save_ad"}
+                                  data-testid="owner-save-ad-btn"
+                                  className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  <Check size={14} />
+                                  <span>
+                                    {busyAction === "save_ad"
+                                      ? "Menyimpan..."
+                                      : adEditingId
+                                      ? "Simpan Perubahan"
+                                      : "Terbitkan Placement Ads"}
+                                  </span>
+                                </button>
+                              </div>
+                            </div>
+                          </form>
+
+                          {/* Right: 1:1 Sidebar Preview (280px wide) */}
+                          <div className="w-full max-w-[280px] mx-auto xl:mx-0 space-y-3">
+                            <p className="text-[11px] font-semibold text-sub">
+                              Pratinjau Langsung · Lebar Sidebar 280px
+                            </p>
+                            {/* Miniature anchor showing exact placement below Topik & Diskusi Hangat */}
+                            <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 px-3.5 py-3 space-y-1">
+                              <p className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                                <TrendingUp size={14} className="text-brand" />
+                                Topik &amp; Diskusi Hangat
+                              </p>
+                              <p className="text-[11px] text-sub">
+                                Widget placement ads 4:5 tampil persis di bawah kotak ini.
+                              </p>
+                            </div>
+
+                            <SidebarAdCard
+                              previewMode
+                              ad={{
+                                id: adEditingId || "preview",
+                                sponsor_label: adSponsorLabel || "Sorotan",
+                                title: adTitle || "Judul Placement Ads",
+                                caption:
+                                  adCaption ||
+                                  "Caption iklan akan tampil tepat di bawah gambar vertikal 4:5 secara rapi.",
+                                cta_label: adCtaLabel,
+                                cta_url: adCtaUrl,
+                                image_url: adImageUrl || "__default_mockup__",
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </section>
+
+                      {/* Existing Ad Placements List */}
+                      <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="text-sm font-extrabold text-ink">
+                            Daftar Placement Ads Terkonfigurasi ({adPlacements.length})
+                          </h3>
+                          <p className="text-xs text-sub">
+                            Aktif:{" "}
+                            <span className="font-bold text-ink tabular-nums">
+                              {adPlacements.filter((a) => a.is_active).length}
+                            </span>{" "}
+                            · Perubahan langsung tersinkronisasi real-time ke seluruh workspace.
+                          </p>
+                        </div>
+
+                        {adPlacements.length === 0 ? (
+                          <p className="rounded-2xl border border-dashed p-6 text-center text-xs text-sub">
+                            Belum ada placement ads. Tambahkan iklan 4:5 pertama melalui formulir di atas.
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                            {adPlacements.map((ad) => (
+                              <div
+                                key={ad.id}
+                                className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
+                              >
+                                <div className="flex items-start gap-3.5 min-w-0">
+                                  <div className="w-14 shrink-0 aspect-[4/5] overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800 bg-surface2">
+                                    <img
+                                      src={resolveAdImageSrc(ad.image_url)}
+                                      alt={ad.title || "Thumbnail ads 4:5"}
+                                      referrerPolicy="no-referrer"
+                                      className="h-full w-full object-cover"
+                                    />
+                                  </div>
+                                  <div className="min-w-0 space-y-1">
+                                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                                      <span className="font-extrabold text-ink truncate">
+                                        {ad.title || "(Tanpa Judul)"}
+                                      </span>
+                                      <span aria-hidden="true" className="text-sub">·</span>
+                                      <span
+                                        className={`font-bold ${
+                                          ad.is_active ? "text-emerald-600" : "text-sub"
+                                        }`}
+                                      >
+                                        {ad.is_active ? "Aktif" : "Dijeda"}
+                                      </span>
+                                      <span aria-hidden="true" className="text-sub">·</span>
+                                      <span className="text-sub">{ad.sponsor_label || "Sorotan"}</span>
+                                    </div>
+                                    <p className="text-xs text-sub line-clamp-2">{ad.caption}</p>
+                                    <p className="text-[11px] text-sub tabular-nums">
+                                      Target:{" "}
+                                      {ad.target_scope === "all"
+                                        ? "Semua Room"
+                                        : (ad.target_slugs || []).map((s) => `/w/${s}`).join(", ")}
+                                      {" · "}Prioritas: {ad.priority ?? 0}
+                                      {" · "}Klik: {ad.clicks ?? 0}
+                                      {ad.expires_at ? ` · Exp: ${String(ad.expires_at).slice(0, 10)}` : ""}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleEditAdPlacement(ad)}
+                                    className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-[11px] font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                                  >
+                                    <Pencil size={12} /> Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction === `ad_tog_${ad.id}`}
+                                    onClick={() => handleToggleAdPlacement(ad.id, !ad.is_active)}
+                                    className="inline-flex h-8 items-center rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-[11px] font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                                  >
+                                    {ad.is_active ? "Jeda" : "Aktifkan"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction === `ad_del_${ad.id}`}
+                                    onClick={() => handleDeleteAdPlacement(ad.id)}
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                    title="Hapus placement ads"
+                                  >
+                                    <Trash2 size={13} />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </section>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 4: Paket & Harga SaaS */}
+              {activeTab === "plans" && (
+                <section
+                  className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5"
+                  data-testid="owner-plans-section"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-extrabold text-ink">
+                        {tr("admin_owner_plans_title", "Manajemen Paket & Harga Langganan SaaS")}
+                      </h2>
+                      <p className="text-xs text-sub">
+                        {tr(
+                          "admin_owner_plans_sub",
+                          'Perubahan harga, batas kuota member, dan fitur langsung disinkronkan ke tab "Langganan & Kuota" setiap room.'
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyAction === "save_plans"}
+                      onClick={handleSavePlans}
+                      data-testid="owner-save-plans-btn"
+                      className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Check size={14} />
+                      <span>
+                        {busyAction === "save_plans"
+                          ? tr("common_saving", "Menyimpan...")
+                          : tr("admin_owner_save_plans_btn", "Simpan Semua Paket")}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {plansDraft.map((plan, idx) => (
+                      <div
+                        key={plan.id}
+                        className={`rounded-3xl border p-5 space-y-3 ${
+                          plan.highlight
+                            ? "border-brand bg-brand/[0.02]"
+                            : "border-slate-200 dark:border-slate-800 bg-surface2/30"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-sub font-mono">ID: {plan.id}</span>
+                          <div className="flex items-center gap-3 text-xs font-semibold">
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <span>{tr("admin_owner_plan_highlight", "Highlight")}</span>
+                              <Switch
+                                checked={Boolean(plan.highlight)}
+                                onCheckedChange={(v) =>
+                                  setPlansDraft((prev) =>
+                                    prev.map((p, i) => (i === idx ? { ...p, highlight: v } : p))
+                                  )
+                                }
+                              />
+                            </label>
+                            <label className="flex items-center gap-1.5 cursor-pointer">
+                              <span>{tr("admin_owner_status_active", "Aktif")}</span>
+                              <Switch
+                                checked={plan.is_active !== false}
+                                onCheckedChange={(v) =>
+                                  setPlansDraft((prev) =>
+                                    prev.map((p, i) => (i === idx ? { ...p, is_active: v } : p))
+                                  )
+                                }
+                              />
+                            </label>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <label className="text-xs font-semibold text-sub">
+                            {tr("admin_owner_plan_name", "Nama Paket")}
+                            <input
+                              value={plan.name || ""}
+                              onChange={(e) =>
+                                setPlansDraft((prev) =>
+                                  prev.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p))
+                                )
+                              }
+                              className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink"
+                            />
+                          </label>
+                          <label className="text-xs font-semibold text-sub">
+                            {tr("admin_owner_plan_badge", "Badge Label")}
+                            <input
+                              value={plan.badge || ""}
+                              onChange={(e) =>
+                                setPlansDraft((prev) =>
+                                  prev.map((p, i) => (i === idx ? { ...p, badge: e.target.value } : p))
+                                )
+                              }
+                              className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs text-ink"
+                            />
+                          </label>
+                          <label className="text-xs font-semibold text-sub">
+                            {tr("admin_owner_plan_monthly", "Harga Bulanan (IDR)")}
+                            <IdrCurrencyInput
+                              value={plan.monthly_price ?? 0}
+                              onValueChange={(val) =>
+                                setPlansDraft((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx ? { ...p, monthly_price: Number(val || 0) } : p
+                                  )
+                                )
+                              }
+                              className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
+                            />
+                          </label>
+                          <label className="text-xs font-semibold text-sub">
+                            {tr("admin_owner_plan_annual", "Harga Tahunan (IDR)")}
+                            <IdrCurrencyInput
+                              value={plan.annual_price ?? 0}
+                              onValueChange={(val) =>
+                                setPlansDraft((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx ? { ...p, annual_price: Number(val || 0) } : p
+                                  )
+                                )
+                              }
+                              className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
+                            />
+                          </label>
+                          <label className="text-xs font-semibold text-sub">
+                            {tr("admin_owner_plan_max_members", "Maksimal Anggota Aktif")}
+                            <input
+                              type="number"
+                              min={1}
+                              value={plan.max_members ?? 5}
+                              onChange={(e) =>
+                                setPlansDraft((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx ? { ...p, max_members: Number(e.target.value || 1) } : p
+                                  )
+                                )
+                              }
+                              className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
+                            />
+                          </label>
+                          <label className="text-xs font-semibold text-sub">
+                            {tr("admin_owner_plan_storage", "Kuota Storage (MB)")}
+                            <input
+                              type="number"
+                              min={64}
+                              value={plan.storage_mb ?? 512}
+                              onChange={(e) =>
+                                setPlansDraft((prev) =>
+                                  prev.map((p, i) =>
+                                    i === idx ? { ...p, storage_mb: Number(e.target.value || 64) } : p
+                                  )
+                                )
+                              }
+                              className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
+                            />
+                          </label>
+                        </div>
+
+                        <label className="block text-xs font-semibold text-sub">
+                          {tr("admin_owner_plan_desc", "Deskripsi Singkat")}
+                          <input
+                            value={plan.description || ""}
+                            onChange={(e) =>
+                              setPlansDraft((prev) =>
+                                prev.map((p, i) => (i === idx ? { ...p, description: e.target.value } : p))
+                              )
+                            }
+                            className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs text-ink"
+                          />
+                        </label>
+
+                        <label className="block text-xs font-semibold text-sub">
+                          {tr("admin_owner_plan_features", "Daftar Fitur (1 baris = 1 poin)")}
+                          <textarea
+                            rows={4}
+                            value={(plan.features || []).join("\n")}
+                            onChange={(e) =>
+                              setPlansDraft((prev) =>
+                                prev.map((p, i) =>
+                                  i === idx ? { ...p, features: e.target.value.split("\n") } : p
+                                )
+                              )
+                            }
+                            className="mt-1 w-full rounded-2xl border border-border bg-surface p-3 text-xs text-ink resize-none"
+                          />
+                        </label>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* TAB 5: Payment Gateway & Transaksi */}
+              {activeTab === "gateway" && (
+                <div className="space-y-6" data-testid="owner-gateway-section">
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-extrabold text-ink">
+                          {tr("admin_owner_gw_title", "Switch Mode Payment Gateway (Sandbox Lokal vs Live Production)")}
+                        </h2>
+                        <p className="text-xs text-sub">
+                          {tr(
+                            "admin_owner_gw_sub",
+                            "Beralih instan antara simulasi pembayaran lokal atau payment gateway produksi Midtrans Snap / Xendit Invoice."
+                          )}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busyAction === "save_gateway"}
+                        onClick={() => handleSaveGateway()}
+                        data-testid="owner-save-gateway-btn"
+                        className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Check size={14} />
+                        <span>{tr("admin_owner_save_gw_btn", "Simpan Pengaturan Gateway")}</span>
+                      </button>
+                    </div>
+
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = { ...gatewayDraft, mode: "sandbox" };
+                          setGatewayDraft(next);
+                          handleSaveGateway(next);
+                        }}
+                        data-testid="gateway-mode-sandbox-btn"
+                        className={`rounded-3xl border p-5 text-left transition-colors cursor-pointer ${
+                          gatewayDraft.mode === "sandbox"
+                            ? "border-brand bg-brand/[0.04]"
+                            : "border-slate-200 dark:border-slate-800 hover:bg-surface2/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-extrabold text-ink">
+                            {tr("admin_owner_gw_sandbox_title", "Mode Sandbox Lokal")}
+                          </span>
+                          {gatewayDraft.mode === "sandbox" && (
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                              {tr("admin_owner_gw_active_badge", "Aktif Saat Ini")}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-xs text-sub leading-relaxed">
+                          {tr(
+                            "admin_owner_gw_sandbox_desc",
+                            "Menyediakan simulasi QRIS Dinamis, Virtual Account (BCA, Mandiri, BNI, BRI), dan E-Wallet dengan konfirmasi pelunasan instan."
+                          )}
+                        </p>
+                      </button>
 
                       <button
                         type="button"
-                        onClick={() => handleExportRoom(room.slug)}
-                        disabled={busyAction === `export_${room.slug}`}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors duration-100 ease-out cursor-pointer"
+                        onClick={() => {
+                          const next = { ...gatewayDraft, mode: "live" };
+                          setGatewayDraft(next);
+                          handleSaveGateway(next);
+                        }}
+                        data-testid="gateway-mode-live-btn"
+                        className={`rounded-3xl border p-5 text-left transition-colors cursor-pointer ${
+                          gatewayDraft.mode === "live"
+                            ? "border-brand bg-brand/[0.04]"
+                            : "border-slate-200 dark:border-slate-800 hover:bg-surface2/50"
+                        }`}
                       >
-                        <Download size={13} /> JSON
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-extrabold text-ink">
+                            {tr("admin_owner_gw_live_title", "Mode Live Gateway (Production)")}
+                          </span>
+                          {gatewayDraft.mode === "live" && (
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                              {tr("admin_owner_gw_active_badge", "Aktif Saat Ini")}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-xs text-sub leading-relaxed">
+                          {tr(
+                            "admin_owner_gw_live_desc",
+                            "Membuat link transaksi nyata melalui Midtrans Snap atau Xendit Invoice dengan verifikasi webhook otomatis dari server."
+                          )}
+                        </p>
                       </button>
-
-                      <Link
-                        to={`/w/${room.slug}/login`}
-                        className="inline-flex h-9 items-center gap-1 rounded-full bg-ink px-3.5 text-xs font-bold text-surface hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors duration-100 ease-out"
-                      >
-                        {tr("admin_owner_btn_open", "Buka")} <ExternalLink size={12} />
-                      </Link>
-
-                      {room.slug !== "asli-workspace" && (
-                        <button
-                          type="button"
-                          disabled={busyAction === `delete_${room.slug}`}
-                          onClick={() => handleDeleteRoom(room.slug)}
-                          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors duration-100 ease-out cursor-pointer"
-                          title={tr("admin_owner_btn_delete_room_title", "Hapus Room Permanen")}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
                     </div>
-                  </div>
-                ))}
-              </div>
-              </section>
-            </div>
-          )}
 
-          {/* TAB 2: Paket & Harga SaaS */}
-          {activeTab === "plans" && (
-            <section
-              className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5"
-              data-testid="owner-plans-section"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_plans_title", "Manajemen Paket & Harga Langganan SaaS")}</h2>
-                  <p className="text-xs text-sub">
-                    {tr("admin_owner_plans_sub", "Perubahan harga, batas kuota member, dan fitur langsung disinkronkan ke tab \"Langganan & Kuota\" setiap room.")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={busyAction === "save_plans"}
-                  onClick={handleSavePlans}
-                  data-testid="owner-save-plans-btn"
-                  className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover transition-colors duration-100 ease-out cursor-pointer"
-                >
-                  <Check size={14} />
-                  <span>{busyAction === "save_plans" ? tr("common_saving", "Menyimpan...") : tr("admin_owner_save_plans_btn", "Simpan Semua Paket")}</span>
-                </button>
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-2">
-                {plansDraft.map((plan, idx) => (
-                  <div
-                    key={plan.id}
-                    className={`rounded-3xl border p-5 space-y-3 ${
-                      plan.highlight ? "border-brand bg-brand/[0.02]" : "border-slate-200 dark:border-slate-800 bg-surface2/30"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="rounded-full bg-surface2 px-2.5 py-0.5 text-[10px] font-bold text-sub">
-                        ID: {plan.id}
-                      </span>
-                      <div className="flex items-center gap-3 text-xs font-semibold">
-                        <label className="flex items-center gap-1.5 cursor-pointer">
-                          <span>{tr("admin_owner_plan_highlight", "Highlight")}</span>
-                          <Switch
-                            checked={Boolean(plan.highlight)}
-                            onCheckedChange={(v) =>
-                              setPlansDraft((prev) =>
-                                prev.map((p, i) => (i === idx ? { ...p, highlight: v } : p))
-                              )
-                            }
-                          />
-                        </label>
-                        <label className="flex items-center gap-1.5 cursor-pointer">
-                          <span>{tr("admin_owner_status_active", "Aktif")}</span>
-                          <Switch
-                            checked={plan.is_active !== false}
-                            onCheckedChange={(v) =>
-                              setPlansDraft((prev) =>
-                                prev.map((p, i) => (i === idx ? { ...p, is_active: v } : p))
-                              )
-                            }
-                          />
-                        </label>
+                    <div className="grid gap-4 md:grid-cols-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
+                      <div className="space-y-2.5">
+                        <p className="text-xs font-extrabold text-ink">
+                          {tr("admin_owner_gw_provider_label", "Penyedia Live Gateway")}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {[
+                            { id: "midtrans", label: "Midtrans Snap" },
+                            { id: "xendit", label: "Xendit Invoice" },
+                          ].map((prov) => (
+                            <button
+                              key={prov.id}
+                              type="button"
+                              onClick={() =>
+                                setGatewayDraft((prev) => ({ ...prev, live_provider: prov.id }))
+                              }
+                              className={`h-9 rounded-full border px-4 text-xs font-bold cursor-pointer ${
+                                gatewayDraft.live_provider === prov.id
+                                  ? "border-brand bg-brand text-white"
+                                  : "bg-surface text-ink"
+                              }`}
+                            >
+                              {prov.label}
+                            </button>
+                          ))}
+                        </div>
+                        {gatewayDraft.live_provider === "midtrans" && (
+                          <label className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2 text-xs font-semibold">
+                            <span>
+                              {tr(
+                                "admin_owner_gw_midtrans_prod",
+                                "Gunakan Endpoint Midtrans Production (app.midtrans.com)"
+                              )}
+                            </span>
+                            <Switch
+                              checked={gatewayDraft.midtrans_is_production}
+                              onCheckedChange={(v) =>
+                                setGatewayDraft((prev) => ({ ...prev, midtrans_is_production: v }))
+                              }
+                            />
+                          </label>
+                        )}
                       </div>
-                    </div>
 
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="text-xs font-semibold text-sub">
-                        {tr("admin_owner_plan_name", "Nama Paket")}
-                        <input
-                          value={plan.name || ""}
-                          onChange={(e) =>
-                            setPlansDraft((prev) =>
-                              prev.map((p, i) => (i === idx ? { ...p, name: e.target.value } : p))
-                            )
-                          }
-                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink"
-                        />
-                      </label>
-                      <label className="text-xs font-semibold text-sub">
-                        {tr("admin_owner_plan_badge", "Badge Label")}
-                        <input
-                          value={plan.badge || ""}
-                          onChange={(e) =>
-                            setPlansDraft((prev) =>
-                              prev.map((p, i) => (i === idx ? { ...p, badge: e.target.value } : p))
-                            )
-                          }
-                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs text-ink"
-                        />
-                      </label>
-                      <label className="text-xs font-semibold text-sub">
-                        {tr("admin_owner_plan_monthly", "Harga Bulanan (IDR)")}
-                        <IdrCurrencyInput
-                          value={plan.monthly_price ?? 0}
-                          onValueChange={(val) =>
-                            setPlansDraft((prev) =>
-                              prev.map((p, i) =>
-                                i === idx ? { ...p, monthly_price: Number(val || 0) } : p
-                              )
-                            )
-                          }
-                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
-                        />
-                      </label>
-                      <label className="text-xs font-semibold text-sub">
-                        {tr("admin_owner_plan_annual", "Harga Tahunan (IDR)")}
-                        <IdrCurrencyInput
-                          value={plan.annual_price ?? 0}
-                          onValueChange={(val) =>
-                            setPlansDraft((prev) =>
-                              prev.map((p, i) =>
-                                i === idx ? { ...p, annual_price: Number(val || 0) } : p
-                              )
-                            )
-                          }
-                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
-                        />
-                      </label>
-                      <label className="text-xs font-semibold text-sub">
-                        {tr("admin_owner_plan_max_members", "Maksimal Anggota Aktif")}
-                        <input
-                          type="number"
-                          min={1}
-                          value={plan.max_members ?? 5}
-                          onChange={(e) =>
-                            setPlansDraft((prev) =>
-                              prev.map((p, i) =>
-                                i === idx ? { ...p, max_members: Number(e.target.value || 1) } : p
-                              )
-                            )
-                          }
-                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
-                        />
-                      </label>
-                      <label className="text-xs font-semibold text-sub">
-                        {tr("admin_owner_plan_storage", "Kuota Storage (MB)")}
-                        <input
-                          type="number"
-                          min={64}
-                          value={plan.storage_mb ?? 512}
-                          onChange={(e) =>
-                            setPlansDraft((prev) =>
-                              prev.map((p, i) =>
-                                i === idx ? { ...p, storage_mb: Number(e.target.value || 64) } : p
-                              )
-                            )
-                          }
-                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs font-bold text-ink font-sans tabular-nums"
-                        />
-                      </label>
-                    </div>
-
-                    <label className="block text-xs font-semibold text-sub">
-                      {tr("admin_owner_plan_desc", "Deskripsi Singkat")}
-                      <input
-                        value={plan.description || ""}
-                        onChange={(e) =>
-                          setPlansDraft((prev) =>
-                            prev.map((p, i) => (i === idx ? { ...p, description: e.target.value } : p))
-                          )
-                        }
-                        className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3 text-xs text-ink"
-                      />
-                    </label>
-
-                    <label className="block text-xs font-semibold text-sub">
-                      {tr("admin_owner_plan_features", "Daftar Fitur (1 baris = 1 poin)")}
-                      <textarea
-                        rows={4}
-                        value={(plan.features || []).join("\n")}
-                        onChange={(e) =>
-                          setPlansDraft((prev) =>
-                            prev.map((p, i) =>
-                              i === idx
-                                ? { ...p, features: e.target.value.split("\n") }
-                                : p
-                            )
-                          )
-                        }
-                        className="mt-1 w-full rounded-2xl border border-border bg-surface p-3 text-xs text-ink resize-none"
-                      />
-                    </label>
-                  </div>
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* TAB 3: Payment Gateway & Transaksi */}
-          {activeTab === "gateway" && (
-            <div className="space-y-6" data-testid="owner-gateway-section">
-              <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-base font-extrabold text-ink">
-                      {tr("admin_owner_gw_title", "Switch Mode Payment Gateway (Sandbox Lokal vs Live Production)")}
-                    </h2>
-                    <p className="text-xs text-sub">
-                      {tr("admin_owner_gw_sub", "Beralih instan antara simulasi pembayaran lokal atau payment gateway produksi Midtrans Snap / Xendit Invoice.")}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyAction === "save_gateway"}
-                    onClick={() => handleSaveGateway()}
-                    data-testid="owner-save-gateway-btn"
-                    className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover transition-colors duration-100 ease-out cursor-pointer"
-                  >
-                    <Check size={14} />
-                    <span>{tr("admin_owner_save_gw_btn", "Simpan Pengaturan Gateway")}</span>
-                  </button>
-                </div>
-
-                {/* Mode Cards */}
-                <div className="grid gap-4 md:grid-cols-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = { ...gatewayDraft, mode: "sandbox" };
-                      setGatewayDraft(next);
-                      handleSaveGateway(next);
-                    }}
-                    data-testid="gateway-mode-sandbox-btn"
-                    className={`rounded-3xl border p-5 text-left transition-colors duration-100 ease-out cursor-pointer ${
-                      gatewayDraft.mode === "sandbox"
-                        ? "border-brand bg-brand/[0.04]"
-                        : "border-slate-200 dark:border-slate-800 hover:bg-surface2/50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-extrabold text-ink">{tr("admin_owner_gw_sandbox_title", "Mode Sandbox Lokal")}</span>
-                      {gatewayDraft.mode === "sandbox" && (
-                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                          {tr("admin_owner_gw_active_badge", "Aktif Saat Ini")}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-xs text-sub leading-relaxed">
-                      {tr("admin_owner_gw_sandbox_desc", "Menyediakan simulasi QRIS Dinamis, Virtual Account (BCA, Mandiri, BNI, BRI), dan E-Wallet dengan konfirmasi pelunasan instan untuk demo atau uji coba.")}
-                    </p>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const next = { ...gatewayDraft, mode: "live" };
-                      setGatewayDraft(next);
-                      handleSaveGateway(next);
-                    }}
-                    data-testid="gateway-mode-live-btn"
-                    className={`rounded-3xl border p-5 text-left transition-colors duration-100 ease-out cursor-pointer ${
-                      gatewayDraft.mode === "live"
-                        ? "border-brand bg-brand/[0.04]"
-                        : "border-slate-200 dark:border-slate-800 hover:bg-surface2/50"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-extrabold text-ink">{tr("admin_owner_gw_live_title", "Mode Live Gateway (Production)")}</span>
-                      {gatewayDraft.mode === "live" && (
-                        <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                          {tr("admin_owner_gw_active_badge", "Aktif Saat Ini")}
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1.5 text-xs text-sub leading-relaxed">
-                      {tr("admin_owner_gw_live_desc", "Membuat link transaksi nyata melalui Midtrans Snap atau Xendit Invoice dengan verifikasi webhook otomatis dari server.")}
-                    </p>
-                  </button>
-                </div>
-
-                {/* Live Provider + Server Env Status (Read-only badges, zero secret inputs) */}
-                <div className="grid gap-4 md:grid-cols-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
-                  <div className="space-y-2.5">
-                    <p className="text-xs font-extrabold text-ink">{tr("admin_owner_gw_provider_label", "Penyedia Live Gateway")}</p>
-                    <div className="flex flex-wrap gap-2">
-                      {[
-                        { id: "midtrans", label: "Midtrans Snap" },
-                        { id: "xendit", label: "Xendit Invoice" },
-                      ].map((prov) => (
-                        <button
-                          key={prov.id}
-                          type="button"
-                          onClick={() =>
-                            setGatewayDraft((prev) => ({ ...prev, live_provider: prov.id }))
-                          }
-                          className={`h-9 rounded-full border px-4 text-xs font-bold cursor-pointer ${
-                            gatewayDraft.live_provider === prov.id
-                              ? "border-brand bg-brand text-white"
-                              : "bg-surface text-ink"
-                          }`}
-                        >
-                          {prov.label}
-                        </button>
-                      ))}
-                    </div>
-                    {gatewayDraft.live_provider === "midtrans" && (
-                      <label className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2 text-xs font-semibold">
-                        <span>{tr("admin_owner_gw_midtrans_prod", "Gunakan Endpoint Midtrans Production (app.midtrans.com)")}</span>
-                        <Switch
-                          checked={gatewayDraft.midtrans_is_production}
-                          onCheckedChange={(v) =>
-                            setGatewayDraft((prev) => ({ ...prev, midtrans_is_production: v }))
-                          }
-                        />
-                      </label>
-                    )}
-                  </div>
-
-                  <div className="space-y-2">
-                    <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                      <Lock size={13} className="text-emerald-600" />
-                      {tr("admin_owner_gw_env_title", "Status Kesiapan Environment Server")}
-                    </p>
-                    <div className="space-y-1.5 text-xs">
-                      <div className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2">
-                        <span className="font-semibold">{tr("admin_owner_gw_midtrans_keys", "Midtrans Server & Client Key")}</span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                            data?.gateway?.env_ready?.midtrans
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-amber-100 text-amber-800"
-                          }`}
-                        >
-                          {data?.gateway?.env_ready?.midtrans
-                            ? tr("admin_owner_gw_env_installed", "Terpasang di Server")
-                            : tr("admin_owner_gw_env_unset", "Belum Diset di Env")}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2">
-                        <span className="font-semibold">{tr("admin_owner_gw_xendit_keys", "Xendit Secret & Webhook Token")}</span>
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
-                            data?.gateway?.env_ready?.xendit
-                              ? "bg-emerald-100 text-emerald-700"
-                              : "bg-amber-100 text-amber-800"
-                          }`}
-                        >
-                          {data?.gateway?.env_ready?.xendit
-                            ? data?.gateway?.env_ready?.xendit_webhook
-                              ? tr("admin_owner_gw_env_ready", "Siap di Server")
-                              : tr("admin_owner_gw_env_partial", "Key Ada · Token Belum")
-                            : tr("admin_owner_gw_env_unset", "Belum Diset di Env")}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="pt-1.5">
-                      <p className="mb-1 text-[11px] font-bold text-sub">
-                        {tr("admin_owner_gw_webhook_label", "1 URL Webhook Gabungan (SaaS + Marketplace Lintas Room)")}
-                      </p>
-                      <div className="flex items-center gap-2 rounded-xl border bg-surface px-3 py-2">
-                        <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink select-all">
-                          {typeof window !== "undefined"
-                            ? `${window.location.origin}/api/payments/webhook`
-                            : "/api/payments/webhook"}
-                        </code>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              const url =
-                                typeof window !== "undefined"
-                                  ? `${window.location.origin}/api/payments/webhook`
-                                  : "/api/payments/webhook";
-                              await navigator.clipboard.writeText(url);
-                              setCopiedWebhook(true);
-                              toast.success(tr("admin_owner_gw_webhook_copied", "URL Webhook Gabungan disalin!"));
-                              setTimeout(() => setCopiedWebhook(false), 1800);
-                            } catch {}
-                          }}
-                          className="inline-flex h-7 items-center gap-1 rounded-lg border bg-surface2 px-2.5 text-[11px] font-bold text-ink hover:bg-surface whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          {copiedWebhook ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
-                          <span>{copiedWebhook ? tr("admin_owner_copied", "Disalin") : tr("admin_owner_copy_url", "Salin URL")}</span>
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Enabled Sandbox Channels */}
-                <div>
-                  <p className="mb-2 text-xs font-extrabold text-ink">{tr("admin_owner_gw_channels_title", "Kanal Pembayaran Lokal Aktif")}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {ALL_PAYMENT_CHANNELS.map((ch) => {
-                      const active = gatewayDraft.enabled_channels.includes(ch.id);
-                      return (
-                        <button
-                          key={ch.id}
-                          type="button"
-                          onClick={() =>
-                            setGatewayDraft((prev) => ({
-                              ...prev,
-                              enabled_channels: active
-                                ? prev.enabled_channels.filter((x) => x !== ch.id)
-                                : [...prev.enabled_channels, ch.id],
-                            }))
-                          }
-                          className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
-                            active
-                              ? "border-emerald-300 bg-emerald-50 text-emerald-700"
-                              : "bg-surface text-sub"
-                          }`}
-                        >
-                          {active && <CheckCircle2 size={12} />}
-                          <span>{tr(ch.key, ch.label)}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </section>
-
-              {/* Global Transaction Ledger */}
-              <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
-                <h3 className="text-sm font-extrabold text-ink">{tr("admin_owner_tx_title", "Riwayat Transaksi Lintas Room")}</h3>
-                {transactions.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-sub">
-                    {tr("admin_owner_tx_empty", "Belum ada transaksi langganan yang tercatat.")}
-                  </p>
-                ) : (
-                  <div className="divide-y">
-                    {transactions.map((tx) => (
-                      <div
-                        key={tx.id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
-                      >
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-ink">{tx.invoice_no}</span>
-                            <span className="rounded-full bg-surface2 px-2 py-0.5 text-[10px] font-bold text-sub">
-                              /w/{tx.room_slug}
+                      <div className="space-y-2">
+                        <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+                          <Lock size={13} className="text-emerald-600" />
+                          {tr("admin_owner_gw_env_title", "Status Kesiapan Environment Server")}
+                        </p>
+                        <div className="space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2">
+                            <span className="font-semibold">
+                              {tr("admin_owner_gw_midtrans_keys", "Midtrans Server & Client Key")}
                             </span>
                             <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                tx.status === "paid"
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                data?.gateway?.env_ready?.midtrans
                                   ? "bg-emerald-100 text-emerald-700"
                                   : "bg-amber-100 text-amber-800"
                               }`}
                             >
-                              {tx.status === "paid" ? tr("admin_owner_tx_paid", "Lunas") : tr("admin_owner_tx_pending", "Menunggu")}
+                              {data?.gateway?.env_ready?.midtrans
+                                ? tr("admin_owner_gw_env_installed", "Terpasang di Server")
+                                : tr("admin_owner_gw_env_unset", "Belum Diset di Env")}
                             </span>
                           </div>
-                          <p className="mt-0.5 text-sub">
-                            {tx.plan_name} ({tx.billing_cycle}) · {tx.method?.toUpperCase()} · {tx.payer_email}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <span className="font-extrabold text-ink font-sans tabular-nums">
-                            {formatIdr(tx.amount)}
-                          </span>
-                          {tx.status !== "paid" && (
-                            <button
-                              type="button"
-                              disabled={busyAction === `tx_${tx.id}`}
-                              onClick={() => handleMarkTxPaid(tx.id)}
-                              className="h-8 rounded-full bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                            >
-                              {tr("admin_owner_tx_mark_paid", "Tandai Lunas")}
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            </div>
-          )}
-
-          {/* TAB 4: Trafik & Telemetri */}
-          {activeTab === "telemetry" && (
-            <div className="space-y-6">
-              <RealtimeAnalyticsCard
-                realtimeSeries={realtimeSeries}
-                hourlySeries={hourlySeries}
-                rooms={rooms}
-                lastUpdatedAt={lastUpdatedAt}
-                chartRange={chartRange}
-                onChangeRange={setChartRange}
-                tr={tr}
-              />
-
-              <section
-                className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4"
-                data-testid="owner-telemetry-section"
-              >
-                <div>
-                  <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_telemetry_title", "Trafik Request, Penyimpanan & Pengguna per Room")}</h2>
-                  <p className="text-xs text-sub">
-                    {tr("admin_owner_telemetry_sub", "Pantau beban trafik API, error 4xx/5xx, dan pemakaian database terisolasi setiap workspace room.")}
-                  </p>
-                </div>
-                <div className="divide-y">
-                  {rooms.map((r) => (
-                    <div key={r.slug} className="grid gap-3 py-3.5 sm:grid-cols-5 sm:items-center text-xs">
-                      <div className="sm:col-span-2">
-                        <p className="font-extrabold text-ink">{r.name}</p>
-                        <p className="text-sub">/w/{r.slug}</p>
-                      </div>
-                      <div>
-                        <p className="text-sub">{tr("admin_owner_telemetry_req24h", "Request 24 Jam")}</p>
-                        <p className="font-extrabold text-ink font-sans tabular-nums">
-                          {r.telemetry?.req_24h || 0} {tr("admin_owner_unit_req", "req")}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-sub">{tr("admin_owner_telemetry_err", "Error 4xx / 5xx")}</p>
-                        <p className="font-extrabold text-ink font-sans tabular-nums">
-                          {r.telemetry?.errors_4xx || 0} / {r.telemetry?.errors_5xx || 0}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-sub">{tr("admin_owner_telemetry_db", "Database Size")}</p>
-                        <p className="font-extrabold text-ink font-sans tabular-nums">
-                          {r.storage_kb} KB ({r.tasks_count} {tr("tasks_tasks_unit", "tugas")})
-                        </p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </div>
-          )}
-
-          {/* TAB 5: Backup & Recovery */}
-          {activeTab === "backup" && (
-            <section
-              className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5"
-              data-testid="owner-backup-section"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_backup_title", "Snapshot & Recovery Multi-Room")}</h2>
-                  <p className="text-xs text-sub">
-                    {tr("admin_owner_backup_sub", "Buat cadangan penuh seluruh workspace atau ekspor JSON masing-masing room kapan saja.")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={busyAction === "backup_all"}
-                  onClick={handleBackupAll}
-                  className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover transition-colors duration-100 ease-out cursor-pointer"
-                >
-                  <ArchiveRestore size={14} />
-                  <span>{tr("admin_owner_backup_now_btn", "Buat Snapshot Sekarang")}</span>
-                </button>
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                {rooms.map((r) => (
-                  <div
-                    key={r.slug}
-                    className="flex items-center justify-between gap-3 rounded-2xl border bg-surface2/40 p-3.5 text-xs"
-                  >
-                    <div className="min-w-0">
-                      <p className="truncate font-extrabold text-ink">{r.name}</p>
-                      <p className="text-sub font-sans tabular-nums">
-                        /w/{r.slug} · {r.storage_kb} KB
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleExportRoom(r.slug)}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border bg-surface px-3 font-bold text-ink hover:bg-surface2 cursor-pointer"
-                    >
-                      <Download size={13} /> {tr("admin_owner_download_json", "Unduh JSON")}
-                    </button>
-                  </div>
-                ))}
-              </div>
-
-              <div className="space-y-2">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-sub">
-                  {tr("admin_owner_snapshot_history", "Riwayat Snapshot Platform")} ({snapshots.length})
-                </h3>
-                {snapshots.length === 0 ? (
-                  <p className="rounded-2xl border border-dashed p-5 text-center text-xs text-sub">
-                    {tr("admin_owner_snapshot_empty", "Belum ada snapshot penuh. Klik \"Backup Semua Room\" di kanan atas untuk membuat snapshot pertama.")}
-                  </p>
-                ) : (
-                  <div className="divide-y rounded-2xl border">
-                    {snapshots.map((snap) => (
-                      <div key={snap.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                        <div>
-                          <p className="font-bold text-ink">{snap.note || snap.id}</p>
-                          <p className="text-sub">
-                            {tr("admin_owner_snapshot_by", "Oleh")} {snap.created_by} · {new Date(snap.created_at).toLocaleString("id-ID")}
-                          </p>
-                        </div>
-                        <span className="rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-700 font-sans tabular-nums">
-                          {snap.rooms_count} {tr("admin_owner_unit_room", "room")} · {snap.total_size_kb} KB
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {/* TAB 6: Tata Kelola SaaS (Matches Image 5) */}
-          {activeTab === "governance" && (
-            <section
-              className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5"
-              data-testid="owner-governance-section"
-            >
-              <div>
-                <h2 className="text-base font-extrabold text-ink">
-                  {tr("admin_owner_gov_title", "Arsitektur & Tata Kelola SaaS Multi-Room ASLIWORKSPACE")}
-                </h2>
-                <p className="mt-1 text-xs text-sub">
-                  {tr("admin_owner_gov_sub", "Ringkasan kapabilitas monetisasi, batas kuota gratis 5 anggota, integrasi domain, serta keamanan platform saat menjual ASLIWORKSPACE sebagai layanan SaaS.")}
-                </p>
-              </div>
-
-              <div className="grid gap-4 md:grid-cols-2">
-                {GOVERNANCE_CARDS.map((card) => {
-                  const enabled = governance[card.key] !== false;
-                  return (
-                    <div
-                      key={card.key}
-                      className="flex flex-col justify-between rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-surface p-4 sm:p-5 space-y-3"
-                    >
-                      <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-[11px] font-semibold text-sub">
-                            {tr("admin_owner_gov_prio_label", "Prioritas:")} {tr(card.priorityKey, card.priority)}
-                          </span>
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center justify-between rounded-xl border bg-surface px-3 py-2">
+                            <span className="font-semibold">
+                              {tr("admin_owner_gw_xendit_keys", "Xendit Secret & Webhook Token")}
+                            </span>
                             <span
-                              className={`inline-flex items-center gap-1 text-[11px] font-bold ${
-                                enabled ? "text-emerald-600" : "text-sub"
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
+                                data?.gateway?.env_ready?.xendit
+                                  ? "bg-emerald-100 text-emerald-700"
+                                  : "bg-amber-100 text-amber-800"
                               }`}
                             >
-                              <CheckCircle2 size={12} />
-                              {enabled ? tr(card.statusOnKey, card.statusOn) : tr(card.statusOffKey, card.statusOff)}
+                              {data?.gateway?.env_ready?.xendit
+                                ? data?.gateway?.env_ready?.xendit_webhook
+                                  ? tr("admin_owner_gw_env_ready", "Siap di Server")
+                                  : tr("admin_owner_gw_env_partial", "Key Ada · Token Belum")
+                                : tr("admin_owner_gw_env_unset", "Belum Diset di Env")}
                             </span>
-                            <Switch
-                              checked={enabled}
-                              disabled={busyAction === `gov_${card.key}`}
-                              onCheckedChange={(v) => handleToggleGovernance(card.key, v)}
-                            />
                           </div>
                         </div>
-                        <h3 className="text-sm font-extrabold text-ink">{tr(card.titleKey, card.title)}</h3>
-                        <p className="text-xs leading-relaxed text-sub">{tr(card.descKey, card.desc)}</p>
+
+                        <div className="pt-1.5">
+                          <p className="mb-1 text-[11px] font-bold text-sub">
+                            {tr("admin_owner_gw_webhook_label", "1 URL Webhook Gabungan (SaaS + Marketplace Lintas Room)")}
+                          </p>
+                          <div className="flex items-center gap-2 rounded-xl border bg-surface px-3 py-2">
+                            <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-ink select-all">
+                              {typeof window !== "undefined"
+                                ? `${window.location.origin}/api/payments/webhook`
+                                : "/api/payments/webhook"}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const url =
+                                    typeof window !== "undefined"
+                                      ? `${window.location.origin}/api/payments/webhook`
+                                      : "/api/payments/webhook";
+                                  await navigator.clipboard.writeText(url);
+                                  setCopiedWebhook(true);
+                                  toast.success(tr("admin_owner_gw_webhook_copied", "URL Webhook Gabungan disalin!"));
+                                  setTimeout(() => setCopiedWebhook(false), 1800);
+                                } catch {}
+                              }}
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border bg-surface2 px-2.5 text-[11px] font-bold text-ink hover:bg-surface whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              {copiedWebhook ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                              <span>{copiedWebhook ? tr("admin_owner_copied", "Disalin") : tr("admin_owner_copy_url", "Salin URL")}</span>
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-          {/* TAB 7: Pengaturan Akun Owner */}
-          {activeTab === "account" && (
-            <div className="space-y-6" data-testid="owner-account-section">
-              {/* One-time generated passkey banner if just reset */}
-              {generatedPasskey && (
-                <div
-                  className="rounded-3xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/30 p-5 shadow-2xs space-y-3"
-                  data-testid="owner-generated-passkey-banner"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-200">
-                      <KeyRound size={18} />
-                      <h3 className="text-sm font-extrabold">{tr("admin_owner_new_passkey_title", "Passkey Baru Berhasil Dibuat")}</h3>
+
+                    <div>
+                      <p className="mb-2 text-xs font-extrabold text-ink">
+                        {tr("admin_owner_gw_channels_title", "Kanal Pembayaran Lokal Aktif")}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {ALL_PAYMENT_CHANNELS.map((ch) => {
+                          const active = gatewayDraft.enabled_channels.includes(ch.id);
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() =>
+                                setGatewayDraft((prev) => ({
+                                  ...prev,
+                                  enabled_channels: active
+                                    ? prev.enabled_channels.filter((x) => x !== ch.id)
+                                    : [...prev.enabled_channels, ch.id],
+                                }))
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
+                                active ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "bg-surface text-sub"
+                              }`}
+                            >
+                              {active && <CheckCircle2 size={12} />}
+                              <span>{tr(ch.key, ch.label)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => setGeneratedPasskey("")}
-                      className="text-xs font-bold text-emerald-700 hover:underline cursor-pointer"
-                    >
-                      {tr("common_close", "Tutup")}
-                    </button>
-                  </div>
-                  <p className="text-xs text-emerald-800/90 dark:text-emerald-200/90">
-                    {tr("admin_owner_new_passkey_desc", "Salin dan simpan passkey baru di bawah ini sekarang. Demi keamanan, passkey hanya ditampilkan satu kali dan tidak tersimpan dalam teks biasa di server.")}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex-1 min-w-[200px] rounded-2xl border border-emerald-200 bg-white dark:bg-slate-900 px-4 py-2.5 text-sm font-extrabold tracking-wide text-ink select-all">
-                      {generatedPasskey}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(generatedPasskey);
-                        toast.success(tr("admin_owner_passkey_copied", "Passkey disalin ke clipboard."));
-                      }}
-                      className="inline-flex h-10 items-center gap-1.5 rounded-full bg-emerald-600 px-4 text-xs font-bold text-white hover:bg-emerald-700 cursor-pointer"
-                    >
-                      <Copy size={14} /> {tr("admin_owner_copy_passkey", "Salin Passkey")}
-                    </button>
-                  </div>
+                  </section>
+
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <h3 className="text-sm font-extrabold text-ink">
+                      {tr("admin_owner_tx_title", "Riwayat Transaksi Lintas Room")}
+                    </h3>
+                    {transactions.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-sub">
+                        {tr("admin_owner_tx_empty", "Belum ada transaksi langganan yang tercatat.")}
+                      </p>
+                    ) : (
+                      <div className="divide-y">
+                        {transactions.map((tx) => (
+                          <div
+                            key={tx.id}
+                            className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
+                          >
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-extrabold text-ink">{tx.invoice_no}</span>
+                                <span className="text-xs font-medium text-sub font-mono">
+                                  · /w/{tx.room_slug}
+                                </span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    tx.status === "paid"
+                                      ? "bg-emerald-100 text-emerald-700"
+                                      : "bg-amber-100 text-amber-800"
+                                  }`}
+                                >
+                                  {tx.status === "paid"
+                                    ? tr("admin_owner_tx_paid", "Lunas")
+                                    : tr("admin_owner_tx_pending", "Menunggu")}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 text-sub">
+                                {tx.plan_name} ({tx.billing_cycle}) · {tx.method?.toUpperCase()} · {tx.payer_email}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-3">
+                              <span className="font-extrabold text-ink font-sans tabular-nums">
+                                {formatIdr(tx.amount)}
+                              </span>
+                              {tx.status !== "paid" && (
+                                <button
+                                  type="button"
+                                  disabled={busyAction === `tx_${tx.id}`}
+                                  onClick={() => handleMarkTxPaid(tx.id)}
+                                  className="h-8 rounded-full bg-emerald-600 px-3 text-[11px] font-bold text-white hover:bg-emerald-700 whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  {tr("admin_owner_tx_mark_paid", "Tandai Lunas")}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
                 </div>
               )}
 
-              {/* Profil & Identitas Akun */}
-              <div className="grid gap-6 lg:grid-cols-2">
-                <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-brand dark:bg-rose-950/40">
-                      <UserCog size={18} />
-                    </span>
-                    <div>
-                      <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_prof_title", "Profil & Identitas Owner")}</h2>
-                      <p className="text-xs text-sub">
-                        {tr("admin_owner_prof_sub", "Ubah nama tampilan konsol, jabatan, dan kontak darurat Platform Owner.")}
-                      </p>
-                    </div>
-                  </div>
-
-                  <form onSubmit={handleSaveAccountProfile} className="space-y-3.5">
-                    <label className="block text-xs font-semibold text-sub">
-                      {tr("admin_owner_prof_email", "Email Akun Platform Owner (Utama)")}
-                      <input
-                        type="email"
-                        readOnly
-                        value={ownerUser?.email || ""}
-                        className="mt-1 h-10 w-full rounded-full border border-border bg-surface2/60 px-4 text-xs font-bold text-sub cursor-not-allowed"
-                      />
-                    </label>
-
-                    <label className="block text-xs font-semibold text-sub">
-                      {tr("admin_owner_prof_name", "Nama Lengkap *")}
-                      <input
-                        type="text"
-                        required
-                        minLength={2}
-                        value={accountName}
-                        onChange={(e) => setAccountName(e.target.value)}
-                        placeholder={tr("admin_owner_prof_name_ph", "Contoh: Saeful Rohman")}
-                        data-testid="owner-account-name-input"
-                        className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-bold text-ink focus:border-brand"
-                      />
-                    </label>
-
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="block text-xs font-semibold text-sub">
-                        {tr("admin_owner_prof_job", "Jabatan / Label Peran")}
-                        <input
-                          type="text"
-                          value={accountJobTitle}
-                          onChange={(e) => setAccountJobTitle(e.target.value)}
-                          placeholder={tr("admin_owner_default_job_title", "Superpower Platform Owner")}
-                          data-testid="owner-account-job-input"
-                          className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
-                        />
-                      </label>
-
-                      <label className="block text-xs font-semibold text-sub">
-                        {tr("admin_owner_prof_phone", "No. Telepon / WhatsApp Darurat")}
-                        <input
-                          type="tel"
-                          value={accountPhone}
-                          onChange={(e) => setAccountPhone(e.target.value)}
-                          placeholder="08xxxxxxxxxx"
-                          data-testid="owner-account-phone-input"
-                          className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink font-sans tabular-nums focus:border-brand"
-                        />
-                      </label>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-3 text-[11px]">
-                      <div>
-                        <p className="text-sub font-medium">{tr("admin_owner_prof_last_login", "Login Terakhir")}</p>
-                        <p className="mt-0.5 font-bold text-ink">
-                          {ownerUser?.last_login_at
-                            ? new Date(ownerUser.last_login_at).toLocaleString("id-ID")
-                            : tr("admin_owner_prof_active_session", "Sesi aktif saat ini")}
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-sub font-medium">{tr("admin_owner_prof_sec_ver", "Versi Sesi & Keamanan")}</p>
-                        <p className="mt-0.5 font-bold text-ink">
-                          {tr("admin_owner_prof_session_prefix", "Sesi")} v{ownerUser?.token_version || 1} · {ownerUser?.has_password ? tr("admin_owner_prof_passkey_active", "Passkey Aktif") : tr("admin_owner_prof_google_auth", "Google Auth")}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="pt-1 flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={busyAction === "save_profile"}
-                        data-testid="owner-save-profile-btn"
-                        className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover transition-colors duration-100 ease-out disabled:opacity-60 cursor-pointer"
-                      >
-                        <Check size={14} />
-                        <span>{busyAction === "save_profile" ? tr("common_saving", "Menyimpan...") : tr("admin_owner_prof_save_btn", "Simpan Profil Akun")}</span>
-                      </button>
-                    </div>
-                  </form>
-                </section>
-
-                {/* Keamanan Sandi & Passkey */}
-                <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-950/40">
-                      <Lock size={18} />
-                    </span>
-                    <div>
-                      <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_sec_title", "Keamanan Sandi & Passkey Console")}</h2>
-                      <p className="text-xs text-sub">
-                        {ownerUser?.has_password
-                          ? tr("admin_owner_sec_sub_has_pass", "Perbarui passkey login Console secara berkala demi keamanan penuh.")
-                          : tr("admin_owner_sec_sub_no_pass", "Akun Google ini belum memiliki passkey lokal. Buat passkey cadangan untuk akses cepat.")}
-                      </p>
-                    </div>
-                  </div>
-
-                  <form onSubmit={handleChangeOwnerPassword} className="space-y-3.5">
-                    {ownerUser?.has_password && (
-                      <label className="block text-xs font-semibold text-sub">
-                        {tr("admin_owner_sec_curr_pass", "Passkey / Kata Sandi Saat Ini *")}
-                        <div className="relative mt-1">
-                          <input
-                            type={showCurrentPass ? "text" : "password"}
-                            required
-                            value={currentPass}
-                            onChange={(e) => setCurrentPass(e.target.value)}
-                            placeholder={tr("admin_owner_sec_curr_pass_ph", "Masukkan passkey saat ini")}
-                            data-testid="owner-current-pass-input"
-                            className="h-10 w-full rounded-full border border-border bg-surface pl-4 pr-10 text-xs font-semibold text-ink focus:border-brand"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowCurrentPass((v) => !v)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
-                            aria-label={tr("admin_owner_sec_show_curr_aria", "Tampilkan sandi saat ini")}
-                          >
-                            {showCurrentPass ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
+              {/* TAB 6: Trafik & Infrastruktur Runtime */}
+              {activeTab === "telemetry" && (
+                <div className="space-y-6" data-testid="owner-telemetry-tab">
+                  {/* Server Runtime & Health Diagnostics */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-blue-50 text-blue-600 dark:bg-blue-950/40">
+                          <Server size={18} />
+                        </span>
+                        <div>
+                          <h2 className="text-base font-extrabold text-ink">Kesehatan Server & Diagnostik Runtime</h2>
+                          <p className="text-xs text-sub">
+                            Metrik real-time Node.js, alokasi memori, koneksi WebSocket terisolasi, dan latensi PostgreSQL.
+                          </p>
                         </div>
-                      </label>
-                    )}
-
-                    <div>
-                      <label className="block text-xs font-semibold text-sub">
-                        {tr("admin_owner_sec_new_pass", "Passkey Baru (Min. 8 Karakter) *")}
-                        <div className="relative mt-1">
-                          <input
-                            type={showNewPass ? "text" : "password"}
-                            required
-                            minLength={8}
-                            value={newPass}
-                            onChange={(e) => setNewPass(e.target.value)}
-                            placeholder={tr("admin_owner_sec_new_pass_ph", "Kombinasi huruf besar, angka & simbol")}
-                            data-testid="owner-new-pass-input"
-                            className="h-10 w-full rounded-full border border-border bg-surface pl-4 pr-10 text-xs font-semibold text-ink focus:border-brand"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowNewPass((v) => !v)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
-                            aria-label={tr("admin_owner_sec_show_new_aria", "Tampilkan sandi baru")}
-                          >
-                            {showNewPass ? <EyeOff size={15} /> : <Eye size={15} />}
-                          </button>
-                        </div>
-                      </label>
-                      <PasswordStrengthMeter password={newPass} />
-                    </div>
-
-                    <label className="block text-xs font-semibold text-sub">
-                      {tr("admin_owner_sec_confirm_pass", "Konfirmasi Passkey Baru *")}
-                      <input
-                        type={showNewPass ? "text" : "password"}
-                        required
-                        minLength={8}
-                        value={confirmPass}
-                        onChange={(e) => setConfirmPass(e.target.value)}
-                        placeholder={tr("admin_owner_sec_confirm_pass_ph", "Ulangi passkey baru")}
-                        data-testid="owner-confirm-pass-input"
-                        className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
-                      />
-                    </label>
-
-                    <label className="flex items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5 text-xs font-semibold cursor-pointer">
-                      <span className="text-ink">{tr("admin_owner_sec_revoke_others", "Keluar otomatis dari semua perangkat lain setelah ganti sandi")}</span>
-                      <Switch
-                        checked={revokeOthersOnPassChange}
-                        onCheckedChange={setRevokeOthersOnPassChange}
-                      />
-                    </label>
-
-                    <div className="pt-1 flex items-center justify-between gap-2">
-                      <span className="text-[11px] text-sub">
-                        {ownerUser?.password_updated_at
-                          ? `${tr("admin_owner_sec_last_changed", "Terakhir diubah:")} ${new Date(ownerUser.password_updated_at).toLocaleDateString("id-ID")}`
-                          : tr("admin_owner_sec_never_changed", "Belum pernah diganti")}
-                      </span>
-                      <button
-                        type="submit"
-                        disabled={busyAction === "save_password"}
-                        data-testid="owner-save-password-btn"
-                        className="inline-flex h-10 items-center gap-2 rounded-full bg-ink px-5 text-xs font-bold text-surface hover:bg-slate-800 dark:hover:bg-slate-200 transition-colors duration-100 ease-out disabled:opacity-60 cursor-pointer"
-                      >
-                        <ShieldCheck size={14} />
-                        <span>{busyAction === "save_password" ? tr("admin_owner_processing", "Memproses...") : tr("admin_owner_sec_save_btn", "Perbarui Passkey")}</span>
-                      </button>
-                    </div>
-                  </form>
-                </section>
-              </div>
-
-              {/* Reset Keamanan, Sesi & Preferensi */}
-              <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
-                <div className="flex items-center gap-3">
-                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-950/40">
-                    <RotateCcw size={18} />
-                  </span>
-                  <div>
-                    <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_reset_title", "Pusat Reset Akun, Sesi & Telemetri")}</h2>
-                    <p className="text-xs text-sub">
-                      {tr("admin_owner_reset_sub", "Kelola reset passkey otomatis, pencabutan token sesi aktif, reset grafik telemetri, hingga pemulihan preferensi default konsol.")}
-                    </p>
-                  </div>
-                </div>
-
-                {confirmResetAction && (
-                  <div
-                    className="rounded-2xl border border-rose-200 bg-rose-50/80 dark:bg-rose-950/30 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
-                    data-testid="owner-reset-confirm-box"
-                  >
-                    <div className="flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200">
-                      <AlertTriangle size={16} className="shrink-0 mt-0.5 text-rose-600" />
-                      <div>
-                        <p className="font-extrabold">
-                          {confirmResetAction === "passkey" && tr("admin_owner_confirm_passkey_title", "Konfirmasi Reset Passkey Acak Baru")}
-                          {confirmResetAction === "sessions" && tr("admin_owner_confirm_sessions_title", "Konfirmasi Cabut Semua Sesi Aktif")}
-                          {confirmResetAction === "telemetry" && tr("admin_owner_confirm_telemetry_title", "Konfirmasi Reset Grafik & Counter Telemetri")}
-                          {confirmResetAction === "defaults" && tr("admin_owner_confirm_defaults_title", "Konfirmasi Reset Profil & Kebijakan Tata Kelola")}
-                        </p>
-                        <p className="mt-0.5 opacity-90">
-                          {confirmResetAction === "passkey" &&
-                            tr("admin_owner_confirm_passkey_desc", "Passkey lama akan langsung tidak berlaku dan semua sesi perangkat lain akan dicabut.")}
-                          {confirmResetAction === "sessions" &&
-                            tr("admin_owner_confirm_sessions_desc", "Semua token login Platform Owner di browser atau perangkat lain akan langsung dikeluarkan.")}
-                          {confirmResetAction === "telemetry" &&
-                            tr("admin_owner_confirm_telemetry_desc", "Counter request API dan grafik realtime akan direset ke 0 tanpa menghapus data workspace room.")}
-                          {confirmResetAction === "defaults" &&
-                            tr("admin_owner_confirm_defaults_desc", "Nama tampilan, jabatan, nomor darurat, dan toggle tata kelola SaaS dikembalikan ke standar awal.")}
-                        </p>
                       </div>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
-                        onClick={() => setConfirmResetAction(null)}
-                        className="h-9 rounded-full border border-slate-300 bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
+                        onClick={() => loadSystemHealth()}
+                        disabled={sysHealthLoading}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
                       >
-                        {tr("common_cancel", "Batal")}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={Boolean(busyAction)}
-                        onClick={handleConfirmResetAction}
-                        data-testid="owner-confirm-reset-execute-btn"
-                        className="h-9 rounded-full bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
-                      >
-                        {busyAction ? tr("admin_owner_processing", "Memproses...") : tr("admin_owner_confirm_execute", "Ya, Jalankan")}
+                        <RefreshCw size={13} className={sysHealthLoading ? "animate-spin" : ""} /> Segarkan Metrik
                       </button>
                     </div>
-                  </div>
-                )}
 
-                <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
-                  <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
-                    <div>
-                      <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                        <KeyRound size={14} className="text-brand" /> {tr("admin_owner_reset_card_passkey_title", "Reset Passkey Acak")}
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-sub">
-                        {tr("admin_owner_reset_card_passkey_desc", "Buat passkey acak baru yang kuat dan batalkan passkey sebelumnya secara instan.")}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetAction("passkey")}
-                      data-testid="owner-trigger-reset-passkey"
-                      className="h-9 w-full rounded-full border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
-                    >
-                      {tr("admin_owner_reset_card_passkey_btn", "Generate Passkey Baru")}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
-                    <div>
-                      <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                        <Smartphone size={14} className="text-blue-600" /> {tr("admin_owner_reset_card_sessions_title", "Cabut Semua Sesi")}
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-sub">
-                        {tr("admin_owner_reset_card_sessions_desc", "Putuskan seluruh token sesi Platform Owner di perangkat lain (perbarui token sesi saat ini).")}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetAction("sessions")}
-                      data-testid="owner-trigger-revoke-sessions"
-                      className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
-                    >
-                      {tr("admin_owner_reset_card_sessions_btn", "Logout Perangkat Lain")}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
-                    <div>
-                      <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                        <Activity size={14} className="text-amber-600" /> {tr("admin_owner_reset_card_telemetry_title", "Reset Telemetri Trafik")}
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-sub">
-                        {tr("admin_owner_reset_card_telemetry_desc", "Bersihkan metrik grafik realtime dan hitungan error 4xx/5xx sementara tanpa mengubah data room.")}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetAction("telemetry")}
-                      data-testid="owner-trigger-reset-telemetry"
-                      className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
-                    >
-                      {tr("admin_owner_reset_card_telemetry_btn", "Reset Statistik Trafik")}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
-                    <div>
-                      <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                        <RotateCcw size={14} className="text-emerald-600" /> {tr("admin_owner_reset_card_defaults_title", "Reset Pengaturan Awal")}
-                      </p>
-                      <p className="mt-1 text-[11px] leading-relaxed text-sub">
-                        {tr("admin_owner_reset_card_defaults_desc", "Kembalikan profil tampilan owner dan kebijakan tata kelola SaaS ke pengaturan standar bawaan.")}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetAction("defaults")}
-                      data-testid="owner-trigger-reset-defaults"
-                      className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
-                    >
-                      {tr("admin_owner_reset_card_defaults_btn", "Pulihkan Default Konsol")}
-                    </button>
-                  </div>
-                </div>
-              </section>
-
-              {/* Manajemen Akun Superpower Admin / Google Owner */}
-              <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
-                      <Users size={18} />
-                    </span>
-                    <div>
-                      <h2 className="text-base font-extrabold text-ink">{tr("admin_owner_admins_title", "Daftar Akses Superpower Admin Console")}</h2>
-                      <p className="text-xs text-sub">
-                        {tr("admin_owner_admins_sub", "Kelola email akun Google yang berhak mengakses Platform Owner Console.")}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                <form onSubmit={handleAddOwnerAccount} className="grid gap-2.5 sm:grid-cols-[1fr_1fr_auto]">
-                  <input
-                    type="email"
-                    required
-                    value={newOwnerEmail}
-                    onChange={(e) => setNewOwnerEmail(e.target.value)}
-                    placeholder={tr("admin_owner_add_email_ph", "Email Google Owner baru (mis. ceo@perusahaan.com)")}
-                    data-testid="owner-add-email-input"
-                    className="h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
-                  />
-                  <input
-                    type="text"
-                    value={newOwnerName}
-                    onChange={(e) => setNewOwnerName(e.target.value)}
-                    placeholder={tr("admin_owner_add_name_ph", "Nama Lengkap (opsional)")}
-                    data-testid="owner-add-name-input"
-                    className="h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busyAction === "add_owner"}
-                    data-testid="owner-add-submit-btn"
-                    className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover transition-colors duration-100 ease-out disabled:opacity-60 cursor-pointer"
-                  >
-                    <UserPlus size={14} /> {tr("admin_owner_add_btn", "Tambah Owner")}
-                  </button>
-                </form>
-
-                <div className="divide-y rounded-2xl border border-slate-200/80 dark:border-slate-800">
-                  {(data?.platform_owners || []).map((acc) => {
-                    const isSelf = acc.email?.toLowerCase() === ownerUser?.email?.toLowerCase();
-                    const isRoot = acc.email?.toLowerCase() === "owner@asliworkspace.id";
-                    return (
-                      <div
-                        key={acc.email}
-                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-extrabold text-ink">{acc.name}</span>
-                            {isSelf && (
-                              <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-[10px] font-bold text-brand">
-                                {tr("admin_owner_admins_active_badge", "Sedang Aktif")}
-                              </span>
-                            )}
-                            {acc.has_password && (
-                              <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                                {tr("admin_owner_admins_passkey_google", "Passkey + Google")}
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 text-sub">
-                            {acc.email} · {acc.job_title || tr("admin_owner_default_job_title", "Superpower Platform Owner")}
+                    {sysHealth ? (
+                      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-1">
+                          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sub">
+                            <Cpu size={13} /> Uptime Runtime
+                          </p>
+                          <p className="text-lg font-extrabold text-ink tabular-nums">
+                            {formatUptime(sysHealth.uptime_seconds)}
+                          </p>
+                          <p className="text-[11px] text-sub font-mono">
+                            {sysHealth.node_version} · {sysHealth.platform_arch}
                           </p>
                         </div>
 
-                        {!isSelf && !isRoot && (
+                        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-1">
+                          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sub">
+                            <Server size={13} /> Memori Proses
+                          </p>
+                          <p className="text-lg font-extrabold text-ink tabular-nums">
+                            {sysHealth.memory?.rss_mb ?? 0} MB RSS
+                          </p>
+                          <p className="text-[11px] text-sub tabular-nums">
+                            Heap: {sysHealth.memory?.heap_used_mb ?? 0} / {sysHealth.memory?.heap_total_mb ?? 0} MB
+                          </p>
+                        </div>
+
+                        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-1">
+                          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sub">
+                            <Wifi size={13} /> WebSocket Terbuka
+                          </p>
+                          <p className="text-lg font-extrabold text-ink tabular-nums">
+                            {sysHealth.websocket?.open_connections ?? 0} soket
+                          </p>
+                          <p className="text-[11px] text-sub tabular-nums">
+                            Terautentikasi: {sysHealth.websocket?.authenticated_connections ?? 0} ·{" "}
+                            {Object.keys(sysHealth.websocket?.per_room || {}).length} room
+                          </p>
+                        </div>
+
+                        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-1">
+                          <p className="flex items-center gap-1.5 text-[11px] font-semibold text-sub">
+                            <Database size={13} /> PostgreSQL & Disk
+                          </p>
+                          <p className="text-lg font-extrabold tabular-nums">
+                            <span
+                              className={
+                                sysHealth.postgres?.connected || sysHealth.postgres?.ok
+                                  ? "text-emerald-600"
+                                  : "text-amber-600"
+                              }
+                            >
+                              {sysHealth.postgres?.connected || sysHealth.postgres?.ok
+                                ? `Terhubung (${sysHealth.postgres?.latency_ms ?? 0} ms)`
+                                : sysHealth.postgres?.configured
+                                  ? "PostgreSQL Terputus"
+                                  : "Fallback Lokal"}
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-sub tabular-nums" title={sysHealth.postgres?.detail || ""}>
+                            Backup: {sysHealth.disk?.backups_files ?? 0} file ({sysHealth.disk?.backups_kb ?? 0} KB) · Uploads:{" "}
+                            {sysHealth.disk?.uploads_mb ?? 0} MB
+                          </p>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="grid gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+                        {[1, 2, 3, 4].map((i) => (
+                          <div key={i} className="h-24 rounded-2xl bg-surface2/60 animate-pulse" />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  <RealtimeAnalyticsCard
+                    realtimeSeries={realtimeSeries}
+                    hourlySeries={hourlySeries}
+                    rooms={rooms}
+                    lastUpdatedAt={lastUpdatedAt}
+                    chartRange={chartRange}
+                    onChangeRange={setChartRange}
+                    tr={tr}
+                  />
+
+                  <section
+                    className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4"
+                    data-testid="owner-telemetry-section"
+                  >
+                    <div>
+                      <h2 className="text-base font-extrabold text-ink">
+                        {tr("admin_owner_telemetry_title", "Trafik Request, Penyimpanan & Pengguna per Room")}
+                      </h2>
+                      <p className="text-xs text-sub">
+                        {tr(
+                          "admin_owner_telemetry_sub",
+                          "Pantau beban trafik API, error 4xx/5xx, dan pemakaian database terisolasi setiap workspace room."
+                        )}
+                      </p>
+                    </div>
+                    <div className="divide-y">
+                      {rooms.map((r) => (
+                        <div key={r.slug} className="grid gap-3 py-3.5 sm:grid-cols-5 sm:items-center text-xs">
+                          <div className="sm:col-span-2">
+                            <p className="font-extrabold text-ink">{r.name}</p>
+                            <p className="text-sub font-mono">/w/{r.slug}</p>
+                          </div>
+                          <div>
+                            <p className="text-sub">{tr("admin_owner_telemetry_req24h", "Request 24 Jam")}</p>
+                            <p className="font-extrabold text-ink font-sans tabular-nums">
+                              {r.telemetry?.req_24h || 0} {tr("admin_owner_unit_req", "req")}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-sub">{tr("admin_owner_telemetry_err", "Error 4xx / 5xx")}</p>
+                            <p className="font-extrabold text-ink font-sans tabular-nums">
+                              {r.telemetry?.errors_4xx || 0} / {r.telemetry?.errors_5xx || 0}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-sub">{tr("admin_owner_telemetry_db", "Database Size")}</p>
+                            <p className="font-extrabold text-ink font-sans tabular-nums">
+                              {r.storage_kb} KB ({r.tasks_count} {tr("tasks_tasks_unit", "tugas")})
+                            </p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 7: Backup & Recovery */}
+              {activeTab === "backup" && (
+                <section
+                  className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5"
+                  data-testid="owner-backup-section"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-base font-extrabold text-ink">
+                        {tr("admin_owner_backup_title", "Snapshot & Recovery Multi-Room")}
+                      </h2>
+                      <p className="text-xs text-sub">
+                        {tr(
+                          "admin_owner_backup_sub",
+                          "Buat cadangan penuh seluruh workspace atau ekspor JSON masing-masing room kapan saja."
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busyAction === "backup_all"}
+                      onClick={handleBackupAll}
+                      className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <ArchiveRestore size={14} />
+                      <span>{tr("admin_owner_backup_now_btn", "Buat Snapshot Sekarang")}</span>
+                    </button>
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {rooms.map((r) => (
+                      <div
+                        key={r.slug}
+                        className="flex items-center justify-between gap-3 rounded-2xl border bg-surface2/40 p-3.5 text-xs"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-extrabold text-ink">{r.name}</p>
+                          <p className="text-sub font-sans tabular-nums">
+                            /w/{r.slug} · {r.storage_kb} KB
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleExportRoom(r.slug)}
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border bg-surface px-3 font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                        >
+                          <Download size={13} /> {tr("admin_owner_download_json", "Unduh JSON")}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="space-y-2">
+                    <h3 className="text-xs font-extrabold text-sub">
+                      {tr("admin_owner_snapshot_history", "Riwayat Snapshot Platform")} ({snapshots.length})
+                    </h3>
+                    {snapshots.length === 0 ? (
+                      <p className="rounded-2xl border border-dashed p-5 text-center text-xs text-sub">
+                        {tr(
+                          "admin_owner_snapshot_empty",
+                          'Belum ada snapshot penuh. Klik "Backup Semua Room" di kanan atas untuk membuat snapshot pertama.'
+                        )}
+                      </p>
+                    ) : (
+                      <div className="divide-y rounded-2xl border">
+                        {snapshots.map((snap) => (
+                          <div
+                            key={snap.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs"
+                          >
+                            <div>
+                              <p className="font-bold text-ink">{snap.note || snap.id}</p>
+                              <p className="text-sub font-sans tabular-nums">
+                                {tr("admin_owner_snapshot_by", "Oleh")} {snap.created_by} ·{" "}
+                                {new Date(snap.created_at).toLocaleString("id-ID")} · {snap.rooms_count}{" "}
+                                {tr("admin_owner_unit_room", "room")} · {snap.total_size_kb} KB
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {confirmDeleteSnapId === snap.id ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteSnapId("")}
+                                    className="h-8 rounded-full border border-slate-200 bg-surface px-3 text-[11px] font-bold text-sub cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busyAction === `del_snap_${snap.id}`}
+                                    onClick={() => handleDeleteSnapshot(snap.id)}
+                                    className="h-8 rounded-full bg-rose-600 px-3 text-[11px] font-bold text-white hover:bg-rose-700 cursor-pointer"
+                                  >
+                                    Hapus
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteSnapId(snap.id)}
+                                  className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                                  title="Hapus snapshot cadangan"
+                                >
+                                  <Trash2 size={12} /> Hapus
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
+
+              {/* TAB 8: Pusat Keamanan & Audit Log Platform */}
+              {activeTab === "security" && (
+                <div className="space-y-6" data-testid="owner-security-section">
+                  {/* Security Posture Summary */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
+                        <Shield size={18} />
+                      </span>
+                      <div>
+                        <h2 className="text-base font-extrabold text-ink">Postur Keamanan Control Plane & Enkripsi</h2>
+                        <p className="text-xs text-sub">
+                          Seluruh percakapan pengguna terenkripsi penuh (AES-256-GCM) dan terisolasi per room tanpa akses baca oleh Console.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
+                        <p className="text-[11px] font-semibold text-sub">Enkripsi Chat & Pesan</p>
+                        <p className="mt-1 text-sm font-extrabold text-emerald-600">AES-256-GCM Aktif</p>
+                        <p className="mt-0.5 text-[11px] text-sub">Terfuneling ketat per user</p>
+                      </div>
+                      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
+                        <p className="text-[11px] font-semibold text-sub">Autentikasi Owner Console</p>
+                        <p className="mt-1 text-sm font-extrabold text-ink">Google OAuth Only</p>
+                        <p className="mt-0.5 text-[11px] text-sub">Password & passkey dinonaktifkan</p>
+                      </div>
+                      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
+                        <p className="text-[11px] font-semibold text-sub">Proteksi Rute Publik</p>
+                        <p className="mt-1 text-sm font-extrabold text-ink">Stealth 404 Aktif</p>
+                        <p className="mt-0.5 text-[11px] text-sub">/platform-owner selalu 404</p>
+                      </div>
+                      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
+                        <p className="text-[11px] font-semibold text-sub">Daftar Owner Terverifikasi</p>
+                        <p className="mt-1 text-sm font-extrabold text-ink tabular-nums">
+                          {platformOwners.length} Akun Google
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-sub">Dikelola di menu Pengaturan Akun</p>
+                      </div>
+                    </div>
+
+                    {/* Quick Session Revoke for Registered Owners */}
+                    <div className="space-y-2 pt-1">
+                      <p className="text-xs font-extrabold text-ink">Pencabutan Cepat Sesi Platform Owner</p>
+                      <div className="divide-y rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        {platformOwners.map((po) => (
+                          <div
+                            key={po.email}
+                            className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-bold text-ink">{po.name}</span>
+                              <span className="ml-2 text-sub font-sans tabular-nums">
+                                {po.email} · Sesi v{po.token_version || 1}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busyAction === `rev_owner_${po.email}`}
+                              onClick={() => handleRevokeSpecificOwnerSessions(po.email)}
+                              className="inline-flex h-8 items-center gap-1 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-[11px] font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <Smartphone size={12} /> Cabut Sesi Aktif
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Audit Log Viewer */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-slate-100 text-ink dark:bg-slate-800">
+                          <ScrollText size={18} />
+                        </span>
+                        <div>
+                          <h3 className="text-base font-extrabold text-ink">Audit Log Control Plane</h3>
+                          <p className="text-xs text-sub">
+                            Catatan kronologis seluruh aktivitas administratif owner, percabutan sesi, dan pemblokiran login non-OAuth.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleDownloadAuditJson}
+                          disabled={auditLogs.length === 0}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Download size={13} /> Unduh JSON
+                        </button>
+                        <button
+                          type="button"
+                          onClick={loadAuditLogs}
+                          disabled={auditLoading}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <RefreshCw size={13} className={auditLoading ? "animate-spin" : ""} /> Segarkan
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-[1fr_220px]">
+                      <div className="relative">
+                        <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sub" />
+                        <input
+                          type="text"
+                          value={auditSearch}
+                          onChange={(e) => setAuditSearch(e.target.value)}
+                          placeholder="Cari aktor, aksi, target, atau detail kejadian..."
+                          className="h-10 w-full rounded-full border border-border bg-surface pl-9 pr-4 text-xs font-medium text-ink focus:border-brand"
+                        />
+                      </div>
+                      <AppSelect
+                        value={auditCatFilter}
+                        onValueChange={setAuditCatFilter}
+                        options={AUDIT_CATEGORY_OPTIONS}
+                        className="h-10 w-full rounded-full"
+                      />
+                    </div>
+
+                    {auditLogs.length === 0 ? (
+                      <p className="rounded-2xl border border-dashed p-6 text-center text-xs text-sub">
+                        Belum ada catatan log audit yang cocok dengan filter saat ini.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        {auditLogs.map((log) => (
+                          <div key={log.id} className="p-3.5 text-xs space-y-1">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-extrabold text-ink">{log.action}</span>
+                                <span className="text-[11px] text-sub">
+                                  · {log.category} · {log.actor_email} → {log.target}
+                                </span>
+                              </div>
+                              <span className="text-[11px] text-sub tabular-nums">
+                                {new Date(log.timestamp).toLocaleString("id-ID")}
+                              </span>
+                            </div>
+                            <p className="text-sub">{log.detail}</p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </div>
+              )}
+
+              {/* TAB 9: Tata Kelola SaaS */}
+              {activeTab === "governance" && (
+                <section
+                  className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5"
+                  data-testid="owner-governance-section"
+                >
+                  <div>
+                    <h2 className="text-base font-extrabold text-ink">
+                      {tr("admin_owner_gov_title", "Arsitektur & Tata Kelola SaaS Multi-Room aslispace")}
+                    </h2>
+                    <p className="mt-1 text-xs text-sub">
+                      {tr(
+                        "admin_owner_gov_sub",
+                        "Ringkasan kapabilitas monetisasi, batas kuota gratis 5 anggota, integrasi domain, serta keamanan platform saat menjual aslispace sebagai layanan SaaS."
+                      )}
+                    </p>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2">
+                    {GOVERNANCE_CARDS.map((card) => {
+                      const enabled = governance[card.key] !== false;
+                      return (
+                        <div
+                          key={card.key}
+                          className="flex flex-col justify-between rounded-2xl border border-slate-200/90 dark:border-slate-800 bg-surface p-4 sm:p-5 space-y-3"
+                        >
+                          <div className="space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-sub">
+                                {tr("admin_owner_gov_prio_label", "Prioritas:")} {tr(card.priorityKey, card.priority)}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`inline-flex items-center gap-1 text-[11px] font-bold ${
+                                    enabled ? "text-emerald-600" : "text-sub"
+                                  }`}
+                                >
+                                  <CheckCircle2 size={12} />
+                                  {enabled ? tr(card.statusOnKey, card.statusOn) : tr(card.statusOffKey, card.statusOff)}
+                                </span>
+                                <Switch
+                                  checked={enabled}
+                                  disabled={busyAction === `gov_${card.key}`}
+                                  onCheckedChange={(v) => handleToggleGovernance(card.key, v)}
+                                />
+                              </div>
+                            </div>
+                            <h3 className="text-sm font-extrabold text-ink">{tr(card.titleKey, card.title)}</h3>
+                            <p className="text-xs leading-relaxed text-sub">{tr(card.descKey, card.desc)}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+
+              {/* TAB 10: Pengaturan Akun Owner (Google OAuth Only) */}
+              {activeTab === "account" && (
+                <div className="space-y-6" data-testid="owner-account-section">
+                  {/* Profil & Identitas Akun */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-brand dark:bg-rose-950/40">
+                        <UserCog size={18} />
+                      </span>
+                      <div>
+                        <h2 className="text-base font-extrabold text-ink">
+                          {tr("admin_owner_prof_title", "Profil & Identitas Owner")}
+                        </h2>
+                        <p className="text-xs text-sub">
+                          {tr("admin_owner_prof_sub", "Ubah nama tampilan konsol, jabatan, dan kontak darurat Platform Owner.")}
+                        </p>
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleSaveAccountProfile} className="space-y-3.5">
+                      <div className="grid gap-3.5 md:grid-cols-2">
+                        <label className="block text-xs font-semibold text-sub">
+                          {tr("admin_owner_prof_email", "Email Akun Google Platform Owner")}
+                          <input
+                            type="email"
+                            readOnly
+                            value={ownerUser?.email || ""}
+                            className="mt-1 h-10 w-full rounded-full border border-border bg-surface2/60 px-4 text-xs font-bold text-sub cursor-not-allowed"
+                          />
+                        </label>
+
+                        <label className="block text-xs font-semibold text-sub">
+                          {tr("admin_owner_prof_name", "Nama Lengkap *")}
+                          <input
+                            type="text"
+                            required
+                            minLength={2}
+                            value={accountName}
+                            onChange={(e) => setAccountName(e.target.value)}
+                            placeholder={tr("admin_owner_prof_name_ph", "Contoh: Saeful Rohman")}
+                            data-testid="owner-account-name-input"
+                            className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-bold text-ink focus:border-brand"
+                          />
+                        </label>
+
+                        <label className="block text-xs font-semibold text-sub">
+                          {tr("admin_owner_prof_job", "Jabatan / Label Peran")}
+                          <input
+                            type="text"
+                            value={accountJobTitle}
+                            onChange={(e) => setAccountJobTitle(e.target.value)}
+                            placeholder={tr("admin_owner_default_job_title", "Superpower Platform Owner")}
+                            data-testid="owner-account-job-input"
+                            className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
+                          />
+                        </label>
+
+                        <label className="block text-xs font-semibold text-sub">
+                          {tr("admin_owner_prof_phone", "No. Telepon / WhatsApp Darurat")}
+                          <input
+                            type="tel"
+                            value={accountPhone}
+                            onChange={(e) => setAccountPhone(e.target.value)}
+                            placeholder="08xxxxxxxxxx"
+                            data-testid="owner-account-phone-input"
+                            className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink font-sans tabular-nums focus:border-brand"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2.5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-3 text-[11px]">
+                        <div>
+                          <p className="text-sub font-medium">{tr("admin_owner_prof_last_login", "Login Terakhir")}</p>
+                          <p className="mt-0.5 font-bold text-ink tabular-nums">
+                            {ownerUser?.last_login_at
+                              ? new Date(ownerUser.last_login_at).toLocaleString("id-ID")
+                              : tr("admin_owner_prof_active_session", "Sesi aktif saat ini")}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-sub font-medium">
+                            {tr("admin_owner_prof_sec_ver", "Versi Sesi & Metode Autentikasi")}
+                          </p>
+                          <p className="mt-0.5 font-bold text-ink tabular-nums">
+                            {tr("admin_owner_prof_session_prefix", "Sesi")} v{ownerUser?.token_version || 1} · Google OAuth Only
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="pt-1 flex justify-end">
+                        <button
+                          type="submit"
+                          disabled={busyAction === "save_profile"}
+                          data-testid="owner-save-profile-btn"
+                          className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:bg-brand-hover transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Check size={14} />
+                          <span>
+                            {busyAction === "save_profile"
+                              ? tr("common_saving", "Menyimpan...")
+                              : tr("admin_owner_prof_save_btn", "Simpan Profil Akun")}
+                          </span>
+                        </button>
+                      </div>
+                    </form>
+                  </section>
+
+                  {/* Reset Sesi & Telemetri */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-amber-50 text-amber-600 dark:bg-amber-950/40">
+                        <RotateCcw size={18} />
+                      </span>
+                      <div>
+                        <h2 className="text-base font-extrabold text-ink">
+                          {tr("admin_owner_reset_title", "Pusat Reset Sesi, Telemetri & Default")}
+                        </h2>
+                        <p className="text-xs text-sub">
+                          Cabut token sesi owner di perangkat lain, reset grafik telemetri sementara, atau pulihkan pengaturan default konsol.
+                        </p>
+                      </div>
+                    </div>
+
+                    {confirmResetAction && (
+                      <div
+                        className="rounded-2xl border border-rose-200 bg-rose-50/80 dark:bg-rose-950/30 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                        data-testid="owner-reset-confirm-box"
+                      >
+                        <div className="flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200">
+                          <AlertTriangle size={16} className="shrink-0 mt-0.5 text-rose-600" />
+                          <div>
+                            <p className="font-extrabold">
+                              {confirmResetAction === "sessions" &&
+                                tr("admin_owner_confirm_sessions_title", "Konfirmasi Cabut Semua Sesi Aktif")}
+                              {confirmResetAction === "telemetry" &&
+                                tr("admin_owner_confirm_telemetry_title", "Konfirmasi Reset Grafik & Counter Telemetri")}
+                              {confirmResetAction === "defaults" &&
+                                tr("admin_owner_confirm_defaults_title", "Konfirmasi Reset Profil & Kebijakan Tata Kelola")}
+                            </p>
+                            <p className="mt-0.5 opacity-90">
+                              {confirmResetAction === "sessions" &&
+                                tr(
+                                  "admin_owner_confirm_sessions_desc",
+                                  "Semua token login Platform Owner di browser atau perangkat lain akan langsung dikeluarkan."
+                                )}
+                              {confirmResetAction === "telemetry" &&
+                                tr(
+                                  "admin_owner_confirm_telemetry_desc",
+                                  "Counter request API dan grafik realtime akan direset ke 0 tanpa menghapus data workspace room."
+                                )}
+                              {confirmResetAction === "defaults" &&
+                                tr(
+                                  "admin_owner_confirm_defaults_desc",
+                                  "Nama tampilan, jabatan, nomor darurat, dan toggle tata kelola SaaS dikembalikan ke standar awal."
+                                )}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
-                            disabled={busyAction === `rm_owner_${acc.email}`}
-                            onClick={() => handleRemoveOwnerAccount(acc.email)}
-                            className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 cursor-pointer"
+                            onClick={() => setConfirmResetAction(null)}
+                            className="h-9 rounded-full border border-slate-300 bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
                           >
-                            <Trash2 size={12} /> {tr("admin_owner_admins_revoke_btn", "Cabut Akses")}
+                            {tr("common_cancel", "Batal")}
                           </button>
-                        )}
+                          <button
+                            type="button"
+                            disabled={Boolean(busyAction)}
+                            onClick={handleConfirmResetAction}
+                            data-testid="owner-confirm-reset-execute-btn"
+                            className="h-9 rounded-full bg-rose-600 px-4 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-60 cursor-pointer"
+                          >
+                            {busyAction
+                              ? tr("admin_owner_processing", "Memproses...")
+                              : tr("admin_owner_confirm_execute", "Ya, Jalankan")}
+                          </button>
+                        </div>
                       </div>
-                    );
-                  })}
+                    )}
+
+                    <div className="grid gap-3.5 sm:grid-cols-3">
+                      <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
+                        <div>
+                          <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+                            <Smartphone size={14} className="text-blue-600" />{" "}
+                            {tr("admin_owner_reset_card_sessions_title", "Cabut Semua Sesi")}
+                          </p>
+                          <p className="mt-1 text-[11px] leading-relaxed text-sub">
+                            {tr(
+                              "admin_owner_reset_card_sessions_desc",
+                              "Putuskan seluruh token sesi Platform Owner di perangkat lain (perbarui token sesi saat ini)."
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetAction("sessions")}
+                          data-testid="owner-trigger-revoke-sessions"
+                          className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                        >
+                          {tr("admin_owner_reset_card_sessions_btn", "Logout Perangkat Lain")}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
+                        <div>
+                          <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+                            <Activity size={14} className="text-amber-600" />{" "}
+                            {tr("admin_owner_reset_card_telemetry_title", "Reset Telemetri Trafik")}
+                          </p>
+                          <p className="mt-1 text-[11px] leading-relaxed text-sub">
+                            {tr(
+                              "admin_owner_reset_card_telemetry_desc",
+                              "Bersihkan metrik grafik realtime dan hitungan error 4xx/5xx sementara tanpa mengubah data room."
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetAction("telemetry")}
+                          data-testid="owner-trigger-reset-telemetry"
+                          className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                        >
+                          {tr("admin_owner_reset_card_telemetry_btn", "Reset Statistik Trafik")}
+                        </button>
+                      </div>
+
+                      <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
+                        <div>
+                          <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
+                            <RotateCcw size={14} className="text-emerald-600" />{" "}
+                            {tr("admin_owner_reset_card_defaults_title", "Reset Pengaturan Awal")}
+                          </p>
+                          <p className="mt-1 text-[11px] leading-relaxed text-sub">
+                            {tr(
+                              "admin_owner_reset_card_defaults_desc",
+                              "Kembalikan profil tampilan owner dan kebijakan tata kelola SaaS ke pengaturan standar bawaan."
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmResetAction("defaults")}
+                          data-testid="owner-trigger-reset-defaults"
+                          className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                        >
+                          {tr("admin_owner_reset_card_defaults_btn", "Pulihkan Default Konsol")}
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Manajemen Daftar Email Google Platform Owner */}
+                  <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/40">
+                          <Users size={18} />
+                        </span>
+                        <div>
+                          <h2 className="text-base font-extrabold text-ink">
+                            {tr("admin_owner_admins_title", "Daftar Akses Google Platform Owner")}
+                          </h2>
+                          <p className="text-xs text-sub">
+                            Tambah atau cabut email Google mana pun yang berhak mengakses Control Plane ini (minimal 1 owner tersisa).
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <form onSubmit={handleAddOwnerAccount} className="grid gap-2.5 sm:grid-cols-[1fr_1fr_auto]">
+                      <input
+                        type="email"
+                        required
+                        value={newOwnerEmail}
+                        onChange={(e) => setNewOwnerEmail(e.target.value)}
+                        placeholder={tr("admin_owner_add_email_ph", "Email Google Owner baru (mis. nama@asliri.id)")}
+                        data-testid="owner-add-email-input"
+                        className="h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
+                      />
+                      <input
+                        type="text"
+                        value={newOwnerName}
+                        onChange={(e) => setNewOwnerName(e.target.value)}
+                        placeholder={tr("admin_owner_add_name_ph", "Nama Lengkap (opsional)")}
+                        data-testid="owner-add-name-input"
+                        className="h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
+                      />
+                      <button
+                        type="submit"
+                        disabled={busyAction === "add_owner"}
+                        data-testid="owner-add-submit-btn"
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <UserPlus size={14} /> {tr("admin_owner_add_btn", "Tambah Owner")}
+                      </button>
+                    </form>
+
+                    <div className="divide-y rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                      {platformOwners.map((acc) => {
+                        const isSelf = acc.email?.toLowerCase() === ownerUser?.email?.toLowerCase();
+                        const canRemove = !isSelf && platformOwners.length > 1;
+                        return (
+                          <div
+                            key={acc.email}
+                            className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-extrabold text-ink">{acc.name}</span>
+                                {isSelf && (
+                                  <span className="rounded-full bg-brand/10 px-2.5 py-0.5 text-[10px] font-bold text-brand">
+                                    {tr("admin_owner_admins_active_badge", "Sedang Aktif")}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-0.5 text-sub">
+                                {acc.email} · {acc.job_title || tr("admin_owner_default_job_title", "Superpower Platform Owner")} · Google OAuth Only
+                              </p>
+                            </div>
+
+                            {canRemove && (
+                              <button
+                                type="button"
+                                disabled={busyAction === `rm_owner_${acc.email}`}
+                                onClick={() => handleRemoveOwnerAccount(acc.email)}
+                                data-testid={`owner-remove-btn-${acc.email}`}
+                                className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <Trash2 size={12} /> {tr("admin_owner_admins_revoke_btn", "Cabut Akses")}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
                 </div>
-              </section>
+              )}
             </div>
-          )}
           </div>
         </main>
       </div>
+
+      {/* Deep Room Inspector Slide-Over Drawer */}
+      {inspectSlug && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end"
+          data-testid="owner-room-inspector-drawer"
+        >
+          <div
+            className="fixed inset-0 bg-slate-950/40 backdrop-blur-[1px] animate-owner-backdrop"
+            onClick={() => {
+              setInspectSlug("");
+              setInspectData(null);
+            }}
+          />
+          <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col bg-surface border-l border-slate-200 dark:border-slate-800 shadow-2xl animate-owner-drawer">
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800 px-6 py-4 shrink-0">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-sub font-mono">/w/{inspectSlug}</p>
+                <h2 className="truncate text-lg font-extrabold text-ink">
+                  {inspectData?.meta?.name || inspectSlug}
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectSlug("");
+                  setInspectData(null);
+                }}
+                aria-label="Tutup inspektor"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-slate-700 bg-surface2/60 text-sub hover:text-ink cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+              {inspectLoading || !inspectData ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-3 gap-3">
+                    {[1, 2, 3, 4, 5, 6].map((i) => (
+                      <div key={i} className="h-16 rounded-2xl bg-surface2/70 animate-pulse" />
+                    ))}
+                  </div>
+                  <div className="h-52 rounded-2xl bg-surface2/70 animate-pulse" />
+                </div>
+              ) : (
+                <>
+                  {/* Stats strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3">
+                      <p className="text-[11px] font-semibold text-sub">Anggota Aktif</p>
+                      <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">
+                        {inspectData.stats?.active_members ?? 0} / {inspectData.meta?.max_members ?? 5}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3">
+                      <p className="text-[11px] font-semibold text-sub">Storage Terpakai</p>
+                      <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">
+                        {inspectData.meta?.storage_mb ?? 0} / {inspectData.meta?.storage_quota_mb ?? 512} MB
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3">
+                      <p className="text-[11px] font-semibold text-sub">Board & Tugas</p>
+                      <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">
+                        {inspectData.stats?.boards_count ?? 0} board · {inspectData.stats?.tasks_count ?? 0} tugas
+                      </p>
+                    </div>
+                    <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3">
+                      <p className="text-[11px] font-semibold text-sub">Proyek & File</p>
+                      <p className="mt-0.5 text-base font-extrabold text-ink tabular-nums">
+                        {inspectData.stats?.projects_count ?? 0} proyek · {inspectData.stats?.files_count ?? 0} file
+                      </p>
+                    </div>
+                    <div className="col-span-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="text-[11px] font-semibold text-sub">Kode Undangan Room</p>
+                        <p className="mt-0.5 text-sm font-extrabold text-brand tabular-nums">
+                          {inspectData.meta?.invite_code || "-"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(inspectData.meta?.invite_code || "");
+                            toast.success("Kode undangan disalin.");
+                          }}
+                          className="inline-flex h-8 items-center gap-1 rounded-full border bg-surface px-2.5 text-[11px] font-bold text-ink hover:bg-surface2 cursor-pointer"
+                        >
+                          <Copy size={11} /> Salin
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyAction === `regen_${inspectSlug}`}
+                          onClick={handleRegenerateInvite}
+                          className="inline-flex h-8 items-center gap-1 rounded-full border bg-surface px-2.5 text-[11px] font-bold text-ink hover:bg-surface2 cursor-pointer"
+                        >
+                          <RefreshCw size={11} /> Buat Ulang
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Quota Overrides, Expiry, Modules & Maintenance Form */}
+                  <form onSubmit={handleSaveInspectSettings} className="space-y-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4">
+                    <h3 className="text-xs font-extrabold text-ink">Kuota Khusus, Modul & Mode Pemeliharaan Room</h3>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-xs font-semibold text-sub">
+                        Override Maks. Anggota (kosong = ikut paket)
+                        <input
+                          type="number"
+                          min={1}
+                          value={inspectDraft.max_members_override}
+                          onChange={(e) =>
+                            setInspectDraft((prev) => ({ ...prev, max_members_override: e.target.value }))
+                          }
+                          placeholder={`Default paket: ${inspectData.meta?.plan_max_members || 5}`}
+                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-bold text-ink tabular-nums"
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-sub">
+                        Override Kuota Storage MB (kosong = ikut paket)
+                        <input
+                          type="number"
+                          min={64}
+                          value={inspectDraft.storage_mb_override}
+                          onChange={(e) =>
+                            setInspectDraft((prev) => ({ ...prev, storage_mb_override: e.target.value }))
+                          }
+                          placeholder={`Default paket: ${inspectData.meta?.plan_storage_mb || 512} MB`}
+                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-bold text-ink tabular-nums"
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-sub">
+                        Masa Berlaku Paket (Opsional)
+                        <input
+                          type="date"
+                          value={inspectDraft.expires_at}
+                          onChange={(e) =>
+                            setInspectDraft((prev) => ({ ...prev, expires_at: e.target.value }))
+                          }
+                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs text-ink tabular-nums"
+                        />
+                      </label>
+                      <label className="block text-xs font-semibold text-sub">
+                        Custom Domain (CNAME)
+                        <input
+                          type="text"
+                          value={inspectDraft.custom_domain}
+                          onChange={(e) =>
+                            setInspectDraft((prev) => ({ ...prev, custom_domain: e.target.value }))
+                          }
+                          placeholder="workspace.perusahaan.co.id"
+                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs text-ink"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid gap-2.5 sm:grid-cols-2 pt-1">
+                      {[
+                        { key: "sales_enabled", label: "Modul Sales Pipeline" },
+                        { key: "hr_enabled", label: "Modul HR & Karyawan" },
+                        { key: "marketplace_enabled", label: "Modul Marketplace Internal" },
+                        { key: "asli_assistant_enabled", label: "Asli Assistant Bot" },
+                      ].map((mod) => (
+                        <label
+                          key={mod.key}
+                          className="flex items-center justify-between rounded-xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 px-3 py-2 text-xs font-semibold cursor-pointer"
+                        >
+                          <span className="text-ink">{mod.label}</span>
+                          <Switch
+                            checked={Boolean(inspectDraft[mod.key])}
+                            onCheckedChange={(v) => setInspectDraft((prev) => ({ ...prev, [mod.key]: v }))}
+                          />
+                        </label>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2 rounded-xl border border-amber-200/80 dark:border-amber-900/40 bg-amber-50/40 dark:bg-amber-950/20 p-3">
+                      <label className="flex items-center justify-between text-xs font-bold text-ink cursor-pointer">
+                        <span>Mode Maintenance Khusus Room Ini</span>
+                        <Switch
+                          checked={Boolean(inspectDraft.maintenance_mode)}
+                          onCheckedChange={(v) =>
+                            setInspectDraft((prev) => ({ ...prev, maintenance_mode: v }))
+                          }
+                        />
+                      </label>
+                      <input
+                        type="text"
+                        value={inspectDraft.maintenance_message}
+                        onChange={(e) =>
+                          setInspectDraft((prev) => ({ ...prev, maintenance_message: e.target.value }))
+                        }
+                        placeholder="Pesan maintenance khusus room (opsional)"
+                        className="h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs text-ink"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => handleExportRoom(inspectSlug)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                      >
+                        <Download size={13} /> Unduh Backup JSON
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={busyAction === `inspect_save_${inspectSlug}`}
+                        data-testid="owner-inspect-save-btn"
+                        className="inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover whitespace-nowrap cursor-pointer"
+                      >
+                        <Check size={14} /> Simpan Perubahan Room
+                      </button>
+                    </div>
+                  </form>
+
+                  {/* Room Members List */}
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-extrabold text-ink">
+                      Anggota di /w/{inspectSlug} ({(inspectData.members || []).length})
+                    </h3>
+                    {(inspectData.members || []).length === 0 ? (
+                      <p className="rounded-2xl border border-dashed p-5 text-center text-xs text-sub">
+                        Belum ada anggota terdaftar di room ini.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200/80 dark:divide-slate-800 rounded-2xl border border-slate-200/80 dark:border-slate-800">
+                        {(inspectData.members || []).map((m) => (
+                          <div
+                            key={m.user_id}
+                            className="flex items-center justify-between gap-2 p-3 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate font-bold text-ink">{m.name}</span>
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                    m.online
+                                      ? "bg-emerald-100 text-emerald-700"
+                                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                                  }`}
+                                >
+                                  {m.online ? "Online" : "Offline"}
+                                </span>
+                              </div>
+                              <p className="truncate text-[11px] text-sub tabular-nums">
+                                {m.email} · {m.role} · {m.department} · Sesi v{m.token_version}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={busyAction === `kick_${inspectSlug}_${m.user_id}`}
+                              onClick={() => handleForceLogoutUser(inspectSlug, m.user_id, m.name)}
+                              className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                            >
+                              <UserX size={12} /> Cabut Sesi
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }

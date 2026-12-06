@@ -1,9 +1,14 @@
-// Multi-Room Isolation & Context Helpers for ASLIWORKSPACE SaaS
+// Multi-Room Isolation & Context Helpers for aslispace SaaS
 
 const ACTIVE_ROOM_STORAGE_KEY = "asli_active_room_slug";
 const PLATFORM_OWNER_TOKEN_KEY = "asli_platform_owner_token";
 const PLATFORM_OWNER_USER_KEY = "asli_platform_owner_user";
 export const DEFAULT_ROOM_SLUG = "asli-workspace";
+export const OWNER_CONSOLE_PATH = (() => {
+  const raw = String(import.meta.env?.VITE_OWNER_CONSOLE_PATH || "/asli-console").trim();
+  if (!raw || raw === "/" || raw === "/platform-owner") return "/asli-console";
+  return raw.startsWith("/") ? raw.replace(/\/+$/, "") : `/${raw.replace(/\/+$/, "")}`;
+})();
 
 let inMemoryRoomSlug = null;
 let inMemoryOwnerToken = null;

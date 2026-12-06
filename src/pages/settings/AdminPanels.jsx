@@ -11,6 +11,7 @@ import { AppSelect, Select, SelectTrigger, SelectValue, SelectContent, SelectIte
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
 import { ItemChip, DEFAULT_ITEM_TYPES, isDarkHex } from "../tasks/fields";
 import { PasswordStrengthMeter } from "../../components/PasswordStrengthMeter";
+import { DivisionDeleteDialog } from "../../components/DivisionDeleteDialog";
 import {
   getCachedMarketplaceStats,
   setCachedMarketplaceStats,
@@ -2078,7 +2079,7 @@ export function WorkspaceBranding() {
         <Logo ws={ws} size={56} />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-bold">{tr("admin_branding_logo_title", "Foto Profil / Logo Workspace")}</p>
-          <p className="text-xs text-sub">{tr("admin_branding_logo_desc", "Tampil di header sidebar, login, dan seluruh workspace ASLI.")}</p>
+          <p className="text-xs text-sub">{tr("admin_branding_logo_desc", "Tampil di header sidebar, login, dan seluruh aslispace.")}</p>
           <div className="mt-2 flex items-center gap-3">
             <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
               {tr("admin_branding_logo_change_btn", "Ubah Foto Profil Workspace")}
@@ -2175,7 +2176,7 @@ export function WorkspaceBranding() {
             </span>
           </span>
           <input
-            value="ASLIWORKSPACE"
+            value="aslispace"
             readOnly
             disabled
             className={`${inp} mt-1 w-full bg-surface2/90 font-extrabold text-ink/80 cursor-not-allowed`}
@@ -2318,6 +2319,7 @@ export function DivisionsAdmin() {
   });
   const [n, setN] = useState("");
   const [saving, setSaving] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState(null);
 
   useEffect(() => {
     const activeSlug = ensureAdminCacheRoom();
@@ -2339,7 +2341,11 @@ export function DivisionsAdmin() {
     }
   }, [ws?.divisions]);
 
-  const save = async (nextList, msg = tr("admin_divisions_saved", "Daftar divisi, struktur organisasi & grup berhasil diselaraskan!")) => {
+  const save = async (
+    nextList,
+    msg = tr("admin_divisions_saved", "Daftar divisi, struktur organisasi & grup berhasil diselaraskan!"),
+    extraPayload = {}
+  ) => {
     const cleaned = Array.from(
       new Set(nextList.map((d) => String(d || "").trim()).filter(Boolean))
     );
@@ -2350,7 +2356,7 @@ export function DivisionsAdmin() {
     try { localStorage.setItem(roomStorageKey("circle_admin_divisions", activeSlug), JSON.stringify(cleaned)); } catch {}
     setSaving(true);
     try {
-      await api.patch("/workspace", { divisions: cleaned });
+      await api.patch("/workspace", { divisions: cleaned, ...extraPayload });
       const syncRes = await api.post("/org/sync-divisions", { divisions: cleaned }).catch(() => null);
       if (syncRes?.data) {
         if (Array.isArray(syncRes.data.units)) {
@@ -2392,6 +2398,41 @@ export function DivisionsAdmin() {
     const next = [...list];
     next[idx] = val;
     setList(next);
+  };
+
+  const requestRemoveDivision = (divName, idx) => {
+    const cleanName = String(divName || "").trim();
+    const nextList = list.filter((_, i) => i !== idx);
+    const serverDivs = Array.isArray(ws?.divisions) ? ws.divisions : list;
+    const existsOnServer = serverDivs.some((d) => String(d || "").trim().toLowerCase() === cleanName.toLowerCase());
+    if (!existsOnServer) {
+      setList(nextList);
+      return;
+    }
+    setPendingDelete({
+      divisions: [cleanName],
+      nextList,
+      msg: `${tr("admin_divisions_added_prefix", "Divisi")} "${cleanName}" ${tr("admin_divisions_removed_suffix", "berhasil dihapus & diselaraskan")}`,
+    });
+  };
+
+  const handleSaveListClick = () => {
+    const cleaned = Array.from(new Set(list.map((d) => String(d || "").trim()).filter(Boolean)));
+    const serverDivs = Array.isArray(ws?.divisions) ? ws.divisions : [];
+    const nextLower = new Set(cleaned.map((d) => d.toLowerCase()));
+    const isRenameOnly = serverDivs.length === cleaned.length;
+    const removedDivs = !isRenameOnly
+      ? serverDivs.filter((d) => d && !nextLower.has(String(d).trim().toLowerCase()))
+      : [];
+    if (removedDivs.length > 0) {
+      setPendingDelete({
+        divisions: removedDivs,
+        nextList: cleaned,
+        msg: tr("admin_divisions_saved", "Daftar divisi, struktur organisasi & grup berhasil diselaraskan!"),
+      });
+      return;
+    }
+    save(cleaned);
   };
 
   return (
@@ -2453,8 +2494,8 @@ export function DivisionsAdmin() {
             </button>
             <button
               type="button"
-              onClick={() => save(list.filter((_, idx) => idx !== i), `${tr("admin_divisions_added_prefix", "Divisi")} "${d}" ${tr("admin_divisions_removed_suffix", "berhasil dihapus & diselaraskan")}`)}
-              className="text-sub hover:text-rose-500 p-1 cursor-pointer"
+              onClick={() => requestRemoveDivision(d, i)}
+              className="text-sub hover:text-[#FF5364] p-1 cursor-pointer"
               aria-label={`${tr("admin_delete_prefix", "Hapus")} ${d}`}
               data-testid={`division-remove-${String(d).replace(/\s/g, "-")}`}
             >
@@ -2469,13 +2510,26 @@ export function DivisionsAdmin() {
         <button
           type="button"
           disabled={saving}
-          onClick={() => save(list)}
+          onClick={handleSaveListClick}
           className="btn-accent h-10 px-5 text-sm font-semibold whitespace-nowrap disabled:opacity-50 cursor-pointer"
           data-testid="divisions-save-btn"
         >
           {saving ? tr("admin_saving_short", "Menyimpan...") : tr("admin_divisions_save_btn", "Simpan & Selaraskan Divisi")}
         </button>
       </div>
+
+      <DivisionDeleteDialog
+        open={Boolean(pendingDelete)}
+        onOpenChange={(v) => !v && setPendingDelete(null)}
+        divisions={pendingDelete?.divisions || []}
+        allDivisions={Array.isArray(ws?.divisions) ? ws.divisions : list}
+        onConfirm={(reassignTo) =>
+          save(pendingDelete.nextList, pendingDelete.msg, {
+            removed_divisions: pendingDelete.divisions,
+            division_reassign_to: reassignTo || "",
+          })
+        }
+      />
     </Card>
   );
 }
@@ -2528,19 +2582,19 @@ export function BoardsNameAdmin() {
     fetchBoards();
   }, []);
 
-  const divisionBoards = useMemo(
-    () => boards.filter((b) => String(b?.id || "").startsWith("brd_div_")),
-    [boards]
-  );
-  const projectBoards = useMemo(
-    () => boards.filter((b) => !String(b?.id || "").startsWith("brd_div_")),
-    [boards]
-  );
-
   const isSalesPipelineBoard = (b) =>
     b?.id === "board_sales_pipeline" ||
     b?.system_key === "sales_pipeline" ||
     Boolean(b?.is_protected);
+
+  const divisionBoards = useMemo(
+    () => boards.filter((b) => String(b?.id || "").startsWith("brd_div_") || isSalesPipelineBoard(b)),
+    [boards]
+  );
+  const projectBoards = useMemo(
+    () => boards.filter((b) => !String(b?.id || "").startsWith("brd_div_") && !isSalesPipelineBoard(b)),
+    [boards]
+  );
 
   const handleSaveName = async (b) => {
     const nextName = String(drafts[b.id] ?? "").trim();
@@ -2567,7 +2621,8 @@ export function BoardsNameAdmin() {
     setSavingId(b.id);
     try {
       const { data } = await api.patch(`/boards/${b.id}`, { reset_name: true });
-      const resetName = data?.name || b.department || b.name;
+      const fallbackDefault = isSalesPipelineBoard(b) ? "Sales Pipeline" : (b.department || b.name);
+      const resetName = data?.name || fallbackDefault;
       setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...(data || {}), name: resetName, custom_name_set: false } : x)));
       setDrafts((prev) => ({ ...prev, [b.id]: resetName }));
       toast.success(`${tr("admin_boards_reset_prefix", "Nama board dikembalikan ke")} "${resetName}"`);
@@ -2583,7 +2638,8 @@ export function BoardsNameAdmin() {
     const val = drafts[b.id] ?? b.name ?? "";
     const isDirty = val.trim() !== String(b.name || "").trim() && val.trim().length > 0;
     const isProtected = isSalesPipelineBoard(b);
-    const canReset = isDiv && b.department && String(b.name || "").trim() !== String(b.department || "").trim();
+    const defaultDivName = isProtected ? "Sales Pipeline" : b.department;
+    const canReset = isDiv && defaultDivName && String(b.name || "").trim() !== String(defaultDivName || "").trim();
     const busy = savingId === b.id;
 
     return (
@@ -2611,11 +2667,19 @@ export function BoardsNameAdmin() {
             data-testid={`board-name-input-${b.id}`}
           />
         </div>
-        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
+        <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0 flex-wrap">
           {isDiv ? (
-            <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">
-              {tr("admin_boards_div_badge", "Divisi:")} {b.department || tr("admin_boards_div_general", "Umum")}
-            </span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 text-[10px] font-semibold text-sub">
+                {tr("admin_boards_div_badge", "Divisi:")} {b.department || (isProtected ? "Sales" : tr("admin_boards_div_general", "Umum"))}
+              </span>
+              {isProtected && (
+                <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                  <Lock size={10} />
+                  {tr("admin_boards_sales_badge", "Bawaan Sales Pipeline")}
+                </span>
+              )}
+            </div>
           ) : isProtected ? (
             <span className="inline-flex items-center gap-1 rounded-md border border-amber-300/70 bg-amber-50 dark:bg-amber-950/40 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
               <Lock size={10} />
@@ -2632,7 +2696,7 @@ export function BoardsNameAdmin() {
               disabled={busy}
               onClick={() => handleResetDivisionName(b)}
               className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2 text-[11px] font-semibold text-sub hover:text-ink disabled:opacity-50 cursor-pointer"
-              title={`${tr("admin_boards_reset_tooltip", "Kembalikan ke nama divisi")} (${b.department})`}
+              title={`${tr("admin_boards_reset_tooltip", "Kembalikan ke nama divisi")} (${defaultDivName})`}
               data-testid={`board-name-reset-${b.id}`}
             >
               <RotateCcw size={12} />
@@ -3154,7 +3218,7 @@ export function StickersAdmin() {
     <Card title={tr("admin_stickers_title", "Paket & Perpustakaan Stiker Workspace")} testid="stickers-admin">
       <div className="space-y-4">
         <p className="text-xs text-sub leading-relaxed">
-          {tr("admin_stickers_desc", "Kelola paket stiker dan perpustakaan stiker workspace ASLI. Anggota tim juga dapat membuat stiker custom sendiri secara langsung dari sticker picker di obrolan chat.")}
+          {tr("admin_stickers_desc", "Kelola paket stiker dan perpustakaan stiker aslispace. Anggota tim juga dapat membuat stiker custom sendiri secara langsung dari sticker picker di obrolan chat.")}
         </p>
 
         <div className="flex gap-2">
@@ -3286,7 +3350,7 @@ export function AssistantBranding() {
     }
   };
 
-  const defaultAvatar = "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364";
+  const defaultAvatar = "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364";
   const displayAvatar = avatar || defaultAvatar;
 
   return (

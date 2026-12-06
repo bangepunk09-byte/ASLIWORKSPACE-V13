@@ -20,16 +20,18 @@ import {
   Building2,
   UserPlus,
   Layers,
-  FileSpreadsheet
+  FileSpreadsheet,
+  AlertTriangle
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, downloadFrom } from "../lib/api";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, PageHeader, GhostButton, ExpandWidthButton } from "../components/common";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { AppSelect } from "../components/ui/select";
+import { DivisionImpactBreakdown } from "../components/DivisionDeleteDialog";
 
 import { INITIAL_UNITS, ORG_UNITS_CACHE_BOX, hydrateOrgUnitsCache } from "../lib/bootstrapCaches";
 import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../lib/roomContext";
@@ -349,13 +351,52 @@ function DeleteDialog({ unit, setUnit, units, counts, onDone }) {
   const { t: tr } = useApp();
   const [to, setTo] = useState("");
   const [removeDiv, setRemoveDiv] = useState(true);
+  const [impact, setImpact] = useState(null);
+  const [loadingImpact, setLoadingImpact] = useState(false);
+  const [impactErr, setImpactErr] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!unit?.id) {
+      setImpact(null);
+      setImpactErr("");
+      setTo("");
+      setRemoveDiv(true);
+      return;
+    }
+    let cancelled = false;
+    setLoadingImpact(true);
+    setImpactErr("");
+    api
+      .get(`/org/units/${unit.id}/delete-impact`, {
+        params: { remove_division: removeDiv },
+      })
+      .then((r) => {
+        if (!cancelled) setImpact(r.data);
+      })
+      .catch((e) => {
+        if (!cancelled) setImpactErr(errMsg(e, "Gagal memuat rincian dampak penghapusan."));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingImpact(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [unit?.id, removeDiv]);
+
   if (!unit) return null;
-  const nonEmpty = counts.kids || counts.members;
+  const nonEmpty = Boolean(counts.kids || counts.members || Number(impact?.counts?.employees || 0) > 0);
+  const affectedEmpCount = Number(impact?.counts?.employees ?? counts.members ?? 0);
+  const willRemoveDivision = Boolean(impact?.will_remove_division);
+
   const del = async () => {
+    if (submitting || loadingImpact) return;
+    setSubmitting(true);
     try {
       await api.delete(`/org/units/${unit.id}`, {
         params: {
-          ...(nonEmpty && to ? { reassign_to: to } : {}),
+          ...(to ? { reassign_to: to } : {}),
           remove_division: removeDiv
         }
       });
@@ -364,55 +405,133 @@ function DeleteDialog({ unit, setUnit, units, counts, onDone }) {
       onDone();
     } catch (e) {
       toast.error(errMsg(e));
+    } finally {
+      setSubmitting(false);
     }
   };
   return (
-    <Dialog open onOpenChange={() => setUnit(null)}>
-      <DialogContent className="bg-surface rounded-3xl max-w-md">
-        <DialogHeader><DialogTitle>{tr("org_del_title_prefix", "Hapus Unit")} “{unit.name}”?</DialogTitle></DialogHeader>
-        {nonEmpty ? (
-          <>
-            <p className="text-sm text-sub">
-              {tr("org_del_nonempty_1", "Unit ini memiliki")} {counts.kids} {tr("org_del_nonempty_2", "sub-unit dan")} {counts.members} {tr("org_del_nonempty_3", "anggota. Pilih unit tujuan pemindahan agar tidak ada anggota yang kehilangan unit:")}
+    <Dialog open onOpenChange={(v) => !submitting && !v && setUnit(null)}>
+      <DialogContent className="bg-surface rounded-3xl max-w-lg" data-testid="org-delete-dialog">
+        <DialogHeader>
+          <div className="flex items-start gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FF5364]/10 text-[#FF5364]">
+              <AlertTriangle size={20} />
+            </span>
+            <div className="min-w-0 text-left">
+              <DialogTitle className="text-base font-bold text-ink leading-snug">
+                {tr("org_del_title_prefix", "Hapus Unit")} “{unit.name}”?
+              </DialogTitle>
+              <DialogDescription className="mt-1 text-xs text-sub leading-relaxed">
+                {willRemoveDivision
+                  ? tr(
+                      "org_del_cascade_desc",
+                      "Unit ini merupakan satu-satunya unit untuk divisi tersebut. Jika dihapus bersama divisinya, seluruh data operasional divisi ikut terhapus permanen."
+                    )
+                  : tr(
+                      "org_del_unit_only_desc",
+                      "Unit organisasi ini akan dihapus dari struktur. Akun karyawan tetap aktif."
+                    )}
+              </DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+
+        <label className="flex items-center gap-2 text-xs font-medium text-ink cursor-pointer">
+          <input
+            type="checkbox"
+            checked={removeDiv}
+            disabled={submitting}
+            onChange={(e) => setRemoveDiv(e.target.checked)}
+            className="accent-[#FF5364]"
+            data-testid="org-del-remove-div-checkbox"
+          />
+          {tr("org_del_remove_div", "Hapus juga dari daftar divisi apabila tidak dipakai unit lain")}
+        </label>
+
+        {willRemoveDivision ? (
+          <DivisionImpactBreakdown
+            counts={impact?.counts}
+            loading={loadingImpact}
+            error={impactErr}
+            extraRows={
+              counts.kids > 0
+                ? [
+                    {
+                      label: tr("org_del_subunits_row", "Sub-unit Turunan"),
+                      detail: `${counts.kids} sub-unit dipindahkan`,
+                      total: counts.kids,
+                    },
+                  ]
+                : []
+            }
+          />
+        ) : (
+          !loadingImpact && (
+            <div className="rounded-xl border border-border bg-surface2/35 px-3.5 py-2.5 text-xs text-sub">
+              {counts.kids || counts.members ? (
+                <span>
+                  Terdapat <strong className="font-mono tabular-nums text-ink">{counts.kids}</strong> sub-unit dan{" "}
+                  <strong className="font-mono tabular-nums text-ink">{counts.members}</strong> anggota di unit ini.
+                </span>
+              ) : (
+                <span>{tr("org_del_empty_desc", "Unit ini kosong dan dapat dihapus dengan aman.")}</span>
+              )}
+            </div>
+          )
+        )}
+
+        {(nonEmpty || affectedEmpCount > 0) && (
+          <div className="space-y-1.5">
+            <label className="block text-xs font-semibold text-ink">
+              Pemindahan Anggota / Sub-unit{" "}
+              <span className="font-mono tabular-nums text-sub font-normal">({affectedEmpCount} karyawan)</span>
+            </label>
+            <p className="text-xs text-sub leading-relaxed">
+              Akun karyawan tetap aktif. Pilih unit/divisi tujuan pemindahan atau biarkan kosong tanpa divisi:
             </p>
             <AppSelect
               value={to}
               onChange={(e) => setTo(e.target.value)}
-              placeholder={tr("org_del_reassign_ph", "Pilih unit tujuan…")}
-              className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm font-medium"
+              className="h-10 w-full rounded-xl border border-border bg-surface2 px-3 text-sm font-medium"
               data-testid="reassign-select"
             >
-              <option value="">{tr("org_del_reassign_ph", "Pilih unit tujuan…")}</option>
+              <option value="">
+                Kosongkan / Tanpa Divisi (akun tetap aktif)
+              </option>
               {units
                 .filter((u) => u.id !== unit.id)
                 .map((u) => (
-                  <option key={u.id} value={u.id}>{u.name}</option>
+                  <option key={u.id} value={u.id}>
+                    Pindahkan ke: {u.name}{u.division && u.division !== u.name ? ` (${u.division})` : ""}
+                  </option>
                 ))}
             </AppSelect>
-          </>
-        ) : (
-          <p className="text-sm text-sub">{tr("org_del_empty_desc", "Unit ini kosong dan dapat dihapus dengan aman.")}</p>
+          </div>
         )}
-        <label className="flex items-center gap-2 text-xs text-sub cursor-pointer pt-1">
-          <input
-            type="checkbox"
-            checked={removeDiv}
-            onChange={(e) => setRemoveDiv(e.target.checked)}
-            className="accent-[var(--c-accent)]"
-          />
-          {tr("org_del_remove_div", "Hapus juga dari daftar divisi apabila tidak dipakai unit lain")}
-        </label>
-        <div className="flex justify-end gap-2 pt-2">
-          <button onClick={() => setUnit(null)} className="btn-ghost h-10 border px-4 text-sm font-semibold">{tr("common_cancel", "Batal")}</button>
+
+        <DialogFooter className="gap-2 sm:gap-2 pt-1">
           <button
+            type="button"
+            disabled={submitting}
+            onClick={() => setUnit(null)}
+            className="btn-ghost h-10 border px-4 text-xs font-semibold cursor-pointer disabled:opacity-50"
+          >
+            {tr("common_cancel", "Batal")}
+          </button>
+          <button
+            type="button"
             onClick={del}
-            disabled={nonEmpty && !to}
-            className="h-10 rounded-full bg-rose-500 px-5 text-sm font-semibold text-white disabled:opacity-40"
+            disabled={loadingImpact || submitting}
+            className="h-10 rounded-full bg-[#FF5364] hover:bg-[#e64454] px-5 text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-40"
             data-testid="confirm-delete-unit-btn"
           >
-            {tr("org_del_confirm_btn", "Hapus Unit")}
+            {submitting
+              ? tr("div_del_deleting", "Menghapus…")
+              : willRemoveDivision
+              ? tr("div_del_confirm_btn", "Ya, Hapus Permanen")
+              : tr("org_del_confirm_btn", "Hapus Unit")}
           </button>
-        </div>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

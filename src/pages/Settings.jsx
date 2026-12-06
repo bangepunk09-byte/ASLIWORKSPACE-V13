@@ -461,7 +461,7 @@ function NotificationPrefs() {
         await showSystemNotification(
           {
             id: `welcome_sys_${Date.now()}`,
-            title: "Notifikasi Sistem ASLIWORKSPACE Aktif!",
+            title: "Notifikasi Sistem aslispace Aktif!",
             body: standalone
               ? "Mode PWA siap menerima notifikasi langsung ke perangkat Anda."
               : "Notifikasi sistem perangkat berhasil diaktifkan.",
@@ -889,7 +889,7 @@ function CopywritingSettings() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.setAttribute("href", url);
-    link.setAttribute("download", "asliworkspace-copywriting-template.csv");
+    link.setAttribute("download", "aslispace-copywriting-template.csv");
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -1235,7 +1235,7 @@ export default function Settings() {
       <PageHeader
         icon={Cog}
         title={t("settings_title", "Pengaturan")}
-        subtitle={t("settings_subtitle", "Sesuaikan tampilan ASLIWORKSPACE dan kelola workspace Anda.")}
+        subtitle={t("settings_subtitle", "Sesuaikan tampilan aslispace dan kelola workspace Anda.")}
         actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
       />
       <div className="flex w-full min-w-0 flex-col gap-4 sm:gap-6 lg:flex-row">

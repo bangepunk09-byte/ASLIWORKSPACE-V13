@@ -40,11 +40,11 @@ const MODES = ["Office", "Remote", "Hybrid", "On-site", "Kustom"];
 const DEFAULT_COVER_BG = "linear-gradient(120deg, var(--s-red), var(--s-purple), var(--s-blue))";
 const COVER_PRESETS = [
   { id: "pastel_default", label: "Pastel Default", value: DEFAULT_COVER_BG },
-  { id: "sunset_coral", label: "Sunset Coral", value: "linear-gradient(135deg, #FF6B6B 0%, #FF8E53 50%, #FBBF24 100%)" },
+  { id: "sunset_coral", label: "Sunset Coral", value: "linear-gradient(135deg, #FF5364 0%, #FF8E53 50%, #FBBF24 100%)" },
   { id: "ocean_breeze", label: "Samudra Biru", value: "linear-gradient(135deg, #0284C7 0%, #3B82F6 50%, #6366F1 100%)" },
   { id: "emerald_mint", label: "Hijau Zamrud", value: "linear-gradient(135deg, #059669 0%, #14B8A6 55%, #06B6D4 100%)" },
   { id: "royal_violet", label: "Ungu Elegan", value: "linear-gradient(135deg, #7C3AED 0%, #A855F7 50%, #EC4899 100%)" },
-  { id: "warm_rose", label: "Mawar Hangat", value: "linear-gradient(135deg, #E11D48 0%, #FB7185 55%, #FDA4AF 100%)" },
+  { id: "warm_rose", label: "Mawar Hangat", value: "linear-gradient(135deg, #FF5364 0%, #FF7382 55%, #FF9DA8 100%)" },
   { id: "midnight_slate", label: "Midnight Gelap", value: "linear-gradient(135deg, #0F172A 0%, #1E293B 55%, #334155 100%)" },
   { id: "aurora_indigo", label: "Aurora Malam", value: "linear-gradient(135deg, #1E1B4B 0%, #4338CA 50%, #0EA5E9 100%)" },
 ];
@@ -1123,7 +1123,7 @@ export default function Profile() {
                   ) : null}
                   {isDeadlineToday && (
                     <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 px-2.5 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap animate-pulse">
-                      <span className="h-2 w-2 rounded-full bg-rose-500 shadow-[0_0_6px_rgba(244,63,94,0.9)]" /> {tr("profile_deadline_today", "Ada Deadline Hari Ini")}
+                      <span className="h-2 w-2 rounded-full bg-[#FF5364] shadow-[0_0_6px_rgba(255,83,100,0.9)]" /> {tr("profile_deadline_today", "Ada Deadline Hari Ini")}
                     </span>
                   )}
                 </div>
@@ -1572,7 +1572,7 @@ function buildGoogleCalendarTemplateUrl({ title, date, start, end, location, not
       action: "TEMPLATE",
       text: title || "Meeting",
       dates: `${cleanDate}T${cleanStart}/${cleanDate}T${cleanEnd}`,
-      details: notes || "Jadwal meeting dari ASLI Workspace",
+      details: notes || "Jadwal meeting dari aslispace",
       location: location || "Google Meet",
     });
     if (attendeeEmail) {
@@ -1704,7 +1704,7 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
             const gcalPayload = {
               summary: title.trim(),
               location: location.trim() || "Google Meet",
-              description: notes.trim() || `Dijadwalkan melalui profil ${profileUser?.name} di ASLI Workspace`,
+              description: notes.trim() || `Dijadwalkan melalui profil ${profileUser?.name} di aslispace`,
               start: { dateTime: startIso },
               end: { dateTime: endIso },
               attendees: attendeeEmails

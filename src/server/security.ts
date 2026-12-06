@@ -157,6 +157,155 @@ export function decryptSecret(payload: string, masterKey: Buffer): string | null
   }
 }
 
+export const CHAT_ENC_PREFIX = 'chat_enc_v1$';
+
+export function isEncryptedChatText(value: unknown): boolean {
+  return typeof value === 'string' && value.startsWith(CHAT_ENC_PREFIX) && value.split('$').length === 4;
+}
+
+/**
+ * Authenticated AES-256-GCM encryption for chat messages, cryptographically bound
+ * to the exact `conversationId` via Additional Authenticated Data (AAD) so ciphertext
+ * cannot be forged or transplanted across conversations.
+ */
+export function encryptChatText(plaintext: string, masterKey: Buffer, conversationId: string): string {
+  if (typeof plaintext !== 'string' || plaintext.length === 0) return plaintext || '';
+  if (isEncryptedChatText(plaintext)) return plaintext;
+  const chatKey = deriveSubKey(masterKey, 'circle-chat-aes256gcm-v1');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', chatKey, iv);
+  cipher.setAAD(Buffer.from(`conv:${String(conversationId || 'global')}`, 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${CHAT_ENC_PREFIX}${iv.toString('base64url')}$${tag.toString('base64url')}$${encrypted.toString('base64url')}`;
+}
+
+/**
+ * Strictly decrypts a chat ciphertext bound to `conversationId`.
+ * Returns `null` if tampered or if `conversationId` does not match AAD.
+ */
+export function decryptChatTextStrict(payload: string, masterKey: Buffer, conversationId: string): string | null {
+  if (typeof payload !== 'string') return null;
+  if (!payload.startsWith(CHAT_ENC_PREFIX)) return payload;
+  const parts = payload.split('$');
+  if (parts.length !== 4) return null;
+  try {
+    const chatKey = deriveSubKey(masterKey, 'circle-chat-aes256gcm-v1');
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const data = Buffer.from(parts[3], 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', chatKey, iv);
+    decipher.setAAD(Buffer.from(`conv:${String(conversationId || 'global')}`, 'utf8'));
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(data), decipher.final()]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+export function decryptChatText(payload: string, masterKey: Buffer, conversationId: string): string {
+  if (typeof payload !== 'string' || payload.length === 0) return '';
+  if (!payload.startsWith(CHAT_ENC_PREFIX)) return payload;
+  const res = decryptChatTextStrict(payload, masterKey, conversationId);
+  return res !== null ? res : '[Pesan terenkripsi tidak dapat diverifikasi]';
+}
+
+/**
+ * Returns a persistence-safe clone of a workspace DB object where all chat messages,
+ * reply previews, conversation previews, and personal Google Calendar secret iCal URLs
+ * are encrypted with AES-256-GCM at rest.
+ */
+export function encryptDbSensitiveSnapshot(rawDb: Record<string, any>, masterKey: Buffer): Record<string, any> {
+  if (!rawDb || typeof rawDb !== 'object') return rawDb;
+  let clone: Record<string, any>;
+  try {
+    clone = typeof structuredClone === 'function'
+      ? structuredClone(rawDb)
+      : JSON.parse(JSON.stringify(rawDb));
+  } catch {
+    clone = JSON.parse(JSON.stringify(rawDb));
+  }
+
+  if (Array.isArray(clone.messages)) {
+    clone.messages = clone.messages.map((m: any) => {
+      if (!m || typeof m !== 'object') return m;
+      const cid = String(m.conversation_id || 'global');
+      const next: any = { ...m };
+      if (typeof next.text === 'string' && next.text.length > 0) {
+        next.text = encryptChatText(next.text, masterKey, cid);
+      }
+      if (next.reply_to && typeof next.reply_to === 'object' && typeof next.reply_to.text === 'string' && next.reply_to.text.length > 0) {
+        next.reply_to = {
+          ...next.reply_to,
+          text: encryptChatText(next.reply_to.text, masterKey, cid),
+        };
+      }
+      return next;
+    });
+  }
+
+  if (Array.isArray(clone.conversations)) {
+    clone.conversations = clone.conversations.map((c: any) => {
+      if (!c || typeof c !== 'object') return c;
+      const cid = String(c.id || 'global');
+      const next: any = { ...c };
+      if (typeof next.last_message_preview === 'string' && next.last_message_preview.length > 0) {
+        next.last_message_preview = encryptChatText(next.last_message_preview, masterKey, cid);
+      }
+      return next;
+    });
+  }
+
+  if (clone.user_preferences && typeof clone.user_preferences === 'object') {
+    const nextPrefs: Record<string, any> = {};
+    for (const [uid, pref] of Object.entries<any>(clone.user_preferences)) {
+      if (!pref || typeof pref !== 'object') {
+        nextPrefs[uid] = pref;
+        continue;
+      }
+      const copy = { ...pref };
+      if (typeof copy.gcal_ics_url === 'string' && copy.gcal_ics_url.trim()) {
+        copy.gcal_ics_url_enc = encryptSecret(copy.gcal_ics_url.trim(), masterKey);
+        delete copy.gcal_ics_url;
+      }
+      nextPrefs[uid] = copy;
+    }
+    clone.user_preferences = nextPrefs;
+  }
+
+  return clone;
+}
+
+/**
+ * Transparently decrypts encrypted chat messages & conversation previews in-place
+ * after loading from disk, PostgreSQL, or backup restore.
+ */
+export function decryptDbSensitiveInPlace(targetDb: Record<string, any>, masterKey: Buffer): void {
+  if (!targetDb || typeof targetDb !== 'object') return;
+  if (Array.isArray(targetDb.messages)) {
+    for (const m of targetDb.messages) {
+      if (!m || typeof m !== 'object') continue;
+      const cid = String(m.conversation_id || 'global');
+      if (typeof m.text === 'string' && isEncryptedChatText(m.text)) {
+        m.text = decryptChatText(m.text, masterKey, cid);
+      }
+      if (m.reply_to && typeof m.reply_to === 'object' && typeof m.reply_to.text === 'string' && isEncryptedChatText(m.reply_to.text)) {
+        m.reply_to.text = decryptChatText(m.reply_to.text, masterKey, cid);
+      }
+    }
+  }
+  if (Array.isArray(targetDb.conversations)) {
+    for (const c of targetDb.conversations) {
+      if (!c || typeof c !== 'object') continue;
+      const cid = String(c.id || 'global');
+      if (typeof c.last_message_preview === 'string' && isEncryptedChatText(c.last_message_preview)) {
+        c.last_message_preview = decryptChatText(c.last_message_preview, masterKey, cid);
+      }
+    }
+  }
+}
+
 export function digestSecret(value: string, masterKey: Buffer): string {
   const hmacKey = deriveSubKey(masterKey, 'circle-digest-v1');
   return crypto.createHmac('sha256', hmacKey).update(value).digest('hex');

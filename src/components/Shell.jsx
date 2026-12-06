@@ -22,6 +22,9 @@ import {
   User as UserIcon,
   ArrowLeftRight,
   ArrowUpDown,
+  AlertTriangle,
+  Megaphone,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
@@ -758,7 +761,7 @@ function MobileNav({ openSearch }) {
 }
 
 export default function Shell() {
-  const { me, prefs, ws, topNotif, closeTopNotif } = useApp();
+  const { me, prefs, ws, topNotif, closeTopNotif, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement } = useApp();
   const [search, setSearch] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [compact, setCompactState] = useState(() => window.innerWidth < 1024 || !!prefs.sidebar_compact);
@@ -856,7 +859,49 @@ export default function Shell() {
                 : "overflow-y-auto pb-[calc(4.5rem+env(safe-area-inset-bottom))] md:pb-0"
             } print:!pb-0 print:overflow-visible print:bg-white`}
           >
-            <div className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} w-full max-w-full min-w-0 overflow-x-hidden`}>
+            <div className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} w-full max-w-full min-w-0 overflow-x-clip`}>
+              {(platformNotices?.maintenance?.enabled ||
+                (platformNotices?.announcements || []).some((a) => !dismissedAnnouncementIds?.includes(a.id))) && (
+                <div className="space-y-2 px-4 pt-3 sm:px-6 print:hidden" data-testid="platform-notices-bar">
+                  {platformNotices?.maintenance?.enabled && (
+                    <div className="flex items-start gap-2.5 rounded-2xl border border-amber-300 bg-amber-50/95 px-4 py-2.5 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/60 dark:text-amber-100">
+                      <AlertTriangle size={15} className="mt-0.5 shrink-0 text-amber-600" />
+                      <div className="min-w-0 flex-1">
+                        <span className="font-extrabold">Mode Pemeliharaan: </span>
+                        <span>{platformNotices.maintenance.message}</span>
+                      </div>
+                    </div>
+                  )}
+                  {(platformNotices?.announcements || [])
+                    .filter((a) => !dismissedAnnouncementIds?.includes(a.id))
+                    .map((a) => (
+                      <div
+                        key={a.id}
+                        className={`flex items-start gap-2.5 rounded-2xl border px-4 py-2.5 text-xs ${
+                          a.severity === "maintenance"
+                            ? "border-rose-300 bg-rose-50/95 text-rose-900 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-100"
+                            : a.severity === "warning"
+                            ? "border-amber-300 bg-amber-50/95 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-100"
+                            : "border-blue-200 bg-blue-50/95 text-blue-900 dark:border-blue-800 dark:bg-blue-950/50 dark:text-blue-100"
+                        }`}
+                      >
+                        <Megaphone size={15} className="mt-0.5 shrink-0" />
+                        <div className="min-w-0 flex-1">
+                          <span className="font-extrabold">{a.title}: </span>
+                          <span>{a.message}</span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => dismissPlatformAnnouncement?.(a.id)}
+                          aria-label="Tutup pengumuman"
+                          className="shrink-0 rounded-lg p-0.5 opacity-70 hover:opacity-100 cursor-pointer"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
               <Suspense fallback={<div className="min-h-[40vh]" />}>
                 <Outlet />
               </Suspense>

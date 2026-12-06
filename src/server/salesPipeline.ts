@@ -136,10 +136,10 @@ export const SALES_PIPELINE_STAGES = [
   { id: "nda", label: "NDA (Legal)", order: 4, defaultMaxDays: 10 },
   { id: "poc", label: "POC / Uji Coba", order: 5, defaultMaxDays: 14 },
   { id: "proposal_negotiation", label: "Proposal & Nego", order: 6, defaultMaxDays: 10 },
-  { id: "pks", label: "PKS (Kontrak)", order: 7, defaultMaxDays: 14 },
+  { id: "pks", label: "PKS Review", order: 7, defaultMaxDays: 14 },
   { id: "po_invoice", label: "PO & Invoice", order: 8, defaultMaxDays: 14 },
-  { id: "closed_won", label: "Closed Won", order: 9, defaultMaxDays: 365 },
-  { id: "closed_lost", label: "Closed Lost", order: 10, defaultMaxDays: 90 },
+  { id: "closed_won", label: "Existing Client", order: 9, defaultMaxDays: 365 },
+  { id: "closed_lost", label: "Loss Client", order: 10, defaultMaxDays: 90 },
 ] as const;
 
 export const STAGE_LABEL_BY_ID: Record<string, string> = Object.fromEntries(
@@ -642,19 +642,34 @@ function ensureSalesBoard(db: Record<string, any>, creatorId: string): any {
     (b: any) =>
       b &&
       (b.id === "board_sales_pipeline" ||
+        b.system_key === "sales_pipeline" ||
         String(b.name || "").toLowerCase() === "sales pipeline & follow-up")
   );
   if (!salesBoard) {
     salesBoard = {
       id: "board_sales_pipeline",
-      name: "Sales Pipeline & Follow-Up",
-      description: "Board khusus tindak lanjut deal Sales, review NDA/PKS Legal, dan penagihan Invoice.",
+      name: "Sales Pipeline",
+      description: "Board resmi divisi Sales & tindak lanjut deal Sales Pipeline.",
       department: "Sales",
+      board_type: "department",
+      is_collaborative: false,
+      system_key: "sales_pipeline",
+      is_protected: true,
       color: "#FF5364",
+      invited_member_ids: [],
+      member_ids: [],
       created_by: creatorId || "user_admin1",
       created_at: new Date().toISOString(),
     };
     db.boards.push(salesBoard);
+  } else {
+    salesBoard.id = "board_sales_pipeline";
+    salesBoard.department = "Sales";
+    salesBoard.board_type = "department";
+    salesBoard.is_collaborative = false;
+    salesBoard.system_key = "sales_pipeline";
+    salesBoard.is_protected = true;
+    delete salesBoard.project_id;
   }
   return salesBoard;
 }
@@ -712,6 +727,8 @@ function ensureDepartmentBoard(
         name: "Legal",
         description: "Board resmi divisi Legal (termasuk review NDA & PKS dari Sales Pipeline).",
         department: "Legal",
+        board_type: "department",
+        is_collaborative: false,
         color: "#6366F1",
         created_by: creatorId || "user_admin1",
         created_at: new Date().toISOString(),
@@ -735,6 +752,8 @@ function ensureDepartmentBoard(
         name: "Finance",
         description: "Board resmi divisi Finance (termasuk penerbitan & penagihan Invoice dari Sales Pipeline).",
         department: "Finance",
+        board_type: "department",
+        is_collaborative: false,
         color: "#14B8A6",
         created_by: creatorId || "user_admin1",
         created_at: new Date().toISOString(),
@@ -4251,7 +4270,7 @@ export function buildExecutiveSalesReportData(
         )} · Upsell: ${formatShortDateNatural(d.upsell_60d_date)} · Kontrak s/d ${formatShortDateNatural(
           d.contract_end_date
         )}`,
-        status_label: "Closed Won",
+        status_label: "Existing Client",
         status_tone: "good",
         right_value: formatRupiahNatural(d.deal_value),
         user_ids: [d.sales_owner_id].filter(Boolean),
@@ -4269,7 +4288,7 @@ export function buildExecutiveSalesReportData(
   const executiveSummary =
     `Saat ini terdapat ${activeDeals.length} deal aktif di pipeline dengan total nilai ${formatRupiahNatural(
       totalPipelineVal
-    )} serta ${wonDeals.length} klien Closed Won senilai ${formatRupiahNatural(
+    )} serta ${wonDeals.length} klien Existing Client senilai ${formatRupiahNatural(
       totalWonVal
     )}. Tingkat kepatuhan pengisian rencana follow-up berada di angka ${coveragePct}% dengan rata-rata durasi ${avgDaysInStage} hari per proses.` +
     (stalledDeals.length > 0
@@ -4766,7 +4785,7 @@ export function answerSalesPipelineQuery(
       `👤 **Progres Klien & Pekerjaan PIC: ${mentionedSalesPic.name}** (${mentionedSalesPic.job_title || mentionedSalesPic.department || "Sales"})`,
       `• **Klien Dipegang:** **${picDeals.length} klien** (${activePicDeals.length} deal aktif senilai **${formatRupiahNatural(
         picPipelineVal
-      )}** · ${wonPicDeals.length} Closed Won senilai **${formatRupiahNatural(picWonVal)}**)`,
+      )}** · ${wonPicDeals.length} Existing Client senilai **${formatRupiahNatural(picWonVal)}**)`,
       `• **Status Deal:** **${stalledPicDeals.length} deal perlu perhatian/tertahan** · **${picTasks.length} Card Tugas aktif** di Task Management`,
       ``,
       `💼 **Rincian Progres Klien yang Dipegang ${mentionedSalesPic.name}:**`,
@@ -4786,7 +4805,7 @@ export function answerSalesPipelineQuery(
       progressTone: stalledPicDeals.length > 0 ? "warn" : "good",
       executiveSummary: `PIC ${mentionedSalesPic.name} saat ini menangani ${activePicDeals.length} deal aktif senilai ${formatRupiahNatural(
         picPipelineVal
-      )} dan ${wonPicDeals.length} klien aktif (Closed Won) senilai ${formatRupiahNatural(picWonVal)}. ${
+      )} dan ${wonPicDeals.length} Existing Client senilai ${formatRupiahNatural(picWonVal)}. ${
         stalledPicDeals.length > 0
           ? `Terdapat ${stalledPicDeals.length} deal yang memerlukan tindak lanjut segera: ${stalledPicDeals
               .map((d: any) => `${d.company_name} (${d.stage_label})`)
@@ -4816,7 +4835,7 @@ export function answerSalesPipelineQuery(
           filterKey: "stalled",
         },
         {
-          label: "Closed Won",
+          label: "Existing Client",
           value: `${wonPicDeals.length} Klien`,
           sublabel: formatRupiahNatural(picWonVal),
           tone: "good",
@@ -5451,7 +5470,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const stage = SALES_PIPELINE_STAGES.some((s) => s.id === body.stage) ? body.stage : "lead";
     if (stage === "closed_lost" && !String(body.lost_reason || "").trim()) {
       return res.status(400).json({
-        detail: "Untuk deal yang batal (Closed Lost), alasan batal wajib diisi.",
+        detail: "Untuk deal yang batal (Loss Client), alasan batal wajib diisi.",
       });
     }
 

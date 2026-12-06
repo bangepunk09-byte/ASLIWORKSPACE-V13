@@ -25,6 +25,7 @@ import {
   CalendarPlus,
   Check,
   ExternalLink,
+  X,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -62,7 +63,6 @@ import {
   STAGE_MAP,
   BOTTLENECK_OPTIONS,
   BOTTLENECK_MAP,
-  mergeBottleneckOptions,
   getLocalizedSalesStages,
   getLocalizedBottleneckOptions,
   getLocalizedLegalStatusOptions,
@@ -683,6 +683,8 @@ export default function SalesDealDrawer({
   const [showCustomBnInput, setShowCustomBnInput] = useState(false);
   const [customBnDraft, setCustomBnDraft] = useState("");
   const [savingCustomBn, setSavingCustomBn] = useState(false);
+  const [deletingCustomBnKey, setDeletingCustomBnKey] = useState(null);
+  const customBnInputRef = useRef(null);
   const [sendingFeedbackTarget, setSendingFeedbackTarget] = useState(null);
   const [approvingTarget, setApprovingTarget] = useState(null);
   const [localApprovedTargets, setLocalApprovedTargets] = useState({});
@@ -712,7 +714,6 @@ export default function SalesDealDrawer({
     () => Object.fromEntries(localizedStages.map((s) => [s.key, s])),
     [localizedStages]
   );
-  const localizedBaseBottlenecks = useMemo(() => getLocalizedBottleneckOptions(tr), [tr]);
   const localizedLegalStatuses = useMemo(() => getLocalizedLegalStatusOptions(tr), [tr]);
   const localizedLegalPositions = useMemo(() => getLocalizedLegalPositionOptions(tr), [tr]);
   const localizedInvoiceStatuses = useMemo(() => getLocalizedInvoiceStatusOptions(tr), [tr]);
@@ -721,9 +722,9 @@ export default function SalesDealDrawer({
   const localizedRepeatReminderOpts = useMemo(() => getLocalizedRepeatReminderOptions(tr), [tr]);
 
   const mergedBottleneckOptions = useMemo(() => {
-    const combined = mergeBottleneckOptions(
+    const combined = getLocalizedBottleneckOptions(
       [...(Array.isArray(customBottlenecks) ? customBottlenecks : []), ...localCustomBottlenecks],
-      localizedBaseBottlenecks
+      tr
     );
     if (
       form.bottleneck_type &&
@@ -741,10 +742,23 @@ export default function SalesDealDrawer({
   }, [
     customBottlenecks,
     localCustomBottlenecks,
-    localizedBaseBottlenecks,
+    tr,
     form.bottleneck_type,
     deal?.bottleneck_label,
   ]);
+
+  const savedCustomBottlenecks = useMemo(
+    () => mergedBottleneckOptions.filter((b) => b.isCustom),
+    [mergedBottleneckOptions]
+  );
+
+  useEffect(() => {
+    if (!showCustomBnInput) return;
+    const timer = setTimeout(() => {
+      customBnInputRef.current?.focus();
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [showCustomBnInput]);
 
   const mergedBottleneckMap = useMemo(
     () => ({
@@ -1108,6 +1122,33 @@ export default function SalesDealDrawer({
     }
   };
 
+  const handleDeleteCustomBottleneckOption = async (targetKey) => {
+    if (!targetKey || deletingCustomBnKey) return;
+    setDeletingCustomBnKey(targetKey);
+    try {
+      const { data } = await api.delete(`/sales/custom-bottlenecks/${encodeURIComponent(targetKey)}`);
+      const nextList = Array.isArray(data?.custom_bottlenecks)
+        ? data.custom_bottlenecks
+        : localCustomBottlenecks.filter((c) => c && c.key !== targetKey);
+      setLocalCustomBottlenecks(nextList);
+      onCustomBottlenecksChanged?.(nextList);
+      if (form.bottleneck_type === targetKey) {
+        setField("bottleneck_type", "none");
+      }
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+      toast.success(tr("sales_drawer_toast_custom_bn_deleted", "Kategori hambatan custom dihapus"));
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_drawer_toast_custom_bn_delete_fail", "Gagal menghapus hambatan custom")
+      );
+    } finally {
+      setDeletingCustomBnKey(null);
+    }
+  };
+
   const runCreateQuickMeeting = async ({ targetDealId = deal?.id || null, silentToast = false } = {}) => {
     const finalTitle =
       String(quickMeeting.title || "").trim() ||
@@ -1168,7 +1209,7 @@ export default function SalesDealDrawer({
         const gcalRes = await createEvent(
           {
             summary: finalTitle,
-            description: `${desc}\n\nASLI Workspace Scheduled Meeting`.trim(),
+            description: `${desc}\n\naslispace Scheduled Meeting`.trim(),
             location:
               quickMeeting.location_type === "online"
                 ? "Google Meet"
@@ -1280,7 +1321,7 @@ export default function SalesDealDrawer({
       toast.error(
         tr(
           "sales_drawer_err_lost_reason_required",
-          "Alasan batal (Closed Lost) wajib diisi agar tercatat untuk evaluasi 90 hari"
+          "Alasan batal (Loss Client) wajib diisi agar tercatat untuk evaluasi 90 hari"
         )
       );
       setActiveTab("utama");
@@ -2971,7 +3012,7 @@ export default function SalesDealDrawer({
                   <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
                     <div>
                       <label className="mb-1.5 block text-xs font-bold text-rose-800">
-                        {tr("sales_drawer_lbl_lost_reason", "Alasan Batal / Closed Lost")}{" "}
+                        {tr("sales_drawer_lbl_lost_reason", "Alasan Batal / Loss Client")}{" "}
                         <span className="text-rose-600">*</span>
                       </label>
                       <SmartTextarea
@@ -3116,28 +3157,65 @@ export default function SalesDealDrawer({
                     </div>
 
                     {showCustomBnInput && (
-                      <div className="mb-2.5 flex items-center gap-2 rounded-xl border border-brand/25 bg-surface p-2">
-                        <input
-                          type="text"
-                          value={customBnDraft}
-                          onChange={(e) => setCustomBnDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              handleAddCustomBottleneckOption();
-                            }
-                          }}
-                          placeholder={tr("sales_drawer_ph_custom_bn", "Ketik kategori hambatan baru...")}
-                          className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface2/50 px-2.5 text-xs font-medium text-ink outline-none focus:border-brand"
-                        />
-                        <button
-                          type="button"
-                          disabled={!customBnDraft.trim() || savingCustomBn}
-                          onClick={handleAddCustomBottleneckOption}
-                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-brand px-3 text-xs font-bold text-white transition hover:opacity-95 disabled:opacity-45 cursor-pointer"
-                        >
-                          {savingCustomBn ? "..." : tr("common_save", "Simpan")}
-                        </button>
+                      <div className="mb-2.5 space-y-2 rounded-xl border border-brand/25 bg-surface p-2.5">
+                        <div className="flex items-center gap-2">
+                          <input
+                            ref={customBnInputRef}
+                            type="text"
+                            value={customBnDraft}
+                            onChange={(e) => setCustomBnDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                e.preventDefault();
+                                handleAddCustomBottleneckOption();
+                              }
+                            }}
+                            placeholder={tr("sales_drawer_ph_custom_bn", "Ketik kategori hambatan baru...")}
+                            className="h-8 min-w-0 flex-1 rounded-lg border border-border bg-surface2/50 px-2.5 text-xs font-medium text-ink outline-none focus:border-brand"
+                          />
+                          <button
+                            type="button"
+                            disabled={!customBnDraft.trim() || savingCustomBn}
+                            onClick={handleAddCustomBottleneckOption}
+                            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-brand px-3 text-xs font-bold text-white transition hover:opacity-95 disabled:opacity-45 cursor-pointer"
+                          >
+                            {savingCustomBn ? "..." : tr("common_save", "Simpan")}
+                          </button>
+                        </div>
+                        {savedCustomBottlenecks.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-border/60">
+                            <span className="text-[10.5px] font-semibold text-sub">
+                              {tr("sales_drawer_custom_bn_saved_label", "Hambatan custom tersimpan:")}
+                            </span>
+                            {savedCustomBottlenecks.map((item) => (
+                              <span
+                                key={item.key}
+                                className="inline-flex items-center gap-1 rounded-md border border-border bg-surface2/70 px-2 py-0.5 text-[11px] font-semibold text-ink"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setField("bottleneck_type", item.key);
+                                    setShowCustomBnInput(false);
+                                  }}
+                                  className="hover:text-brand transition cursor-pointer"
+                                >
+                                  {item.label}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingCustomBnKey === item.key}
+                                  onClick={() => handleDeleteCustomBottleneckOption(item.key)}
+                                  title={tr("common_delete", "Hapus")}
+                                  aria-label={tr("common_delete", "Hapus")}
+                                  className="text-sub hover:text-rose-600 transition cursor-pointer disabled:opacity-40"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -3145,12 +3223,26 @@ export default function SalesDealDrawer({
                       <div className="min-w-0 flex-1">
                         <AppSelect
                           value={form.bottleneck_type}
-                          onValueChange={(v) => setField("bottleneck_type", v)}
+                          onValueChange={(v) => {
+                            if (v === "__add_custom_bottleneck__") {
+                              setShowCustomBnInput(true);
+                              return;
+                            }
+                            setField("bottleneck_type", v);
+                          }}
                           className={selCls}
-                          options={mergedBottleneckOptions.map((b) => ({
-                            value: b.key,
-                            label: b.label,
-                          }))}
+                          options={[
+                            ...mergedBottleneckOptions.map((b) => ({
+                              value: b.key,
+                              label: b.label,
+                            })),
+                            {
+                              value: "__add_custom_bottleneck__",
+                              label: tr("sales_drawer_opt_add_custom_bn", "+ Tambah Hambatan Custom..."),
+                              dividerTop: true,
+                              className: "font-bold text-brand focus:text-brand data-[highlighted]:text-brand",
+                            },
+                          ]}
                         />
                       </div>
                       <button

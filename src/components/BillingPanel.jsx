@@ -624,7 +624,7 @@ export default function BillingPanel() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-base sm:text-lg font-extrabold text-ink tracking-tight">
-              {tr("admin_billing_plans_title", "Pilihan Paket ASLIWORKSPACE")}
+              {tr("admin_billing_plans_title", "Pilihan Paket aslispace")}
             </h3>
             <p className="text-xs sm:text-sm text-sub mt-0.5">
               {tr("admin_billing_plans_desc", "Pembayaran lokal cepat melalui QRIS, Virtual Account Bank (BCA, Mandiri, BNI, BRI), & E-Wallet.")}

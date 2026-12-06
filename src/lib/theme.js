@@ -34,7 +34,7 @@ const SOFT = {
 };
 export const CHAT_BUBBLE_PRESETS = [
   { id: "coral", name: "Coral Brand", mine: "#FF5364", otherLight: "#FFFFFF", otherDark: "#171E2E" },
-  { id: "rose_tint", name: "Soft Rose", mine: "#E11D48", otherLight: "#FFF0F2", otherDark: "#2A1822" },
+  { id: "rose_tint", name: "Soft Rose", mine: "#FF5364", otherLight: "#FFF0F2", otherDark: "#2A1822" },
   { id: "ocean", name: "Ocean Blue", mine: "#2563EB", otherLight: "#EFF6FF", otherDark: "#172544" },
   { id: "emerald", name: "Emerald Mint", mine: "#10B981", otherLight: "#ECFDF5", otherDark: "#132E25" },
   { id: "violet", name: "Royal Violet", mine: "#7C3AED", otherLight: "#F5F3FF", otherDark: "#251B42" },

@@ -66,7 +66,7 @@ export default function OfferingBuilderDrawer({
   onOfferingUpdated,
 }) {
   const { ws, me, t } = useApp();
-  const workspaceName = String(ws?.name || "ASLI Workspace").trim();
+  const workspaceName = String(ws?.name || "aslispace").trim();
   const employmentOptions = useMemo(() => getLocalizedEmploymentOptions(t), [t]);
 
   const latestOffer = useMemo(() => {

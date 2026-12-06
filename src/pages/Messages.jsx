@@ -12,6 +12,7 @@ import ChatView, { CHAT_CACHE, hydrateConversationsCache, upsertConversationInCa
 import { removeConversationFromCache, clearConversationMessagesCache, removeGroupFromCache, saveConversationListCache, getCachedConversationList, getLastConvsHydratedAt } from "../lib/workspaceCaches";
 import { useChatDraftMap } from "../hooks/useDraft";
 import { clearDraft } from "../lib/draftStorage";
+import { DivisionDeleteDialog } from "../components/DivisionDeleteDialog";
 
 const ConversationRow = memo(function ConversationRow({ c, active, onSelect, onContextMenu, emptyLabel, draft, draftPrefix }) {
   return (
@@ -333,7 +334,7 @@ export default function Messages() {
     .map((c) => {
       const mems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
       const otherId = mems.find((x) => x && x !== me?.user_id) || me?.user_id;
-      const botAvatar = ws?.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=AsliWorkspace&backgroundColor=FF5364";
+      const botAvatar = ws?.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364";
       const botName = ws?.assistant_name || "Asli";
 
       const isBotDM = c.type === "dm" && (otherId === "user_circle_assistant" || c.id?.startsWith("conv_circle_"));
@@ -472,13 +473,15 @@ export default function Messages() {
     setCtxMenu({ x, y, conv: c });
   }, []);
 
-  const confirmDeleteConversation = async () => {
+  const confirmDeleteConversation = async (reassignToDivision = "") => {
     if (!deleteTarget || deletingChat) return;
     const target = deleteTarget;
     const isCircle = String(target.id || "").startsWith("conv_circle_");
     setDeletingChat(true);
     try {
-      const { data } = await api.delete(`/conversations/${target.id}`);
+      const { data } = await api.delete(`/conversations/${target.id}`, {
+        params: reassignToDivision ? { reassign_to: reassignToDivision } : undefined,
+      });
       playSound("trash");
       clearDraft(`chat:${target.id}`, { userId: me?.user_id });
       if (isCircle || data?.is_circle_clear) {
@@ -526,6 +529,11 @@ export default function Messages() {
   };
 
   const isDeleteTargetCircle = Boolean(deleteTarget && String(deleteTarget.id || "").startsWith("conv_circle_"));
+  const isDeleteTargetOfficialDiv = Boolean(
+    deleteTarget &&
+      deleteTarget.type === "group" &&
+      (deleteTarget.group_type === "department" || String(deleteTarget.id || "").startsWith("group_official_"))
+  );
 
   const emptyMsgLabel = t("messages_no_messages_yet", "Belum ada pesan");
 
@@ -623,46 +631,62 @@ export default function Messages() {
         </div>
       )}
 
-      {/* Delete Entire Chat Confirmation Dialog */}
-      <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && !deletingChat && setDeleteTarget(null)}>
-        <DialogContent className="bg-surface rounded-3xl max-w-sm">
-          <DialogHeader>
-            <DialogTitle>
-              {isDeleteTargetCircle
-                ? t("messages_clear_chat_title", "Bersihkan Riwayat Chat?")
-                : `${t("messages_delete_chat_title", "Hapus Semua Chat Ini?")}${deleteTarget?.title ? ` (${deleteTarget.title})` : ""}`}
-            </DialogTitle>
-            <DialogDescription>
-              {isDeleteTargetCircle
-                ? t("messages_clear_chat_desc", "Seluruh riwayat pesan dengan Asli akan dihapus, namun obrolan tetap tersedia.")
-                : t("messages_delete_chat_desc", "Seluruh isi pesan dan percakapan ini akan dihapus secara permanen.")}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="gap-2 sm:gap-2">
-            <button
-              type="button"
-              disabled={deletingChat}
-              onClick={() => setDeleteTarget(null)}
-              className="btn-ghost h-9 border px-4 text-xs font-semibold cursor-pointer"
-            >
-              {t("common_cancel", "Batal")}
-            </button>
-            <button
-              type="button"
-              disabled={deletingChat}
-              onClick={confirmDeleteConversation}
-              className="h-9 rounded-full bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
-              data-testid="confirm-delete-chat-btn"
-            >
-              {deletingChat
-                ? t("messages_deleting_chat", "Menghapus…")
-                : isDeleteTargetCircle
-                ? t("messages_clear_chat_confirm", "Ya, Bersihkan Chat")
-                : t("messages_delete_chat_confirm", "Ya, Hapus Semua Chat")}
-            </button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Delete Official Division Group Confirmation Dialog */}
+      {isDeleteTargetOfficialDiv ? (
+        <DivisionDeleteDialog
+          open={Boolean(deleteTarget)}
+          onOpenChange={(open) => !open && !deletingChat && setDeleteTarget(null)}
+          divisions={deleteTarget?.title || deleteTarget?.name ? [deleteTarget.title || deleteTarget.name] : []}
+          groupId={deleteTarget?.id || null}
+          allDivisions={Array.isArray(ws?.divisions) ? ws.divisions : []}
+          title={`${t("div_del_group_title", "Hapus Grup Divisi Resmi")} “${deleteTarget?.title || deleteTarget?.name || ""}”?`}
+          description={t(
+            "div_del_group_desc",
+            "Menghapus grup resmi divisi ini juga menghapus divisi beserta seluruh data operasionalnya secara permanen."
+          )}
+          onConfirm={(reassignTo) => confirmDeleteConversation(reassignTo)}
+        />
+      ) : (
+        <Dialog open={Boolean(deleteTarget)} onOpenChange={(open) => !open && !deletingChat && setDeleteTarget(null)}>
+          <DialogContent className="bg-surface rounded-3xl max-w-sm">
+            <DialogHeader>
+              <DialogTitle>
+                {isDeleteTargetCircle
+                  ? t("messages_clear_chat_title", "Bersihkan Riwayat Chat?")
+                  : `${t("messages_delete_chat_title", "Hapus Semua Chat Ini?")}${deleteTarget?.title ? ` (${deleteTarget.title})` : ""}`}
+              </DialogTitle>
+              <DialogDescription>
+                {isDeleteTargetCircle
+                  ? t("messages_clear_chat_desc", "Seluruh riwayat pesan dengan Asli akan dihapus, namun obrolan tetap tersedia.")
+                  : t("messages_delete_chat_desc", "Seluruh isi pesan dan percakapan ini akan dihapus secara permanen.")}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2 sm:gap-2">
+              <button
+                type="button"
+                disabled={deletingChat}
+                onClick={() => setDeleteTarget(null)}
+                className="btn-ghost h-9 border px-4 text-xs font-semibold cursor-pointer"
+              >
+                {t("common_cancel", "Batal")}
+              </button>
+              <button
+                type="button"
+                disabled={deletingChat}
+                onClick={() => confirmDeleteConversation("")}
+                className="h-9 rounded-full bg-[#FF5364] px-4 text-xs font-semibold text-white hover:bg-[#e64454] disabled:opacity-50 cursor-pointer"
+                data-testid="confirm-delete-chat-btn"
+              >
+                {deletingChat
+                  ? t("messages_deleting_chat", "Menghapus…")
+                  : isDeleteTargetCircle
+                  ? t("messages_clear_chat_confirm", "Ya, Bersihkan Chat")
+                  : t("messages_delete_chat_confirm", "Ya, Hapus Semua Chat")}
+              </button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
     </div>
   );
 }

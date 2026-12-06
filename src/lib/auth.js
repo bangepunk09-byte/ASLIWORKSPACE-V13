@@ -47,20 +47,29 @@ function getActiveWorkspaceUserId() {
   return 'default';
 }
 
+// Scrub any legacy persisted Google OAuth tokens from browser storage on startup
+try {
+  if (typeof window !== 'undefined') {
+    for (const store of [window.localStorage, window.sessionStorage]) {
+      if (!store) continue;
+      const keysToRemove = [];
+      for (let i = 0; i < store.length; i += 1) {
+        const k = store.key(i);
+        if (k && (k.startsWith('circle_gcal_auth_') || k === 'circle_google_access_token' || k === 'circle_google_user')) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => {
+        try { store.removeItem(k); } catch {}
+      });
+    }
+  }
+} catch {}
+
 function getScopedCalendarRecord(uid = getActiveWorkspaceUserId()) {
   if (calendarAuthByUid.has(uid)) {
     return calendarAuthByUid.get(uid);
   }
-  try {
-    const raw = sessionStorage.getItem(`circle_gcal_auth_${uid}`) || localStorage.getItem(`circle_gcal_auth_${uid}`);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (parsed && parsed.accessToken) {
-        calendarAuthByUid.set(uid, parsed);
-        return parsed;
-      }
-    }
-  } catch {}
   return null;
 }
 
@@ -74,12 +83,8 @@ function setScopedCalendarRecord(uid, record) {
     } catch {}
     return;
   }
+  // Keep OAuth access tokens strictly in volatile JS memory (never localStorage/sessionStorage)
   calendarAuthByUid.set(uid, record);
-  try {
-    const serialized = JSON.stringify(record);
-    sessionStorage.setItem(`circle_gcal_auth_${uid}`, serialized);
-    localStorage.setItem(`circle_gcal_auth_${uid}`, serialized);
-  } catch {}
 }
 
 export const initAuth = (onAuthSuccess, onAuthFailure) => {
@@ -207,4 +212,32 @@ export const logout = async () => {
   hasGmailScope = false;
   clearCalendarAuth(uid);
 };
+
+export const getCurrentFirebaseUser = () => auth.currentUser || null;
+
+export const subscribeFirebaseAuthLight = (cb) => onAuthStateChanged(auth, cb);
+
+export const waitForFirebaseCurrentUser = async (timeoutMs = 1500) => {
+  try {
+    if (typeof auth.authStateReady === 'function') {
+      await Promise.race([
+        auth.authStateReady(),
+        new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+      ]);
+    }
+    const fbUser = auth.currentUser;
+    if (!fbUser) return null;
+    const idToken = (await fbUser.getIdToken?.().catch(() => '')) || '';
+    if (!fbUser.email || !idToken) return null;
+    return {
+      email: String(fbUser.email).toLowerCase().trim(),
+      name: fbUser.displayName || '',
+      picture: fbUser.photoURL || '',
+      idToken,
+    };
+  } catch {
+    return null;
+  }
+};
+
 

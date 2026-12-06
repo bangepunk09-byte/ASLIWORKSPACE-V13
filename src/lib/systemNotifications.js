@@ -78,8 +78,8 @@ export async function showSystemNotification(notif, options = {}) {
     return false;
   }
 
-  const title = notif?.title || "ASLI Workspace";
-  const body = notif?.body || "Ada pembaruan baru di ASLI Workspace.";
+  const title = notif?.title || "aslispace";
+  const body = notif?.body || "Ada pembaruan baru di aslispace.";
   const targetUrl = resolveNotificationUrl(notif);
   const tag = String(notif?.tag || notif?.conversation_id || notif?.task_id || notif?.id || `asli-${Date.now()}`);
 

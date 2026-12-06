@@ -25,7 +25,7 @@ const MON_KEYS = [
   ["dash_chart_mon_dec", "Des"],
 ];
 const GREEN = "#4CB782";
-const RED = "#E5484D";
+const RED = "#FF5364";
 
 /**
  * Fritsch-Carlson monotone cubic Hermite spline.

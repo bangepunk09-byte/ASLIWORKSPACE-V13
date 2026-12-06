@@ -1397,7 +1397,7 @@ export function CheckpointPresetBar({
                     }}
                     title={tr("cp_delete_tpl_title", "Hapus template")}
                     className={`pr-2 pl-0.5 transition-colors cursor-pointer ${
-                      isConfirming ? "text-rose-600" : "text-sub hover:text-rose-500"
+                      isConfirming ? "text-[#FF5364]" : "text-sub hover:text-[#FF5364]"
                     }`}
                     data-testid={`delete-template-${p.id || p.label}`}
                   >
@@ -1412,7 +1412,7 @@ export function CheckpointPresetBar({
 
       {confirmDeleteTpl && (
         <div
-          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-2 text-xs dark:border-rose-900/50 dark:bg-rose-950/25"
+          className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#FF5364]/35 bg-[#FF5364]/10 px-3 py-2 text-xs"
           data-testid="confirm-delete-template-bar"
         >
           <p className="font-medium text-ink">
@@ -1424,7 +1424,7 @@ export function CheckpointPresetBar({
               type="button"
               disabled={Boolean(deletingTplId)}
               onClick={() => setConfirmDeleteTpl(null)}
-              className="h-7 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub hover:text-ink transition-colors cursor-pointer"
+              className="btn-ghost h-7 px-2.5 text-[11px] font-semibold whitespace-nowrap"
               data-testid="cancel-delete-template-btn"
             >
               {tr("cp_tpl_cancel_btn", "Batal")}
@@ -1439,7 +1439,7 @@ export function CheckpointPresetBar({
                 setDeletingTplId(null);
                 setConfirmDeleteTpl(null);
               }}
-              className="h-7 rounded-lg bg-rose-600 px-2.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-60 transition-colors cursor-pointer"
+              className="btn-accent h-7 bg-[#FF5364] hover:bg-[#e64454] px-2.5 text-[11px] font-bold text-white disabled:opacity-60 whitespace-nowrap"
               data-testid="confirm-delete-template-btn"
             >
               {deletingTplId ? tr("cp_sending_btn", "Mengirim…") : tr("cp_delete_tpl_confirm_btn", "Ya, Hapus")}

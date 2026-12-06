@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -19,14 +19,14 @@ import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, setAuthToken, setAuthUserId } from "../lib/api";
 import { getActiveRoomSlug, isValidRoomSlug, roomStorageKey, getRecentGoogleAccounts, recordRecentGoogleAccount } from "../lib/roomContext";
 import { Avatar } from "../components/common";
-import { googleBasicSignIn, setManualGoogleAuth } from "../lib/auth";
 import { getTranslation } from "../lib/i18n";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
-import CreateRoomModal from "../components/CreateRoomModal";
-import { attemptAutoHydrateServer } from "../lib/persistentMirror";
-import { firebaseAuth, subscribeFirebaseAuth } from "../lib/firestoreBackup";
 import { preloadRoute } from "../lib/routePreload";
+
+const CreateRoomModal = lazy(() => import("../components/CreateRoomModal"));
+const loadAuthModule = () => import("../lib/auth");
+const loadPersistentMirror = () => import("../lib/persistentMirror");
 
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
 const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
@@ -89,7 +89,7 @@ function Floating({ image, t }) {
     >
       <img
         src={src}
-        alt="ASLIWORKSPACE Showcase"
+        alt="aslispace Showcase"
         decoding="async"
         fetchPriority="high"
         onError={(e) => {
@@ -176,7 +176,7 @@ export default function Login({ roomSlugOverride = null }) {
   const [createRoomOpen, setCreateRoomOpen] = useState(false);
   const [fallbackEmailModalOpen, setFallbackEmailModalOpen] = useState(false);
   const [fallbackEmail, setFallbackEmail] = useState("");
-  const [fallbackName, setFallbackName] = useState("");
+  const [fallbackPassword, setFallbackPassword] = useState("");
   const [fallbackError, setFallbackError] = useState("");
   const [busyFallback, setBusyFallback] = useState(false);
 
@@ -184,8 +184,10 @@ export default function Login({ roomSlugOverride = null }) {
   const [inviteCode, setInviteCode] = useState(initialInviteCode);
   const [busyJoinCode, setBusyJoinCode] = useState(false);
 
-  // Detect any active Firebase Google user on mount/change and merge with recent accounts
+  // Detect any active Firebase Google user lazily after paint (auth-only, zero Firestore SDK)
   useEffect(() => {
+    let cancelled = false;
+    let unsub = null;
     const syncFirebaseUser = (fbUser) => {
       if (fbUser?.email) {
         recordRecentGoogleAccount({
@@ -197,13 +199,31 @@ export default function Login({ roomSlugOverride = null }) {
       }
       setRecentGoogleAccounts(getRecentGoogleAccounts());
     };
-    if (firebaseAuth?.currentUser) {
-      syncFirebaseUser(firebaseAuth.currentUser);
-    }
-    const unsub = subscribeFirebaseAuth((fbUser) => {
-      syncFirebaseUser(fbUser);
-    });
-    return () => unsub?.();
+    const attach = () => {
+      if (cancelled) return;
+      loadAuthModule()
+        .then((authMod) => {
+          if (cancelled) return;
+          const cur = authMod.getCurrentFirebaseUser?.();
+          if (cur) syncFirebaseUser(cur);
+          unsub = authMod.subscribeFirebaseAuthLight?.((fbUser) => {
+            if (!cancelled) syncFirebaseUser(fbUser);
+          });
+        })
+        .catch(() => {});
+    };
+    const timer = setTimeout(() => {
+      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+        window.requestIdleCallback(attach, { timeout: 1500 });
+      } else {
+        attach();
+      }
+    }, 900);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      unsub?.();
+    };
   }, [targetRoomSlug]);
 
   // Fetch target room public branding (or default room branding)
@@ -274,7 +294,9 @@ export default function Login({ roomSlugOverride = null }) {
 
     // Cold-start fallback: only attempt local/cloud mirror hydration if server returned 0 rooms for this email
     if (!Array.isArray(data?.rooms) || data.rooms.length === 0) {
-      const restored = await attemptAutoHydrateServer(api).catch(() => false);
+      const restored = await loadPersistentMirror()
+        .then((m) => m.attemptAutoHydrateServer(api))
+        .catch(() => false);
       if (restored) {
         const retry = await api.post("/saas/auth/google-lookup", lookupPayload);
         data = retry.data;
@@ -339,15 +361,31 @@ export default function Login({ roomSlugOverride = null }) {
     setLoginAlert(null);
     try {
       let liveToken = "";
+      const authMod = await loadAuthModule().catch(() => null);
+      const fbCurrentUser = authMod?.getCurrentFirebaseUser?.();
       if (
-        firebaseAuth?.currentUser?.email &&
-        firebaseAuth.currentUser.email.toLowerCase().trim() === acc.email.toLowerCase().trim()
+        fbCurrentUser?.email &&
+        fbCurrentUser.email.toLowerCase().trim() === acc.email.toLowerCase().trim()
       ) {
         liveToken =
           (await Promise.race([
-            firebaseAuth.currentUser.getIdToken(false).catch(() => ""),
-            new Promise((resolve) => setTimeout(() => resolve(""), 180)),
+            fbCurrentUser.getIdToken(false).catch(() => ""),
+            new Promise((resolve) => setTimeout(() => resolve(""), 500)),
           ])) || "";
+      }
+      if (!liveToken) {
+        const { googleBasicSignIn } = await loadAuthModule();
+        const authRes = await googleBasicSignIn();
+        const fbUser = authRes?.user || authRes;
+        const email = String(authRes?.email || fbUser?.email || "").trim().toLowerCase();
+        const name = String(authRes?.name || fbUser?.displayName || (email ? email.split("@")[0] : "")).trim();
+        const picture = String(authRes?.picture || fbUser?.photoURL || "").trim();
+        liveToken = authRes?.idToken || (await fbUser?.getIdToken?.().catch(() => "")) || "";
+        if (!liveToken || !email) {
+          throw new Error(t("auth_err_google_failed", "Verifikasi Google diperlukan. Silakan masuk dengan Google atau Email & Password."));
+        }
+        await runGoogleLookup({ email, name, picture, idToken: liveToken });
+        return;
       }
       await runGoogleLookup({
         email: acc.email,
@@ -356,9 +394,24 @@ export default function Login({ roomSlugOverride = null }) {
         idToken: liveToken,
       });
     } catch (err) {
-      const message = errMsg(err, t("auth_err_check_rooms", "Gagal memeriksa room akun Google."));
-      setLoginAlert({ type: "error", message });
-      toast.error(message);
+      const code = err?.code || "";
+      const rawMsg = String(err?.message || "").toLowerCase();
+      if (
+        code === "auth/popup-blocked" ||
+        code === "auth/popup-closed-by-user" ||
+        code === "auth/cancelled-popup-request" ||
+        rawMsg.includes("popup")
+      ) {
+        setFallbackEmail(acc.email);
+        setFallbackPassword("");
+        setFallbackError("");
+        setFallbackEmailModalOpen(true);
+        toast.info(t("auth_info_popup_blocked_pw", "Popup Google dibatasi browser. Silakan masuk menggunakan Email & Password Anda."));
+      } else {
+        const message = errMsg(err, t("auth_err_check_rooms", "Gagal memverifikasi akun Google. Silakan coba lagi atau gunakan Email & Password."));
+        setLoginAlert({ type: "error", message });
+        toast.error(message);
+      }
     } finally {
       setBusyRecentEmail("");
     }
@@ -368,14 +421,15 @@ export default function Login({ roomSlugOverride = null }) {
     setBusyGoogle(true);
     setLoginAlert(null);
     try {
+      const { googleBasicSignIn } = await loadAuthModule();
       const authRes = await googleBasicSignIn();
       const fbUser = authRes?.user || authRes;
       const email = String(authRes?.email || fbUser?.email || "").trim().toLowerCase();
       const name = String(authRes?.name || fbUser?.displayName || (email ? email.split("@")[0] : "")).trim();
       const picture = String(authRes?.picture || fbUser?.photoURL || "").trim();
       const idToken = authRes?.idToken || (await fbUser?.getIdToken?.().catch(() => "")) || "";
-      if (!email) {
-        throw new Error(t("auth_err_no_email_returned", "Akun Google tidak mengembalikan alamat email."));
+      if (!email || !idToken) {
+        throw new Error(t("auth_err_no_email_returned", "Akun Google tidak mengembalikan token verifikasi yang valid."));
       }
       await runGoogleLookup({
         email,
@@ -395,11 +449,12 @@ export default function Login({ roomSlugOverride = null }) {
         msg.includes("popup") ||
         msg.includes("blocked")
       ) {
-        toast.info(t("auth_info_popup_blocked", "Popup Google dibatasi browser. Silakan lanjutkan dengan Email Google Anda."));
+        toast.info(t("auth_info_popup_blocked_pw", "Popup Google dibatasi browser. Silakan masuk menggunakan Email & Password Anda."));
+        setFallbackPassword("");
         setFallbackError("");
         setFallbackEmailModalOpen(true);
       } else {
-        const message = errMsg(err, t("auth_err_google_failed", "Autentikasi Google gagal. Gunakan opsi masuk Email Google."));
+        const message = errMsg(err, t("auth_err_google_failed", "Autentikasi Google gagal. Silakan coba lagi atau masuk dengan Email & Password."));
         setLoginAlert({ type: "error", message });
         toast.error(message);
       }
@@ -412,7 +467,13 @@ export default function Login({ roomSlugOverride = null }) {
     e.preventDefault();
     const clean = fallbackEmail.trim().toLowerCase();
     if (!clean || !clean.includes("@")) {
-      const errTxt = t("auth_err_invalid_google_email", "Masukkan alamat Email Google yang valid.");
+      const errTxt = t("auth_err_invalid_google_email", "Masukkan alamat Email yang valid.");
+      setFallbackError(errTxt);
+      toast.error(errTxt);
+      return;
+    }
+    if (!fallbackPassword) {
+      const errTxt = t("auth_err_password_required", "Masukkan password akun Anda untuk verifikasi keamanan.");
       setFallbackError(errTxt);
       toast.error(errTxt);
       return;
@@ -420,16 +481,24 @@ export default function Login({ roomSlugOverride = null }) {
     setBusyFallback(true);
     setFallbackError("");
     try {
-      setManualGoogleAuth({ email: clean, name: fallbackName.trim() || clean.split("@")[0], picture: "" });
-      await runGoogleLookup({
-        email: clean,
-        name: fallbackName.trim() || clean.split("@")[0],
-        picture: "",
-        idToken: "",
-      });
-      setFallbackEmailModalOpen(false);
+      const slug = targetRoomSlug || getActiveRoomSlug();
+      const { data } = await api.post(
+        "/auth/login",
+        { email: clean, password: fallbackPassword },
+        { headers: { "X-Room-Slug": slug } }
+      );
+      if (data?.token) {
+        enterRoomSession(slug, data);
+        setFallbackPassword("");
+        setFallbackEmailModalOpen(false);
+        toast.success(`${t("auth_welcome_to_prefix", "Selamat datang di")} ${data.workspace?.name || slug}!`);
+        const needsSetup =
+          (data?.user?.role === "super_admin" && data?.workspace?.onboarding_setup_completed === false) ||
+          (data?.user?.personal_setup_pending === true && data?.prefs?.personal_setup_completed !== true);
+        navigate(needsSetup ? `/w/${slug}/setup` : `/w/${slug}`, { replace: true });
+      }
     } catch (err) {
-      const msg = errMsg(err, t("auth_err_verify_google_email", "Gagal memverifikasi Email Google."));
+      const msg = errMsg(err, t("auth_err_invalid_credentials", "Email atau password tidak sesuai."));
       setFallbackError(msg);
       toast.error(msg);
     } finally {
@@ -640,14 +709,14 @@ export default function Login({ roomSlugOverride = null }) {
           <div className="flex items-center justify-center gap-3">
             <img
               src={resolveRoomLogo(brand?.logo_file_id)}
-              alt="ASLIWORKSPACE"
+              alt="aslispace"
               onError={(e) => {
                 e.currentTarget.src = DEFAULT_LOGO;
               }}
               className="h-10 w-10 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
             />
             <p className="truncate text-base font-extrabold tracking-tight text-ink">
-              {brand?.name || "ASLIWORKSPACE"}
+              {brand?.name || "aslispace"}
             </p>
           </div>
 
@@ -745,19 +814,6 @@ export default function Login({ roomSlugOverride = null }) {
               <div className="flex items-center justify-center gap-2 pt-1 text-xs text-sub">
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
                 <span>{t("auth_isolated_security_note", "Autentikasi Google terisolasi aman per workspace room.")}</span>
-              </div>
-
-              <div className="text-center pt-1">
-                <Link
-                  to="/platform-owner"
-                  data-testid="platform-owner-link"
-                  onMouseEnter={() => preloadRoute("/platform-owner")}
-                  onFocus={() => preloadRoute("/platform-owner")}
-                  onTouchStart={() => preloadRoute("/platform-owner")}
-                  className="text-xs font-semibold text-sub hover:text-ink transition-colors"
-                >
-                  {t("auth_platform_owner_link", "Platform Owner Console")}
-                </Link>
               </div>
             </div>
           )}
@@ -948,18 +1004,6 @@ export default function Login({ roomSlugOverride = null }) {
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
                 <span>{t("auth_single_room_rule", "1 akun Google hanya dapat masuk ke 1 workspace room.")}</span>
               </div>
-
-              <div className="text-center">
-                <Link
-                  to="/platform-owner"
-                  onMouseEnter={() => preloadRoute("/platform-owner")}
-                  onFocus={() => preloadRoute("/platform-owner")}
-                  onTouchStart={() => preloadRoute("/platform-owner")}
-                  className="text-xs font-semibold text-sub hover:text-ink transition-colors"
-                >
-                  {t("auth_platform_owner_link", "Platform Owner Console")}
-                </Link>
-              </div>
             </div>
           )}
 
@@ -1138,12 +1182,16 @@ export default function Login({ roomSlugOverride = null }) {
       </div>
 
       {/* Create New Company Room Modal */}
-      <CreateRoomModal
-        open={createRoomOpen}
-        onOpenChange={setCreateRoomOpen}
-        prefillGoogle={googleAccount}
-        lockGoogleEmail={Boolean(googleAccount?.email)}
-      />
+      {createRoomOpen && (
+        <Suspense fallback={null}>
+          <CreateRoomModal
+            open={createRoomOpen}
+            onOpenChange={setCreateRoomOpen}
+            prefillGoogle={googleAccount}
+            lockGoogleEmail={Boolean(googleAccount?.email)}
+          />
+        </Suspense>
+      )}
 
       {/* Fallback Email Google Modal */}
       <Dialog open={fallbackEmailModalOpen} onOpenChange={setFallbackEmailModalOpen}>
@@ -1155,10 +1203,10 @@ export default function Login({ roomSlugOverride = null }) {
               </div>
               <div className="text-left">
                 <DialogTitle className="text-base font-extrabold text-ink">
-                  {t("auth_fallback_modal_title", "Masuk Menggunakan Email Google")}
+                  {t("auth_fallback_modal_title_pw", "Masuk dengan Email & Password")}
                 </DialogTitle>
                 <DialogDescription className="text-xs text-sub">
-                  {t("auth_fallback_modal_desc", "Alternatif aman apabila popup Google OAuth diblokir atau muncul Error 403 di iframe preview.")}
+                  {t("auth_fallback_modal_desc_pw", "Alternatif aman apabila popup Google OAuth diblokir oleh browser atau iframe.")}
                 </DialogDescription>
               </div>
             </div>
@@ -1172,28 +1220,30 @@ export default function Login({ roomSlugOverride = null }) {
               </div>
             )}
             <label className="block text-xs font-semibold text-sub">
-              {t("auth_fallback_email_label", "Alamat Email Google *")}
+              {t("auth_fallback_email_label", "Alamat Email *")}
               <input
                 type="email"
                 required
                 autoFocus
                 value={fallbackEmail}
                 onChange={(e) => setFallbackEmail(e.target.value)}
-                placeholder={t("auth_fallback_email_ph", "nama@perusahaan.com atau nama@gmail.com")}
+                placeholder={t("auth_fallback_email_ph", "nama@perusahaan.com")}
                 className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
                 data-testid="fallback-google-email-input"
               />
             </label>
 
             <label className="block text-xs font-semibold text-sub">
-              {t("auth_fallback_name_label", "Nama Lengkap (Opsional)")}
+              {t("auth_fallback_password_label", "Password Akun *")}
               <input
-                type="text"
-                value={fallbackName}
-                onChange={(e) => setFallbackName(e.target.value)}
-                placeholder={t("auth_fallback_name_ph", "Nama tampilan di workspace")}
+                type="password"
+                required
+                autoComplete="current-password"
+                value={fallbackPassword}
+                onChange={(e) => setFallbackPassword(e.target.value)}
+                placeholder={t("auth_fallback_password_ph", "Masukkan password workspace Anda")}
                 className="mt-1.5 h-10 w-full rounded-full border border-border bg-surface2/70 px-4 text-sm text-ink outline-none focus:border-brand"
-                data-testid="fallback-google-name-input"
+                data-testid="fallback-password-input"
               />
             </label>
 
@@ -1211,7 +1261,7 @@ export default function Login({ roomSlugOverride = null }) {
                 data-testid="fallback-google-submit-btn"
                 className="inline-flex h-10 items-center gap-1.5 rounded-full bg-brand px-5 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-60 cursor-pointer"
               >
-                <span>{busyFallback ? t("auth_fallback_checking_btn", "Memeriksa Room...") : t("auth_fallback_submit_btn", "Deteksi Room Saya")}</span>
+                <span>{busyFallback ? t("auth_logging_in_btn", "Memverifikasi...") : t("auth_login_btn", "Masuk Workspace")}</span>
                 <ArrowRight size={14} />
               </button>
             </div>
