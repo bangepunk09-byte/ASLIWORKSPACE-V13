@@ -101,7 +101,8 @@ export default defineConfig(() => {
               urlPattern: ({ url }) =>
                 url.pathname.startsWith('/assets/') ||
                 url.pathname.startsWith('/api/files/') ||
-                url.pathname.startsWith('/api/public/'),
+                url.pathname.startsWith('/api/public/login-image/') ||
+                url.pathname.startsWith('/api/platform-branding/file/'),
               handler: 'CacheFirst',
               options: {
                 cacheName: 'workspace-media-cache',

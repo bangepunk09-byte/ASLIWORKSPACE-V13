@@ -321,7 +321,16 @@ const TaskAssignmentApprovalCard = memo(function TaskAssignmentApprovalCard({ m 
           </span>
           <button
             type="button"
-            onClick={() => navigate(`/tasks?task=${encodeURIComponent(info.task_id)}`)}
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent("circle:open-task-detail", {
+                  detail: {
+                    id: info.task_id,
+                    code: info.number_str || "",
+                  },
+                })
+              )
+            }
             className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] font-semibold text-brand hover:bg-soft-red transition-colors whitespace-nowrap cursor-pointer"
             data-testid={`task-assign-open-${info.invite_id || m.id}`}
           >

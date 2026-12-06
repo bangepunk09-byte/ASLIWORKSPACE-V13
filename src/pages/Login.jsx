@@ -31,6 +31,31 @@ const loadPersistentMirror = () => import("../lib/persistentMirror");
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
 const DEFAULT_PLATFORM_LOGIN_LOGO = "/assets/aistudio/Asset_1_2x_7df3eec2.png";
 const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
+const PUBLIC_BRANDING_CACHE_KEY = "asli_public_branding_cache_v1";
+
+function readCachedPublicBranding(roomSlug) {
+  if (typeof window === "undefined") return {};
+  try {
+    const key = roomSlug ? `${PUBLIC_BRANDING_CACHE_KEY}__${roomSlug}` : PUBLIC_BRANDING_CACHE_KEY;
+    const raw = localStorage.getItem(key) || localStorage.getItem(PUBLIC_BRANDING_CACHE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") return parsed;
+    }
+  } catch {}
+  return {};
+}
+
+function writeCachedPublicBranding(roomSlug, data) {
+  if (typeof window === "undefined" || !data || typeof data !== "object") return;
+  try {
+    const serialized = JSON.stringify(data);
+    localStorage.setItem(PUBLIC_BRANDING_CACHE_KEY, serialized);
+    if (roomSlug) {
+      localStorage.setItem(`${PUBLIC_BRANDING_CACHE_KEY}__${roomSlug}`, serialized);
+    }
+  } catch {}
+}
 
 function formatRelativeIndo(isoStr, t) {
   const tr = t || ((_k, fb) => fb);
@@ -137,7 +162,7 @@ function Floating({ image, t }) {
 }
 
 export default function Login({ roomSlugOverride = null }) {
-  const { session, ws, enterRoomSession, currentRoomSlug } = useApp();
+  const { session, ws, platformNotices, enterRoomSession, currentRoomSlug } = useApp();
   const { slug: paramSlug } = useParams();
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -147,7 +172,35 @@ export default function Login({ roomSlugOverride = null }) {
     : null;
   const switchMode = searchParams.get("switch") === "1";
 
-  const [brand, setBrand] = useState({});
+  const [brand, setBrand] = useState(() => readCachedPublicBranding(targetRoomSlug));
+  const targetLogoUrl =
+    brand?.login_branding?.logo_url ||
+    platformNotices?.login_branding?.logo_url ||
+    DEFAULT_PLATFORM_LOGIN_LOGO;
+  const [stableLogoSrc, setStableLogoSrc] = useState(() => targetLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO);
+
+  useEffect(() => {
+    const nextLogo = targetLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO;
+    if (nextLogo === stableLogoSrc) return undefined;
+    if (nextLogo === DEFAULT_PLATFORM_LOGIN_LOGO) {
+      setStableLogoSrc(DEFAULT_PLATFORM_LOGIN_LOGO);
+      return undefined;
+    }
+    let cancelled = false;
+    const probe = new Image();
+    probe.decoding = "async";
+    probe.onload = () => {
+      if (!cancelled) setStableLogoSrc(nextLogo);
+    };
+    probe.onerror = () => {
+      if (!cancelled) setStableLogoSrc(DEFAULT_PLATFORM_LOGIN_LOGO);
+    };
+    probe.src = nextLogo;
+    return () => {
+      cancelled = true;
+    };
+  }, [targetLogoUrl, stableLogoSrc]);
+
   const effectiveCopy = {
     ...(ws?.custom_copywriting || {}),
     ...(brand?.custom_copywriting || {}),
@@ -198,7 +251,14 @@ export default function Login({ roomSlugOverride = null }) {
           last_room_slug: targetRoomSlug || getActiveRoomSlug(),
         });
       }
-      setRecentGoogleAccounts(getRecentGoogleAccounts());
+      const nextList = getRecentGoogleAccounts();
+      setRecentGoogleAccounts((prev) => {
+        const prevSig = Array.isArray(prev)
+          ? prev.map((x) => `${x.email}|${x.name}|${x.picture}`).join(";;")
+          : "";
+        const nextSig = nextList.map((x) => `${x.email}|${x.name}|${x.picture}`).join(";;");
+        return prevSig === nextSig ? prev : nextList;
+      });
     };
     const attach = () => {
       if (cancelled) return;
@@ -233,14 +293,22 @@ export default function Login({ roomSlugOverride = null }) {
     const url = targetRoomSlug
       ? `/saas/rooms/${encodeURIComponent(targetRoomSlug)}/public-branding`
       : "/public/branding";
+    const applyBrandData = (incoming) => {
+      if (!active || !incoming || typeof incoming !== "object") return;
+      writeCachedPublicBranding(targetRoomSlug, incoming);
+      setBrand((prev) => {
+        try {
+          if (JSON.stringify(prev) === JSON.stringify(incoming)) return prev;
+        } catch {}
+        return incoming;
+      });
+    };
     api
       .get(url)
-      .then((r) => {
-        if (active && r?.data) setBrand(r.data);
-      })
+      .then((r) => applyBrandData(r?.data))
       .catch(() => {
         if (targetRoomSlug && active) {
-          api.get("/public/branding").then((r) => active && setBrand(r.data)).catch(() => {});
+          api.get("/public/branding").then((r) => applyBrandData(r?.data)).catch(() => {});
         }
       });
 
@@ -253,12 +321,15 @@ export default function Login({ roomSlugOverride = null }) {
     const faviconHref =
       brand?.login_branding?.favicon_url ||
       brand?.platform_favicon_url ||
+      platformNotices?.login_branding?.favicon_url ||
       DEFAULT_LOGO;
     if (typeof document === "undefined") return;
     const iconLinks = document.querySelectorAll("link[rel='icon'], link[rel='shortcut icon']");
     if (iconLinks.length > 0) {
       iconLinks.forEach((lnk) => {
-        lnk.href = faviconHref;
+        if (lnk.getAttribute("href") !== faviconHref) {
+          lnk.setAttribute("href", faviconHref);
+        }
       });
     } else {
       const iconLink = document.createElement("link");
@@ -272,8 +343,10 @@ export default function Login({ roomSlugOverride = null }) {
       appleTouchLink.rel = "apple-touch-icon";
       document.head.appendChild(appleTouchLink);
     }
-    appleTouchLink.href = faviconHref;
-  }, [brand?.login_branding?.favicon_url, brand?.platform_favicon_url]);
+    if (appleTouchLink.getAttribute("href") !== faviconHref) {
+      appleTouchLink.setAttribute("href", faviconHref);
+    }
+  }, [brand?.login_branding?.favicon_url, brand?.platform_favicon_url, platformNotices?.login_branding?.favicon_url]);
 
   // Clear orphaned credentials when logged out cleanly
   useEffect(() => {
@@ -723,24 +796,32 @@ export default function Login({ roomSlugOverride = null }) {
 
   return (
     <div
-      className="flex min-h-screen w-full items-stretch bg-background p-3 sm:p-5 lg:h-screen lg:overflow-hidden font-sans"
+      className="animate-login-page-enter flex min-h-screen w-full items-stretch bg-background p-3 sm:p-5 lg:h-screen lg:overflow-hidden font-sans"
       data-testid="login-page"
     >
       {/* Left Showcase Panel */}
       <Floating image={brand?.login_image_file_id} t={t} />
 
       {/* Right Auth / Room Picker Panel */}
-      <div className="flex w-full flex-col items-center justify-center px-3 py-6 sm:px-8 lg:w-[540px] lg:shrink-0 lg:overflow-y-auto scroll-thin">
+      <div className="animate-login-card-enter flex w-full flex-col items-center justify-center px-3 py-6 sm:px-8 lg:w-[540px] lg:shrink-0 lg:overflow-y-auto scroll-thin">
         <div className="w-full max-w-[440px] space-y-6">
           {/* Top Brand Bar (Platform Wordmark Logo — configurable in Platform Owner Console) */}
-          <div className="flex items-center justify-center" data-testid="login-brand-bar">
+          <div className="flex h-11 sm:h-12 items-center justify-center" data-testid="login-brand-bar">
             <img
-              src={brand?.login_branding?.logo_url || DEFAULT_PLATFORM_LOGIN_LOGO}
+              src={stableLogoSrc || DEFAULT_PLATFORM_LOGIN_LOGO}
               alt="aslispace"
-              onError={(e) => {
-                e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
+              width={211}
+              height={44}
+              loading="eager"
+              decoding="sync"
+              fetchPriority="high"
+              draggable={false}
+              onError={() => {
+                if (stableLogoSrc !== DEFAULT_PLATFORM_LOGIN_LOGO) {
+                  setStableLogoSrc(DEFAULT_PLATFORM_LOGIN_LOGO);
+                }
               }}
-              className="h-10 sm:h-11 w-auto max-w-[240px] object-contain shrink-0"
+              className="login-logo-stable h-10 sm:h-11 w-auto max-w-[240px] object-contain shrink-0"
               data-testid="login-platform-logo"
             />
           </div>

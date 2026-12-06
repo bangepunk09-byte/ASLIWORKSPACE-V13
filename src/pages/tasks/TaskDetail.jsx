@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Archive, Share2, Paperclip, CheckCircle2, RotateCcw, Send, MessageSquare, History, Link2, X, Printer, Users, User, Search } from "lucide-react";
 import { toast } from "sonner";
@@ -274,8 +274,10 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   });
   const navigate = useNavigate();
 
+  const lastRenderedTaskRef = useRef(null);
+
   // Always prefer up-to-date matching state for `id`, or immediate in-memory task on first render frame
-  const t = !id
+  const activeTask = !id
     ? null
     : tState && tState.id === id
     ? tState
@@ -289,6 +291,10 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
         comments: [],
         activity: []
       };
+  if (activeTask) {
+    lastRenderedTaskRef.current = activeTask;
+  }
+  const t = activeTask || lastRenderedTaskRef.current;
 
   const taskDivision = t?.department || boards.find((b) => b.id === t?.board_id)?.department || "";
   const statuses = getStatusesForDivision ? getStatusesForDivision(taskDivision) : wsStatuses;
@@ -615,7 +621,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   return (
     <>
     <Sheet open={!!id} onOpenChange={(v) => !v && onClose()}>
-      <SheetContent instant className="w-full max-w-full overflow-y-auto overflow-x-hidden bg-surface p-0 sm:max-w-3xl print:max-w-none print:static print:shadow-none print:border-0" data-testid="task-detail-panel">
+      <SheetContent className="w-full max-w-full overflow-y-auto overflow-x-hidden bg-surface p-0 sm:max-w-3xl print:max-w-none print:static print:shadow-none print:border-0" data-testid="task-detail-panel">
         <SheetHeader className="flex flex-row items-center justify-between border-b px-4 py-3 sm:px-6 sm:py-4">
           <SheetTitle className="text-base font-bold">{tr("task_detail_title", "Detail Tugas")}</SheetTitle>
           <div className="flex items-center gap-1 print:hidden">

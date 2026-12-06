@@ -139,10 +139,15 @@ export function getRecentGoogleAccounts() {
     if (!email || !email.includes("@")) return;
     if (email.endsWith(".local")) return;
     const prev = byEmail.get(email) || {};
+    const candidatePic = String(item?.picture || item?.avatar || item?.photoURL || "").trim();
+    const resolvedPic =
+      prev.picture && prev.picture.startsWith("http") && candidatePic.startsWith("/api/files/")
+        ? prev.picture
+        : (candidatePic || prev.picture || "");
     byEmail.set(email, {
       email,
       name: String(item?.name || item?.displayName || prev.name || email.split("@")[0]).trim(),
-      picture: String(item?.picture || item?.avatar || item?.photoURL || prev.picture || "").trim(),
+      picture: resolvedPic,
       last_room_slug: item?.last_room_slug || prev.last_room_slug || "",
       last_used_at: item?.last_used_at || prev.last_used_at || new Date().toISOString(),
     });
@@ -181,13 +186,16 @@ export function recordRecentGoogleAccount(entry) {
   const email = String(entry?.email || "").toLowerCase().trim();
   if (!email || !email.includes("@") || email.endsWith(".local")) return;
   try {
-    const current = getRecentGoogleAccounts().filter((a) => a.email !== email);
+    const allCurrent = getRecentGoogleAccounts();
+    const prevMatch = allCurrent.find((a) => a.email === email);
+    const current = allCurrent.filter((a) => a.email !== email);
+    const newPic = String(entry?.picture || entry?.avatar || entry?.photoURL || "").trim();
     const updated = [
       {
         email,
-        name: String(entry?.name || entry?.displayName || email.split("@")[0]).trim(),
-        picture: String(entry?.picture || entry?.avatar || entry?.photoURL || "").trim(),
-        last_room_slug: entry?.last_room_slug || entry?.slug || getActiveRoomSlug(),
+        name: String(entry?.name || entry?.displayName || prevMatch?.name || email.split("@")[0]).trim(),
+        picture: newPic || prevMatch?.picture || "",
+        last_room_slug: entry?.last_room_slug || entry?.slug || prevMatch?.last_room_slug || getActiveRoomSlug(),
         last_used_at: new Date().toISOString(),
       },
       ...current,

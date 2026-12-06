@@ -77,9 +77,13 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
     ? (userMap?.[user.user_id] || (Array.isArray(users) ? users.find((u) => u.user_id === user.user_id) : null) || user)
     : user;
   const name = isCircleBot ? (ws?.assistant_name || user?.name || "Asli") : (liveUser?.name || user?.name || "?");
-  const rawAvatarSrc = isCircleBot
+  const rawAvatarVal = isCircleBot
     ? (ws?.assistant_avatar || user?.avatar || user?.picture || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364")
     : (liveUser?.avatar || liveUser?.picture || user?.avatar || user?.picture);
+  const rawAvatarSrc =
+    rawAvatarVal && typeof rawAvatarVal === "string" && !rawAvatarVal.startsWith("http") && !rawAvatarVal.startsWith("/") && !rawAvatarVal.startsWith("data:") && !rawAvatarVal.startsWith("blob:")
+      ? fileUrl(rawAvatarVal)
+      : rawAvatarVal;
   const avatarSrc = rawAvatarSrc ? optimizeAvatarUrl(rawAvatarSrc, size) : "";
 
   const [imgState, setImgState] = useState(() => ({
@@ -97,20 +101,6 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
       });
     }
   }, [avatarSrc, imgState.src]);
-
-  useEffect(() => {
-    if (!avatarSrc || !imgState.failed || imgState.src !== avatarSrc) return undefined;
-    const timer = setTimeout(() => {
-      if (!isImageFailed(avatarSrc)) {
-        setImgState({
-          src: avatarSrc,
-          loaded: isImageLoaded(avatarSrc),
-          failed: false,
-        });
-      }
-    }, 15500);
-    return () => clearTimeout(timer);
-  }, [avatarSrc, imgState.failed, imgState.src]);
 
   const showImg = Boolean(avatarSrc) && !(imgState.src === (avatarSrc || "") && imgState.failed);
   const imgReady = Boolean(avatarSrc) && (isImageLoaded(avatarSrc) || (imgState.src === (avatarSrc || "") && imgState.loaded));

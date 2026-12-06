@@ -9,6 +9,7 @@ import { updateMessageInCache } from "../../lib/workspaceCaches";
 import { useApp } from "../../context/AppContext";
 import { Avatar, StatusBadge, PriorityBadge, fmtTime, ImageLightbox, VerifiedBadge, buildMentionMatcher } from "../../components/common";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { AppSelect } from "../../components/ui/select";
 import PollCard from "./PollCard";
 import ApprovalRequestCard from "./ApprovalRequestCard";
@@ -325,9 +326,25 @@ const TaskPreview = memo(function TaskPreview({ m }) {
     setBusy(false);
   };
 
+  const openInPlaceTaskDetail = () => {
+    if (t?.id || t?.number_str) {
+      window.dispatchEvent(
+        new CustomEvent("circle:open-task-detail", {
+          detail: {
+            id: t.id || "",
+            code: t.number_str || (t.number ? `T-${t.number}` : ""),
+            initialTask: t.id ? t : null,
+          },
+        })
+      );
+    } else {
+      navigate("/tasks");
+    }
+  };
+
   return (
     <div className="w-[min(20rem,calc(100vw-5.5rem))] sm:w-80 max-w-full rounded-2xl border border-slate-200/80 bg-surface p-3.5 sm:p-4 text-left text-ink shadow-sm" data-testid={`message-task-card-${t.id}`}>
-      <button onClick={() => navigate(`/tasks?task=${t.id}`)} className="block w-full text-left group">
+      <button onClick={openInPlaceTaskDetail} className="block w-full text-left group cursor-pointer">
         <div className="flex items-center justify-end text-sub mb-1">
           <span className="text-xs font-semibold text-slate-500">{t.number_str || `T-${t.number}`}</span>
         </div>
@@ -353,7 +370,7 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           <span>{tr("task_field_link_url", "Preview")}</span>
           <button
             type="button"
-            onClick={() => navigate(`/tasks?task=${t.id}`)}
+            onClick={openInPlaceTaskDetail}
             className="font-semibold text-brand hover:underline cursor-pointer"
           >
             {tr("chat_task_open_detail_link", "Tambah di detail")}
@@ -880,7 +897,159 @@ function MessageEmojiPicker({ onReact, messageId, isMine }) {
   );
 }
 
-function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCreateTask, readBy }) {
+function ReadReceiptStatus({ readBy, readByUsers, conv, userMap, tr }) {
+  const [open, setOpen] = useState(false);
+  const closeTimerRef = useRef(null);
+
+  useEffect(() => () => {
+    if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+  }, []);
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
+
+  const handleMouseEnter = () => {
+    clearCloseTimer();
+    setOpen(true);
+  };
+
+  const handleMouseLeave = () => {
+    clearCloseTimer();
+    closeTimerRef.current = setTimeout(() => {
+      setOpen(false);
+    }, 180);
+  };
+
+  const resolvedReaders = useMemo(() => {
+    const raw = Array.isArray(readByUsers) ? readByUsers : [];
+    return raw.map((item) => {
+      const uid = typeof item === "string" ? item : item?.user_id;
+      const readAt = typeof item === "object" ? item?.read_at : null;
+      const u = uid ? userMap?.[uid] : null;
+      return {
+        user_id: uid || "reader",
+        read_at: readAt,
+        user: u || {
+          user_id: uid,
+          name: tr("chat_msg_member_fallback", "Anggota"),
+        },
+      };
+    });
+  }, [readByUsers, userMap, tr]);
+
+  if (!(readBy > 0)) {
+    return (
+      <span
+        className="mt-0.5 flex items-center gap-0.5 text-[10px] text-sub transition-colors"
+        data-testid="read-receipt"
+      >
+        <Check size={12} />
+        {tr("chat_msg_sent_label", "Terkirim")}
+      </span>
+    );
+  }
+
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+          onClick={() => setOpen((v) => !v)}
+          className="mt-0.5 inline-flex cursor-pointer items-center gap-0.5 rounded-md px-1 py-0.5 -mx-1 text-[10px] font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/10 focus:outline-none dark:text-emerald-400"
+          data-testid="read-receipt"
+        >
+          <CheckCheck size={12} className="text-emerald-500 dark:text-emerald-400" />
+          <span>
+            {tr("chat_msg_sent_label", "Terkirim")} ·{" "}
+            <span className="underline decoration-emerald-500/40 decoration-dotted underline-offset-2">
+              {tr("chat_msg_read_label", "Dibaca")}
+              {conv?.type === "group" ? ` ${tr("chat_msg_read_by_prefix", "oleh")} ${readBy}` : ""}
+            </span>
+          </span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        sideOffset={6}
+        collisionPadding={12}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        className="w-72 overflow-hidden rounded-2xl border border-subtle bg-surface p-0 shadow-xl"
+        data-testid="read-receipt-popover"
+      >
+        <div className="flex items-center justify-between border-b border-subtle bg-surface2/60 px-3.5 py-2.5">
+          <div className="flex items-center gap-1.5">
+            <span className="flex h-5 w-5 items-center justify-center rounded-md bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+              <CheckCheck size={13} />
+            </span>
+            <span className="text-xs font-bold text-ink">
+              {tr("chat_msg_read_by_header", "Dibaca oleh")}
+            </span>
+          </div>
+          <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+            {resolvedReaders.length || readBy} {tr("chat_members_unit", "anggota")}
+          </span>
+        </div>
+        <div className="max-h-56 divide-y divide-subtle/60 overflow-y-auto scroll-thin p-1.5">
+          {resolvedReaders.length > 0 ? (
+            resolvedReaders.map((item) => {
+              const readerUser = item.user;
+              const roleLabel =
+                readerUser?.job_title ||
+                readerUser?.department ||
+                tr("chat_msg_member_fallback", "Anggota");
+              return (
+                <div
+                  key={item.user_id}
+                  className="flex items-center justify-between gap-2.5 rounded-xl px-2 py-1.5 transition-colors hover:bg-surface2/70"
+                  data-testid={`read-receipt-user-${item.user_id}`}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <Avatar
+                      user={readerUser}
+                      size={28}
+                      showStatus={false}
+                      ringDeadline={false}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1">
+                        <span className="truncate text-xs font-semibold text-ink">
+                          {readerUser?.name || tr("chat_msg_member_fallback", "Anggota")}
+                        </span>
+                        <VerifiedBadge user={readerUser} size={12} />
+                      </div>
+                      <p className="truncate text-[10px] text-sub">{roleLabel}</p>
+                    </div>
+                  </div>
+                  {item.read_at && (
+                    <span className="shrink-0 rounded-md bg-surface2 px-1.5 py-0.5 text-[10px] font-medium text-sub tabular-nums">
+                      {fmtTime(item.read_at)}
+                    </span>
+                  )}
+                </div>
+              );
+            })
+          ) : (
+            <div className="px-3 py-4 text-center text-xs text-sub">
+              {tr("chat_msg_read_label", "Dibaca")} {tr("chat_msg_read_by_prefix", "oleh")} {readBy}{" "}
+              {tr("chat_members_unit", "anggota")}
+            </div>
+          )}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCreateTask, readBy, readByUsers }) {
   const { userMap, me, t: tr } = useApp();
   const [editing, setEditing] = useState(false);
   const [val, setVal, clearEditDraft] = useDraftText(`chat-edit:${m.id}`, m.text || "", {
@@ -1052,25 +1221,13 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
           <div className="mt-1 flex flex-wrap gap-1">{Object.entries(localReactions).map(([e, us]) => <button key={e} onClick={(evt) => react(e, evt)} title={us.map((u) => userMap[u]?.name).join(", ")} className={`rounded-full border px-2 py-0.5 text-xs ${us.includes(me?.user_id) ? "border-[var(--c-accent)] bg-soft-red" : "bg-surface"}`} data-testid={`reaction-${e}`}>{e} {us.length}</button>)}</div>
         )}
         {isMine && readBy !== undefined && (
-          <span
-            className={`mt-0.5 flex items-center gap-0.5 text-[10px] transition-colors ${
-              readBy > 0 ? "font-semibold text-emerald-600 dark:text-emerald-400" : "text-sub"
-            }`}
-            data-testid="read-receipt"
-          >
-            {readBy > 0 ? (
-              <>
-                <CheckCheck size={12} className="text-emerald-500 dark:text-emerald-400" />
-                {tr("chat_msg_sent_label", "Terkirim")} · {tr("chat_msg_read_label", "Dibaca")}
-                {conv.type === "group" ? ` ${tr("chat_msg_read_by_prefix", "oleh")} ${readBy}` : ""}
-              </>
-            ) : (
-              <>
-                <Check size={12} />
-                {tr("chat_msg_sent_label", "Terkirim")}
-              </>
-            )}
-          </span>
+          <ReadReceiptStatus
+            readBy={readBy}
+            readByUsers={readByUsers}
+            conv={conv}
+            userMap={userMap}
+            tr={tr}
+          />
         )}
       </div>
       <ImageLightbox image={lightboxImg} onClose={() => setLightboxImg(null)} />

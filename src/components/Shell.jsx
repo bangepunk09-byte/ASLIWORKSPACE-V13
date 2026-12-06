@@ -39,11 +39,12 @@ import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
 import { DEFAULT_SIDEBAR_NAV, getOrderedSidebarNav } from "../lib/sidebarNav";
 import { bgLayer, resolveMode } from "../lib/theme";
-import { fileUrl } from "../lib/api";
+import { api, fileUrl } from "../lib/api";
 import SeasonalAmbientOverlay from "./SeasonalAmbientOverlay";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 
 const SearchDialog = lazy(() => import("./SearchDialog"));
+const TaskDetail = lazy(() => import("../pages/tasks/TaskDetail"));
 const SidebarOrderDialog = lazy(() =>
   import("./SidebarOrderEditor").then((m) => ({ default: m.SidebarOrderDialog }))
 );
@@ -761,14 +762,93 @@ function MobileNav({ openSearch }) {
 }
 
 export default function Shell() {
-  const { me, prefs, ws, topNotif, closeTopNotif, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement } = useApp();
+  const { me, prefs, ws, tasks = [], boards = [], reloadTasks, topNotif, closeTopNotif, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement } = useApp();
   const [search, setSearch] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [globalTaskDetail, setGlobalTaskDetail] = useState(null);
+  const [taskDetailReady, setTaskDetailReady] = useState(false);
   const [compact, setCompactState] = useState(() => window.innerWidth < 1024 || !!prefs.sidebar_compact);
   const loc = useLocation();
   const chatOpen = /^(\/w\/[^/]+)?\/messages\/.+/.test(loc.pathname);
   const isMessagesRoot = /^(\/w\/[^/]+)?\/messages\/?$/.test(loc.pathname);
   const [mobileViewportStyle, setMobileViewportStyle] = useState(null);
+  const tasksRef = useRef(tasks);
+  tasksRef.current = tasks;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      import("../pages/tasks/TaskDetail")
+        .then(() => setTaskDetailReady(true))
+        .catch(() => {});
+    }, 250);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    setGlobalTaskDetail(null);
+  }, [loc.pathname]);
+
+  useEffect(() => {
+    const matchTaskByCode = (list, rawCode) => {
+      const clean = String(rawCode || "").trim().toUpperCase();
+      if (!clean) return null;
+      const numMatch = clean.match(/^(?:TSK|T)-(\d+)$/i);
+      const numVal = numMatch ? Number(numMatch[1]) : null;
+      return (
+        (Array.isArray(list) ? list : []).find((t) => {
+          if (!t) return false;
+          const tCode = String(t.number_str || "").trim().toUpperCase();
+          if (tCode && tCode === clean) return true;
+          if (numVal !== null && Number(t.number) === numVal) return true;
+          return false;
+        }) || null
+      );
+    };
+
+    const handleOpenTaskDetail = (evt) => {
+      const detail = evt?.detail || {};
+      const hrefMatch = String(detail.href || "").match(/[?&]task=([^&#]+)/);
+      const extractedId = hrefMatch ? decodeURIComponent(hrefMatch[1]) : "";
+      const directId = String(detail.id || detail.taskId || extractedId || "").trim();
+      const rawCode = String(detail.code || detail.number_str || "").trim();
+      const currentTasks = Array.isArray(tasksRef.current) ? tasksRef.current : [];
+
+      const byId = directId ? currentTasks.find((t) => t && String(t.id) === directId) || null : null;
+      const byCode = !byId && rawCode ? matchTaskByCode(currentTasks, rawCode) : null;
+      const matched = byId || byCode;
+      const resolvedId = directId || matched?.id || "";
+
+      if (resolvedId) {
+        setTaskDetailReady(true);
+        setGlobalTaskDetail({
+          id: resolvedId,
+          initialTask: matched || (detail.initialTask?.id ? detail.initialTask : null),
+        });
+        return;
+      }
+
+      if (rawCode) {
+        api
+          .get("/tasks")
+          .then((r) => {
+            const list = Array.isArray(r.data) ? r.data : [];
+            const found = matchTaskByCode(list, rawCode);
+            if (found?.id) {
+              setTaskDetailReady(true);
+              setGlobalTaskDetail({ id: found.id, initialTask: found });
+            } else {
+              toast.info(`Detail tugas ${rawCode} tidak ditemukan.`);
+            }
+          })
+          .catch(() => {
+            toast.error(`Gagal memuat detail tugas ${rawCode}.`);
+          });
+      }
+    };
+
+    window.addEventListener("circle:open-task-detail", handleOpenTaskDetail);
+    return () => window.removeEventListener("circle:open-task-detail", handleOpenTaskDetail);
+  }, []);
 
   useEffect(() => {
     if (!chatOpen || typeof window === "undefined") {
@@ -913,6 +993,17 @@ export default function Shell() {
       {search && (
         <Suspense fallback={null}>
           <SearchDialog open={search} onOpenChange={setSearch} />
+        </Suspense>
+      )}
+      {(taskDetailReady || globalTaskDetail?.id) && (
+        <Suspense fallback={null}>
+          <TaskDetail
+            id={globalTaskDetail?.id || null}
+            initialTask={globalTaskDetail?.initialTask || null}
+            boards={boards}
+            onClose={() => setGlobalTaskDetail(null)}
+            onChanged={() => reloadTasks?.({ silent: true })}
+          />
         </Suspense>
       )}
     </>

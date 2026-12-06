@@ -1194,7 +1194,9 @@ export function AppProvider({ children }) {
     const iconLinks = document.querySelectorAll("link[rel='icon'], link[rel='shortcut icon']");
     if (iconLinks.length > 0) {
       iconLinks.forEach((lnk) => {
-        lnk.href = faviconHref;
+        if (lnk.getAttribute("href") !== faviconHref) {
+          lnk.setAttribute("href", faviconHref);
+        }
       });
     } else {
       const iconLink = document.createElement("link");
@@ -1209,7 +1211,9 @@ export function AppProvider({ children }) {
       appleTouchLink.rel = "apple-touch-icon";
       document.head.appendChild(appleTouchLink);
     }
-    appleTouchLink.href = faviconHref;
+    if (appleTouchLink.getAttribute("href") !== faviconHref) {
+      appleTouchLink.setAttribute("href", faviconHref);
+    }
   }, [platformNotices?.login_branding?.favicon_url]);
 
   useEffect(() => {

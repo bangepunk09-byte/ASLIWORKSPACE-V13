@@ -1161,7 +1161,7 @@ const StatStrip = memo(function StatStrip({ stats, activeFilterKey, onSelectFilt
   );
 });
 
-const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, userByNameLower, fullWidth = false, tr }) {
+const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, userByNameLower, taskById, taskByCode, fullWidth = false, tr }) {
   const navigate = useNavigate();
   const [expanded, setExpanded] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -1413,8 +1413,34 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
             const visiblePics = picUsers.slice(0, 3);
             const hasProg = typeof row.progress === "number" && Number.isFinite(row.progress);
             const rowPct = hasProg ? Math.min(100, Math.max(0, Math.round(row.progress))) : null;
-            const clickable = Boolean(row.href);
+            const hrefTaskIdMatch = String(row.href || "").match(/[?&]task=([^&#]+)/);
+            const hrefTaskId = hrefTaskIdMatch ? decodeURIComponent(hrefTaskIdMatch[1]) : "";
+            const isTaskCode = /^(?:TSK|T)-\d+$/i.test(String(row.code || "").trim());
+            const isTaskRow = Boolean(hrefTaskId || row.task_id || isTaskCode);
+            const clickable = Boolean(isTaskRow || row.href);
             const RowTag = clickable ? "button" : "div";
+
+            const handleRowClick = () => {
+              if (isTaskRow) {
+                const resolvedTask =
+                  (hrefTaskId && taskById?.get(String(hrefTaskId))) ||
+                  (row.task_id && taskById?.get(String(row.task_id))) ||
+                  (isTaskCode && taskByCode?.get(String(row.code).trim().toUpperCase())) ||
+                  null;
+                window.dispatchEvent(
+                  new CustomEvent("circle:open-task-detail", {
+                    detail: {
+                      id: resolvedTask?.id || hrefTaskId || row.task_id || "",
+                      code: isTaskCode ? String(row.code).trim().toUpperCase() : "",
+                      href: row.href || "",
+                      initialTask: resolvedTask || null,
+                    },
+                  })
+                );
+                return;
+              }
+              if (row.href) navigate(row.href);
+            };
 
             return (
               <div key={row.id || `sr-${idx}`}>
@@ -1427,7 +1453,7 @@ const SummaryReportCard = memo(function SummaryReportCard({ m, report, userMap, 
                   {...(clickable
                     ? {
                         type: "button",
-                        onClick: () => navigate(row.href),
+                        onClick: handleRowClick,
                       }
                     : {})}
                   className={`group/row flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors ${
@@ -1768,6 +1794,8 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
         report={parsedSummaryReport}
         userMap={userMap}
         userByNameLower={userByNameLower}
+        taskById={taskById}
+        taskByCode={taskByCode}
         fullWidth={isFullWidth}
         tr={tr}
       />
@@ -1879,11 +1907,25 @@ const AssistantReportCard = memo(function AssistantReportCard({ m, report: direc
   };
 
   const handleOpenTask = (item) => {
-    if (item.id) {
-      navigate(`/tasks?task=${encodeURIComponent(item.id)}`);
-    } else {
-      navigate("/tasks");
+    const liveTask =
+      (item?.id && taskById.get(String(item.id))) ||
+      (item?.number_str && taskByCode.get(String(item.number_str).toUpperCase())) ||
+      null;
+    const resolvedId = liveTask?.id || item?.id || "";
+    const resolvedCode = String(item?.number_str || liveTask?.number_str || "").trim().toUpperCase();
+    if (resolvedId || resolvedCode) {
+      window.dispatchEvent(
+        new CustomEvent("circle:open-task-detail", {
+          detail: {
+            id: resolvedId,
+            code: resolvedCode,
+            initialTask: liveTask || (resolvedId ? item : null),
+          },
+        })
+      );
+      return;
     }
+    navigate("/tasks");
   };
 
   return (

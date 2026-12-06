@@ -350,7 +350,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
         </>)}
         {tab === "pinned" && (conv.pinned?.length ? conv.pinned.map((m) => <div key={m.id} className="mb-2 rounded-xl bg-surface2 p-2.5 text-sm"><p className="text-[11px] text-sub"><Pin size={10} className="inline" /> {userMap[m.sender_id]?.name} · {fmtDate(m.created_at, "d MMM")}</p><p className="mt-0.5 line-clamp-3">{m.text || tr("messages_attachment_preview", "Lampiran")}</p></div>) : <p className="p-2 text-sm text-sub">{tr("chat_pinned_empty", "Belum ada pesan disematkan.")}</p>)}
         {tab === "files" && (conv.files?.length ? <div className="grid grid-cols-3 gap-2">{conv.files.map((f) => f.content_type?.startsWith("image/") ? <button key={f.id} type="button" onClick={() => setLightboxImg(f)} className="overflow-hidden rounded-xl border focus:outline-none cursor-zoom-in"><img src={fileUrl(f.id)} alt={f.name} loading="lazy" decoding="async" className="aspect-square w-full object-cover transition-transform hover:scale-105" /></button> : <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="col-span-3 flex items-center gap-2 rounded-xl bg-surface2 p-2 text-xs"><FileText size={14} />{f.name}</a>)}</div> : <p className="p-2 text-sm text-sub">{tr("chat_files_empty", "Belum ada file yang dibagikan.")}</p>)}
-        {tab === "tasks" && (conv.tasks?.length ? conv.tasks.map((t) => <button key={t.id} onClick={() => navigate(`/tasks?task=${t.id}`)} className="mb-1 flex w-full items-center gap-2 rounded-xl p-2 text-left text-sm hover:bg-surface2"><CheckSquare size={14} className="text-brand" /><span className="text-xs text-sub">T-{t.number}</span>{t.title}</button>) : <p className="p-2 text-sm text-sub">{tr("chat_tasks_empty", "Tugas yang dibuat dari obrolan ini akan muncul di sini.")}</p>)}
+        {tab === "tasks" && (conv.tasks?.length ? conv.tasks.map((t) => <button key={t.id} onClick={() => window.dispatchEvent(new CustomEvent("circle:open-task-detail", { detail: { id: t.id, code: t.number_str || (t.number ? `T-${t.number}` : ""), initialTask: t } }))} className="mb-1 flex w-full items-center gap-2 rounded-xl p-2 text-left text-sm hover:bg-surface2 cursor-pointer"><CheckSquare size={14} className="text-brand" /><span className="text-xs text-sub">T-{t.number}</span>{t.title}</button>) : <p className="p-2 text-sm text-sub">{tr("chat_tasks_empty", "Tugas yang dibuat dari obrolan ini akan muncul di sini.")}</p>)}
       </div>
       {conv.type === "dm" && (
         <div className="border-t bg-surface px-3 pt-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] sm:px-4">
@@ -1094,7 +1094,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
   }, [safeMsgs, myUserId]);
   const lastMine = lastMineMsg?.id;
 
-  const lastMineReadBy = useMemo(() => {
+  const lastMineReadInfo = useMemo(() => {
     if (!lastMineMsg) return undefined;
     const toEpochMs = (v) => {
       if (!v) return 0;
@@ -1105,11 +1105,16 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       return Number.isNaN(parsed) ? 0 : parsed;
     };
     const msgMs = toEpochMs(lastMineMsg.created_at);
-    if (!msgMs) return 0;
-    const readerSet = new Set();
+    if (!msgMs) return { count: 0, readers: [] };
+    const readerMap = new Map();
     for (const [id, at] of Object.entries(activeConv.reads || {})) {
-      if (id && id !== myUserId && toEpochMs(at) >= msgMs) {
-        readerSet.add(id);
+      const readMs = toEpochMs(at);
+      if (id && id !== myUserId && readMs >= msgMs) {
+        readerMap.set(id, {
+          user_id: id,
+          read_at: at,
+          read_ms: readMs,
+        });
       }
     }
     for (let i = safeMsgs.length - 1; i >= 0; i -= 1) {
@@ -1118,11 +1123,21 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       if (mMs < msgMs) break;
       const sid = m?.sender_id || m?.user_id;
       if (sid && sid !== myUserId) {
-        readerSet.add(sid);
+        const existing = readerMap.get(sid);
+        if (!existing || mMs > existing.read_ms) {
+          readerMap.set(sid, {
+            user_id: sid,
+            read_at: m?.created_at,
+            read_ms: mMs,
+          });
+        }
       }
     }
-    return readerSet.size;
+    const readers = Array.from(readerMap.values()).sort((a, b) => (b.read_ms || 0) - (a.read_ms || 0));
+    return { count: readers.length, readers };
   }, [lastMineMsg, activeConv.reads, safeMsgs, myUserId]);
+  const lastMineReadBy = lastMineReadInfo?.count;
+  const lastMineReaders = lastMineReadInfo?.readers;
 
   const openPanel = useCallback(() => {
     if (window.innerWidth >= 1280) {
@@ -1326,7 +1341,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
             const prevIsCard = isCardMsg(prev);
             const grouped = prev && prev.sender_id === m.sender_id && prev.type !== "call" && new Date(m.created_at) - new Date(prev.created_at) < 300000;
             const mine = Boolean(myUserId && (m.sender_id === myUserId || m.user_id === myUserId));
-            return <MessageItem key={m.id || i} m={m} mine={mine} grouped={grouped} prevIsCard={prevIsCard} conv={activeConv} onReply={setReply} onCreateTask={setTaskFrom} readBy={m.id === lastMine ? lastMineReadBy : undefined} />;
+            return <MessageItem key={m.id || i} m={m} mine={mine} grouped={grouped} prevIsCard={prevIsCard} conv={activeConv} onReply={setReply} onCreateTask={setTaskFrom} readBy={m.id === lastMine ? lastMineReadBy : undefined} readByUsers={m.id === lastMine ? lastMineReaders : undefined} />;
           })}
           {!safeMsgs.length && loadingMsgs && (
             <div className="space-y-4 py-6" aria-busy="true">
