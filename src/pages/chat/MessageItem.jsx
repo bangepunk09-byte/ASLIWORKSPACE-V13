@@ -994,7 +994,7 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
               {isTaskPreviewCard && <TaskPreview m={m} />}
               {m.type === "access_request_card" && (m.access_request || m.data) && <AccessRequestCard m={m} />}
               {(m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card") && (editing ? (
-                <div className="flex flex-col gap-1"><textarea value={val} onChange={(e) => setVal(e.target.value)} className="w-72 max-w-full rounded-xl border bg-surface p-2 text-sm text-ink" data-testid="edit-message-input" />
+                <div className="flex flex-col gap-1"><textarea value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); clearEditDraft(); setVal(m.text || ""); setEditing(false); } }} className="w-72 max-w-full rounded-xl border bg-surface p-2 text-sm text-ink" data-testid="edit-message-input" />
                   <div className="flex gap-2 text-xs"><button onClick={save} className="font-semibold text-brand" data-testid="save-edit-btn">{tr("chat_msg_save_edit", "Simpan")}</button><button onClick={() => { clearEditDraft(); setVal(m.text || ""); setEditing(false); }} className="text-sub">{tr("chat_msg_cancel_edit", "Batal")}</button></div></div>
               ) : <div className={`${plain ? "mt-1 text-sm" : `rounded-2xl px-3.5 py-2 text-[14.5px] leading-relaxed ${bubble}`} whitespace-pre-wrap break-words`}>{renderedBody}{m.edited && <span className="ml-1 text-[10px] opacity-70">{tr("chat_msg_edited", "· diedit")}</span>}</div>)}
               {images.length > 0 && (

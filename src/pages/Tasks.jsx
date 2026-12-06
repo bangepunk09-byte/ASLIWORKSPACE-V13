@@ -1212,7 +1212,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
         <div className="flex items-end justify-between">
           <div>
             <p className="text-[11px] font-bold uppercase tracking-widest text-slate-500">
-              {ws?.name ? `${String(ws.name).toUpperCase()} · LAPORAN TUGAS` : t("tasks_print_report_eyebrow", "WORKSPACE · LAPORAN TUGAS")}
+              {(ws?.brand_name || ws?.name) ? `${String(ws.brand_name || ws.name).toUpperCase()} · LAPORAN TUGAS` : t("tasks_print_report_eyebrow", "WORKSPACE · LAPORAN TUGAS")}
             </p>
             <h1 className="text-2xl font-extrabold text-slate-900">
               {t("tasks_print_report_title", "Laporan Tugas")} — {activeBoardName}{listPeriodLabel ? ` (${listPeriodLabel})` : ""}

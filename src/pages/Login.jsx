@@ -29,6 +29,7 @@ const loadAuthModule = () => import("../lib/auth");
 const loadPersistentMirror = () => import("../lib/persistentMirror");
 
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+const DEFAULT_PLATFORM_LOGIN_LOGO = "/assets/aistudio/Asset_1_2x_7df3eec2.png";
 const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
 
 function formatRelativeIndo(isoStr, t) {
@@ -247,6 +248,32 @@ export default function Login({ roomSlugOverride = null }) {
       active = false;
     };
   }, [targetRoomSlug]);
+
+  useEffect(() => {
+    const faviconHref =
+      brand?.login_branding?.favicon_url ||
+      brand?.platform_favicon_url ||
+      DEFAULT_LOGO;
+    if (typeof document === "undefined") return;
+    const iconLinks = document.querySelectorAll("link[rel='icon'], link[rel='shortcut icon']");
+    if (iconLinks.length > 0) {
+      iconLinks.forEach((lnk) => {
+        lnk.href = faviconHref;
+      });
+    } else {
+      const iconLink = document.createElement("link");
+      iconLink.rel = "icon";
+      iconLink.href = faviconHref;
+      document.head.appendChild(iconLink);
+    }
+    let appleTouchLink = document.querySelector("link[rel='apple-touch-icon']");
+    if (!appleTouchLink) {
+      appleTouchLink = document.createElement("link");
+      appleTouchLink.rel = "apple-touch-icon";
+      document.head.appendChild(appleTouchLink);
+    }
+    appleTouchLink.href = faviconHref;
+  }, [brand?.login_branding?.favicon_url, brand?.platform_favicon_url]);
 
   // Clear orphaned credentials when logged out cleanly
   useEffect(() => {
@@ -705,28 +732,34 @@ export default function Login({ roomSlugOverride = null }) {
       {/* Right Auth / Room Picker Panel */}
       <div className="flex w-full flex-col items-center justify-center px-3 py-6 sm:px-8 lg:w-[540px] lg:shrink-0 lg:overflow-y-auto scroll-thin">
         <div className="w-full max-w-[440px] space-y-6">
-          {/* Top Brand Bar (Clean Wordmark — Buat Room hanya muncul setelah Google Sign-In bagi akun yang belum punya room) */}
-          <div className="flex items-center justify-center gap-3">
+          {/* Top Brand Bar (Platform Wordmark Logo — configurable in Platform Owner Console) */}
+          <div className="flex items-center justify-center" data-testid="login-brand-bar">
             <img
-              src={resolveRoomLogo(brand?.logo_file_id)}
+              src={brand?.login_branding?.logo_url || DEFAULT_PLATFORM_LOGIN_LOGO}
               alt="aslispace"
               onError={(e) => {
-                e.currentTarget.src = DEFAULT_LOGO;
+                e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
               }}
-              className="h-10 w-10 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+              className="h-10 sm:h-11 w-auto max-w-[240px] object-contain shrink-0"
+              data-testid="login-platform-logo"
             />
-            <p className="truncate text-base font-extrabold tracking-tight text-ink">
-              {brand?.name || "aslispace"}
-            </p>
           </div>
 
           {/* Step 1: Google-Only Sign In */}
           {step === "signin" && (
             <div className="space-y-5 pt-2" data-testid="login-signin-step">
-              <div className="text-center">
-                <h1 className="text-3xl sm:text-[34px] font-extrabold tracking-tight text-ink leading-tight">
-                  {t("auth_login_title", "Selamat Datang Kembali")}
+              <div className="text-center space-y-1.5">
+                <h1
+                  className="text-3xl sm:text-[34px] font-extrabold tracking-tight text-ink leading-tight"
+                  data-testid="login-heading"
+                >
+                  {brand?.login_branding?.heading || t("auth_login_title", "Selamat Datang Kembali")}
                 </h1>
+                {Boolean(brand?.login_branding?.subtitle) && (
+                  <p className="text-xs sm:text-sm font-medium text-sub" data-testid="login-subtitle">
+                    {brand.login_branding.subtitle}
+                  </p>
+                )}
               </div>
 
               {loginAlert && (
@@ -797,23 +830,12 @@ export default function Login({ roomSlugOverride = null }) {
                 </div>
               )}
 
-              <div className="text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFallbackError("");
-                    setFallbackEmailModalOpen(true);
-                  }}
-                  data-testid="google-email-fallback-btn"
-                  className="text-xs font-semibold text-brand hover:underline cursor-pointer"
-                >
-                  {t("auth_fallback_link", "Muncul Error 403 / popup diblokir? Masuk menggunakan Email Google")}
-                </button>
-              </div>
-
-              <div className="flex items-center justify-center gap-2 pt-1 text-xs text-sub">
+              <div className="flex items-center justify-center gap-2 pt-1 text-xs text-sub" data-testid="login-footer-note">
                 <ShieldCheck size={15} className="text-emerald-600 shrink-0" />
-                <span>{t("auth_isolated_security_note", "Autentikasi Google terisolasi aman per workspace room.")}</span>
+                <span>
+                  {brand?.login_branding?.footer_note ||
+                    t("auth_isolated_security_note", "Autentikasi Google terisolasi aman per workspace room.")}
+                </span>
               </div>
             </div>
           )}
@@ -895,9 +917,11 @@ export default function Login({ roomSlugOverride = null }) {
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
                               <p className="truncate text-sm font-extrabold tracking-tight text-ink">
-                                {room.name || room.brand_name}
+                                {room.brand_name || room.name}
                               </p>
-                              <span className="text-xs font-sans text-sub">/w/{room.slug}</span>
+                              <span className="text-xs font-sans text-sub">
+                                {room.platform_handle || "@aslispace"} · /w/{room.slug}
+                              </span>
                               {room.status === "suspended" && (
                                 <span className="text-xs font-bold text-rose-600">· {t("auth_room_suspended_badge", "Suspended")}</span>
                               )}

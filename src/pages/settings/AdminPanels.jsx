@@ -1921,11 +1921,17 @@ export function WeeklyReportCard() {
 }
 
 export function WorkspaceBranding() {
-  const { ws, reloadWs, setSession, savePrefs, t: tr } = useApp();
+  const { me, ws, platformNotices, reloadWs, setSession, savePrefs, t: tr } = useApp();
+  const isSuperAdmin = me?.role === "super_admin";
+  const globalFaviconUrl =
+    platformNotices?.login_branding?.favicon_url ||
+    "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
   const formatOrgLevels = (val) => Array.isArray(val) ? val.join(", ") : String(val || "");
+  const resolvedWsName = ws?.brand_name || ws?.name || "";
+  const resolvedPlatformHandle = ws?.platform_handle || "@aslispace";
   const [f, setF] = useState({
-    brand_name: ws?.brand_name || ws?.name || "",
-    name: ws?.name || "",
+    brand_name: resolvedWsName,
+    name: resolvedWsName,
     tagline: ws?.tagline || "",
     description: ws?.description || "",
     org_levels: formatOrgLevels(ws?.org_levels)
@@ -1947,9 +1953,10 @@ export function WorkspaceBranding() {
   const [savingLoginTexts, setSavingLoginTexts] = useState(false);
 
   useEffect(() => {
+    const nextWsName = ws?.brand_name || ws?.name || "";
     setF({
-      brand_name: ws?.brand_name || ws?.name || "",
-      name: ws?.name || "",
+      brand_name: nextWsName,
+      name: nextWsName,
       tagline: ws?.tagline || "",
       description: ws?.description || "",
       org_levels: formatOrgLevels(ws?.org_levels)
@@ -1974,15 +1981,25 @@ export function WorkspaceBranding() {
   };
 
   const saveAllWorkspaceAndLogin = async () => {
+    const cleanWsName = String(f.brand_name || f.name || "").trim();
+    if (isSuperAdmin && !cleanWsName) {
+      toast.error(tr("admin_branding_err_name_required", "Nama Workspace tidak boleh kosong."));
+      return;
+    }
     setSavingLoginTexts(true);
     try {
       const mergedCopy = computeMergedCopywriting(loginTexts);
       const payload = {
-        ...f,
-        name: f.name || f.brand_name,
-        brand_name: f.brand_name || f.name,
+        tagline: f.tagline,
+        description: f.description,
         org_levels: String(f.org_levels || "").split(",").map((x) => x.trim()).filter(Boolean),
         custom_copywriting: mergedCopy,
+        ...(isSuperAdmin
+          ? {
+              name: cleanWsName,
+              brand_name: cleanWsName,
+            }
+          : {}),
       };
       const { data } = await api.patch("/workspace", payload);
       if (data && typeof data === "object") {
@@ -2039,22 +2056,6 @@ export function WorkspaceBranding() {
       toast.error(errMsg(er, tr("admin_branding_logo_err", "Gagal mengupload logo workspace")));
     }
   };
-  const favicon = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      const up = await uploadFile(file, {
-        skipCompress: /\.(ico|svg)$/i.test(file.name || "") || file.size < 300 * 1024,
-        maxDim: 512,
-        quality: 0.95,
-      });
-      await api.patch("/workspace", { favicon_file_id: up.id });
-      toast.success(tr("admin_branding_favicon_success", "Icon website berhasil diperbarui!"));
-      reloadWs();
-    } catch (er) {
-      toast.error(errMsg(er, tr("admin_branding_favicon_err", "Gagal mengupload favicon website")));
-    }
-  };
   const loginImg = async (e) => {
     const fl = e.target.files[0];
     if (!fl) return;
@@ -2079,7 +2080,7 @@ export function WorkspaceBranding() {
         <Logo ws={ws} size={56} />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-bold">{tr("admin_branding_logo_title", "Foto Profil / Logo Workspace")}</p>
-          <p className="text-xs text-sub">{tr("admin_branding_logo_desc", "Tampil di header sidebar, login, dan seluruh aslispace.")}</p>
+          <p className="text-xs text-sub">{tr("admin_branding_logo_desc", "Tampil di header sidebar dan identitas room workspace ini.")}</p>
           <div className="mt-2 flex items-center gap-3">
             <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
               {tr("admin_branding_logo_change_btn", "Ubah Foto Profil Workspace")}
@@ -2094,51 +2095,32 @@ export function WorkspaceBranding() {
         </div>
       </div>
 
-      {/* Favicon (Icon Tab Website) Setting */}
+      {/* Favicon (Icon Tab Browser Global - Locked to Superpower Admin in Platform Console) */}
       <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border bg-surface2/50 p-4" data-testid="favicon-setting">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl border bg-surface p-2 shadow-xs">
-          {ws?.favicon_file_id ? (
-            <img
-              src={`/api/files/${ws.favicon_file_id}`}
-              alt="Favicon preview"
-              className="h-10 w-10 object-contain rounded-lg"
-              data-testid="favicon-preview"
-            />
-          ) : (
-            <img
-              src={ws?.logo_file_id && ws.logo_file_id !== "default_workspace_logo" ? `/api/files/${ws.logo_file_id}` : "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png"}
-              alt="Default icon"
-              className="h-10 w-10 object-contain rounded-lg"
-              data-testid="favicon-preview-default"
-            />
-          )}
+          <img
+            src={globalFaviconUrl}
+            alt="Global platform favicon"
+            onError={(e) => {
+              e.currentTarget.src = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+            }}
+            className="h-10 w-10 object-contain rounded-lg"
+            data-testid="favicon-preview"
+          />
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-bold">{tr("admin_branding_favicon_title", "Icon Website")}</p>
-            <span className="rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 px-2 py-0.5 text-[10px] font-bold">
-              {tr("admin_branding_favicon_badge", "Browser Tab & PWA")}
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm font-bold">{tr("admin_branding_favicon_title", "Icon Website (Browser Tab)")}</p>
+            <span className="rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-2.5 py-0.5 text-[10px] font-bold">
+              {tr("admin_branding_favicon_locked_badge", "Dikunci · Hanya Superpower Admin (Platform Console)")}
             </span>
           </div>
-          <p className="text-xs text-sub mt-0.5">
-            {tr("admin_branding_favicon_desc", "Icon kecil yang muncul di tab browser, bookmark bar, dan shortcut home screen aplikasi. Format disarankan: PNG, SVG, atau ICO.")}
-          </p>
-          <div className="mt-2 flex items-center gap-3">
-            <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
-              {tr("admin_branding_favicon_change_btn", "Ubah Icon Website")}
-              <input type="file" accept="image/*,.ico,.svg" hidden onChange={favicon} data-testid="favicon-upload-input" />
-            </label>
-            {ws.favicon_file_id && (
-              <button
-                type="button"
-                onClick={() => run(() => api.patch("/workspace", { favicon_file_id: null }), tr("admin_branding_favicon_reset_msg", "Favicon kustom dihapus, memakai logo default")).then(reloadWs)}
-                className="text-xs text-sub hover:underline"
-                data-testid="favicon-reset-btn"
-              >
-                {tr("admin_branding_favicon_reset_btn", "Gunakan Logo Workspace")}
-              </button>
+          <p className="text-xs text-sub mt-1">
+            {tr(
+              "admin_branding_favicon_locked_desc",
+              "Meskipun setiap room dapat mengatur Foto Profil / Logo Workspace masing-masing, icon tab browser bersifat global platform dan hanya dapat diatur oleh Superpower Admin di Platform Owner Console."
             )}
-          </div>
+          </p>
         </div>
       </div>
 
@@ -2170,21 +2152,45 @@ export function WorkspaceBranding() {
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-semibold text-sub">
           <span className="flex items-center justify-between gap-2">
-            <span>{tr("admin_branding_app_name_label", "Nama Aplikasi")}</span>
+            <span>{tr("admin_branding_field_name", "Nama Workspace")}</span>
+            {!isSuperAdmin && (
+              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sub">
+                <Lock size={11} /> {tr("admin_branding_super_admin_only_badge", "Khusus Super Admin")}
+              </span>
+            )}
+          </span>
+          <input
+            value={f.brand_name || ""}
+            readOnly={!isSuperAdmin}
+            disabled={!isSuperAdmin}
+            onChange={(e) => setF({ ...f, brand_name: e.target.value, name: e.target.value })}
+            placeholder="Contoh: ASLI GROUP"
+            className={`${inp} mt-1 w-full font-bold ${!isSuperAdmin ? "bg-surface2/90 text-ink/75 cursor-not-allowed" : ""}`}
+            data-testid="ws-name-input"
+          />
+          <span className="mt-1 block text-[11px] font-normal text-sub">
+            {tr("admin_branding_field_name_hint", "Tampil di header sidebar & halaman masuk. Dapat disesuaikan oleh Super Admin.")}
+          </span>
+        </label>
+        <label className="text-xs font-semibold text-sub">
+          <span className="flex items-center justify-between gap-2">
+            <span>{tr("admin_branding_app_name_label", "Sub-identitas Sidebar")}</span>
             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sub">
               <Lock size={11} /> {tr("admin_branding_locked_badge", "Terkunci")}
             </span>
           </span>
           <input
-            value="aslispace"
+            value={resolvedPlatformHandle}
             readOnly
             disabled
             className={`${inp} mt-1 w-full bg-surface2/90 font-extrabold text-ink/80 cursor-not-allowed`}
             data-testid="ws-app-name-locked"
           />
+          <span className="mt-1 block text-[11px] font-normal text-sub">
+            {tr("admin_branding_platform_handle_hint", "Tetap — hanya dapat diubah oleh Superpower Admin melalui Platform Console.")}
+          </span>
         </label>
         {[
-          ["name", tr("admin_branding_field_name", "Nama Workspace")],
           ["tagline", tr("admin_branding_field_tagline", "Tagline")],
           ["description", tr("admin_branding_field_desc", "Deskripsi")],
           ["org_levels", tr("admin_branding_field_org_levels", "Level Organisasi")],

@@ -175,10 +175,10 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         {!compact && (
           <div className="min-w-0 flex-1">
             <p className="truncate text-[15px] font-extrabold tracking-tight" data-testid="workspace-brand">
-              {ws?.brand_name || "ASLI"}
+              {ws?.brand_name || ws?.name || "ASLI"}
             </p>
             <p className="truncate text-xs text-sub" data-testid="workspace-name">
-              {ws?.name}
+              {ws?.platform_handle || "@aslispace"}
               {isDemo && t("nav_demo_suffix", " · Demo")}
             </p>
           </div>
@@ -452,7 +452,7 @@ function MobileNav({ openSearch }) {
 
   const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
   const currentNav = orderedNav.find((n) => (n.to === "/" ? strippedPath === "/" : strippedPath.startsWith(n.to)));
-  const activeTitle = currentNav ? t(`nav_${currentNav.id}`, currentNav.label) : (ws?.brand_name || "ASLI");
+  const activeTitle = currentNav ? t(`nav_${currentNav.id}`, currentNav.label) : (ws?.brand_name || ws?.name || "ASLI");
 
   const marketplaceOn = ws?.marketplace_enabled !== false;
   const collabItems = orderedNav.filter(
@@ -476,7 +476,7 @@ function MobileNav({ openSearch }) {
           <Logo size={26} ws={ws} />
           <div className="min-w-0">
             <span className="block truncate text-[13px] font-extrabold tracking-tight text-ink leading-snug">
-              {ws?.brand_name || "ASLI"}
+              {ws?.brand_name || ws?.name || "ASLI"}
             </span>
             <span className="block truncate text-[10.5px] font-medium text-sub leading-snug">
               {activeTitle}

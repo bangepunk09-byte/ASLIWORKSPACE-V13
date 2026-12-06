@@ -406,6 +406,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
   const [mentionIndex, setMentionIndex] = useState(0);
   const [slashCmds, setSlashCmds] = useState([]);
   const [slashIndex, setSlashIndex] = useState(0);
+  const [slashDismissed, setSlashDismissed] = useState(false);
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
   const [mobileTab, setMobileTab] = useState("actions");
   const [inputFocused, setInputFocused] = useState(false);
@@ -857,7 +858,11 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
         ...filteredMembers,
       ].slice(0, 6)
     : filteredMembers;
-  const slashPrefix = circleMode && text.startsWith("/") && !text.slice(1).includes(" ") ? text.toLowerCase() : null;
+  useEffect(() => {
+    setSlashDismissed(false);
+  }, [text]);
+
+  const slashPrefix = !slashDismissed && circleMode && text.startsWith("/") && !text.slice(1).includes(" ") ? text.toLowerCase() : null;
   const matchingSlash = slashPrefix !== null
     ? slashCmds.filter((c) => c.command.startsWith(slashPrefix) || c.title.toLowerCase().includes(slashPrefix.slice(1))).slice(0, 8)
     : [];
@@ -896,6 +901,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setMq(null);
         return;
       }
@@ -904,8 +910,10 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
       if (e.key === "ArrowDown") { e.preventDefault(); setSlashIndex((i) => (i + 1) % matchingSlash.length); return; }
       if (e.key === "ArrowUp") { e.preventDefault(); setSlashIndex((i) => (i - 1 + matchingSlash.length) % matchingSlash.length); return; }
       if (e.key === "Tab") { e.preventDefault(); pickSlashCommand(matchingSlash[slashIndex % matchingSlash.length]); return; }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setSlashDismissed(true); return; }
     }
     if (smartLinkPrompt.handleSmartKeyDown(e)) {
+      if (e.key === "Escape") e.stopPropagation();
       return;
     }
     if (e.key === "Enter" && !e.shiftKey && !isTouch && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); }

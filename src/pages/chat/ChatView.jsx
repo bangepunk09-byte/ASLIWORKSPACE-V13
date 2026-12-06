@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Search, PanelRight, BellOff, Bell, X, Pin, FileText, CheckSquare, UserPlus, MailPlus, Lock, LogOut, Archive, Trash2, Shield, MapPin, ShieldCheck, Sparkles, Check, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../../lib/api";
@@ -597,6 +597,8 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
   const dragDepthRef = useRef(0);
   const [dragActive, setDragActive] = useState(false);
   const navigate = useNavigate();
+  const { slug } = useParams();
+  const messagesBasePath = slug ? `/w/${slug}/messages` : "/messages";
   const [searchParams] = useSearchParams();
 
   const scrollToBottomInstant = useCallback(() => {
@@ -615,6 +617,48 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     setResults([]);
     setTyping({});
   }, [cid]);
+
+  useEffect(() => {
+    if (!cid) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape" || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) {
+        return;
+      }
+      if (poll || approvalOpen || Boolean(taskFrom) || featureHubOpen || mobilePanel) {
+        return;
+      }
+      const hasBlockingOverlay = Boolean(
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper], [data-testid="image-lightbox-modal"], [data-testid="conversation-context-menu"], [data-testid="notification-rail-btn"][aria-expanded="true"]'
+        )
+      );
+      if (hasBlockingOverlay) {
+        return;
+      }
+      if (search !== null) {
+        e.preventDefault();
+        setSearch(null);
+        return;
+      }
+      if (panel) {
+        e.preventDefault();
+        setPanel(false);
+        return;
+      }
+      if (reply) {
+        e.preventDefault();
+        setReply(null);
+        return;
+      }
+      e.preventDefault();
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      navigate(messagesBasePath);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [cid, poll, approvalOpen, taskFrom, featureHubOpen, mobilePanel, search, panel, reply, navigate, messagesBasePath]);
 
   useEffect(() => {
     if (!dragActive) return undefined;
@@ -1226,7 +1270,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
           </div>
         )}
         <header className="flex h-14 sm:h-16 shrink-0 items-center gap-1.5 sm:gap-2 border-b bg-surface px-1.5 sm:px-4 pt-safe select-none">
-          <button onClick={() => navigate("/messages")} className="btn-ghost flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center lg:hidden" aria-label={tr("common_back", "Kembali")} data-testid="chat-back-btn"><ArrowLeft size={20} /></button>
+          <button onClick={() => navigate(messagesBasePath)} className="btn-ghost flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center lg:hidden" aria-label={tr("common_back", "Kembali")} data-testid="chat-back-btn"><ArrowLeft size={20} /></button>
           <button onClick={openPanel} className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 text-left">
             {other ? <Avatar user={other} size={36} /> : <GroupIcon c={activeConv} size={36} />}
             <span className="min-w-0 flex-1">

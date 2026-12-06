@@ -312,6 +312,7 @@ export function AppProvider({ children }) {
     announcements: [],
     maintenance: { enabled: false, scope: null, message: "" },
     ads: [],
+    login_branding: null,
   });
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState([]);
   const dismissPlatformAnnouncement = useCallback((id) => {
@@ -768,6 +769,7 @@ export function AppProvider({ children }) {
             ads: Array.isArray(bootData.platform_notices.ads)
               ? bootData.platform_notices.ads
               : prev.ads || [],
+            login_branding: bootData.platform_notices.login_branding || prev.login_branding || null,
           }));
         }
         recordBootstrapDashboardData(currentUid, bootData);
@@ -853,6 +855,7 @@ export function AppProvider({ children }) {
           ads: Array.isArray(data.platform_notices.ads)
             ? data.platform_notices.ads
             : prev.ads || [],
+          login_branding: data.platform_notices.login_branding || prev.login_branding || null,
         }));
       }
       scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs", rid), mergedPrefs);
@@ -1182,23 +1185,24 @@ export function AppProvider({ children }) {
     }
   }, [ws?.notification_sound_config]);
 
-  // Synchronize browser tab Favicon dynamically with Workspace Favicon / Logo
+  // Synchronize browser tab Favicon dynamically with Global Platform Favicon (controlled exclusively by Superpower Admin in Platform Console)
   useEffect(() => {
-    const faviconFileId = ws?.favicon_file_id || ws?.logo_file_id;
-    const faviconHref = faviconFileId
-      ? (faviconFileId === "default_workspace_logo" ? "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png" : fileUrl(faviconFileId))
-      : "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
-    
-    // Update or create standard icon link
-    let iconLink = document.querySelector("link[rel='icon']");
-    if (!iconLink) {
-      iconLink = document.createElement("link");
+    const faviconHref =
+      platformNotices?.login_branding?.favicon_url ||
+      "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+
+    const iconLinks = document.querySelectorAll("link[rel='icon'], link[rel='shortcut icon']");
+    if (iconLinks.length > 0) {
+      iconLinks.forEach((lnk) => {
+        lnk.href = faviconHref;
+      });
+    } else {
+      const iconLink = document.createElement("link");
       iconLink.rel = "icon";
+      iconLink.href = faviconHref;
       document.head.appendChild(iconLink);
     }
-    iconLink.href = faviconHref;
 
-    // Update or create Apple touch icon link
     let appleTouchLink = document.querySelector("link[rel='apple-touch-icon']");
     if (!appleTouchLink) {
       appleTouchLink = document.createElement("link");
@@ -1206,7 +1210,7 @@ export function AppProvider({ children }) {
       document.head.appendChild(appleTouchLink);
     }
     appleTouchLink.href = faviconHref;
-  }, [ws?.favicon_file_id, ws?.logo_file_id]);
+  }, [platformNotices?.login_branding?.favicon_url]);
 
   useEffect(() => {
     const effectiveMode = prefs?.theme_mode || ws?.theme?.default_mode || "light";
@@ -1641,6 +1645,12 @@ export function AppProvider({ children }) {
           setPlatformNotices((prev) => ({
             ...prev,
             ads: Array.isArray(evt.data) ? evt.data : [],
+          }));
+        }
+        if (evt.type === "platform:branding") {
+          setPlatformNotices((prev) => ({
+            ...prev,
+            login_branding: evt.data || prev.login_branding || null,
           }));
         }
         if (evt.type === "user:force_logout") {

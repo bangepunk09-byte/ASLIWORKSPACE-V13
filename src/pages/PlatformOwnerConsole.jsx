@@ -78,6 +78,7 @@ const SIDEBAR_GROUPS = [
     items: [
       { id: "rooms", key: "admin_owner_tab_rooms", label: "Overview & Rooms", icon: Layers },
       { id: "users", key: "admin_owner_tab_users", label: "Direktori Pengguna", icon: Users },
+      { id: "branding", key: "admin_owner_tab_branding", label: "Branding Login & Icon", icon: Sliders },
       { id: "broadcast", key: "admin_owner_tab_broadcast", label: "Siaran & Maintenance", icon: Megaphone },
     ],
   },
@@ -463,6 +464,7 @@ export default function PlatformOwnerConsole() {
   const [inspectLoading, setInspectLoading] = useState(false);
   const [inspectData, setInspectData] = useState(null);
   const [inspectDraft, setInspectDraft] = useState({
+    platform_handle: "@aslispace",
     max_members_override: "",
     storage_mb_override: "",
     expires_at: "",
@@ -507,6 +509,20 @@ export default function PlatformOwnerConsole() {
   const [adIsActive, setAdIsActive] = useState(true);
   const [adUploading, setAdUploading] = useState(false);
   const adFileInputRef = useRef(null);
+
+  // Platform Login Branding & Global Browser Icon (Superpower Admin only)
+  const DEFAULT_PLATFORM_LOGIN_LOGO = "/assets/aistudio/Asset_1_2x_7df3eec2.png";
+  const DEFAULT_PLATFORM_FAVICON = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+  const [loginLogoUrl, setLoginLogoUrl] = useState(DEFAULT_PLATFORM_LOGIN_LOGO);
+  const [loginLogoFileId, setLoginLogoFileId] = useState(null);
+  const [globalFaviconUrl, setGlobalFaviconUrl] = useState(DEFAULT_PLATFORM_FAVICON);
+  const [globalFaviconFileId, setGlobalFaviconFileId] = useState(null);
+  const [loginHeading, setLoginHeading] = useState("Selamat Datang Kembali");
+  const [loginSubtitle, setLoginSubtitle] = useState("");
+  const [loginFooterNote, setLoginFooterNote] = useState("Autentikasi Google terisolasi aman per workspace room.");
+  const [brandingUploadingSlot, setBrandingUploadingSlot] = useState("");
+  const loginLogoInputRef = useRef(null);
+  const globalFaviconInputRef = useRef(null);
 
   // Security & Audit Logs state
   const [auditCatFilter, setAuditCatFilter] = useState("all");
@@ -696,6 +712,17 @@ export default function PlatformOwnerConsole() {
             setGlobalMaintEnabled(Boolean(res.data.maintenance.enabled));
             setGlobalMaintMessage(res.data.maintenance.message || "");
           }
+          if (res.data?.login_branding) {
+            setLoginLogoUrl(res.data.login_branding.logo_url || DEFAULT_PLATFORM_LOGIN_LOGO);
+            setLoginLogoFileId(res.data.login_branding.logo_file_id || null);
+            setGlobalFaviconUrl(res.data.login_branding.favicon_url || DEFAULT_PLATFORM_FAVICON);
+            setGlobalFaviconFileId(res.data.login_branding.favicon_file_id || null);
+            setLoginHeading(res.data.login_branding.heading || "Selamat Datang Kembali");
+            setLoginSubtitle(res.data.login_branding.subtitle || "");
+            setLoginFooterNote(
+              res.data.login_branding.footer_note || "Autentikasi Google terisolasi aman per workspace room."
+            );
+          }
           if (Array.isArray(res.data?.audit_logs)) {
             setAuditLogs(res.data.audit_logs);
           }
@@ -828,6 +855,7 @@ export default function PlatformOwnerConsole() {
         const m = res.data?.meta || {};
         const mods = res.data?.modules || {};
         setInspectDraft({
+          platform_handle: m.platform_handle || "@aslispace",
           max_members_override: m.max_members_override ? String(m.max_members_override) : "",
           storage_mb_override: m.storage_mb_override ? String(m.storage_mb_override) : "",
           expires_at: m.expires_at ? String(m.expires_at).slice(0, 10) : "",
@@ -856,6 +884,9 @@ export default function PlatformOwnerConsole() {
     setBusyAction(`inspect_save_${inspectSlug}`);
     try {
       const payload = {
+        ...(isSuperpowerAdmin
+          ? { platform_handle: inspectDraft.platform_handle.trim() || "@aslispace" }
+          : {}),
         max_members_override: inspectDraft.max_members_override.trim()
           ? Number(inspectDraft.max_members_override)
           : null,
@@ -878,6 +909,10 @@ export default function PlatformOwnerConsole() {
       });
       if (res.data?.inspected) {
         setInspectData(res.data.inspected);
+        setInspectDraft((prev) => ({
+          ...prev,
+          platform_handle: res.data.inspected?.meta?.platform_handle || prev.platform_handle,
+        }));
       }
       toast.success(`Konfigurasi room "${inspectSlug}" berhasil disimpan!`);
       await loadDashboard(ownerToken, { silent: true });
@@ -1024,6 +1059,95 @@ export default function PlatformOwnerConsole() {
       toast.success("Pengumuman dihapus.");
     } catch (err) {
       toast.error(errMsg(err, "Gagal menghapus pengumuman."));
+    } finally {
+      setBusyAction("");
+    }
+  };
+
+  const handleUploadPlatformBrandingAsset = async (slot, e) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = "";
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Ukuran file maksimal 5 MB.");
+      return;
+    }
+    setBrandingUploadingSlot(slot);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.post(`/platform-owner/login-branding/upload?slot=${encodeURIComponent(slot)}`, fd, {
+        headers: { ...ownerHeaders(), "Content-Type": "multipart/form-data" },
+      });
+      if (res.data?.url) {
+        if (slot === "favicon") {
+          setGlobalFaviconUrl(res.data.url);
+          setGlobalFaviconFileId(res.data.id || null);
+          toast.success("Icon browser global berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else {
+          setLoginLogoUrl(res.data.url);
+          setLoginLogoFileId(res.data.id || null);
+          toast.success("Logo halaman login berhasil diunggah. Klik Simpan untuk menerapkan.");
+        }
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mengunggah aset branding platform."));
+    } finally {
+      setBrandingUploadingSlot("");
+    }
+  };
+
+  const handleSavePlatformLoginBranding = async (e) => {
+    e.preventDefault();
+    if (!loginHeading.trim()) {
+      toast.error("Judul halaman login wajib diisi.");
+      return;
+    }
+    if (!loginFooterNote.trim()) {
+      toast.error("Catatan footer login wajib diisi.");
+      return;
+    }
+    setBusyAction("save_login_branding");
+    try {
+      const res = await api.put(
+        "/platform-owner/login-branding",
+        {
+          logo_url: loginLogoUrl.trim() || DEFAULT_PLATFORM_LOGIN_LOGO,
+          logo_file_id: loginLogoFileId || null,
+          favicon_url: globalFaviconUrl.trim() || DEFAULT_PLATFORM_FAVICON,
+          favicon_file_id: globalFaviconFileId || null,
+          heading: loginHeading.trim(),
+          subtitle: loginSubtitle.trim(),
+          footer_note: loginFooterNote.trim(),
+        },
+        { headers: ownerHeaders() }
+      );
+      if (res.data?.login_branding) {
+        const b = res.data.login_branding;
+        setLoginLogoUrl(b.logo_url || DEFAULT_PLATFORM_LOGIN_LOGO);
+        setLoginLogoFileId(b.logo_file_id || null);
+        setGlobalFaviconUrl(b.favicon_url || DEFAULT_PLATFORM_FAVICON);
+        setGlobalFaviconFileId(b.favicon_file_id || null);
+        setLoginHeading(b.heading || "Selamat Datang Kembali");
+        setLoginSubtitle(b.subtitle || "");
+        setLoginFooterNote(b.footer_note || "Autentikasi Google terisolasi aman per workspace room.");
+        setData((prev) => (prev ? { ...prev, login_branding: b } : prev));
+        if (typeof document !== "undefined" && b.favicon_url) {
+          ["icon", "shortcut icon", "apple-touch-icon"].forEach((rel) => {
+            let link = document.querySelector(`link[rel='${rel}']`);
+            if (!link) {
+              link = document.createElement("link");
+              link.rel = rel;
+              document.head.appendChild(link);
+            }
+            link.href = b.favicon_url;
+          });
+        }
+      }
+      toast.success("Branding halaman login & icon browser global berhasil disimpan!");
+      await loadDashboard(ownerToken, { silent: true });
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal menyimpan branding login & icon browser."));
     } finally {
       setBusyAction("");
     }
@@ -1940,7 +2064,10 @@ export default function PlatformOwnerConsole() {
                           >
                             <div className="min-w-0 space-y-1.5">
                               <div className="flex flex-wrap items-center gap-2.5">
-                                <span className="text-sm font-extrabold text-ink">{room.name}</span>
+                                <span className="text-sm font-extrabold text-ink">{room.brand_name || room.name}</span>
+                                <span className="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-bold text-sub">
+                                  {room.platform_handle || "@aslispace"}
+                                </span>
                                 <span className="text-xs font-medium text-sub font-mono">/w/{room.slug}</span>
                                 <span
                                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -2226,6 +2353,295 @@ export default function PlatformOwnerConsole() {
                     </div>
                   )}
                 </section>
+              )}
+
+              {/* TAB 2B: Branding Halaman Login & Icon Browser Global (Superpower Admin Only) */}
+              {activeTab === "branding" && (
+                <div className="space-y-6" data-testid="owner-branding-section">
+                  {!isSuperpowerAdmin ? (
+                    <section className="rounded-3xl border border-rose-200 bg-rose-50/70 p-6 text-center space-y-2">
+                      <Lock size={20} className="mx-auto text-rose-600" />
+                      <h2 className="text-sm font-extrabold text-rose-900">Akses Khusus Superpower Admin</h2>
+                      <p className="text-xs text-rose-700">
+                        Pengaturan logo halaman login, teks sambutan login, dan icon tab browser (favicon) global hanya dapat diatur oleh Superpower Admin.
+                      </p>
+                    </section>
+                  ) : (
+                    <form onSubmit={handleSavePlatformLoginBranding} className="space-y-6">
+                      <section className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface p-5 sm:p-6 shadow-2xs space-y-5">
+                        <div className="flex flex-wrap items-start justify-between gap-3">
+                          <div className="flex items-start gap-3">
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-brand dark:bg-rose-950/40">
+                              <Sliders size={18} />
+                            </span>
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h2 className="text-base font-extrabold text-ink">
+                                  Branding Halaman Login & Icon Browser Global
+                                </h2>
+                                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-brand">
+                                  Superpower Admin Only
+                                </span>
+                              </div>
+                              <p className="text-xs text-sub mt-0.5">
+                                Atur logo utama & teks pada kartu login seluruh workspace, serta icon tab browser (favicon) global yang dikunci dari pengaturan per-room.
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-5 lg:grid-cols-12">
+                          {/* Left Column: Controls */}
+                          <div className="lg:col-span-7 space-y-4">
+                            {/* 1. Logo Halaman Login */}
+                            <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                  <p className="text-xs font-extrabold text-ink">1. Logo Header Halaman Login</p>
+                                  <p className="text-[11px] text-sub">
+                                    Tampil di bagian atas kartu login (menggantikan blok logo bulat workspace).
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    ref={loginLogoInputRef}
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/gif"
+                                    onChange={(e) => handleUploadPlatformBrandingAsset("logo", e)}
+                                    className="hidden"
+                                    data-testid="owner-login-logo-file-input"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={brandingUploadingSlot === "logo"}
+                                    onClick={() => loginLogoInputRef.current?.click()}
+                                    data-testid="owner-login-logo-upload-btn"
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[11px] font-bold text-white hover:bg-brand-hover cursor-pointer"
+                                  >
+                                    <Upload size={12} />
+                                    {brandingUploadingSlot === "logo" ? "Mengunggah..." : "Unggah Logo Login"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLoginLogoUrl(DEFAULT_PLATFORM_LOGIN_LOGO);
+                                      setLoginLogoFileId(null);
+                                    }}
+                                    data-testid="owner-login-logo-reset-btn"
+                                    className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer"
+                                  >
+                                    <RotateCcw size={12} /> Default Aslispace
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <div className="flex h-12 w-36 shrink-0 items-center justify-center rounded-xl border border-border bg-white px-3 py-1.5 shadow-2xs">
+                                  <img
+                                    src={loginLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO}
+                                    alt="Preview Logo Login"
+                                    onError={(e) => {
+                                      e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
+                                    }}
+                                    className="max-h-8 w-auto object-contain"
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={loginLogoUrl}
+                                  onChange={(e) => setLoginLogoUrl(e.target.value)}
+                                  placeholder="/assets/aistudio/Asset_1_2x_7df3eec2.png"
+                                  data-testid="owner-login-logo-input"
+                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                />
+                              </div>
+                            </div>
+
+                            {/* 2. Icon Browser / Favicon Global */}
+                            <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                  <div className="flex items-center gap-2">
+                                    <p className="text-xs font-extrabold text-ink">
+                                      2. Icon Browser / Favicon Global (Tab Browser)
+                                    </p>
+                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                      Dikunci untuk Room Admin
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-sub">
+                                    Walaupun masing-masing room bisa custom logo room, icon tab browser hanya dapat diatur oleh Superpower Admin di sini.
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    ref={globalFaviconInputRef}
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/gif,image/x-icon,.ico"
+                                    onChange={(e) => handleUploadPlatformBrandingAsset("favicon", e)}
+                                    className="hidden"
+                                    data-testid="owner-favicon-file-input"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={brandingUploadingSlot === "favicon"}
+                                    onClick={() => globalFaviconInputRef.current?.click()}
+                                    data-testid="owner-favicon-upload-btn"
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[11px] font-bold text-white hover:bg-brand-hover cursor-pointer"
+                                  >
+                                    <Upload size={12} />
+                                    {brandingUploadingSlot === "favicon" ? "Mengunggah..." : "Unggah Icon Browser"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setGlobalFaviconUrl(DEFAULT_PLATFORM_FAVICON);
+                                      setGlobalFaviconFileId(null);
+                                    }}
+                                    data-testid="owner-favicon-reset-btn"
+                                    className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer"
+                                  >
+                                    <RotateCcw size={12} /> Default Icon
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-white p-2 shadow-2xs">
+                                  <img
+                                    src={globalFaviconUrl || DEFAULT_PLATFORM_FAVICON}
+                                    alt="Preview Favicon Global"
+                                    onError={(e) => {
+                                      e.currentTarget.src = DEFAULT_PLATFORM_FAVICON;
+                                    }}
+                                    className="h-8 w-8 rounded-md object-contain"
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={globalFaviconUrl}
+                                  onChange={(e) => setGlobalFaviconUrl(e.target.value)}
+                                  placeholder="/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png"
+                                  data-testid="owner-favicon-input"
+                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                />
+                              </div>
+                            </div>
+
+                            {/* 3. Teks & Tulisan Halaman Login */}
+                            <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
+                              <p className="text-xs font-extrabold text-ink">3. Teks Kartu Halaman Login</p>
+                              <div className="grid gap-3 sm:grid-cols-2">
+                                <label className="block text-xs font-semibold text-sub">
+                                  Judul Sambutan Login *
+                                  <input
+                                    type="text"
+                                    required
+                                    value={loginHeading}
+                                    onChange={(e) => setLoginHeading(e.target.value)}
+                                    placeholder="Selamat Datang Kembali"
+                                    data-testid="owner-login-heading-input"
+                                    className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink focus:border-brand"
+                                  />
+                                </label>
+                                <label className="block text-xs font-semibold text-sub">
+                                  Subjudul Login (Opsional)
+                                  <input
+                                    type="text"
+                                    value={loginSubtitle}
+                                    onChange={(e) => setLoginSubtitle(e.target.value)}
+                                    placeholder="Kosongkan jika tidak diperlukan"
+                                    data-testid="owner-login-subtitle-input"
+                                    className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink focus:border-brand"
+                                  />
+                                </label>
+                              </div>
+                              <label className="block text-xs font-semibold text-sub">
+                                Catatan Footer Kartu Login *
+                                <input
+                                  type="text"
+                                  required
+                                  value={loginFooterNote}
+                                  onChange={(e) => setLoginFooterNote(e.target.value)}
+                                  placeholder="Autentikasi Google terisolasi aman per workspace room."
+                                  data-testid="owner-login-footer-input"
+                                  className="mt-1 h-10 w-full rounded-full border border-border bg-surface px-4 text-xs font-medium text-ink focus:border-brand"
+                                />
+                              </label>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+                              <button
+                                type="submit"
+                                disabled={busyAction === "save_login_branding"}
+                                data-testid="owner-save-login-branding-btn"
+                                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-full bg-brand px-6 text-xs font-bold text-white hover:bg-brand-hover cursor-pointer shadow-xs"
+                              >
+                                <Check size={14} />
+                                {busyAction === "save_login_branding"
+                                  ? "Menyimpan..."
+                                  : "Simpan Branding Login & Icon Browser"}
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Right Column: Live Preview */}
+                          <div className="lg:col-span-5 flex flex-col justify-between rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface2/50 p-4 sm:p-5 space-y-4">
+                            <div>
+                              <span className="text-[11px] font-extrabold uppercase tracking-wider text-sub">
+                                Live Preview (Tab Browser & Kartu Login)
+                              </span>
+                              {/* Browser Tab Bar Mockup */}
+                              <div className="mt-2.5 rounded-2xl bg-slate-900 p-2.5 text-white shadow-sm">
+                                <div className="inline-flex items-center gap-2 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold">
+                                  <img
+                                    src={globalFaviconUrl || DEFAULT_PLATFORM_FAVICON}
+                                    alt="Tab Icon"
+                                    onError={(e) => {
+                                      e.currentTarget.src = DEFAULT_PLATFORM_FAVICON;
+                                    }}
+                                    className="h-4 w-4 rounded-xs object-contain"
+                                  />
+                                  <span className="truncate max-w-[140px]">aslispace</span>
+                                  <X size={11} className="text-slate-400 ml-1" />
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Login Card Mockup */}
+                            <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm space-y-4">
+                              <div className="flex justify-center">
+                                <img
+                                  src={loginLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO}
+                                  alt="Logo Login Preview"
+                                  onError={(e) => {
+                                    e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
+                                  }}
+                                  className="h-9 w-auto max-w-[210px] object-contain"
+                                />
+                              </div>
+                              <div>
+                                <h3 className="text-lg font-extrabold text-slate-900">
+                                  {loginHeading || "Selamat Datang Kembali"}
+                                </h3>
+                                {loginSubtitle && (
+                                  <p className="mt-1 text-xs text-slate-500">{loginSubtitle}</p>
+                                )}
+                              </div>
+                              <div className="mx-auto flex h-10 max-w-[260px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 shadow-2xs">
+                                <span className="h-3.5 w-3.5 rounded-full bg-brand/20 inline-block" />
+                                <span>Lanjutkan dengan Google</span>
+                              </div>
+                              <div className="border-t border-slate-100 pt-3">
+                                <p className="text-[11px] font-medium text-slate-400">
+                                  {loginFooterNote || "Autentikasi Google terisolasi aman per workspace room."}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </section>
+                    </form>
+                  )}
+                </div>
               )}
 
               {/* TAB 3: Siaran Pengumuman & Mode Maintenance Global */}
@@ -4249,9 +4665,11 @@ export default function PlatformOwnerConsole() {
           <aside className="relative z-10 flex h-full w-full max-w-2xl flex-col bg-surface border-l border-slate-200 dark:border-slate-800 shadow-2xl animate-owner-drawer">
             <div className="flex items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800 px-6 py-4 shrink-0">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-sub font-mono">/w/{inspectSlug}</p>
+                <p className="text-xs font-semibold text-sub font-mono">
+                  /w/{inspectSlug} · {inspectData?.meta?.platform_handle || "@aslispace"}
+                </p>
                 <h2 className="truncate text-lg font-extrabold text-ink">
-                  {inspectData?.meta?.name || inspectSlug}
+                  {inspectData?.meta?.brand_name || inspectData?.meta?.name || inspectSlug}
                 </h2>
               </div>
               <button
@@ -4339,6 +4757,31 @@ export default function PlatformOwnerConsole() {
                   <form onSubmit={handleSaveInspectSettings} className="space-y-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4">
                     <h3 className="text-xs font-extrabold text-ink">Kuota Khusus, Modul & Mode Pemeliharaan Room</h3>
                     <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="block text-xs font-semibold text-sub sm:col-span-2">
+                        <span className="flex items-center justify-between gap-2">
+                          <span>Sub-identitas / Handle Platform Sidebar</span>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-brand">
+                            {isSuperpowerAdmin ? "Superpower Admin" : "Terkunci"}
+                          </span>
+                        </span>
+                        <input
+                          type="text"
+                          value={inspectDraft.platform_handle}
+                          disabled={!isSuperpowerAdmin}
+                          onChange={(e) =>
+                            setInspectDraft((prev) => ({
+                              ...prev,
+                              platform_handle: e.target.value.replace(/\s+/g, ""),
+                            }))
+                          }
+                          placeholder="@aslispace"
+                          data-testid="owner-inspect-platform-handle-input"
+                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-bold text-ink disabled:opacity-60 disabled:cursor-not-allowed"
+                        />
+                        <span className="mt-1 block text-[11px] font-normal text-sub">
+                          Tampil tepat di bawah nama workspace pada sidebar ({inspectData.meta?.brand_name || inspectData.meta?.name}). Super Admin workspace tidak dapat mengubah kolom ini.
+                        </span>
+                      </label>
                       <label className="block text-xs font-semibold text-sub">
                         Override Maks. Anggota (kosong = ikut paket)
                         <input

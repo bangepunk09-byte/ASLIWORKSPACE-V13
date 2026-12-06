@@ -329,7 +329,7 @@ export default function RoomSetupWizard() {
 
           <p className="mt-3 text-sm sm:text-base font-medium text-sub animate-oobe-sub">
             {tr("onb_setup_preparing_prefix", "Menyiapkan ruang kerja")}{" "}
-            <span className="font-bold text-ink">{ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}</span>{" "}
+            <span className="font-bold text-ink">{ws?.brand_name || ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}</span>{" "}
             {tr("onb_setup_preparing_suffix", "sesuai tampilan pilihan Anda...")}
           </p>
 
@@ -378,11 +378,11 @@ export default function RoomSetupWizard() {
         <div className="flex items-center gap-3 min-w-0">
           <Logo size={36} ws={ws} />
           <div className="min-w-0">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
-              aslispace · {canConfigureWorkspaceModules ? tr("onb_setup_header_new_room", "Setup Room Baru") : tr("onb_setup_header_personal", "Personalisasi Akun")}
+            <p className="text-[11px] font-bold tracking-wider text-sub">
+              {ws?.platform_handle || "@aslispace"} · {canConfigureWorkspaceModules ? tr("onb_setup_header_new_room", "Setup Room Baru") : tr("onb_setup_header_personal", "Personalisasi Akun")}
             </p>
             <p className="truncate text-sm font-extrabold text-ink">
-              {ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}
+              {ws?.brand_name || ws?.name || tr("onb_setup_new_workspace", "Workspace Baru")}
             </p>
           </div>
         </div>

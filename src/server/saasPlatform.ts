@@ -10,11 +10,84 @@ import {
 } from "./security.js";
 
 export const DEFAULT_ROOM_SLUG = "asli-workspace";
+export const DEFAULT_PLATFORM_LOGIN_LOGO = "/assets/aistudio/Asset_1_2x_7df3eec2.png";
+export const DEFAULT_PLATFORM_FAVICON =
+  "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
 export const LEGACY_REMOVED_OWNER_EMAIL = "owner@asliworkspace.id";
 export const INITIAL_PLATFORM_OWNER_EMAILS = [
   { email: "saeful.rohman@asliri.id", name: "Saeful Rohman" },
   { email: "bangepunk09@gmail.com", name: "Bang Epunk" },
 ];
+
+export interface PlatformLoginBranding {
+  logo_url: string;
+  logo_file_id?: string | null;
+  favicon_url: string;
+  favicon_file_id?: string | null;
+  heading: string;
+  subtitle: string;
+  footer_note: string;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export const DEFAULT_PLATFORM_LOGIN_BRANDING: PlatformLoginBranding = {
+  logo_url: DEFAULT_PLATFORM_LOGIN_LOGO,
+  logo_file_id: null,
+  favicon_url: DEFAULT_PLATFORM_FAVICON,
+  favicon_file_id: null,
+  heading: "Selamat Datang Kembali",
+  subtitle: "",
+  footer_note: "Autentikasi Google terisolasi aman per workspace room.",
+};
+
+export function sanitizePlatformLoginBrandingUrl(
+  raw: unknown,
+  fallbackUrl: string = DEFAULT_PLATFORM_LOGIN_LOGO
+): string | null {
+  const str = String(raw ?? "").trim();
+  if (!str) return fallbackUrl;
+  if (str.length > 500 || /[\r\n\0]/.test(str)) return null;
+  if (str.startsWith("/assets/")) {
+    if (str.includes("..") || str.includes("\\")) return null;
+    return str;
+  }
+  if (/^\/api\/platform-branding\/file\/(loginlogo|favicon)_[a-zA-Z0-9_-]{6,80}$/.test(str)) {
+    return str;
+  }
+  try {
+    const parsed = new URL(str);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding {
+  const safeLogo =
+    sanitizePlatformLoginBrandingUrl(raw?.logo_url, DEFAULT_PLATFORM_LOGIN_LOGO) || DEFAULT_PLATFORM_LOGIN_LOGO;
+  const safeFavicon =
+    sanitizePlatformLoginBrandingUrl(raw?.favicon_url, DEFAULT_PLATFORM_FAVICON) || DEFAULT_PLATFORM_FAVICON;
+  const rawHeading = typeof raw?.heading === "string" ? raw.heading.trim().slice(0, 80) : "";
+  const rawSubtitle = typeof raw?.subtitle === "string" ? raw.subtitle.trim().slice(0, 160) : "";
+  const rawFooter = typeof raw?.footer_note === "string" ? raw.footer_note.trim().slice(0, 180) : "";
+  const logoFileMatch = safeLogo.match(/^\/api\/platform-branding\/file\/(loginlogo_[a-zA-Z0-9_-]{6,80})$/);
+  const faviconFileMatch = safeFavicon.match(/^\/api\/platform-branding\/file\/(favicon_[a-zA-Z0-9_-]{6,80})$/);
+  return {
+    logo_url: safeLogo,
+    logo_file_id: logoFileMatch ? logoFileMatch[1] : null,
+    favicon_url: safeFavicon,
+    favicon_file_id: faviconFileMatch ? faviconFileMatch[1] : null,
+    heading: rawHeading || DEFAULT_PLATFORM_LOGIN_BRANDING.heading,
+    subtitle: rawSubtitle,
+    footer_note: rawFooter || DEFAULT_PLATFORM_LOGIN_BRANDING.footer_note,
+    updated_at: typeof raw?.updated_at === "string" ? raw.updated_at : undefined,
+    updated_by: typeof raw?.updated_by === "string" ? raw.updated_by : undefined,
+  };
+}
 
 export interface SaaSPlan {
   id: string;
@@ -34,6 +107,7 @@ export interface RoomMeta {
   slug: string;
   name: string;
   brand_name: string;
+  platform_handle?: string;
   invite_code: string;
   custom_domain: string;
   status: "active" | "suspended";
@@ -243,6 +317,68 @@ export function slugifyRoom(raw: string): string {
   );
 }
 
+export function normalizePlatformHandle(raw: unknown): string {
+  const cleaned = String(raw || "")
+    .trim()
+    .replace(/\s+/g, "")
+    .replace(/^@+/, "")
+    .replace(/[^a-zA-Z0-9._-]/g, "")
+    .slice(0, 39);
+  return cleaned ? `@${cleaned}` : "@aslispace";
+}
+
+export function validatePlatformHandle(raw: unknown): { ok: boolean; handle: string; error?: string } {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed) {
+    return { ok: false, handle: "@aslispace", error: "Handle platform tidak boleh kosong." };
+  }
+  if (/\s/.test(trimmed)) {
+    return { ok: false, handle: "", error: "Handle platform tidak boleh mengandung spasi." };
+  }
+  const stripped = trimmed.replace(/^@+/, "");
+  if (!/^[a-zA-Z0-9._-]{2,39}$/.test(stripped)) {
+    return {
+      ok: false,
+      handle: "",
+      error: "Handle platform harus 2–39 karakter (huruf, angka, titik, garis bawah, atau tanda hubung).",
+    };
+  }
+  return { ok: true, handle: `@${stripped}` };
+}
+
+export function syncWorkspaceIdentityRecord(
+  ws: Record<string, any> | null | undefined,
+  fallbackBrand = "ASLI",
+  fallbackHandle = "@aslispace"
+): { name: string; brand_name: string; platform_handle: string } {
+  const target = ws && typeof ws === "object" ? ws : {};
+  const rawBrand = String(target.brand_name || "").trim();
+  const rawName = String(target.name || "").trim();
+  const isPlaceholderOrHandle = (v: string) =>
+    !v ||
+    v.startsWith("@") ||
+    /^aslispace$/i.test(v) ||
+    /\bcircle\b|circleos|\basli\s*workspace\b/i.test(v);
+
+  let resolvedName = rawBrand;
+  if (isPlaceholderOrHandle(resolvedName)) {
+    resolvedName = !isPlaceholderOrHandle(rawName) ? rawName : fallbackBrand;
+  } else if (!isPlaceholderOrHandle(rawName) && rawName !== resolvedName && /^asli$/i.test(resolvedName)) {
+    resolvedName = rawName;
+  }
+  if (!resolvedName || resolvedName.startsWith("@")) {
+    resolvedName = fallbackBrand || "ASLI";
+  }
+  const resolvedHandle = normalizePlatformHandle(target.platform_handle || fallbackHandle);
+  if (ws && typeof ws === "object") {
+    ws.app_name = "aslispace";
+    ws.brand_name = resolvedName;
+    ws.name = resolvedName;
+    ws.platform_handle = resolvedHandle;
+  }
+  return { name: resolvedName, brand_name: resolvedName, platform_handle: resolvedHandle };
+}
+
 export function validateCustomInviteCode(raw: string): { ok: boolean; code: string; error?: string } {
   const trimmed = String(raw || "").trim();
   if (!trimmed) {
@@ -405,6 +541,7 @@ export function createFreshRoomDb(params: {
       id: `ws_${params.slug}`,
       slug: params.slug,
       app_name: "aslispace",
+      platform_handle: "@aslispace",
       name: params.workspaceName,
       brand_name: params.workspaceName,
       assistant_name: "Asli",
@@ -592,6 +729,7 @@ export class SaaSPlatformManager {
     enabled: false,
     message: "Sistem sedang menjalani pemeliharaan terjadwal. Beberapa fitur penulisan data sementara dibatasi.",
   };
+  loginBranding: PlatformLoginBranding = { ...DEFAULT_PLATFORM_LOGIN_BRANDING };
   auditLogs: PlatformAuditEntry[] = [];
   snapshots: PlatformSnapshot[] = [];
   minuteTelemetryBuckets = new Map<number, { requests: number; errors_4xx: number; errors_5xx: number; online_users: number }>();
@@ -772,9 +910,21 @@ export class SaaSPlatformManager {
       adPlacements: this.adPlacements,
       adsMockupSeeded: this.adsMockupSeeded,
       maintenanceConfig: this.maintenanceConfig,
+      loginBranding: this.loginBranding,
       auditLogs: this.auditLogs.slice(0, 500),
       snapshots: this.snapshots,
       platformRevision: this.platformRevision,
+    };
+  }
+
+  getPublicLoginBranding() {
+    const clean = normalizePlatformLoginBranding(this.loginBranding);
+    return {
+      logo_url: clean.logo_url,
+      favicon_url: clean.favicon_url,
+      heading: clean.heading,
+      subtitle: clean.subtitle,
+      footer_note: clean.footer_note,
     };
   }
 
@@ -855,6 +1005,9 @@ export class SaaSPlatformManager {
             updated_by: parsed.maintenanceConfig.updated_by,
           };
         }
+        if (parsed.loginBranding && typeof parsed.loginBranding === "object") {
+          this.loginBranding = normalizePlatformLoginBranding(parsed.loginBranding);
+        }
         if (Array.isArray(parsed.auditLogs)) {
           this.auditLogs = parsed.auditLogs.slice(0, 500);
         }
@@ -874,6 +1027,14 @@ export class SaaSPlatformManager {
         const slug = slugifyRoom(rawSlug);
         if (!slug || slug === DEFAULT_ROOM_SLUG || !roomData || typeof roomData !== "object") continue;
         this.roomDbs.set(slug, roomData);
+        if (!roomData.workspace || typeof roomData.workspace !== "object") {
+          roomData.workspace = {};
+        }
+        const identity = syncWorkspaceIdentityRecord(
+          roomData.workspace,
+          this.roomsMeta[slug]?.brand_name || this.roomsMeta[slug]?.name || slug,
+          this.roomsMeta[slug]?.platform_handle || "@aslispace"
+        );
         if (!this.roomsMeta[slug]) {
           const admin =
             (roomData.users || []).find((u: any) => u?.role === "super_admin" && !u?.is_bot) ||
@@ -881,8 +1042,9 @@ export class SaaSPlatformManager {
           const nowIso = new Date().toISOString();
           this.roomsMeta[slug] = {
             slug,
-            name: String(roomData.workspace?.name || slug),
-            brand_name: String(roomData.workspace?.brand_name || roomData.workspace?.name || slug),
+            name: identity.name,
+            brand_name: identity.brand_name,
+            platform_handle: identity.platform_handle,
             invite_code: generateInviteCode(slug),
             custom_domain: "",
             status: "active",
@@ -894,6 +1056,10 @@ export class SaaSPlatformManager {
             last_active_at: roomData.last_mutated_at || nowIso,
             telemetry: { req_24h: 0, errors_4xx: 0, errors_5xx: 0, last_request_at: nowIso },
           };
+        } else {
+          this.roomsMeta[slug].name = identity.name;
+          this.roomsMeta[slug].brand_name = identity.brand_name;
+          this.roomsMeta[slug].platform_handle = identity.platform_handle;
         }
         decryptDbSensitiveInPlace(roomData, this.masterKey);
         try {
@@ -929,11 +1095,13 @@ export class SaaSPlatformManager {
     if (!this.defaultDb.workspace || typeof this.defaultDb.workspace !== "object") {
       this.defaultDb.workspace = {};
     }
+    const existing = this.roomsMeta[DEFAULT_ROOM_SLUG];
     this.defaultDb.workspace.slug = DEFAULT_ROOM_SLUG;
-    this.defaultDb.workspace.app_name = "aslispace";
-    if (!this.defaultDb.workspace.name || /^asli(\s*workspace)?$/i.test(String(this.defaultDb.workspace.name).trim())) {
-      this.defaultDb.workspace.name = "aslispace";
-    }
+    const identity = syncWorkspaceIdentityRecord(
+      this.defaultDb.workspace,
+      existing?.brand_name || "ASLI",
+      existing?.platform_handle || this.defaultDb.workspace.platform_handle || "@aslispace"
+    );
     if (!this.defaultDb.workspace.subscription) {
       this.defaultDb.workspace.subscription = {
         plan_id: "free_starter",
@@ -946,13 +1114,13 @@ export class SaaSPlatformManager {
         this.defaultDb.workspace.subscription.plan || "free_starter";
     }
 
-    const existing = this.roomsMeta[DEFAULT_ROOM_SLUG];
     const nowIso = new Date().toISOString();
     const superAdmin = (this.defaultDb.users || []).find((u: any) => u?.role === "super_admin");
     this.roomsMeta[DEFAULT_ROOM_SLUG] = {
       slug: DEFAULT_ROOM_SLUG,
-      name: String(this.defaultDb.workspace.name || "aslispace"),
-      brand_name: String(this.defaultDb.workspace.brand_name || "ASLI"),
+      name: identity.name,
+      brand_name: identity.brand_name,
+      platform_handle: identity.platform_handle,
       invite_code: existing?.invite_code || "ASLI-MAIN",
       custom_domain: existing?.custom_domain || "",
       status: existing?.status || "active",
@@ -1016,6 +1184,9 @@ export class SaaSPlatformManager {
               updated_by: parsed.maintenanceConfig.updated_by,
             };
           }
+          if (parsed.loginBranding && typeof parsed.loginBranding === "object") {
+            this.loginBranding = normalizePlatformLoginBranding(parsed.loginBranding);
+          }
           if (Array.isArray(parsed.auditLogs)) {
             this.auditLogs = parsed.auditLogs.slice(0, 500);
           }
@@ -1037,6 +1208,17 @@ export class SaaSPlatformManager {
           const parsedRoom = JSON.parse(fs.readFileSync(fp, "utf-8"));
           if (parsedRoom && typeof parsedRoom === "object") {
             decryptDbSensitiveInPlace(parsedRoom, this.masterKey);
+            if (!parsedRoom.workspace || typeof parsedRoom.workspace !== "object") {
+              parsedRoom.workspace = {};
+            }
+            const identity = syncWorkspaceIdentityRecord(
+              parsedRoom.workspace,
+              this.roomsMeta[slug]?.brand_name || this.roomsMeta[slug]?.name || slug,
+              this.roomsMeta[slug]?.platform_handle || "@aslispace"
+            );
+            this.roomsMeta[slug].name = identity.name;
+            this.roomsMeta[slug].brand_name = identity.brand_name;
+            this.roomsMeta[slug].platform_handle = identity.platform_handle;
             this.roomDbs.set(slug, parsedRoom);
           }
         }
@@ -1057,13 +1239,18 @@ export class SaaSPlatformManager {
           const parsedRoom = JSON.parse(fs.readFileSync(path.join(this.rootDir, file), "utf-8"));
           if (parsedRoom && typeof parsedRoom === "object") {
             decryptDbSensitiveInPlace(parsedRoom, this.masterKey);
+            if (!parsedRoom.workspace || typeof parsedRoom.workspace !== "object") {
+              parsedRoom.workspace = {};
+            }
+            const identity = syncWorkspaceIdentityRecord(parsedRoom.workspace, slug, "@aslispace");
             this.roomDbs.set(slug, parsedRoom);
             const admin = (parsedRoom.users || []).find((u: any) => u?.role === "super_admin" && !u?.is_bot) || (parsedRoom.users || []).find((u: any) => !u?.is_bot);
             const nowIso = new Date().toISOString();
             this.roomsMeta[slug] = {
               slug,
-              name: String(parsedRoom.workspace?.name || slug),
-              brand_name: String(parsedRoom.workspace?.brand_name || parsedRoom.workspace?.name || slug),
+              name: identity.name,
+              brand_name: identity.brand_name,
+              platform_handle: identity.platform_handle,
               invite_code: generateInviteCode(slug),
               custom_domain: "",
               status: "active",
@@ -1648,10 +1835,16 @@ export class SaaSPlatformManager {
       const rdb = this.getRoomDb(slug);
       const usersList = Array.isArray(rdb.users) ? rdb.users : [];
       const humanUsers = usersList.filter((u: any) => u && !u.is_bot && u.role !== "assistant" && u.status === "active");
+      const identity = syncWorkspaceIdentityRecord(
+        rdb.workspace,
+        meta.brand_name || meta.name || slug,
+        meta.platform_handle || "@aslispace"
+      );
       return {
         slug,
-        name: String(rdb.workspace?.name || meta.name || slug),
-        brand_name: String(rdb.workspace?.brand_name || meta.brand_name || meta.name),
+        name: identity.name,
+        brand_name: identity.brand_name,
+        platform_handle: identity.platform_handle,
         logo_file_id: rdb.workspace?.logo_file_id || null,
         member_count: humanUsers.length,
         member_avatars: humanUsers.slice(0, 3).map((u: any) => ({
@@ -1684,6 +1877,7 @@ export class SaaSPlatformManager {
       slug: string;
       name: string;
       brand_name: string;
+      platform_handle: string;
       logo_file_id: string | null;
       member_count: number;
       member_avatars: Array<{ name: string; avatar: string }>;
@@ -1817,6 +2011,7 @@ export class SaaSPlatformManager {
       slug,
       name: wsName,
       brand_name: wsName,
+      platform_handle: "@aslispace",
       invite_code: generateInviteCode(slug, existingCodes),
       custom_domain: String(input.custom_domain || "").trim(),
       status: "active",
@@ -1998,11 +2193,19 @@ export class SaaSPlatformManager {
     const tasks = Array.isArray(rdb.tasks) ? rdb.tasks : [];
     const activeAnnouncements = this.getActiveAnnouncementsForRoom(clean);
 
+    const identity = syncWorkspaceIdentityRecord(
+      rdb.workspace,
+      meta.brand_name || meta.name || clean,
+      meta.platform_handle || "@aslispace"
+    );
+
     return {
       slug: clean,
       meta: {
         ...meta,
-        name: String(rdb.workspace?.name || meta.name),
+        name: identity.name,
+        brand_name: identity.brand_name,
+        platform_handle: identity.platform_handle,
         plan_id: plan.id,
         plan_name: plan.name,
         max_members: effectiveMaxMembers,
@@ -2135,9 +2338,16 @@ export class SaaSPlatformManager {
       const effectiveMaxMembers = maxMembersOverride || plan.max_members;
       const effectiveStorageMb = storageMbOverride || plan.storage_mb;
       const storageMb = this.getRoomStorageUsedMb(slug);
+      const identity = syncWorkspaceIdentityRecord(
+        rdb.workspace,
+        meta.brand_name || meta.name || slug,
+        meta.platform_handle || "@aslispace"
+      );
       return {
         ...meta,
-        name: String(rdb.workspace?.name || meta.name),
+        name: identity.name,
+        brand_name: identity.brand_name,
+        platform_handle: identity.platform_handle,
         plan_id: plan.id,
         plan_name: plan.name,
         max_members: effectiveMaxMembers,
@@ -2240,6 +2450,7 @@ export class SaaSPlatformManager {
       announcements: this.announcements,
       ad_placements: this.adPlacements,
       maintenance: this.maintenanceConfig,
+      login_branding: normalizePlatformLoginBranding(this.loginBranding),
       audit_logs: this.auditLogs.slice(0, 120),
       snapshots: this.snapshots,
     };

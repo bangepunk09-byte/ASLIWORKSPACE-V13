@@ -98,6 +98,14 @@ import {
   DEFAULT_ROOM_SLUG,
   slugifyRoom,
   generateInviteCode,
+  normalizePlatformHandle,
+  validatePlatformHandle,
+  syncWorkspaceIdentityRecord,
+  DEFAULT_PLATFORM_LOGIN_LOGO,
+  DEFAULT_PLATFORM_FAVICON,
+  DEFAULT_PLATFORM_LOGIN_BRANDING,
+  sanitizePlatformLoginBrandingUrl,
+  normalizePlatformLoginBranding,
 } from './src/server/saasPlatform.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -279,6 +287,14 @@ async function startServer() {
     for (const s of slugs) {
       if (!saasRef.roomsMeta[s]) continue;
       broadcastToRoom(s, { type: 'platform:ads', data: saasRef.getActiveAdsForRoom(s) });
+    }
+  };
+
+  const broadcastPlatformBrandingToRooms = () => {
+    if (!saasRef) return;
+    const pub = saasRef.getPublicLoginBranding();
+    for (const s of Object.keys(saasRef.roomsMeta)) {
+      broadcastToRoom(s, { type: 'platform:branding', data: pub });
     }
   };
 
@@ -525,7 +541,9 @@ async function startServer() {
     meetings: [],
     workspace: {
       id: "ws_main",
-      name: "aslispace",
+      app_name: "aslispace",
+      platform_handle: "@aslispace",
+      name: "ASLI",
       brand_name: "ASLI",
       assistant_name: "Asli",
       tagline: "Enterprise Collaboration & Management",
@@ -665,16 +683,16 @@ async function startServer() {
         .replace(/\basli\s*workspace\b/gi, replacement);
     if (db.workspace && typeof db.workspace === 'object') {
       const wsName = String(db.workspace.name || '').trim();
-      if (!wsName || /\bcircle\b|circleos|\basli\s*workspace\b/i.test(wsName)) {
-        db.workspace.name = wsName ? replaceLegacyBrandWords(wsName, 'aslispace') : 'aslispace';
-      }
-      db.workspace.app_name = 'aslispace';
       const wsBrand = String(db.workspace.brand_name || '').trim();
-      if (!wsBrand || /\bcircle\b|circleos/i.test(wsBrand)) {
+      if (wsBrand && /\bcircle\b|circleos/i.test(wsBrand)) {
         db.workspace.brand_name = 'ASLI';
-      } else if (/\basli\s*workspace\b/i.test(wsBrand)) {
+      } else if (wsBrand && /\basli\s*workspace\b/i.test(wsBrand)) {
         db.workspace.brand_name = replaceLegacyBrandWords(wsBrand, 'aslispace');
       }
+      if (wsName && /\bcircle\b|circleos|\basli\s*workspace\b/i.test(wsName)) {
+        db.workspace.name = replaceLegacyBrandWords(wsName, 'ASLI');
+      }
+      syncWorkspaceIdentityRecord(db.workspace, 'ASLI', '@aslispace');
       const asstName = String(db.workspace.assistant_name || '').trim();
       if (!asstName || /^circle(\s*(assistant|ai|\(workspace assistant\)))?$/i.test(asstName)) {
         db.workspace.assistant_name = 'Asli';
@@ -6341,6 +6359,7 @@ async function startServer() {
         announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
         maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
         ads: saas.getActiveAdsForRoom(activeSlug),
+        login_branding: saas.getPublicLoginBranding(),
       },
     });
   });
@@ -6390,6 +6409,7 @@ async function startServer() {
         announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
         maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
         ads: saas.getActiveAdsForRoom(activeSlug),
+        login_branding: saas.getPublicLoginBranding(),
       },
     });
   });
@@ -17529,6 +17549,7 @@ async function startServer() {
           announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
           maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
           ads: saas.getActiveAdsForRoom(activeSlug),
+          login_branding: saas.getPublicLoginBranding(),
         },
       };
     } else {
@@ -17628,6 +17649,7 @@ async function startServer() {
             announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
             maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
             ads: saas.getActiveAdsForRoom(activeSlug),
+            login_branding: saas.getPublicLoginBranding(),
           },
           ...adminPayload,
         };
@@ -21790,11 +21812,57 @@ async function startServer() {
       });
     }
 
+    const currentPlatformHandle = normalizePlatformHandle(db.workspace?.platform_handle || "@aslispace");
+    if (req.body?.platform_handle !== undefined) {
+      const requestedHandle = normalizePlatformHandle(req.body.platform_handle);
+      if (requestedHandle !== currentPlatformHandle || String(req.body.platform_handle || "").trim() === "") {
+        return res.status(403).json({
+          detail: "Sub-identitas (@aslispace) bersifat tetap dan hanya dapat diubah oleh Superpower Admin melalui Platform Owner Console.",
+        });
+      }
+    }
+    if (req.body?.app_name !== undefined && String(req.body.app_name || "").trim() !== "aslispace") {
+      return res.status(403).json({
+        detail: "Identitas platform aplikasi bersifat tetap dan hanya dapat dikelola di Platform Owner Console.",
+      });
+    }
+    if (req.body?.favicon_file_id !== undefined) {
+      return res.status(403).json({
+        detail: "Icon browser (favicon) bersifat global platform dan hanya dapat diatur oleh Superpower Admin di Platform Owner Console.",
+      });
+    }
+
+    const currentIdentityName = String(db.workspace?.brand_name || db.workspace?.name || "ASLI").trim();
+    const hasIdentityNameInput = req.body?.brand_name !== undefined || req.body?.name !== undefined;
+    const requestedIdentityName = hasIdentityNameInput
+      ? String(req.body?.brand_name ?? req.body?.name ?? "").trim().slice(0, 80)
+      : undefined;
+    if (hasIdentityNameInput && !requestedIdentityName) {
+      return res.status(400).json({ detail: "Nama workspace tidak boleh kosong." });
+    }
+    if (
+      requestedIdentityName !== undefined &&
+      requestedIdentityName !== currentIdentityName &&
+      reqUser.role !== "super_admin"
+    ) {
+      return res.status(403).json({
+        detail: "Hanya Super Admin yang dapat mengubah nama identitas workspace.",
+      });
+    }
+
     const oldMarketplaceEnabled = db.workspace?.marketplace_enabled !== false;
     const oldHrEnabled = db.workspace?.hr_enabled !== false;
     const oldSalesEnabled = db.workspace?.sales_enabled !== false;
     const oldDivisions = Array.isArray(db.workspace.divisions) ? [...db.workspace.divisions] : [];
     const nextPayload = { ...req.body };
+    delete nextPayload.platform_handle;
+    delete nextPayload.app_name;
+    delete nextPayload.app_handle;
+    delete nextPayload.favicon_file_id;
+    if (requestedIdentityName !== undefined) {
+      nextPayload.name = requestedIdentityName;
+      nextPayload.brand_name = requestedIdentityName;
+    }
     if (nextPayload.allowed_domains !== undefined) {
       const rawDomList = Array.isArray(nextPayload.allowed_domains)
         ? nextPayload.allowed_domains
@@ -21846,8 +21914,9 @@ async function startServer() {
     }
 
     db.workspace = { ...db.workspace, ...nextPayload };
-    if (req.body.name && !req.body.brand_name) db.workspace.brand_name = req.body.name;
-    if (req.body.brand_name && !req.body.name) db.workspace.name = req.body.brand_name;
+    db.workspace.platform_handle = currentPlatformHandle;
+    db.workspace.app_name = "aslispace";
+    syncWorkspaceIdentityRecord(db.workspace, currentIdentityName || "ASLI", currentPlatformHandle);
 
     // Auto-approve any pending accounts whose domain matches allowed_domains when auto_join_domain is enabled
     let autoApprovedAnyRequest = false;
@@ -21986,11 +22055,13 @@ async function startServer() {
       }
     }
     db.workspace.app_name = "aslispace";
+    db.workspace.platform_handle = normalizePlatformHandle(db.workspace.platform_handle || "@aslispace");
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const activeMeta = saas.roomsMeta[activeSlug];
     if (activeMeta) {
-      activeMeta.name = String(db.workspace.name || activeMeta.name);
+      activeMeta.name = String(db.workspace.brand_name || db.workspace.name || activeMeta.name);
       activeMeta.brand_name = String(db.workspace.brand_name || db.workspace.name || activeMeta.brand_name);
+      activeMeta.platform_handle = db.workspace.platform_handle;
       if (req.body?.custom_domain !== undefined) {
         activeMeta.custom_domain = String(req.body.custom_domain || "").trim();
       }
@@ -22683,14 +22754,24 @@ async function startServer() {
   app.get("/api/public/branding", (req, res) => {
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const meta = saas.getRoomMeta(activeSlug);
+    const identity = syncWorkspaceIdentityRecord(
+      db.workspace,
+      meta?.brand_name || meta?.name || "ASLI",
+      meta?.platform_handle || "@aslispace"
+    );
+    const pubBranding = saas.getPublicLoginBranding();
     res.json({
       slug: activeSlug,
       app_name: "aslispace",
-      brand_name: db.workspace.name,
+      name: identity.name,
+      brand_name: identity.brand_name,
+      platform_handle: identity.platform_handle,
       tagline: db.workspace.tagline,
       logo_file_id: db.workspace.logo_file_id,
-      favicon_file_id: db.workspace.favicon_file_id,
+      favicon_file_id: pubBranding.favicon_url,
+      platform_favicon_url: pubBranding.favicon_url,
       login_image_file_id: db.workspace.login_image_file_id,
+      login_branding: pubBranding,
       divisions: Array.isArray(db.workspace.divisions)
         ? db.workspace.divisions
         : (activeSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []),
@@ -24374,6 +24455,7 @@ async function startServer() {
 
     roomAls.run({ slug: cleanSlug, db: roomDb }, () => {
       broadcast({ type: "workspace:changed", data: roomDb.workspace });
+      broadcast({ type: "workspace:updated", data: roomDb.workspace });
     });
   };
 
@@ -24530,16 +24612,25 @@ async function startServer() {
       return res.status(404).json({ detail: `Workspace room "/w/${cleanSlug}" tidak ditemukan.` });
     }
     const rdb = saas.getRoomDb(cleanSlug);
+    const identity = syncWorkspaceIdentityRecord(
+      rdb.workspace,
+      meta.brand_name || meta.name || cleanSlug,
+      meta.platform_handle || "@aslispace"
+    );
+    const pubBranding = saas.getPublicLoginBranding();
     res.json({
       slug: cleanSlug,
       app_name: "aslispace",
-      name: String(rdb.workspace?.name || meta.name),
-      brand_name: String(rdb.workspace?.brand_name || rdb.workspace?.name || meta.brand_name),
+      name: identity.name,
+      brand_name: identity.brand_name,
+      platform_handle: identity.platform_handle,
       tagline: rdb.workspace?.tagline || "Enterprise Collaboration & Management",
       description: rdb.workspace?.description || "",
       logo_file_id: rdb.workspace?.logo_file_id || "default_workspace_logo",
-      favicon_file_id: rdb.workspace?.favicon_file_id || rdb.workspace?.logo_file_id || "default_workspace_logo",
+      favicon_file_id: pubBranding.favicon_url,
+      platform_favicon_url: pubBranding.favicon_url,
       login_image_file_id: rdb.workspace?.login_image_file_id || "default_login_bg",
+      login_branding: pubBranding,
       divisions: Array.isArray(rdb.workspace?.divisions)
         ? rdb.workspace.divisions
         : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []),
@@ -24741,8 +24832,9 @@ async function startServer() {
           flow: "enter",
           room: {
             slug: cleanSlug,
-            name: String(roomDb.workspace?.name || meta.name),
-            brand_name: String(roomDb.workspace?.brand_name || meta.brand_name || meta.name),
+            name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
+            brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.brand_name || meta.name),
+            platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || meta.platform_handle),
             divisions: roomDivisions,
           },
           google_profile: {
@@ -25104,8 +25196,9 @@ async function startServer() {
           invite_code: cleanCode,
           room: {
             slug: cleanSlug,
-            name: String(roomDb.workspace?.name || found.meta.name),
-            brand_name: String(roomDb.workspace?.brand_name || found.meta.brand_name || found.meta.name),
+            name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || found.meta.name),
+            brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || found.meta.brand_name || found.meta.name),
+            platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || found.meta.platform_handle),
             divisions: roomDivisions,
           },
           google_profile: {
@@ -25989,6 +26082,7 @@ async function startServer() {
       status,
       plan_id,
       custom_domain,
+      platform_handle,
       regenerate_invite,
       max_members_override,
       storage_mb_override,
@@ -25999,6 +26093,22 @@ async function startServer() {
     } = req.body || {};
 
     const changes: string[] = [];
+
+    if (platform_handle !== undefined) {
+      if (owner.role !== "superpower_admin") {
+        return res.status(403).json({
+          detail: "Hanya Superpower Admin yang dapat mengubah handle platform (@aslispace).",
+        });
+      }
+      const validatedHandle = validatePlatformHandle(platform_handle);
+      if (!validatedHandle.ok) {
+        return res.status(400).json({ detail: validatedHandle.error || "Format handle platform tidak valid." });
+      }
+      meta.platform_handle = validatedHandle.handle;
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      roomDb.workspace.platform_handle = validatedHandle.handle;
+      changes.push(`platform_handle=${validatedHandle.handle}`);
+    }
 
     if (status === "active" || status === "suspended") {
       if (cleanSlug === DEFAULT_ROOM_SLUG && status === "suspended") {
@@ -26070,6 +26180,7 @@ async function startServer() {
       }
       saas.savePlatformState();
       broadcastToRoom(cleanSlug, { type: "workspace:changed", data: roomDb.workspace });
+      broadcastToRoom(cleanSlug, { type: "workspace:updated", data: roomDb.workspace });
     }
 
     if (typeof maintenance_mode === "boolean" || typeof maintenance_message === "string") {
@@ -26705,6 +26816,170 @@ async function startServer() {
     saas.savePlatformState();
     broadcastPlatformNoticesToRooms("all");
     res.json({ maintenance: saas.maintenanceConfig });
+  });
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // PLATFORM LOGIN BRANDING & GLOBAL BROWSER FAVICON (SUPERPOWER ADMIN ONLY)
+  // ═══════════════════════════════════════════════════════════════════════════
+  const ALLOWED_BRANDING_IMAGE_MIME: Record<string, string> = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+    "image/x-icon": ".ico",
+    "image/vnd.microsoft.icon": ".ico",
+  };
+
+  app.get("/api/platform-branding/file/:id", async (req, res) => {
+    const rawId = String(req.params.id || "").trim();
+    if (!/^(loginlogo|favicon)_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
+      return res.status(404).json({ detail: "Asset branding tidak ditemukan." });
+    }
+    try {
+      const entry = await resolveAndCacheFileBuffer(rawId, "image/png");
+      if (!entry) return res.status(404).json({ detail: "Asset branding tidak ditemukan." });
+      const mime = String(entry.mimetype || "image/png").toLowerCase();
+      if (!ALLOWED_BRANDING_IMAGE_MIME[mime]) {
+        return res.status(403).json({ detail: "Tipe file branding tidak diizinkan." });
+      }
+      res.setHeader("Content-Type", mime);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Content-Disposition", "inline");
+      res.setHeader("Cache-Control", "public, max-age=86400, immutable");
+      return res.send(entry.buffer);
+    } catch {
+      return res.status(404).json({ detail: "Asset branding tidak ditemukan." });
+    }
+  });
+
+  app.post("/api/platform-owner/login-branding/upload", uploadSingleFile, async (req: any, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ detail: "Pilih file gambar (PNG, JPG, WebP, AVIF, GIF, atau ICO)." });
+    }
+    const slot = String(req.query?.slot || req.body?.slot || "logo").toLowerCase() === "favicon" ? "favicon" : "loginlogo";
+    const mime = String(req.file.mimetype || "").toLowerCase();
+    const ext = ALLOWED_BRANDING_IMAGE_MIME[mime];
+    if (!ext) {
+      return res.status(400).json({ detail: "Format tidak didukung. Gunakan PNG, JPG, WebP, AVIF, GIF, atau ICO (tanpa SVG)." });
+    }
+    if (req.file.size > 5 * 1024 * 1024) {
+      return res.status(400).json({ detail: "Ukuran file branding maksimal 5 MB." });
+    }
+
+    const fileId = `${slot}_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
+    const filename = `${fileId}${ext}`;
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    const diskPath = path.resolve(uploadsRoot, filename);
+    if (!diskPath.startsWith(uploadsRoot + path.sep)) {
+      return res.status(400).json({ detail: "Nama file tidak valid." });
+    }
+
+    if (!fs.existsSync(uploadsRoot)) {
+      fs.mkdirSync(uploadsRoot, { recursive: true });
+    }
+    putHotFileCache(fileId, req.file.buffer, mime, filename);
+    try {
+      await fs.promises.writeFile(diskPath, req.file.buffer);
+    } catch (e) {
+      console.warn("[PlatformBranding] Failed to write uploaded branding image to disk:", e);
+    }
+    void saveUploadedFileToPostgres({
+      id: fileId,
+      filename,
+      originalName: String(req.file.originalname || filename).slice(0, 140),
+      mimetype: mime,
+      sizeBytes: req.file.size,
+      buffer: req.file.buffer,
+    }).catch((e) => {
+      console.warn("[PlatformBranding] Failed to persist branding image to PostgreSQL:", e);
+    });
+
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: slot === "favicon" ? "UPLOAD_PLATFORM_FAVICON" : "UPLOAD_LOGIN_LOGO",
+      category: "system",
+      target: fileId,
+      detail: `Mengunggah ${slot === "favicon" ? "icon browser platform (favicon)" : "logo header halaman login"} (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
+    });
+    saas.savePlatformState();
+
+    res.json({
+      id: fileId,
+      slot,
+      url: `/api/platform-branding/file/${fileId}`,
+      name: String(req.file.originalname || filename).slice(0, 140),
+      content_type: mime,
+    });
+  });
+
+  app.get("/api/platform-owner/login-branding", (req, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+    res.json({ login_branding: normalizePlatformLoginBranding(saas.loginBranding) });
+  });
+
+  app.put("/api/platform-owner/login-branding", (req, res) => {
+    const owner = requireSuperpowerOwner(req, res);
+    if (!owner) return;
+
+    const rawLogoUrl = req.body?.logo_url !== undefined ? req.body.logo_url : saas.loginBranding.logo_url;
+    const rawFaviconUrl = req.body?.favicon_url !== undefined ? req.body.favicon_url : saas.loginBranding.favicon_url;
+    const safeLogoUrl = sanitizePlatformLoginBrandingUrl(rawLogoUrl, DEFAULT_PLATFORM_LOGIN_LOGO);
+    if (!safeLogoUrl) {
+      return res.status(400).json({ detail: "URL logo halaman login tidak valid." });
+    }
+    const safeFaviconUrl = sanitizePlatformLoginBrandingUrl(rawFaviconUrl, DEFAULT_PLATFORM_FAVICON);
+    if (!safeFaviconUrl) {
+      return res.status(400).json({ detail: "URL icon browser (favicon) tidak valid." });
+    }
+
+    const heading =
+      req.body?.heading !== undefined
+        ? String(req.body.heading || "").trim().slice(0, 80)
+        : saas.loginBranding.heading;
+    if (!heading) {
+      return res.status(400).json({ detail: "Judul sambutan halaman login tidak boleh kosong." });
+    }
+
+    const subtitle =
+      req.body?.subtitle !== undefined
+        ? String(req.body.subtitle || "").trim().slice(0, 160)
+        : saas.loginBranding.subtitle;
+
+    const footerNote =
+      req.body?.footer_note !== undefined
+        ? String(req.body.footer_note || "").trim().slice(0, 180)
+        : saas.loginBranding.footer_note;
+    if (!footerNote) {
+      return res.status(400).json({ detail: "Catatan keamanan footer login tidak boleh kosong." });
+    }
+
+    saas.loginBranding = normalizePlatformLoginBranding({
+      logo_url: safeLogoUrl,
+      favicon_url: safeFaviconUrl,
+      heading,
+      subtitle,
+      footer_note: footerNote,
+      updated_at: new Date().toISOString(),
+      updated_by: owner.email,
+    });
+
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_PLATFORM_LOGIN_BRANDING",
+      category: "system",
+      target: "global_login_branding",
+      detail: `Memperbarui branding halaman login & icon browser (Heading: "${saas.loginBranding.heading}", Logo: ${saas.loginBranding.logo_url}, Favicon: ${saas.loginBranding.favicon_url}).`,
+    });
+    saas.savePlatformState();
+    bootstrapResponseCache.clear();
+    broadcastPlatformBrandingToRooms();
+
+    res.json({ login_branding: saas.loginBranding });
   });
 
   app.get("/api/platform-owner/audit-logs", (req, res) => {
