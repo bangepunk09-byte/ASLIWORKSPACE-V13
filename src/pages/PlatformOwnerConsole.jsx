@@ -67,7 +67,6 @@ import { IdrCurrencyInput } from "../components/ui/idr-currency-input";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
 import { ExpandWidthButton } from "../components/common";
-import NotFoundPage from "../components/NotFoundPage";
 import { SidebarAdCard, resolveAdImageSrc } from "../components/SidebarAdPlacement";
 import { DEFAULT_BG, bgLayer } from "../lib/theme";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
@@ -436,6 +435,7 @@ export default function PlatformOwnerConsole() {
   const [ownerToken, setOwnerToken] = useState(() => getPlatformOwnerToken());
   const [ownerUser, setOwnerUser] = useState(() => getPlatformOwnerCachedUser());
   const [authState, setAuthState] = useState(() => (getPlatformOwnerToken() ? "authorized" : "checking"));
+  const [authErrorMsg, setAuthErrorMsg] = useState("");
   const [busyAuth, setBusyAuth] = useState(false);
 
   // Dashboard state
@@ -570,10 +570,11 @@ export default function PlatformOwnerConsole() {
 
   const workspaceIsOwner = Boolean(me?.is_platform_owner || session?.user?.is_platform_owner);
 
-  // Stealth 404 & Google OAuth verification gate
+  // Silent Google OAuth auto-verify on /asli-console; never show 404 here (stealth 404 applies to /platform-owner)
   useEffect(() => {
     if (ownerToken) {
       setAuthState("authorized");
+      setAuthErrorMsg("");
       return;
     }
     let cancelled = false;
@@ -592,30 +593,26 @@ export default function PlatformOwnerConsole() {
           setPlatformOwnerSession(res.data.token, res.data.owner);
           setOwnerToken(res.data.token);
           setOwnerUser(res.data.owner);
+          setAuthErrorMsg("");
           setAuthState("authorized");
           return;
         }
       } catch {
-        if (cancelled) return;
-        setAuthState("not_found");
-        return;
+        // Fall through to Google OAuth account chooser so owner can verify with registered Google account
       }
 
       if (cancelled) return;
-      if (workspaceIsOwner) {
-        setAuthState("needs_google_verify");
-      } else {
-        setAuthState("not_found");
-      }
+      setAuthState("needs_google_verify");
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [ownerToken, workspaceIsOwner]);
+  }, [ownerToken]);
 
   const handleGoogleOwnerSignIn = async () => {
     setBusyAuth(true);
+    setAuthErrorMsg("");
     try {
       const authRes = await googleBasicSignIn();
       const fbUser = authRes?.user || authRes;
@@ -630,14 +627,22 @@ export default function PlatformOwnerConsole() {
       setPlatformOwnerSession(res.data.token, res.data.owner);
       setOwnerToken(res.data.token);
       setOwnerUser(res.data.owner);
+      setAuthErrorMsg("");
       setAuthState("authorized");
       toast.success(tr("admin_owner_google_auth_ok", "Terautentikasi sebagai Platform Owner!"));
     } catch (err) {
-      if (err?.response?.status === 403) {
-        setAuthState("not_found");
-        return;
-      }
-      toast.error(errMsg(err, tr("admin_owner_google_no_access", "Akun Google tidak memiliki akses Platform Owner.")));
+      const msg =
+        err?.response?.status === 403
+          ? errMsg(
+              err,
+              tr(
+                "admin_owner_google_no_access",
+                "Akun Google yang dipilih tidak terdaftar sebagai Platform Owner. Silakan pilih akun Google Platform Owner yang terdaftar."
+              )
+            )
+          : errMsg(err, tr("admin_owner_google_no_access", "Akun Google tidak memiliki akses Platform Owner."));
+      setAuthErrorMsg(msg);
+      toast.error(msg);
     } finally {
       setBusyAuth(false);
     }
@@ -663,9 +668,9 @@ export default function PlatformOwnerConsole() {
     setOwnerToken(null);
     setOwnerUser(null);
     setData(null);
-    setAuthState(workspaceIsOwner ? "needs_google_verify" : "not_found");
+    setAuthState("needs_google_verify");
     toast.error(tr("admin_owner_session_expired", "Sesi Platform Owner berakhir. Silakan verifikasi ulang akun Google."));
-  }, [tr, workspaceIsOwner]);
+  }, [tr]);
 
   const loadDashboard = useCallback(
     async (tok = ownerToken, { silent = false } = {}) => {
@@ -1350,7 +1355,7 @@ export default function PlatformOwnerConsole() {
     setOwnerToken(null);
     setOwnerUser(null);
     setData(null);
-    setAuthState("not_found");
+    setAuthState("needs_google_verify");
     toast.info(tr("admin_owner_logout_toast", "Keluar dari Platform Owner Console."));
     navigate("/login", { replace: true });
   };
@@ -1637,13 +1642,8 @@ export default function PlatformOwnerConsole() {
     );
   }
 
-  // Stealth 404 for unauthenticated guests or non-owner Google accounts
-  if (!ownerToken && authState === "not_found") {
-    return <NotFoundPage />;
-  }
-
-  // Google-only re-verification gate (ONLY shown if caller's workspace session is already verified as a Platform Owner)
-  if (!ownerToken && authState === "needs_google_verify") {
+  // Google OAuth verification gate (strictly enforced server-side via Firebase ID token + owner allowlist)
+  if (!ownerToken) {
     return (
       <div
         className="flex min-h-screen items-center justify-center bg-background p-4 font-sans tabular-nums animate-owner-enter"
@@ -1674,9 +1674,17 @@ export default function PlatformOwnerConsole() {
               Verifikasi Identitas Google
             </h1>
             <p className="text-xs leading-relaxed text-sub">
-              Konfirmasikan akun Google terdaftar ({me?.email || "Owner"}) melalui Google OAuth untuk membuka sesi Control Plane SaaS.
+              {workspaceIsOwner && me?.email
+                ? `Konfirmasikan akun Google terdaftar (${me.email}) melalui Google OAuth untuk membuka sesi Control Plane SaaS.`
+                : "Masuk dengan akun Google Platform Owner terdaftar melalui Google OAuth untuk membuka sesi Control Plane SaaS."}
             </p>
           </div>
+
+          {authErrorMsg && (
+            <div className="rounded-2xl border border-rose-200 dark:border-rose-900/60 bg-rose-50/80 dark:bg-rose-950/30 px-4 py-3 text-xs font-medium text-rose-700 dark:text-rose-300">
+              {authErrorMsg}
+            </div>
+          )}
 
           <button
             type="button"

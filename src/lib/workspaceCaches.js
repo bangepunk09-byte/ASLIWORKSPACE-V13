@@ -230,6 +230,59 @@ export function removeConversationFromCache(convId, userId) {
   } catch {}
 }
 
+export function purgeDeletedUserConversationsFromCache(deletedUserId, currentUserId) {
+  if (!deletedUserId) return;
+  const delUid = String(deletedUserId).trim();
+  const rid = getActiveRoomSlug();
+  const memListKey = currentUserId ? `__convs_list_${rid}_${currentUserId}` : `__convs_list_${rid}`;
+  const idsToPurge = new Set([`conv_circle_${delUid}`]);
+
+  const scanConvList = (list) => {
+    if (!Array.isArray(list)) return;
+    for (const c of list) {
+      if (!c || !c.id) continue;
+      const cid = String(c.id);
+      if (cid === `conv_circle_${delUid}`) {
+        idsToPurge.add(cid);
+        continue;
+      }
+      if (c.type === "dm") {
+        const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+        const cleanMems = Array.from(new Set(rawMems.map((x) => String(x || "").trim()).filter((x) => Boolean(x) && x !== "user_circle_assistant")));
+        if (cleanMems.includes(delUid) || (cleanMems.length < 2 && !c.is_self_dm)) {
+          idsToPurge.add(cid);
+        }
+      }
+    }
+  };
+
+  scanConvList(CHAT_CACHE[memListKey]);
+  Object.keys(CHAT_CACHE).forEach((k) => {
+    if (k.startsWith(`conv_${rid}_`) && CHAT_CACHE[k]) {
+      scanConvList([CHAT_CACHE[k]]);
+    }
+  });
+
+  try {
+    const keys = [
+      currentUserId ? roomStorageKey(`circle_convs_cache_${currentUserId}`, rid) : null,
+      roomStorageKey("circle_convs_cache", rid),
+    ].filter(Boolean);
+    keys.forEach((key) => {
+      const raw = pendingStorageWrites.get(key) || localStorage.getItem(key);
+      if (!raw) return;
+      const list = JSON.parse(raw);
+      scanConvList(list);
+    });
+  } catch {}
+
+  if (Array.isArray(CHAT_CACHE[memListKey])) {
+    CHAT_CACHE[memListKey] = CHAT_CACHE[memListKey].filter((c) => c && !idsToPurge.has(String(c.id)));
+  }
+
+  idsToPurge.forEach((cid) => removeConversationFromCache(cid, currentUserId));
+}
+
 export function clearConversationMessagesCache(convId, userId) {
   if (!convId) return;
   const rid = getActiveRoomSlug();

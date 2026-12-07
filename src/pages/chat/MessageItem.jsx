@@ -19,6 +19,7 @@ import { StickerTile } from "./Composer";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken, normalizeExplicitLinkInput } from "../../lib/smartLinks";
 import { useDraftText } from "../../hooks/useDraft";
+import { formatDocSize, getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
 
 const STICKY_THEMES = {
   amber: {
@@ -1059,6 +1060,7 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
   });
   const [lightboxImg, setLightboxImg] = useState(null);
   const [localReactions, setLocalReactions] = useState(m.reactions || {});
+  const focusComposerOnCloseRef = useRef(false);
   useEffect(() => {
     setLocalReactions(m.reactions || {});
   }, [m.reactions]);
@@ -1150,7 +1152,13 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
             {m.pinned && <Pin size={10} className="ml-1 inline text-brand" />}
           </p>
         )}
-        {m.reply_to && <div className={`mb-1 max-w-full truncate rounded-xl border-l-4 border-[var(--c-accent)] bg-surface2 px-2.5 py-1 text-xs text-sub`}>{userMap[m.reply_to.sender_id]?.name}: {m.reply_to.text}</div>}
+        {m.reply_to && (
+          <div className="mb-1 max-w-full truncate rounded-xl border-l-4 border-[var(--c-accent)] bg-surface2 px-2.5 py-1 text-xs text-sub">
+            {typeof m.reply_to === "object"
+              ? `${userMap[m.reply_to.sender_id]?.name || tr("chat_msg_member_fallback", "Anggota")}: ${String(m.reply_to.text || "")}`
+              : String(m.reply_to)}
+          </div>
+        )}
         <div className="flex items-center gap-1">
           <div className={`min-w-0 ${isMine ? "order-2" : ""}`}>
             {m.deleted ? <div className="rounded-2xl border border-dashed px-3 py-2 text-sm italic text-sub">{tr("chat_msg_deleted", "Pesan telah dihapus")}</div> : (<>
@@ -1197,16 +1205,57 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
                   ))}
                 </div>
               )}
-              {docs.map((a) => <a key={a.id} href={fileUrl(a.id)} target="_blank" rel="noreferrer" className="mt-1 flex items-center gap-2 rounded-xl border bg-surface px-3 py-2 text-sm text-ink max-w-full" data-testid={`message-file-${a.id}`}><FileText size={16} className="text-brand shrink-0" /><span className="max-w-[160px] sm:max-w-[200px] truncate">{a.name}</span><span className="text-[10px] text-sub shrink-0">{Math.ceil((a.size || 1024) / 1024)} KB</span></a>)}
+              {docs.map((a) => {
+                const badge = getDocBadgeMeta(a);
+                const sizeText = formatDocSize(a.size) || `${Math.ceil((a.size || 1024) / 1024)} KB`;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => openDocumentPreview(a)}
+                    className="mt-1 flex items-center gap-2 rounded-xl border bg-surface px-3 py-2 text-left text-sm text-ink max-w-full hover:bg-surface2 hover:border-brand/40 transition-colors cursor-pointer"
+                    title={tr("chat_doc_preview_tip", "Klik untuk pratinjau dokumen")}
+                    data-testid={`message-file-${a.id}`}
+                  >
+                    <span className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}>
+                      {badge.label}
+                    </span>
+                    <span className="max-w-[160px] sm:max-w-[200px] truncate font-medium">{a.name}</span>
+                    <span className="text-[10px] text-sub shrink-0">{sizeText}</span>
+                  </button>
+                );
+              })}
             </>)}
           </div>
           {!m.deleted && !editing && (
             <div className={`flex flex-col sm:flex-row items-center gap-0.5 opacity-100 md:opacity-0 transition-opacity group-hover:opacity-100 ${isMine ? "order-1" : ""}`}>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild><button className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full text-sub hover:bg-surface2" aria-label={tr("chat_msg_actions_aria", "Opsi pesan")} data-testid={`message-actions-${m.id}`}><MoreHorizontal size={15} /></button></DropdownMenuTrigger>
-                <DropdownMenuContent align={isMine ? "end" : "start"} className="bg-surface">
+                <DropdownMenuContent
+                  align={isMine ? "end" : "start"}
+                  className="bg-surface"
+                  onCloseAutoFocus={(e) => {
+                    if (focusComposerOnCloseRef.current) {
+                      e.preventDefault();
+                      focusComposerOnCloseRef.current = false;
+                      window.dispatchEvent(
+                        new CustomEvent("circle:composer-focus", {
+                          detail: { conversationId: conv?.id || m?.conversation_id },
+                        })
+                      );
+                    }
+                  }}
+                >
                   <div className="flex gap-0.5 p-1">{QUICK.map((e) => <DropdownMenuItem key={e} onClick={(evt) => react(e, evt)} className="h-8 w-8 justify-center rounded-lg p-0 text-lg" data-testid={`react-${e}`}>{e}</DropdownMenuItem>)}</div>
-                  <DropdownMenuItem onClick={() => onReply(m)} data-testid="action-reply"><Reply size={14} className="mr-2" />{tr("chat_msg_action_reply", "Balas")}</DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      focusComposerOnCloseRef.current = true;
+                      onReply(m);
+                    }}
+                    data-testid="action-reply"
+                  >
+                    <Reply size={14} className="mr-2" />{tr("chat_msg_action_reply", "Balas")}
+                  </DropdownMenuItem>
                   <DropdownMenuItem onClick={act(() => api.post(`/messages/${m.id}/pin`), "pop")} data-testid="action-pin"><Pin size={14} className="mr-2" />{m.pinned ? tr("chat_msg_action_unpin", "Lepas Sematan") : tr("chat_msg_action_pin", "Sematkan")}</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onCreateTask(m)} data-testid="action-create-task"><CheckSquare size={14} className="mr-2" />{tr("chat_msg_action_task", "Buat Tugas")}</DropdownMenuItem>
                   {isMine && m.type === "text" && <DropdownMenuItem onClick={() => setEditing(true)} data-testid="action-edit"><Pencil size={14} className="mr-2" />{tr("chat_msg_action_edit", "Ubah")}</DropdownMenuItem>}
@@ -1218,7 +1267,22 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
           )}
         </div>
         {Object.keys(localReactions || {}).length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1">{Object.entries(localReactions).map(([e, us]) => <button key={e} onClick={(evt) => react(e, evt)} title={us.map((u) => userMap[u]?.name).join(", ")} className={`rounded-full border px-2 py-0.5 text-xs ${us.includes(me?.user_id) ? "border-[var(--c-accent)] bg-soft-red" : "bg-surface"}`} data-testid={`reaction-${e}`}>{e} {us.length}</button>)}</div>
+          <div className="mt-1 flex flex-wrap gap-1">
+            {Object.entries(localReactions).map(([e, us]) => {
+              const arr = Array.isArray(us) ? us : [];
+              return (
+                <button
+                  key={e}
+                  onClick={(evt) => react(e, evt)}
+                  title={arr.map((u) => userMap[u]?.name).filter(Boolean).join(", ")}
+                  className={`rounded-full border px-2 py-0.5 text-xs ${arr.includes(me?.user_id) ? "border-[var(--c-accent)] bg-soft-red" : "bg-surface"}`}
+                  data-testid={`reaction-${e}`}
+                >
+                  {e} {arr.length}
+                </button>
+              );
+            })}
+          </div>
         )}
         {isMine && readBy !== undefined && (
           <ReadReceiptStatus

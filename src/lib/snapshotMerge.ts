@@ -538,9 +538,64 @@ export function mergeTwoSnapshotsNonDestructive(primarySnap: any, secondarySnap:
     sRoot.users || [],
     deletedUserIdSet,
     deletedUserEmailSet
-  );
+  ).filter((u: any) => u && u.status !== 'deleted');
 
-  pRoot.messages = mergeItemsById(pRoot.messages || [], sRoot.messages || []).filter(notDeleted());
+  const isInvalidOrDeletedConv = (c: any): boolean => {
+    if (!c || typeof c !== 'object') return true;
+    const cid = String(c.id || '').trim();
+    if (!cid || deletedEntityIdSet.has(cid)) return true;
+    if (cid.startsWith('conv_circle_')) {
+      const ownerUid = cid.slice('conv_circle_'.length).trim();
+      return !ownerUid || deletedUserIdSet.has(ownerUid);
+    }
+    if (c.type === 'dm') {
+      const rawMems = Array.isArray(c.member_ids)
+        ? c.member_ids
+        : Array.isArray(c.members)
+          ? c.members
+          : [];
+      const uniqueMems: string[] = Array.from(
+        new Set<string>(
+          rawMems
+            .map((id: any) => String(id || '').trim())
+            .filter((id: string) => Boolean(id) && id !== 'user_circle_assistant')
+        )
+      );
+      if (uniqueMems.some((id: string) => deletedUserIdSet.has(id))) return true;
+      if (uniqueMems.length < 2 && !c.is_self_dm) return true;
+    }
+    return false;
+  };
+
+  const mergedConvsRaw = mergeItemsById(pRoot.conversations || [], sRoot.conversations || []);
+  const prunedConvIds = new Set<string>();
+  pRoot.conversations = mergedConvsRaw.filter((c: any) => {
+    if (isInvalidOrDeletedConv(c)) {
+      if (c?.id) prunedConvIds.add(String(c.id).trim());
+      return false;
+    }
+    return true;
+  });
+  if (prunedConvIds.size > 0) {
+    prunedConvIds.forEach((cid) => deletedEntityIdSet.add(cid));
+    pRoot.deleted_entity_ids = Array.from(deletedEntityIdSet);
+  }
+
+  pRoot.messages = mergeItemsById(pRoot.messages || [], sRoot.messages || []).filter((m: any) => {
+    if (!notDeleted()(m)) return false;
+    const mCid = String(m?.conversation_id || '').trim();
+    if (mCid && deletedEntityIdSet.has(mCid)) return false;
+    const mSender = String(m?.sender_id || m?.user_id || '').trim();
+    if (mCid.startsWith('conv_circle_') && deletedUserIdSet.has(mCid.slice('conv_circle_'.length).trim())) {
+      return false;
+    }
+    if (mSender && deletedUserIdSet.has(mSender) && mCid && !String(mCid).startsWith('group_') && mCid !== 'conv_1') {
+      // Only strip deleted user's private/DM messages; group history stays intact unless conv deleted
+      const matchingConv = (pRoot.conversations || []).find((c: any) => c?.id === mCid);
+      if (!matchingConv || matchingConv.type === 'dm') return false;
+    }
+    return true;
+  });
 
   const msgApprovalsByTaskId = new Map<string, string[]>();
   for (const m of pRoot.messages || []) {
@@ -568,9 +623,6 @@ export function mergeTwoSnapshotsNonDestructive(primarySnap: any, secondarySnap:
 
   pRoot.boards = mergeItemsById(pRoot.boards || [], sRoot.boards || [], 'board_id').filter(
     notDeleted('board_id')
-  );
-  pRoot.conversations = mergeItemsById(pRoot.conversations || [], sRoot.conversations || []).filter(
-    notDeleted()
   );
   pRoot.groups = mergeItemsById(pRoot.groups || [], sRoot.groups || []).filter(notDeleted());
   pRoot.posts = mergeItemsById(pRoot.posts || [], sRoot.posts || [], 'post_id').filter(

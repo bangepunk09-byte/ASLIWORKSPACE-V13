@@ -31,6 +31,7 @@ import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
 import { playSound } from "../lib/sound";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { getDocBadgeMeta, openDocumentPreview } from "../lib/docPreview";
 import { Avatar, Empty, ExpandWidthButton, ImageLightbox, PageHeader } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
@@ -1078,14 +1079,31 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                           <img src={url} alt={att.name} className="h-full w-full object-cover" />
                         </button>
                       ) : (
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand">
-                          <FileText size={18} />
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => openDocumentPreview(att)}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-brand/10 text-brand hover:bg-brand/20 transition-colors cursor-pointer"
+                          title="Pratinjau dokumen"
+                        >
+                          <span className="text-[10px] font-extrabold">{getDocBadgeMeta(att).label}</span>
+                        </button>
                       )}
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-bold text-ink">{att.name}</p>
-                        {att.size > 0 && <p className="text-[10px] text-sub">{formatFileSize(att.size)}</p>}
-                      </div>
+                      {isImg ? (
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-xs font-bold text-ink">{att.name}</p>
+                          {att.size > 0 && <p className="text-[10px] text-sub">{formatFileSize(att.size)}</p>}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => openDocumentPreview(att)}
+                          className="min-w-0 flex-1 text-left cursor-pointer hover:text-brand transition-colors"
+                          title="Klik untuk pratinjau dokumen"
+                        >
+                          <p className="truncate text-xs font-bold text-ink hover:text-brand">{att.name}</p>
+                          {att.size > 0 && <p className="text-[10px] text-sub">{formatFileSize(att.size)}</p>}
+                        </button>
+                      )}
                       <a
                         href={`${url}?download=1`}
                         download={att.name}

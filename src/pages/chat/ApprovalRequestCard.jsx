@@ -20,6 +20,7 @@ import { playSound } from "../../lib/sound";
 import { updateMessageInCache } from "../../lib/workspaceCaches";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import { formatLeaveDatesSummary, formatWeekdayShortChip, normalizeWeekdayLeaveDates } from "../../lib/leaveDates";
+import { getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
 
 const FORM_THEMES = {
   leave: {
@@ -547,23 +548,29 @@ const ApprovalRequestCard = memo(function ApprovalRequestCard({ m }) {
                   )}
                   {attachedDocs.length > 0 && (
                     <div className="flex flex-wrap gap-1.5">
-                      {attachedDocs.map((doc) => (
-                        <a
-                          key={doc.id}
-                          href={fileUrl(doc.id)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1.5 rounded-lg border bg-surface hover:bg-surface2 px-2 py-1 text-[11px] font-semibold text-ink max-w-full transition-colors"
-                          title={doc.name}
-                        >
-                          <FileText size={12} className="text-amber-600 shrink-0" />
-                          <span className="truncate max-w-[150px]">{doc.name}</span>
-                          {doc.size > 0 && (
-                            <span className="text-[9.5px] text-sub shrink-0">{formatFileSize(doc.size)}</span>
-                          )}
-                        </a>
-                      ))}
+                      {attachedDocs.map((doc) => {
+                        const badge = getDocBadgeMeta(doc);
+                        return (
+                          <button
+                            key={doc.id}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openDocumentPreview(doc);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border bg-surface hover:bg-surface2 hover:border-brand/40 px-2 py-1 text-[11px] font-semibold text-ink max-w-full transition-colors cursor-pointer"
+                            title={doc.name}
+                          >
+                            <span className={`inline-flex items-center justify-center rounded border px-1 py-0.2 text-[8.5px] font-extrabold shrink-0 ${badge.badgeClass}`}>
+                              {badge.label}
+                            </span>
+                            <span className="truncate max-w-[150px]">{doc.name}</span>
+                            {doc.size > 0 && (
+                              <span className="text-[9.5px] text-sub shrink-0">{formatFileSize(doc.size)}</span>
+                            )}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>

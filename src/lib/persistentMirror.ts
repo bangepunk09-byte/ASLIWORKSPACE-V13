@@ -1064,13 +1064,44 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
   );
   mergedData.deleted_user_ids = allDeletedUserIds;
   mergedData.deleted_user_emails = allDeletedUserEmails;
+  const delUserIdSet = new Set(allDeletedUserIds);
   if (Array.isArray(mergedData.users)) {
     mergedData.users = deduplicateUsersList(
       mergedData.users,
       [],
-      new Set(allDeletedUserIds),
+      delUserIdSet,
       new Set(allDeletedUserEmails)
-    );
+    ).filter((u: any) => u && u.status !== 'deleted');
+  }
+  const delConvByUserIds = new Set<string>();
+  if (Array.isArray(mergedData.conversations)) {
+    mergedData.conversations = mergedData.conversations.filter((c: any) => {
+      if (!c || !c.id) return false;
+      const cid = String(c.id).trim();
+      if (cid.startsWith('conv_circle_')) {
+        const ownerUid = cid.slice('conv_circle_'.length).trim();
+        if (!ownerUid || delUserIdSet.has(ownerUid)) {
+          delConvByUserIds.add(cid);
+          return false;
+        }
+      } else if (c.type === 'dm') {
+        const rawMems = Array.isArray(c.member_ids) ? c.member_ids : Array.isArray(c.members) ? c.members : [];
+        const uniqueMems: string[] = Array.from(new Set<string>(rawMems.map((x: any) => String(x || '').trim()).filter((x: string) => Boolean(x) && x !== 'user_circle_assistant')));
+        if (uniqueMems.some((x: string) => delUserIdSet.has(x)) || (uniqueMems.length < 2 && !c.is_self_dm)) {
+          delConvByUserIds.add(cid);
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+  if (delConvByUserIds.size > 0) {
+    mergedData.deleted_entity_ids = Array.from(new Set([...allDeletedEntityIds, ...Array.from(delConvByUserIds)]));
+    if (Array.isArray(mergedData.messages)) {
+      mergedData.messages = mergedData.messages.filter(
+        (m: any) => m && !delConvByUserIds.has(String(m.conversation_id || '').trim())
+      );
+    }
   }
 
   const finalEnvelope: PersistentMirrorEnvelope = {
@@ -1156,15 +1187,43 @@ export async function loadMirrorSnapshot(): Promise<PersistentMirrorEnvelope | n
               ...Array.from(PURGED_TESTER_USER_EMAILS),
             ])
           );
+          const delIdSetForLoad = new Set(delIds.map((x: any) => String(x || '').trim()).filter(Boolean));
           if (snapData && Array.isArray(snapData.users)) {
             snapData.deleted_user_ids = delIds;
             snapData.deleted_user_emails = delEmails;
             snapData.users = deduplicateUsersList(
               snapData.users,
               [],
-              new Set(delIds.map((x: any) => String(x || '').trim())),
+              delIdSetForLoad,
               new Set(delEmails.map((x: any) => String(x || '').toLowerCase().trim()))
-            );
+            ).filter((u: any) => u && u.status !== 'deleted');
+          }
+          if (snapData && Array.isArray(snapData.conversations)) {
+            const removedCids = new Set<string>();
+            snapData.conversations = snapData.conversations.filter((c: any) => {
+              if (!c || !c.id) return false;
+              const cid = String(c.id).trim();
+              if (cid.startsWith('conv_circle_')) {
+                const ownerUid = cid.slice('conv_circle_'.length).trim();
+                if (!ownerUid || delIdSetForLoad.has(ownerUid)) {
+                  removedCids.add(cid);
+                  return false;
+                }
+              } else if (c.type === 'dm') {
+                const rawMems = Array.isArray(c.member_ids) ? c.member_ids : Array.isArray(c.members) ? c.members : [];
+                const uniqueMems: string[] = Array.from(new Set<string>(rawMems.map((x: any) => String(x || '').trim()).filter((x: string) => Boolean(x) && x !== 'user_circle_assistant')));
+                if (uniqueMems.some((x: string) => delIdSetForLoad.has(x)) || (uniqueMems.length < 2 && !c.is_self_dm)) {
+                  removedCids.add(cid);
+                  return false;
+                }
+              }
+              return true;
+            });
+            if (removedCids.size > 0 && Array.isArray(snapData.messages)) {
+              snapData.messages = snapData.messages.filter(
+                (m: any) => m && !removedCids.has(String(m.conversation_id || '').trim())
+              );
+            }
           }
           const snapUsers = snapData?.users;
           const delTaskIds = Array.from(

@@ -1,12 +1,15 @@
 import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Search, PanelRight, BellOff, Bell, X, Pin, FileText, CheckSquare, UserPlus, MailPlus, Lock, LogOut, Archive, Trash2, Shield, MapPin, ShieldCheck, Sparkles, Check, Upload } from "lucide-react";
+import { format, isToday, isYesterday, isThisYear } from "date-fns";
+import { id as localeId } from "date-fns/locale";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../../lib/api";
 import { getActiveRoomSlug, roomStorageKey } from "../../lib/roomContext";
 import { useApp } from "../../context/AppContext";
 import { hasCompletedInitialHydrate, rehydrateIfServerRestarted } from "../../lib/persistentMirror";
 import { Avatar, Spinner, fmtDate, GroupIcon, ImageLightbox } from "../../components/common";
+import { getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../../components/ui/sheet";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
 import { DivisionDeleteDialog } from "../../components/DivisionDeleteDialog";
@@ -133,6 +136,33 @@ function areMessagesEquivalent(a, b) {
   );
 }
 
+function getMessageDateObj(msg) {
+  if (!msg?.created_at) return null;
+  const d = new Date(msg.created_at);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function formatChatDateDivider(dateObj, tr) {
+  if (!dateObj) return "";
+  if (isToday(dateObj)) return tr("chat_date_today", "Hari Ini");
+  if (isYesterday(dateObj)) return tr("chat_date_yesterday", "Kemarin");
+  if (isThisYear(dateObj)) return format(dateObj, "EEEE, d MMMM", { locale: localeId });
+  return format(dateObj, "d MMMM yyyy", { locale: localeId });
+}
+
+function isCardChatMessage(msg) {
+  return Boolean(
+    msg && (
+      msg.type === "poll" || msg.poll_id || msg.poll ||
+      msg.type === "sticky_note" || msg.sticky_note ||
+      msg.type === "form_approval" || msg.form_approval ||
+      msg.type === "task_assignment_approval" || msg.task_assignment ||
+      msg.type === "task" || msg.type === "approval_card" ||
+      msg.type === "access_request_card" || msg.assistant_report
+    )
+  );
+}
+
 const CIRCLE_QUICK_PROMPTS = [
   { labelKey: "chat_qp_tugas_hari_ini", label: "Tugas Hari Ini", prompt: "Tugas hari ini" },
   { labelKey: "chat_qp_cuti", label: "Sisa Cuti Saya", prompt: "/cuti" },
@@ -160,6 +190,8 @@ function Panel({ conv, reload, onClose, onLeft }) {
   const [confirmDeleteDm, setConfirmDeleteDm] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const navigate = useNavigate();
+  const { slug } = useParams();
+  const messagesBasePath = slug ? `/w/${slug}/messages` : "/messages";
   const isOfficialOrDept = conv.group_type === "department" || String(conv.id || "").startsWith("group_official_");
   const isMyDeptManager = isOfficialOrDept && ["manager", "department_manager", "project_manager"].includes(me?.role) && me?.department && String(me.department).trim().toLowerCase() === String(conv.name || "").trim().toLowerCase();
   const isMember = Boolean(conv.is_member);
@@ -190,7 +222,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
       onClose?.();
       onLeft?.(conv.id);
       toast.success(tr("groups_left_toast", "Keluar dari grup"));
-      navigate("/messages", { replace: true });
+      navigate(messagesBasePath, { replace: true });
     } catch (e) {
       toast.error(errMsg(e, tr("chat_leave_group_err", "Gagal keluar dari grup")));
     } finally {
@@ -349,7 +381,18 @@ function Panel({ conv, reload, onClose, onLeft }) {
             </div>); })}
         </>)}
         {tab === "pinned" && (conv.pinned?.length ? conv.pinned.map((m) => <div key={m.id} className="mb-2 rounded-xl bg-surface2 p-2.5 text-sm"><p className="text-[11px] text-sub"><Pin size={10} className="inline" /> {userMap[m.sender_id]?.name} · {fmtDate(m.created_at, "d MMM")}</p><p className="mt-0.5 line-clamp-3">{m.text || tr("messages_attachment_preview", "Lampiran")}</p></div>) : <p className="p-2 text-sm text-sub">{tr("chat_pinned_empty", "Belum ada pesan disematkan.")}</p>)}
-        {tab === "files" && (conv.files?.length ? <div className="grid grid-cols-3 gap-2">{conv.files.map((f) => f.content_type?.startsWith("image/") ? <button key={f.id} type="button" onClick={() => setLightboxImg(f)} className="overflow-hidden rounded-xl border focus:outline-none cursor-zoom-in"><img src={fileUrl(f.id)} alt={f.name} loading="lazy" decoding="async" className="aspect-square w-full object-cover transition-transform hover:scale-105" /></button> : <a key={f.id} href={fileUrl(f.id)} target="_blank" rel="noreferrer" className="col-span-3 flex items-center gap-2 rounded-xl bg-surface2 p-2 text-xs"><FileText size={14} />{f.name}</a>)}</div> : <p className="p-2 text-sm text-sub">{tr("chat_files_empty", "Belum ada file yang dibagikan.")}</p>)}
+        {tab === "files" && (conv.files?.length ? <div className="grid grid-cols-3 gap-2">{conv.files.map((f) => {
+          if (f.content_type?.startsWith("image/")) {
+            return <button key={f.id} type="button" onClick={() => setLightboxImg(f)} className="overflow-hidden rounded-xl border focus:outline-none cursor-zoom-in"><img src={fileUrl(f.id)} alt={f.name} loading="lazy" decoding="async" className="aspect-square w-full object-cover transition-transform hover:scale-105" /></button>;
+          }
+          const badge = getDocBadgeMeta(f);
+          return (
+            <button key={f.id} type="button" onClick={() => openDocumentPreview(f)} className="col-span-3 flex items-center gap-2 rounded-xl bg-surface2 hover:bg-surface2/80 border border-transparent hover:border-brand/30 p-2 text-left text-xs transition-colors cursor-pointer">
+              <span className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[9px] font-extrabold shrink-0 ${badge.badgeClass}`}>{badge.label}</span>
+              <span className="min-w-0 flex-1 truncate font-medium text-ink">{f.name}</span>
+            </button>
+          );
+        })}</div> : <p className="p-2 text-sm text-sub">{tr("chat_files_empty", "Belum ada file yang dibagikan.")}</p>)}
         {tab === "tasks" && (conv.tasks?.length ? conv.tasks.map((t) => <button key={t.id} onClick={() => window.dispatchEvent(new CustomEvent("circle:open-task-detail", { detail: { id: t.id, code: t.number_str || (t.number ? `T-${t.number}` : ""), initialTask: t } }))} className="mb-1 flex w-full items-center gap-2 rounded-xl p-2 text-left text-sm hover:bg-surface2 cursor-pointer"><CheckSquare size={14} className="text-brand" /><span className="text-xs text-sub">T-{t.number}</span>{t.title}</button>) : <p className="p-2 text-sm text-sub">{tr("chat_tasks_empty", "Tugas yang dibuat dari obrolan ini akan muncul di sini.")}</p>)}
       </div>
       {conv.type === "dm" && (
@@ -408,7 +451,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
                     removeConversationFromCache(conv.id, me?.user_id);
                     toast.success(tr("messages_delete_chat_success", "Percakapan berhasil dihapus"));
                     onClose?.();
-                    navigate("/messages", { replace: true });
+                    navigate(messagesBasePath, { replace: true });
                   }
                 } catch (e) {
                   toast.error(errMsg(e));
@@ -445,7 +488,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
               removeConversationFromCache(conv.id, me?.user_id);
               removeGroupFromCache(conv.id, me?.user_id);
               toast.success(tr("chat_group_deleted_toast", "Grup dihapus"));
-              navigate("/messages");
+              navigate(messagesBasePath);
             } catch (e) {
               toast.error(errMsg(e));
             }
@@ -468,7 +511,7 @@ function Panel({ conv, reload, onClose, onLeft }) {
                     await api.delete(`/groups/${conv.id}`);
                     playSound("trash");
                     toast.success(tr("chat_group_deleted_toast", "Grup dihapus"));
-                    navigate("/messages");
+                    navigate(messagesBasePath);
                   } catch (e) {
                     toast.error(errMsg(e));
                   }
@@ -686,12 +729,13 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     }).catch((err) => {
       if (err?.code === "ERR_CANCELED" || err?.name === "CanceledError" || err?.name === "AbortError") return;
       if (activeCidRef.current !== targetCid) return;
-      if (err?.response?.status === 404) {
-        delete CHAT_CACHE[`conv_${rid}_${targetCid}`];
-        navigate("/messages", { replace: true });
+      if (err?.response?.status === 404 || (err?.response?.status === 403 && CHAT_CACHE[`conv_${rid}_${targetCid}`]?.type === "dm")) {
+        removeConversationFromCache(targetCid, me?.user_id);
+        onLeftRef.current?.(targetCid);
+        navigate(messagesBasePath, { replace: true });
       }
     });
-  }, [cid, navigate]);
+  }, [cid, navigate, messagesBasePath, me?.user_id]);
 
   const markRead = useCallback(() => {
     const targetCid = cid;
@@ -724,7 +768,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       await api.post(`/groups/${cid}/decline-invite`);
       setConv((prev) => ({ ...(prev || {}), has_invitation: false }));
       toast.info(`${tr("chat_invite_declined_prefix", "Undangan ke grup")} "${conv?.name || tr("common_group", "grup")}" ${tr("chat_invite_declined_suffix", "ditolak.")}`);
-      navigate("/groups");
+      navigate(slug ? `/w/${slug}/groups` : "/groups");
     } catch (e) {
       toast.error(errMsg(e));
     }
@@ -921,7 +965,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
         setPanel(false);
         setMobilePanel(false);
         onLeftRef.current?.(cid);
-        navigate("/messages", { replace: true });
+        navigate(messagesBasePath, { replace: true });
         return;
       }
       if (becameMember) {
@@ -935,7 +979,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     if (e.type === "group:deleted" && e.id === cid) {
       removeConversationFromCache(cid, me?.user_id);
       removeGroupFromCache(cid, me?.user_id);
-      navigate("/messages", { replace: true });
+      navigate(messagesBasePath, { replace: true });
     }
     if (e.type === "conversation:deleted" && e.id === cid) {
       if (e.is_circle_clear) {
@@ -944,7 +988,19 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       } else {
         removeConversationFromCache(cid, me?.user_id);
         if (e.conv_type === "group") removeGroupFromCache(cid, me?.user_id);
-        navigate("/messages", { replace: true });
+        navigate(messagesBasePath, { replace: true });
+      }
+    }
+    if (e.type === "user:removed" && e.user_id) {
+      const remUid = String(e.user_id).trim();
+      const cachedConv = CHAT_CACHE[`conv_${getActiveRoomSlug()}_${cid}`];
+      const curMems = Array.isArray(cachedConv?.member_ids)
+        ? cachedConv.member_ids
+        : (Array.isArray(cachedConv?.members) ? cachedConv.members : []);
+      if (cid === `conv_circle_${remUid}` || (cachedConv?.type === "dm" && curMems.includes(remUid))) {
+        removeConversationFromCache(cid, me?.user_id);
+        onLeftRef.current?.(cid);
+        navigate(messagesBasePath, { replace: true });
       }
     }
     if (e.type === "message:new" && d?.conversation_id === cid) {
@@ -1017,12 +1073,16 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
 
   const older = async () => {
     shouldPinBottomRef.current = false;
-    const h = scroller.current.scrollHeight;
-    const { data } = await api.get(`/conversations/${cid}/messages`, { params: { before: msgs[0]?.created_at } });
-    const arr = Array.isArray(data) ? data : [];
-    setMore(arr.length >= 50);
-    setMsgs((x) => [...arr, ...(Array.isArray(x) ? x : [])]);
-    requestAnimationFrame(() => { scroller.current.scrollTop = scroller.current.scrollHeight - h; });
+    const h = scroller.current?.scrollHeight || 0;
+    try {
+      const { data } = await api.get(`/conversations/${cid}/messages`, { params: { before: msgs[0]?.created_at } });
+      const arr = Array.isArray(data) ? data : [];
+      setMore(arr.length >= 50);
+      setMsgs((x) => [...arr, ...(Array.isArray(x) ? x : [])]);
+      requestAnimationFrame(() => {
+        if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight - h;
+      });
+    } catch {}
   };
 
   const activeConv = useMemo(() => conv || getInitialConv(cid, me), [conv, cid, me]);
@@ -1050,16 +1110,19 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
           detail: { conversationId: cid, text: prefillText },
         })
       );
-      navigate(`/messages/${cid}`, { replace: true });
+      navigate(`${messagesBasePath}/${cid}`, { replace: true });
     }, 80);
     return () => clearTimeout(t);
-  }, [searchParams, cid, activeConv?.id, activeConv?.is_member, navigate]);
+  }, [searchParams, cid, activeConv?.id, activeConv?.is_member, navigate, messagesBasePath]);
 
   const memList = useMemo(
     () => (Array.isArray(activeConv.member_ids) ? activeConv.member_ids : (Array.isArray(activeConv.members) ? activeConv.members : [])),
     [activeConv.member_ids, activeConv.members]
   );
-  const otherMemberId = useMemo(() => memList.find((x) => x && x !== me?.user_id) || me?.user_id, [memList, me?.user_id]);
+  const otherMemberId = useMemo(
+    () => memList.find((x) => x && x !== me?.user_id) || (activeConv?.is_self_dm ? me?.user_id : null),
+    [memList, me?.user_id, activeConv?.is_self_dm]
+  );
   const isCircleAssistantConv = activeConv.type === "dm" && (otherMemberId === "user_circle_assistant" || activeConv.id?.startsWith("conv_circle_"));
   const other = useMemo(() => (
     activeConv.type === "dm" ? (
@@ -1083,6 +1146,23 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
   }, [typing, userMap]);
 
   const safeMsgs = useMemo(() => (Array.isArray(msgs) ? msgs : []), [msgs]);
+  const messageDayGroups = useMemo(() => {
+    const groups = [];
+    for (let i = 0; i < safeMsgs.length; i += 1) {
+      const m = safeMsgs[i];
+      if (!m) continue;
+      const d = getMessageDateObj(m);
+      const dayKey = d ? format(d, "yyyy-MM-dd") : (groups[groups.length - 1]?.key || "undated");
+      const lastGroup = groups[groups.length - 1];
+      if (!lastGroup || lastGroup.key !== dayKey) {
+        groups.push({ key: dayKey, dateObj: d, items: [m] });
+      } else {
+        if (!lastGroup.dateObj && d) lastGroup.dateObj = d;
+        lastGroup.items.push(m);
+      }
+    }
+    return groups;
+  }, [safeMsgs]);
   const myUserId = me?.user_id;
   const lastMineMsg = useMemo(() => {
     if (!myUserId) return null;
@@ -1151,6 +1231,11 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       loadConv();
     }
   }, [loadConv]);
+
+  const handleReply = useCallback((msg) => {
+    setReply(msg);
+    composerRef.current?.focus?.();
+  }, []);
 
   const handleSent = (m, replaceId) => {
     setMsgs((x) => {
@@ -1325,23 +1410,48 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
           data-testid="message-list"
         >
           <div ref={messagesContentRef}>
-          {more && safeMsgs.length > 0 && <div className="text-center"><button onClick={older} className="rounded-full bg-surface2 px-3 py-1 text-xs font-semibold text-sub" data-testid="load-older-btn">{tr("chat_load_older_btn", "Muat pesan sebelumnya")}</button></div>}
-          {safeMsgs.map((m, i) => {
-            const prev = safeMsgs[i - 1];
-            const isCardMsg = (msg) => Boolean(
-              msg && (
-                msg.type === "poll" || msg.poll_id || msg.poll ||
-                msg.type === "sticky_note" || msg.sticky_note ||
-                msg.type === "form_approval" || msg.form_approval ||
-                msg.type === "task_assignment_approval" || msg.task_assignment ||
-                msg.type === "task" || msg.type === "approval_card" ||
-                msg.type === "access_request_card" || msg.assistant_report
-              )
+          {more && safeMsgs.length > 0 && <div className="mb-2 text-center"><button onClick={older} className="rounded-full bg-surface2 px-3 py-1 text-xs font-semibold text-sub" data-testid="load-older-btn">{tr("chat_load_older_btn", "Muat pesan sebelumnya")}</button></div>}
+          {messageDayGroups.map((group) => {
+            const dateLabel = formatChatDateDivider(group.dateObj, tr);
+            return (
+              <div key={group.key} data-testid={`chat-day-group-${group.key}`}>
+                {dateLabel && (
+                  <div
+                    className="sticky top-2 z-10 mt-3 mb-1 flex justify-center pointer-events-none"
+                    data-testid={`chat-date-divider-${group.key}`}
+                  >
+                    <span className="pointer-events-auto inline-flex items-center rounded-full border border-slate-200/80 bg-surface/95 px-3.5 py-1 text-[11px] font-semibold text-slate-600 shadow-xs backdrop-blur-sm dark:border-slate-700/80 dark:bg-slate-800/95 dark:text-slate-200 select-none">
+                      {dateLabel}
+                    </span>
+                  </div>
+                )}
+                {group.items.map((m, i) => {
+                  const prev = group.items[i - 1];
+                  const prevIsCard = isCardChatMessage(prev);
+                  const grouped = Boolean(
+                    prev &&
+                    prev.sender_id === m.sender_id &&
+                    prev.type !== "call" &&
+                    new Date(m.created_at) - new Date(prev.created_at) < 300000
+                  );
+                  const mine = Boolean(myUserId && (m.sender_id === myUserId || m.user_id === myUserId));
+                  return (
+                    <MessageItem
+                      key={m.id || `${group.key}-${i}`}
+                      m={m}
+                      mine={mine}
+                      grouped={grouped}
+                      prevIsCard={prevIsCard}
+                      conv={activeConv}
+                      onReply={handleReply}
+                      onCreateTask={setTaskFrom}
+                      readBy={m.id === lastMine ? lastMineReadBy : undefined}
+                      readByUsers={m.id === lastMine ? lastMineReaders : undefined}
+                    />
+                  );
+                })}
+              </div>
             );
-            const prevIsCard = isCardMsg(prev);
-            const grouped = prev && prev.sender_id === m.sender_id && prev.type !== "call" && new Date(m.created_at) - new Date(prev.created_at) < 300000;
-            const mine = Boolean(myUserId && (m.sender_id === myUserId || m.user_id === myUserId));
-            return <MessageItem key={m.id || i} m={m} mine={mine} grouped={grouped} prevIsCard={prevIsCard} conv={activeConv} onReply={setReply} onCreateTask={setTaskFrom} readBy={m.id === lastMine ? lastMineReadBy : undefined} readByUsers={m.id === lastMine ? lastMineReaders : undefined} />;
           })}
           {!safeMsgs.length && loadingMsgs && (
             <div className="space-y-4 py-6" aria-busy="true">

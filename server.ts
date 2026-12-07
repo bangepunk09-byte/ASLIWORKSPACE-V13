@@ -151,6 +151,11 @@ async function startServer() {
       const targetUid = String(payload.user_id || '').trim();
       return targetUid ? new Set([targetUid]) : new Set<string>();
     }
+    if (evtType === 'conversation:deleted' && Array.isArray(payload.member_ids)) {
+      return new Set<string>(
+        payload.member_ids.map((id: any) => String(id || '').trim()).filter(Boolean)
+      );
+    }
     if (evtType === 'platform:announcements' || evtType === 'platform:maintenance' || evtType === 'platform:ads') {
       return null;
     }
@@ -251,6 +256,14 @@ async function startServer() {
     const recipients = resolveFunneledSocketRecipients(payload, activeRoomDb);
     if (recipients !== null && recipients.size === 0) return;
 
+    const evtType = String(payload?.type || '');
+    const allowDeletedRecipient = evtType === 'user:removed' || evtType === 'user:force_logout';
+    const deletedIdSet = new Set(
+      Array.isArray(activeRoomDb?.deleted_user_ids)
+        ? activeRoomDb!.deleted_user_ids.map((id: any) => String(id || '').trim()).filter(Boolean)
+        : []
+    );
+
     const msg = JSON.stringify(payload);
     wss.clients.forEach((client: any) => {
       if (client.readyState !== WebSocket.OPEN) return;
@@ -258,6 +271,7 @@ async function startServer() {
       if (!client.userId) return;
       const clientRoom = client._roomSlug || DEFAULT_ROOM_SLUG;
       if (clientRoom !== activeSlug) return;
+      if (!allowDeletedRecipient && deletedIdSet.has(String(client.userId))) return;
       if (recipients !== null && !recipients.has(String(client.userId))) return;
       client.send(msg);
     });
@@ -289,6 +303,8 @@ async function startServer() {
       broadcastToRoom(s, { type: 'platform:ads', data: saasRef.getActiveAdsForRoom(s) });
     }
   };
+
+  const bootstrapResponseCache = new Map<string, string>();
 
   const broadcastPlatformBrandingToRooms = () => {
     if (!saasRef) return;
@@ -1743,7 +1759,7 @@ async function startServer() {
     });
   }
 
-  function sanitizeUser(u: any, { includePrivateAuthIds = false } = {}) {
+  function sanitizeUser(u: any, { includePrivateAuthIds = false, includePlatformOwnerFlag = false } = {}) {
     if (!u || typeof u !== "object") return u;
     const {
       password: _pw,
@@ -1763,6 +1779,7 @@ async function startServer() {
     return {
       ...rest,
       ...(includePrivateAuthIds && rawFirebaseUid ? { firebase_uid: rawFirebaseUid } : {}),
+      ...(includePlatformOwnerFlag ? { is_platform_owner: saas.isPlatformOwnerEmail(u.email) } : {}),
       availability_status: u.availability_status || "online",
       live_location: u.share_location === false ? null : (u.live_location || null),
       is_verified: Boolean(comp.isVerified),
@@ -1776,9 +1793,10 @@ async function startServer() {
     const viewerId = viewer?.user_id || null;
     const allowHrFields = viewer ? canAccessHrHubServer(viewer) : false;
     return list
+      .filter((u: any) => u && u.status !== "deleted" && !isUserExplicitlyDeleted(u.user_id, u.email))
       .map((u: any) => {
         const isSelf = Boolean(viewerId && u?.user_id === viewerId);
-        const safe = sanitizeUser(u, { includePrivateAuthIds: isSelf });
+        const safe = sanitizeUser(u, { includePrivateAuthIds: isSelf, includePlatformOwnerFlag: isSelf });
         if (!safe || typeof safe !== "object") return safe;
         if (!allowHrFields && viewer && !isSelf) {
           const {
@@ -2121,52 +2139,104 @@ async function startServer() {
       db.users = deduped;
     }
 
-    // Clean references to purged tester IDs from groups, conversations, boards, org_units
+    // Clean references to purged & deleted user IDs from groups, conversations, boards, org_units
+    const activeNonDeletedIds = new Set<string>(
+      (Array.isArray(db.users) ? db.users : [])
+        .filter((u: any) => u && u.user_id && u.status !== "deleted")
+        .map((u: any) => String(u.user_id).trim())
+    );
+    const shouldScrubUserId = (rawId: any) => {
+      const cid = String(rawId || "").trim();
+      if (!cid) return false;
+      if (PURGED_TESTER_USER_IDS.has(cid)) return true;
+      if (delIdSet.has(cid) && !activeNonDeletedIds.has(cid)) return true;
+      return false;
+    };
+
     if (Array.isArray(db.groups)) {
       for (const g of db.groups) {
         if (!g || typeof g !== "object") continue;
-        if (Array.isArray(g.member_ids)) {
-          const next = Array.from(
-            new Set(g.member_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
-          );
-          if (next.length !== g.member_ids.length) {
-            g.member_ids = next;
-            changed = true;
+        for (const field of ["member_ids", "members", "admin_ids", "left_member_ids"]) {
+          if (Array.isArray(g[field])) {
+            const next = Array.from(new Set(g[field].filter((id: any) => !shouldScrubUserId(id))));
+            if (next.length !== g[field].length) {
+              g[field] = next;
+              changed = true;
+            }
           }
         }
-        if (Array.isArray(g.admin_ids)) {
-          const next = Array.from(
-            new Set(g.admin_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
-          );
-          if (next.length !== g.admin_ids.length) {
-            g.admin_ids = next;
-            changed = true;
+        for (const reqField of ["join_requests", "invitations"]) {
+          if (Array.isArray(g[reqField])) {
+            const next = g[reqField].filter((item: any) => item && !shouldScrubUserId(item.user_id));
+            if (next.length !== g[reqField].length) {
+              g[reqField] = next;
+              changed = true;
+            }
           }
         }
       }
     }
 
     if (Array.isArray(db.conversations)) {
+      const removedConvIds: string[] = [];
+      const nextConvs: any[] = [];
       for (const c of db.conversations) {
-        if (!c || typeof c !== "object") continue;
-        if (Array.isArray(c.member_ids)) {
-          const next = Array.from(
-            new Set(c.member_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
-          );
-          if (next.length !== c.member_ids.length) {
-            c.member_ids = next;
+        if (!c || typeof c !== "object") {
+          changed = true;
+          continue;
+        }
+        const cid = String(c.id || "");
+        if (cid.startsWith("conv_circle_")) {
+          const ownerUid = cid.slice("conv_circle_".length).trim();
+          if (!ownerUid || shouldScrubUserId(ownerUid)) {
+            if (cid) removedConvIds.push(cid);
             changed = true;
+            continue;
+          }
+        } else if (c.type === "dm") {
+          const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+          const uniqueMems = Array.from(new Set(rawMems.map((id: any) => String(id || "").trim()).filter(Boolean)));
+          if (uniqueMems.some((id) => shouldScrubUserId(id))) {
+            if (cid) removedConvIds.push(cid);
+            changed = true;
+            continue;
           }
         }
-        if (Array.isArray(c.members)) {
-          const next = Array.from(
-            new Set(c.members.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
-          );
-          if (next.length !== c.members.length) {
-            c.members = next;
-            changed = true;
+        for (const field of ["member_ids", "members", "admin_ids", "left_member_ids"]) {
+          if (Array.isArray(c[field])) {
+            const next = Array.from(new Set(c[field].filter((id: any) => !shouldScrubUserId(id))));
+            if (next.length !== c[field].length) {
+              c[field] = next;
+              changed = true;
+            }
           }
         }
+        for (const reqField of ["join_requests", "invitations"]) {
+          if (Array.isArray(c[reqField])) {
+            const next = c[reqField].filter((item: any) => item && !shouldScrubUserId(item.user_id));
+            if (next.length !== c[reqField].length) {
+              c[reqField] = next;
+              changed = true;
+            }
+          }
+        }
+        nextConvs.push(c);
+      }
+      if (removedConvIds.length > 0) {
+        db.conversations = nextConvs;
+        const remConvSet = new Set(removedConvIds);
+        const removedMsgIds: string[] = [];
+        if (Array.isArray(db.messages)) {
+          db.messages = db.messages.filter((m: any) => {
+            if (m && remConvSet.has(String(m.conversation_id || ""))) {
+              if (m.id) removedMsgIds.push(String(m.id));
+              return false;
+            }
+            return true;
+          });
+        }
+        db.deleted_entity_ids = Array.from(new Set([...db.deleted_entity_ids, ...removedConvIds, ...removedMsgIds]));
+        changed = true;
       }
     }
 
@@ -2175,9 +2245,7 @@ async function startServer() {
         if (!b || typeof b !== "object") continue;
         for (const field of ["member_ids", "invited_member_ids"]) {
           if (Array.isArray(b[field])) {
-            const next = Array.from(
-              new Set(b[field].filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
-            );
+            const next = Array.from(new Set(b[field].filter((id: any) => !shouldScrubUserId(id))));
             if (next.length !== b[field].length) {
               b[field] = next;
               changed = true;
@@ -2191,15 +2259,13 @@ async function startServer() {
       for (const o of db.org_units) {
         if (!o || typeof o !== "object") continue;
         if (Array.isArray(o.member_ids)) {
-          const next = Array.from(
-            new Set(o.member_ids.filter((id: any) => !PURGED_TESTER_USER_IDS.has(String(id || "").trim())))
-          );
+          const next = Array.from(new Set(o.member_ids.filter((id: any) => !shouldScrubUserId(id))));
           if (next.length !== o.member_ids.length) {
             o.member_ids = next;
             changed = true;
           }
         }
-        if (o.lead_id && PURGED_TESTER_USER_IDS.has(String(o.lead_id).trim())) {
+        if (o.lead_id && shouldScrubUserId(o.lead_id)) {
           o.lead_id = null;
           changed = true;
         }
@@ -3537,21 +3603,41 @@ async function startServer() {
     db.drive_shortcuts = [...INITIAL_DRIVE_SHORTCUTS];
   }
 
-  // Sanitize DM conversations so accounts never share or merge private DMs
+  // Sanitize DM conversations so accounts never share, leak, or leave orphaned deleted-member DMs
   function sanitizeConversationsAndMessages() {
     if (!Array.isArray(db.conversations)) db.conversations = [];
     if (!Array.isArray(db.messages)) db.messages = [];
 
+    const activeUserIdSet = new Set<string>(
+      (Array.isArray(db.users) ? db.users : [])
+        .filter((u: any) => u && u.user_id && u.status !== "deleted" && !isUserExplicitlyDeleted(u.user_id, u.email))
+        .map((u: any) => String(u.user_id).trim())
+    );
+    const hasUsersCatalog = activeUserIdSet.size > 0;
+    const isDeletedOrMissingUser = (uid: string) => {
+      const clean = String(uid || "").trim();
+      if (!clean) return true;
+      if (isUserExplicitlyDeleted(clean)) return true;
+      if (hasUsersCatalog && !activeUserIdSet.has(clean)) return true;
+      return false;
+    };
+
     const newConvs: any[] = [];
     const seenCircleIds = new Set<string>();
+    const removedConvIds: string[] = [];
+    const removedMsgIds: string[] = [];
 
     for (const c of db.conversations) {
       if (!c || !c.id) continue;
 
       // 1. Strict isolation for Circle Assistant DMs: conv_circle_<uid>
       if (String(c.id).startsWith("conv_circle_")) {
-        const ownerUid = String(c.id).replace("conv_circle_", "");
-        if (!ownerUid || seenCircleIds.has(c.id)) continue;
+        const ownerUid = String(c.id).replace("conv_circle_", "").trim();
+        if (!ownerUid || isDeletedOrMissingUser(ownerUid)) {
+          removedConvIds.push(String(c.id));
+          continue;
+        }
+        if (seenCircleIds.has(c.id)) continue;
         seenCircleIds.add(c.id);
         c.type = "dm";
         c.name = db.workspace?.assistant_name || "Asli";
@@ -3561,49 +3647,70 @@ async function startServer() {
         db.messages = db.messages.filter((m: any) => {
           if (m.conversation_id !== c.id) return true;
           const sId = m.sender_id || m.user_id;
-          return sId === CIRCLE_BOT_ID || sId === ownerUid || Boolean(m.access_request);
+          const keep = sId === CIRCLE_BOT_ID || sId === ownerUid || Boolean(m.access_request);
+          if (!keep && m.id) removedMsgIds.push(String(m.id));
+          return keep;
         });
         newConvs.push(c);
         continue;
       }
 
-      // 2. Group conversations keep all human members
+      // 2. Group conversations keep all active human members
       if (c.type === "group" || c.group_type || String(c.id).startsWith("group_")) {
         const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
-        const cleanMems = Array.from(new Set(rawMems.filter((id: string) => Boolean(id) && id !== CIRCLE_BOT_ID)));
+        const cleanMems = Array.from(
+          new Set(rawMems.filter((id: string) => Boolean(id) && id !== CIRCLE_BOT_ID && !isUserExplicitlyDeleted(id)))
+        );
         c.member_ids = cleanMems;
         c.members = cleanMems;
         newConvs.push(c);
         continue;
       }
 
-      // 3. Human-to-Human DMs: must strictly have 2 distinct participants
+      // 3. Human-to-Human DMs: must strictly have 2 active non-deleted participants (or explicit self-DM)
       if (c.type === "dm") {
-        const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
-        const uniqueMems = Array.from(new Set(rawMems.filter((id: string) => Boolean(id) && id !== CIRCLE_BOT_ID))) as string[];
+        const rawMems: any[] = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+        const uniqueMems: string[] = Array.from(
+          new Set<string>(rawMems.map((id: any) => String(id || "").trim()).filter((id: string) => Boolean(id) && id !== CIRCLE_BOT_ID))
+        );
 
-        if (uniqueMems.length === 2) {
+        const hasInvalidMember = uniqueMems.some((id) => isDeletedOrMissingUser(id));
+        const isAllowedSelfDm = uniqueMems.length === 1 && Boolean(c.is_self_dm) && !hasInvalidMember;
+
+        if (hasInvalidMember || (uniqueMems.length < 2 && !isAllowedSelfDm)) {
+          removedConvIds.push(String(c.id));
+          continue;
+        }
+
+        if (uniqueMems.length === 2 || isAllowedSelfDm) {
           c.member_ids = uniqueMems;
           c.members = uniqueMems;
           c.name = "";
-          // Filter out any stray messages from a 3rd user who is not one of the 2 DM participants
+          // Filter out any stray messages from a 3rd user who is not one of the DM participants
           db.messages = db.messages.filter((m: any) => {
             if (m.conversation_id !== c.id) return true;
             const sId = m.sender_id || m.user_id;
-            return uniqueMems.includes(sId);
+            const keep = uniqueMems.includes(sId);
+            if (!keep && m.id) removedMsgIds.push(String(m.id));
+            return keep;
           });
           newConvs.push(c);
         } else if (uniqueMems.length > 2) {
           // This DM was corrupted by multiple users being pushed into member_ids.
-          // Split messages by actual 2-person conversation pairs or keep the original 2 members if identifiable.
           const firstTwo = uniqueMems.slice(0, 2);
+          if (firstTwo.some((id) => isDeletedOrMissingUser(id))) {
+            removedConvIds.push(String(c.id));
+            continue;
+          }
           c.member_ids = firstTwo;
           c.members = firstTwo;
           c.name = "";
           db.messages = db.messages.filter((m: any) => {
             if (m.conversation_id !== c.id) return true;
             const sId = m.sender_id || m.user_id;
-            return firstTwo.includes(sId);
+            const keep = firstTwo.includes(sId);
+            if (!keep && m.id) removedMsgIds.push(String(m.id));
+            return keep;
           });
           newConvs.push(c);
         }
@@ -3623,18 +3730,35 @@ async function startServer() {
           const pairKey = `${mems[0]}__${mems[1]}`;
           if (dmPairMap.has(pairKey)) {
             const primary = dmPairMap.get(pairKey);
-            // Reassign any messages from the duplicate DM to the primary DM
             db.messages.forEach((m: any) => {
               if (m.conversation_id === c.id) {
                 m.conversation_id = primary.id;
               }
             });
+            removedConvIds.push(String(c.id));
             continue;
           }
           dmPairMap.set(pairKey, c);
         }
       }
       deduplicatedConvs.push(c);
+    }
+
+    if (removedConvIds.length > 0) {
+      const removedConvSet = new Set(removedConvIds);
+      db.messages = db.messages.filter((m: any) => {
+        if (m && removedConvSet.has(String(m.conversation_id || ""))) {
+          if (m.id) removedMsgIds.push(String(m.id));
+          return false;
+        }
+        return true;
+      });
+      if (Array.isArray(db.notifications)) {
+        db.notifications = db.notifications.filter((n: any) => !n || !removedConvSet.has(String(n.conversation_id || "")));
+      }
+      db.deleted_entity_ids = Array.from(
+        new Set([...(Array.isArray(db.deleted_entity_ids) ? db.deleted_entity_ids : []), ...removedConvIds, ...removedMsgIds])
+      );
     }
 
     db.conversations = deduplicatedConvs;
@@ -4053,7 +4177,7 @@ async function startServer() {
           (candidateEmail && String(u.email || "").toLowerCase().trim() === candidateEmail))
     );
     if (!found || found.is_bot) return null;
-    if (found.status === "inactive" || found.status === "rejected" || found.status === "pending") {
+    if (found.status === "inactive" || found.status === "rejected" || found.status === "pending" || found.status === "deleted") {
       return null;
     }
     const tokenTv = Number(payload.tv || 1);
@@ -4412,6 +4536,215 @@ async function startServer() {
         new Set([...(Array.isArray(db[specificKey]) ? db[specificKey] : []), ...clean])
       );
     }
+  }
+
+  function purgeDeletedUserEverywhere(
+    rawUid?: string | null,
+    rawEmail?: string | null,
+    options?: { broadcastRemoved?: boolean; reasonLabel?: string }
+  ) {
+    const delUid = String(rawUid || "").trim();
+    const delEmail = String(rawEmail || "").toLowerCase().trim();
+    if ((!delUid && !delEmail) || delUid === CIRCLE_BOT_ID) {
+      return { removedConvIds: [] as string[], removedMsgIds: [] as string[] };
+    }
+
+    if (!Array.isArray(db.deleted_user_ids)) db.deleted_user_ids = [];
+    if (!Array.isArray(db.deleted_user_emails)) db.deleted_user_emails = [];
+    if (delUid && !db.deleted_user_ids.includes(delUid)) {
+      db.deleted_user_ids.push(delUid);
+    }
+    if (delEmail && !db.deleted_user_emails.includes(delEmail)) {
+      db.deleted_user_emails.push(delEmail);
+    }
+
+    db.users = (db.users || []).filter(
+      (u: any) =>
+        u &&
+        (u.is_bot ||
+          u.user_id === CIRCLE_BOT_ID ||
+          ((!delUid || u.user_id !== delUid) &&
+            (!delEmail || String(u.email || "").toLowerCase().trim() !== delEmail)))
+    );
+
+    if (Array.isArray(db.invitations) && delEmail) {
+      const removedInvIds = db.invitations
+        .filter((inv: any) => String(inv?.email || "").toLowerCase().trim() === delEmail)
+        .map((inv: any) => inv?.id)
+        .filter(Boolean);
+      if (removedInvIds.length > 0) recordServerDeletedIds(removedInvIds);
+      db.invitations = db.invitations.filter(
+        (inv: any) => String(inv?.email || "").toLowerCase().trim() !== delEmail
+      );
+    }
+
+    if (Array.isArray(db.access_requests) && delEmail) {
+      const nowDelIso = new Date().toISOString();
+      db.access_requests.forEach((r: any) => {
+        if (
+          r &&
+          r.type !== "delete_user" &&
+          r.status === "pending" &&
+          String(r.email || "").toLowerCase().trim() === delEmail
+        ) {
+          r.status = "rejected";
+          r.rejected_by = options?.reasonLabel || "System (Akun Dihapus)";
+          r.rejected_at = nowDelIso;
+        }
+      });
+    }
+
+    if (delUid && db.session_user_id === delUid) db.session_user_id = null;
+    if (delUid) {
+      if (db.marketplace_carts) delete db.marketplace_carts[delUid];
+      if (db.marketplace_wishlists) delete db.marketplace_wishlists[delUid];
+      if (db.prefs) delete db.prefs[delUid];
+      if (db.push_subscriptions) delete db.push_subscriptions[delUid];
+    }
+
+    // Clean deleted user out of boards & org_units
+    if (delUid && Array.isArray(db.boards)) {
+      db.boards.forEach((b: any) => {
+        if (!b || typeof b !== "object") return;
+        if (Array.isArray(b.member_ids)) b.member_ids = b.member_ids.filter((id: string) => id !== delUid);
+        if (Array.isArray(b.invited_member_ids)) b.invited_member_ids = b.invited_member_ids.filter((id: string) => id !== delUid);
+      });
+    }
+    if (delUid && Array.isArray(db.org_units)) {
+      db.org_units.forEach((o: any) => {
+        if (!o || typeof o !== "object") return;
+        if (Array.isArray(o.member_ids)) o.member_ids = o.member_ids.filter((id: string) => id !== delUid);
+        if (o.lead_id === delUid) o.lead_id = null;
+      });
+    }
+
+    // Clean groups: strip membership/invites
+    if (delUid && Array.isArray(db.groups)) {
+      db.groups.forEach((g: any) => {
+        if (!g || typeof g !== "object") return;
+        if (Array.isArray(g.member_ids)) g.member_ids = g.member_ids.filter((id: string) => id !== delUid);
+        if (Array.isArray(g.members)) g.members = g.members.filter((id: string) => id !== delUid);
+        if (Array.isArray(g.admin_ids)) g.admin_ids = g.admin_ids.filter((id: string) => id !== delUid);
+        if (Array.isArray(g.left_member_ids)) g.left_member_ids = g.left_member_ids.filter((id: string) => id !== delUid);
+        if (Array.isArray(g.join_requests)) g.join_requests = g.join_requests.filter((r: any) => r?.user_id !== delUid);
+        if (Array.isArray(g.invitations)) g.invitations = g.invitations.filter((inv: any) => inv?.user_id !== delUid);
+      });
+    }
+
+    // Completely delete 1-on-1 DMs & Assistant circle chat involving delUid, instead of mutating them into 1-member zombie DMs
+    const removedDms: Array<{ id: string; survivingMembers: string[]; msgIds: string[] }> = [];
+    const removedConvIds: string[] = [];
+    const nextConversations: any[] = [];
+    for (const c of Array.isArray(db.conversations) ? db.conversations : []) {
+      if (!c || !c.id) continue;
+      const cid = String(c.id);
+      const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+      const isCircleForDeleted = Boolean(delUid && cid === `conv_circle_${delUid}`);
+      const isHumanDmWithDeleted = Boolean(
+        delUid && c.type === "dm" && !cid.startsWith("conv_circle_") && rawMems.includes(delUid)
+      );
+
+      if (isCircleForDeleted || isHumanDmWithDeleted) {
+        removedConvIds.push(cid);
+        const survivingMembers: string[] = Array.from(
+          new Set<string>(rawMems.map((id: any) => String(id || "").trim()).filter((id: string) => Boolean(id) && id !== delUid && id !== CIRCLE_BOT_ID))
+        );
+        removedDms.push({ id: cid, survivingMembers, msgIds: [] });
+        continue;
+      }
+
+      if (delUid) {
+        if (Array.isArray(c.member_ids)) c.member_ids = c.member_ids.filter((id: string) => id !== delUid);
+        if (Array.isArray(c.members)) c.members = c.members.filter((id: string) => id !== delUid);
+        if (Array.isArray(c.admin_ids)) c.admin_ids = c.admin_ids.filter((id: string) => id !== delUid);
+        if (Array.isArray(c.left_member_ids)) c.left_member_ids = c.left_member_ids.filter((id: string) => id !== delUid);
+        if (Array.isArray(c.join_requests)) c.join_requests = c.join_requests.filter((r: any) => r?.user_id !== delUid);
+        if (Array.isArray(c.invitations)) c.invitations = c.invitations.filter((inv: any) => inv?.user_id !== delUid);
+        if (c.reads && typeof c.reads === "object") delete c.reads[delUid];
+      }
+      nextConversations.push(c);
+    }
+    db.conversations = nextConversations;
+
+    const removedConvSet = new Set(removedConvIds);
+    const removedMsgIds: string[] = [];
+    const msgIdsByConv = new Map<string, string[]>();
+    if (Array.isArray(db.messages) && removedConvSet.size > 0) {
+      db.messages = db.messages.filter((m: any) => {
+        const mCid = String(m?.conversation_id || "");
+        if (m && removedConvSet.has(mCid)) {
+          if (m.id) {
+            const mid = String(m.id);
+            removedMsgIds.push(mid);
+            const bucket = msgIdsByConv.get(mCid) || [];
+            bucket.push(mid);
+            msgIdsByConv.set(mCid, bucket);
+          }
+          return false;
+        }
+        return true;
+      });
+    }
+
+    if (Array.isArray(db.notifications)) {
+      db.notifications = db.notifications.filter(
+        (n: any) =>
+          n &&
+          (!delUid || n.user_id !== delUid) &&
+          !removedConvSet.has(String(n.conversation_id || ""))
+      );
+    }
+
+    if (removedConvIds.length > 0 || removedMsgIds.length > 0) {
+      recordServerDeletedIds([...removedConvIds, ...removedMsgIds]);
+    }
+
+    sanitizeConversationsAndMessages();
+    bootstrapResponseCache.clear();
+    saveDbToFile(true);
+    saas.savePlatformState();
+
+    if (options?.broadcastRemoved) {
+      const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+      if (delUid) {
+        broadcast({ type: "user:removed", user_id: delUid, email: delEmail });
+        broadcast({ type: "user:force_logout", user_id: delUid, reason: "deleted" });
+      }
+      for (const dm of removedDms) {
+        if (dm.survivingMembers.length > 0) {
+          broadcast({
+            type: "conversation:deleted",
+            id: dm.id,
+            conv_type: "dm",
+            member_ids: dm.survivingMembers,
+            deleted_message_ids: msgIdsByConv.get(dm.id) || [],
+          });
+        }
+      }
+      broadcast({ type: "access_requests:changed" });
+      broadcast({ type: "users:changed" });
+      broadcast({ type: "groups:changed" });
+      broadcast({ type: "conversations:changed" });
+      broadcast({ type: "org:changed", units: db.org_units });
+
+      if (delUid) {
+        setImmediate(() => {
+          wss.clients.forEach((client: any) => {
+            try {
+              if (
+                client.readyState === WebSocket.OPEN &&
+                client.userId === delUid &&
+                (client._roomSlug || DEFAULT_ROOM_SLUG) === activeSlug
+              ) {
+                client.close(4001, "Account deleted");
+              }
+            } catch {}
+          });
+        });
+      }
+    }
+
+    return { removedConvIds, removedMsgIds };
   }
 
   function buildFullBackupPayload(
@@ -5875,15 +6208,46 @@ async function startServer() {
       "marketplace_vouchers",
       "sales_deals",
     ];
+    const deletedConvIdsDuringMerge = new Set<string>();
     for (const key of idCollections) {
       if (Array.isArray(rawData[key]) && rawData[key].length > 0) {
-        const cleanIncoming = rawData[key].filter((item: any) => !isItemDeleted(item));
+        const cleanIncoming = rawData[key].filter((item: any) => {
+          if (isItemDeleted(item)) return false;
+          if (key === "conversations") {
+            const cid = String(item?.id || "");
+            if (cid.startsWith("conv_circle_")) {
+              const ownerUid = cid.slice("conv_circle_".length).trim();
+              if (!ownerUid || isUserExplicitlyDeleted(ownerUid)) {
+                if (cid) deletedConvIdsDuringMerge.add(cid);
+                return false;
+              }
+            } else if (item?.type === "dm") {
+              const rawMems: any[] = Array.isArray(item.member_ids) ? item.member_ids : (Array.isArray(item.members) ? item.members : []);
+              const uniqueMems: string[] = Array.from(new Set<string>(rawMems.map((id: any) => String(id || "").trim()).filter((id: string) => Boolean(id) && id !== CIRCLE_BOT_ID)));
+              if (uniqueMems.some((id: string) => isUserExplicitlyDeleted(id)) || (uniqueMems.length < 2 && !item.is_self_dm)) {
+                if (cid) deletedConvIdsDuringMerge.add(cid);
+                return false;
+              }
+            }
+          }
+          if (key === "messages") {
+            const mCid = String(item?.conversation_id || "");
+            if (mCid && (delEntitySet.has(mCid) || deletedConvIdsDuringMerge.has(mCid))) {
+              return false;
+            }
+          }
+          return true;
+        });
         const { list, changed } = mergeArrayById(db[key] || [], cleanIncoming, "id");
         const filteredList = list.filter((item: any) => {
           if (isItemDeleted(item)) return false;
           if (key === "invitations" && item?.used) {
             const invEmail = String(item.email || "").toLowerCase().trim();
             if (invEmail && isUserExplicitlyDeleted(undefined, invEmail)) return false;
+          }
+          if (key === "messages") {
+            const mCid = String(item?.conversation_id || "");
+            if (mCid && (delEntitySet.has(mCid) || deletedConvIdsDuringMerge.has(mCid))) return false;
           }
           return true;
         });
@@ -5899,7 +6263,11 @@ async function startServer() {
         }
       } else if (Array.isArray(db[key]) && delEntitySet.size > 0) {
         const beforeLen = db[key].length;
-        db[key] = db[key].filter((item: any) => !isItemDeleted(item));
+        db[key] = db[key].filter((item: any) => {
+          if (isItemDeleted(item)) return false;
+          if (key === "messages" && item?.conversation_id && delEntitySet.has(String(item.conversation_id))) return false;
+          return true;
+        });
         if (db[key].length !== beforeLen) anyChanged = true;
       }
     }
@@ -8080,58 +8448,9 @@ async function startServer() {
     accessReq.approved_at = new Date().toISOString();
 
     if (accessReq.type === "delete_user") {
-      if (!Array.isArray(db.deleted_user_ids)) db.deleted_user_ids = [];
-      if (!Array.isArray(db.deleted_user_emails)) db.deleted_user_emails = [];
       const delUid = accessReq.target_user_id;
       const delEmail = String(accessReq.email || "").toLowerCase().trim();
-      if (delUid && !db.deleted_user_ids.includes(delUid)) {
-        db.deleted_user_ids.push(delUid);
-      }
-      if (delEmail && !db.deleted_user_emails.includes(delEmail)) {
-        db.deleted_user_emails.push(delEmail);
-      }
-      db.users = (db.users || []).filter(
-        (u: any) =>
-          u &&
-          u.user_id !== delUid &&
-          (!delEmail || String(u.email || "").toLowerCase().trim() !== delEmail)
-      );
-      if (Array.isArray(db.invitations) && delEmail) {
-        const removedInvIds = db.invitations
-          .filter((inv: any) => String(inv?.email || "").toLowerCase().trim() === delEmail)
-          .map((inv: any) => inv?.id)
-          .filter(Boolean);
-        if (removedInvIds.length > 0) recordServerDeletedIds(removedInvIds);
-        db.invitations = db.invitations.filter(
-          (inv: any) => String(inv?.email || "").toLowerCase().trim() !== delEmail
-        );
-      }
-      if (Array.isArray(db.access_requests) && delEmail) {
-        db.access_requests.forEach((r: any) => {
-          if (
-            r &&
-            r.id !== accessReq.id &&
-            r.type !== "delete_user" &&
-            r.status === "pending" &&
-            String(r.email || "").toLowerCase().trim() === delEmail
-          ) {
-            r.status = "rejected";
-            r.rejected_by = "System (Akun Dihapus)";
-            r.rejected_at = accessReq.approved_at;
-          }
-        });
-      }
-      if (db.session_user_id === delUid) db.session_user_id = null;
-      [db.groups, db.conversations].forEach((list) => {
-        (list || []).forEach((g: any) => {
-          if (Array.isArray(g.member_ids)) g.member_ids = g.member_ids.filter((id: string) => id !== delUid);
-          if (Array.isArray(g.members)) g.members = g.members.filter((id: string) => id !== delUid);
-          if (Array.isArray(g.admin_ids)) g.admin_ids = g.admin_ids.filter((id: string) => id !== delUid);
-        });
-      });
-      if (db.marketplace_carts && delUid) delete db.marketplace_carts[delUid];
-      if (db.marketplace_wishlists && delUid) delete db.marketplace_wishlists[delUid];
-      db.messages.forEach((m: any) => {
+      (db.messages || []).forEach((m: any) => {
         if (m.access_request && m.access_request.id === accessReq.id) {
           m.access_request.status = "approved";
           m.access_request.approved_by = reqUser.name || "Manager";
@@ -8139,14 +8458,10 @@ async function startServer() {
           broadcast({ type: "message:update", data: m });
         }
       });
-      saveDbToFile(true);
-      saas.savePlatformState();
-      broadcast({ type: "user:removed", user_id: delUid, email: delEmail });
-      broadcast({ type: "access_requests:changed" });
-      broadcast({ type: "users:changed" });
-      broadcast({ type: "groups:changed" });
-      broadcast({ type: "conversations:changed" });
-      broadcast({ type: "org:changed", units: db.org_units });
+      purgeDeletedUserEverywhere(delUid, delEmail, {
+        broadcastRemoved: true,
+        reasonLabel: "System (Akun Dihapus)",
+      });
       return res.json({ success: true, access_request: accessReq });
     }
 
@@ -9110,65 +9425,12 @@ async function startServer() {
         (reqUser.department?.toLowerCase() === targetUser.department?.toLowerCase() || reqUser.department === "General"));
 
     if (canImmediateDelete && req.query.force === "true") {
-      if (!Array.isArray(db.deleted_user_ids)) db.deleted_user_ids = [];
-      if (!Array.isArray(db.deleted_user_emails)) db.deleted_user_emails = [];
       const delEmail = String(targetUser.email || "").toLowerCase().trim();
       const delUid = targetUser.user_id;
-      if (delUid && !db.deleted_user_ids.includes(delUid)) {
-        db.deleted_user_ids.push(delUid);
-      }
-      if (delEmail && !db.deleted_user_emails.includes(delEmail)) {
-        db.deleted_user_emails.push(delEmail);
-      }
-      db.users = (db.users || []).filter(
-        (u: any) =>
-          u &&
-          u.user_id !== delUid &&
-          (!delEmail || String(u.email || "").toLowerCase().trim() !== delEmail)
-      );
-      if (Array.isArray(db.invitations) && delEmail) {
-        const removedInvIds = db.invitations
-          .filter((inv: any) => String(inv?.email || "").toLowerCase().trim() === delEmail)
-          .map((inv: any) => inv?.id)
-          .filter(Boolean);
-        if (removedInvIds.length > 0) recordServerDeletedIds(removedInvIds);
-        db.invitations = db.invitations.filter(
-          (inv: any) => String(inv?.email || "").toLowerCase().trim() !== delEmail
-        );
-      }
-      if (Array.isArray(db.access_requests) && delEmail) {
-        const nowDelIso = new Date().toISOString();
-        db.access_requests.forEach((r: any) => {
-          if (
-            r &&
-            r.type !== "delete_user" &&
-            r.status === "pending" &&
-            String(r.email || "").toLowerCase().trim() === delEmail
-          ) {
-            r.status = "rejected";
-            r.rejected_by = "System (Akun Dihapus)";
-            r.rejected_at = nowDelIso;
-          }
-        });
-      }
-      if (db.session_user_id === delUid) db.session_user_id = null;
-      [db.groups, db.conversations].forEach((list) => {
-        (list || []).forEach((g: any) => {
-          if (Array.isArray(g.member_ids)) g.member_ids = g.member_ids.filter((id: string) => id !== delUid);
-          if (Array.isArray(g.members)) g.members = g.members.filter((id: string) => id !== delUid);
-          if (Array.isArray(g.admin_ids)) g.admin_ids = g.admin_ids.filter((id: string) => id !== delUid);
-        });
+      purgeDeletedUserEverywhere(delUid, delEmail, {
+        broadcastRemoved: true,
+        reasonLabel: "System (Akun Dihapus)",
       });
-      if (db.marketplace_carts && delUid) delete db.marketplace_carts[delUid];
-      if (db.marketplace_wishlists && delUid) delete db.marketplace_wishlists[delUid];
-      saveDbToFile(true);
-      saas.savePlatformState();
-      broadcast({ type: "user:removed", user_id: delUid, email: delEmail });
-      broadcast({ type: "access_requests:changed" });
-      broadcast({ type: "users:changed" });
-      broadcast({ type: "groups:changed" });
-      broadcast({ type: "conversations:changed" });
-      broadcast({ type: "org:changed", units: db.org_units });
       return res.json({ success: true, message: `Employee ${targetUser.name} berhasil dihapus secara permanen.` });
     }
 
@@ -9773,10 +10035,19 @@ async function startServer() {
   const isHumanWorkspaceUser = (uid: string | null | undefined) => {
     if (!uid || uid === CIRCLE_BOT_ID) return false;
     const u = (db.users || []).find((x: any) => x && x.user_id === uid);
-    return Boolean(u && !u.is_bot && u.role !== "assistant" && u.status !== "suspended");
+    return Boolean(
+      u &&
+        !u.is_bot &&
+        u.role !== "assistant" &&
+        u.status !== "suspended" &&
+        u.status !== "deleted" &&
+        u.status !== "rejected" &&
+        !isUserExplicitlyDeleted(uid, u.email)
+    );
   };
 
   const ensureDirectDmConversation = (senderId: string, targetUid: string) => {
+    if (!isHumanWorkspaceUser(senderId) || !isHumanWorkspaceUser(targetUid)) return null;
     const expectedPair = Array.from(new Set([senderId, targetUid].filter(Boolean))).sort();
     let conv = (db.conversations || []).find((x: any) => {
       if (!x || x.type !== "dm" || String(x.id || "").startsWith("conv_circle_")) return false;
@@ -9794,6 +10065,7 @@ async function startServer() {
         admin_ids: [],
         members: mems,
         member_ids: mems,
+        ...(mems.length === 1 ? { is_self_dm: true } : {}),
         unread: 0,
         reads: {},
         last_message_preview: "",
@@ -9854,6 +10126,7 @@ async function startServer() {
       const targetUser = (db.users || []).find((u: any) => u.user_id === targetUid);
       const targetName = targetUser?.name || "Anggota Tim";
       const conv = ensureDirectDmConversation(actorId, targetUid);
+      if (!conv) return;
       const mems = Array.isArray(conv.member_ids) ? conv.member_ids : (Array.isArray(conv.members) ? conv.members : [actorId, targetUid]);
       const inviteId = `tinv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       const msgId = `msg_tassign_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -17161,8 +17434,18 @@ async function startServer() {
     res.json(m);
   });
 
+  function isDmParticipantValid(uid: string, activeHumanIds: Set<string>): boolean {
+    const clean = String(uid || "").trim();
+    if (!clean || clean === CIRCLE_BOT_ID) return false;
+    if (isUserExplicitlyDeleted(clean)) return false;
+    if (activeHumanIds.size > 0 && !activeHumanIds.has(clean)) return false;
+    return true;
+  }
+
   function ensureUserCircleConversation(userId: string) {
-    if (!userId || userId === CIRCLE_BOT_ID) return null;
+    if (!userId || userId === CIRCLE_BOT_ID || isUserExplicitlyDeleted(userId)) return null;
+    const owner = (db.users || []).find((u: any) => u && u.user_id === userId && u.status !== "deleted");
+    if (!owner) return null;
     const circleConvId = `conv_circle_${userId}`;
     let circleConv = db.conversations.find((c: any) => c.id === circleConvId);
     if (!circleConv) {
@@ -17198,6 +17481,12 @@ async function startServer() {
       syncUserDivisionAndGroupMembership(reqUser);
       lastSyncedUserGroupSig.set(userId, syncSig);
     }
+
+    const activeHumanUserIds = new Set<string>(
+      (Array.isArray(db.users) ? db.users : [])
+        .filter((u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted" && !isUserExplicitlyDeleted(u.user_id, u.email))
+        .map((u: any) => String(u.user_id).trim())
+    );
 
     // Ensure General group ('conv_1') includes user unless they explicitly left
     for (const c of db.conversations || []) {
@@ -17238,10 +17527,16 @@ async function startServer() {
           return c.id === `conv_circle_${userId}`;
         }
 
-        // Human DM: strictly must include userId and only have 2 members (or 1 if self-DM)
+        // Human DM: strictly must include userId, have 2 active non-deleted members (or explicit self-DM)
         if (c.type === "dm") {
-          const uniqueMems = Array.from(new Set(mems.filter(Boolean)));
-          return uniqueMems.includes(userId) && uniqueMems.length <= 2;
+          const uniqueMems: string[] = Array.from(
+            new Set<string>(mems.map((id: any) => String(id || "").trim()).filter((id: string) => Boolean(id) && id !== CIRCLE_BOT_ID))
+          );
+          if (!uniqueMems.includes(userId)) return false;
+          if (uniqueMems.some((id: string) => !isDmParticipantValid(id, activeHumanUserIds))) return false;
+          if (uniqueMems.length === 2) return true;
+          if (uniqueMems.length === 1 && Boolean(c.is_self_dm)) return true;
+          return false;
         }
 
         // Group chat
@@ -17328,7 +17623,6 @@ async function startServer() {
 
   let lastBootstrapMaintenanceAt = 0;
   let bootstrapCacheRev = -1;
-  const bootstrapResponseCache = new Map<string, string>();
 
   // Unified high-speed bootstrap endpoint: replaces 11+ parallel HTTP requests on boot/reload
   // with 1 single compressed roundtrip + weak ETag (304 Not Modified) + revision-keyed RAM cache.
@@ -17680,7 +17974,13 @@ async function startServer() {
       return res.json(circleConv);
     }
 
-    const expectedPair = Array.from(new Set([myId, user_id])).sort();
+    const targetUid = String(user_id).trim();
+    const targetUser = (db.users || []).find((u: any) => u && u.user_id === targetUid);
+    if (!targetUser || targetUser.status === "deleted" || isUserExplicitlyDeleted(targetUid, targetUser.email)) {
+      return res.status(404).json({ detail: "Pengguna sudah dihapus atau tidak ditemukan." });
+    }
+
+    const expectedPair = Array.from(new Set([myId, targetUid])).sort();
 
     let c = db.conversations.find((x: any) => {
       if (!x || x.type !== "dm" || String(x.id || "").startsWith("conv_circle_")) return false;
@@ -17691,7 +17991,7 @@ async function startServer() {
     });
 
     if (!c) {
-      const mems = Array.from(new Set([myId, user_id].filter(Boolean)));
+      const mems = Array.from(new Set([myId, targetUid].filter(Boolean)));
       c = {
         id: `conv_dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         type: "dm",
@@ -17699,6 +17999,7 @@ async function startServer() {
         admin_ids: [],
         members: mems,
         member_ids: mems,
+        ...(mems.length === 1 ? { is_self_dm: true } : {}),
         unread: 0,
         last_message_preview: "",
         last_message_at: new Date().toISOString()
@@ -17742,7 +18043,7 @@ async function startServer() {
           type: "group",
           name: "General",
           member_ids: db.users
-            .filter((u: any) => !u.is_bot && u.role !== "assistant" && u.user_id !== CIRCLE_BOT_ID)
+            .filter((u: any) => !u.is_bot && u.role !== "assistant" && u.user_id !== CIRCLE_BOT_ID && u.status !== "deleted")
             .map((u: any) => u.user_id),
           admin_ids: ["user_admin1"],
           unread: 0,
@@ -17763,6 +18064,17 @@ async function startServer() {
     const isMember = mems.includes(userId);
     if (!isMember && c.type === "dm") {
       return res.status(403).json({ detail: "You are not a member of this conversation" });
+    }
+    if (c.type === "dm" && !String(c.id).startsWith("conv_circle_")) {
+      const activeHumanIds = new Set<string>(
+        (Array.isArray(db.users) ? db.users : [])
+          .filter((u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted" && !isUserExplicitlyDeleted(u.user_id, u.email))
+          .map((u: any) => String(u.user_id).trim())
+      );
+      const uniqueDmMems: string[] = Array.from(new Set<string>(mems.map((id: any) => String(id || "").trim()).filter((id: string) => Boolean(id) && id !== CIRCLE_BOT_ID)));
+      if (uniqueDmMems.some((id: string) => !isDmParticipantValid(id, activeHumanIds)) || (uniqueDmMems.length < 2 && !c.is_self_dm)) {
+        return res.status(404).json({ detail: "Percakapan tidak tersedia karena anggota telah dihapus." });
+      }
     }
 
     const grpRecord = (db.groups || []).find((g: any) => g.id === c.id);
@@ -17844,6 +18156,17 @@ async function startServer() {
           ? "Anda belum menjadi anggota grup ini. Minta izin admin grup atau tunggu undangan untuk mengakses pesan."
           : "Anda harus bergabung ke grup terlebih dahulu untuk mengakses pesan.",
       };
+    }
+    if (target.type === "dm" && !String(convId).startsWith("conv_circle_")) {
+      const activeHumanIds = new Set<string>(
+        (Array.isArray(db.users) ? db.users : [])
+          .filter((u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted" && !isUserExplicitlyDeleted(u.user_id, u.email))
+          .map((u: any) => String(u.user_id).trim())
+      );
+      const uniqueDmMems: string[] = Array.from(new Set<string>(activeMems.map((id: any) => String(id || "").trim()).filter(Boolean)));
+      if (uniqueDmMems.some((id: string) => !isDmParticipantValid(id, activeHumanIds)) || (uniqueDmMems.length < 2 && !target.is_self_dm)) {
+        return { ok: false, conv: null, status: 404, detail: "Percakapan tidak tersedia karena anggota telah dihapus." };
+      }
     }
     return { ok: true, conv: target, status: 200 };
   }
@@ -17932,6 +18255,17 @@ async function startServer() {
           ? "Grup ini memerlukan approval bergabung atau undangan sebelum mengirim pesan."
           : "Anda bukan anggota percakapan ini."
       });
+    }
+    if (conv.type === "dm" && !String(conv.id).startsWith("conv_circle_")) {
+      const activeHumanIds = new Set<string>(
+        (Array.isArray(db.users) ? db.users : [])
+          .filter((u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted" && !isUserExplicitlyDeleted(u.user_id, u.email))
+          .map((u: any) => String(u.user_id).trim())
+      );
+      const uniqueDmMems: string[] = Array.from(new Set<string>(mems.map((mid: any) => String(mid || "").trim()).filter((mid: string) => Boolean(mid) && mid !== CIRCLE_BOT_ID)));
+      if (uniqueDmMems.some((mid: string) => !isDmParticipantValid(mid, activeHumanIds)) || (uniqueDmMems.length < 2 && !conv.is_self_dm)) {
+        return res.status(404).json({ detail: "Percakapan tidak tersedia karena anggota telah dihapus." });
+      }
     }
 
     const stickerObj = req.body.sticker || (req.body.sticker_id && (db.stickers || []).find((s: any) => s.id === req.body.sticker_id));
@@ -19397,29 +19731,10 @@ async function startServer() {
 
     if (!shareConv && recipient_user_id) {
       const targetUid = String(recipient_user_id).trim();
-      const expectedPair = Array.from(new Set([actorId, targetUid])).sort();
-      shareConv = (db.conversations || []).find((x: any) => {
-        if (!x || x.type !== "dm" || String(x.id || "").startsWith("conv_circle_")) return false;
-        const rawMems = Array.isArray(x.member_ids) ? x.member_ids : (Array.isArray(x.members) ? x.members : []);
-        const uniqueMems = Array.from(new Set(rawMems.filter(Boolean))).sort();
-        return uniqueMems.length === expectedPair.length && uniqueMems.every((id, idx) => id === expectedPair[idx]);
-      });
-      if (!shareConv) {
-        const mems = Array.from(new Set([actorId, targetUid].filter(Boolean)));
-        shareConv = {
-          id: `conv_dm_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          type: "dm",
-          name: "",
-          admin_ids: [],
-          members: mems,
-          member_ids: mems,
-          unread: 0,
-          last_message_preview: "",
-          last_message_at: new Date().toISOString()
-        };
-        db.conversations.push(shareConv);
+      if (isHumanWorkspaceUser(targetUid)) {
+        shareConv = ensureDirectDmConversation(actorId, targetUid);
+        if (shareConv) resolvedConvId = shareConv.id;
       }
-      resolvedConvId = shareConv.id;
     }
 
     if (resolvedConvId) {
@@ -20514,8 +20829,8 @@ async function startServer() {
     } else if (recipient_user_id) {
       const targetUid = String(recipient_user_id).trim();
       const targetUser = (db.users || []).find((u: any) => u && u.user_id === targetUid);
-      if (!targetUser) {
-        return res.status(404).json({ detail: "Penerima tidak ditemukan." });
+      if (!targetUser || targetUser.status === "deleted" || isUserExplicitlyDeleted(targetUid, targetUser.email)) {
+        return res.status(404).json({ detail: "Penerima tidak ditemukan atau telah dihapus." });
       }
       if (targetUid === CIRCLE_BOT_ID) {
         conv = ensureUserCircleConversation(reqUser.user_id);

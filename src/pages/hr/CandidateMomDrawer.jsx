@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
+import { openDocumentPreview } from "../../lib/docPreview";
 import { Avatar } from "../../components/common";
 import { useDraftPersistence, mergeRestoredForm } from "../../hooks/useDraft";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
@@ -615,15 +616,14 @@ export default function CandidateMomDrawer({
                   {form.cv_attachment ? (
                     <div className="min-w-0">
                       <p className="truncate text-xs font-semibold text-ink">{form.cv_attachment.name}</p>
-                      <a
-                        href={fileUrl(form.cv_attachment.id)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand hover:underline"
+                      <button
+                        type="button"
+                        onClick={() => openDocumentPreview(form.cv_attachment)}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand hover:underline cursor-pointer"
                       >
-                        <Download size={11} />
-                        <span>{t("hr_cand_cv_download", "Unduh / Lihat CV")}</span>
-                      </a>
+                        <FileText size={11} />
+                        <span>{t("hr_cand_cv_preview", "Pratinjau / Unduh CV")}</span>
+                      </button>
                     </div>
                   ) : (
                     <span className="text-xs text-sub">{t("hr_cand_cv_empty", "Belum ada CV atau Portofolio terlampir")}</span>

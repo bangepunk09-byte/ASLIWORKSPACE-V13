@@ -27,6 +27,7 @@ import {
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, fileUrl, invalidateApiGetCache } from "../../lib/api";
+import { openDocumentPreview } from "../../lib/docPreview";
 import { Avatar, ExpandWidthButton, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
@@ -1499,15 +1500,17 @@ export default function HRHub() {
                             {cand.phone ? ` · ${cand.phone}` : ""}
                           </p>
                           {cand.cv_attachment?.id && (
-                            <a
-                              href={fileUrl(cand.cv_attachment.id)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand hover:underline"
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                openDocumentPreview(cand.cv_attachment);
+                              }}
+                              className="mt-0.5 inline-flex items-center gap-1 text-[10.5px] font-semibold text-brand hover:underline cursor-pointer"
                             >
                               <Paperclip size={10} />
                               <span className="break-all">{cand.cv_attachment.name || "CV"}</span>
-                            </a>
+                            </button>
                           )}
                         </td>
                         <td className="px-3 py-2.5 align-middle overflow-hidden">

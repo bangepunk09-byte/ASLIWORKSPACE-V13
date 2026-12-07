@@ -9,7 +9,7 @@ import { playSound } from "../lib/sound";
 import { Avatar, Empty, fmtTime, GroupIcon } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import ChatView, { CHAT_CACHE, hydrateConversationsCache, upsertConversationInCache, appendMessageToCache, updateMessageInCache, prefetchConversation } from "./chat/ChatView";
-import { removeConversationFromCache, clearConversationMessagesCache, removeGroupFromCache, saveConversationListCache, getCachedConversationList, getLastConvsHydratedAt } from "../lib/workspaceCaches";
+import { removeConversationFromCache, purgeDeletedUserConversationsFromCache, clearConversationMessagesCache, removeGroupFromCache, saveConversationListCache, getCachedConversationList, getLastConvsHydratedAt } from "../lib/workspaceCaches";
 import { useChatDraftMap } from "../hooks/useDraft";
 import { clearDraft } from "../lib/draftStorage";
 import { DivisionDeleteDialog } from "../components/DivisionDeleteDialog";
@@ -52,6 +52,8 @@ const ConversationRow = memo(function ConversationRow({ c, active, onSelect, onC
 
 function NewDM({ open, onOpenChange, convs, onCreated }) {
   const { users, me, t: tr } = useApp();
+  const { slug } = useParams();
+  const messagesBasePath = slug ? `/w/${slug}/messages` : "/messages";
   const [q, setQ] = useState("");
   const [starting, setStarting] = useState(false);
   const pickedRef = useRef(false);
@@ -67,7 +69,7 @@ function NewDM({ open, onOpenChange, convs, onCreated }) {
       return mems.includes(uid) && mems.includes(me?.user_id);
     });
     if (existing) {
-      navigate(`/messages/${existing.id}`);
+      navigate(`${messagesBasePath}/${existing.id}`);
       return;
     }
     setStarting(true);
@@ -76,7 +78,7 @@ function NewDM({ open, onOpenChange, convs, onCreated }) {
       if (data && data.id) {
         upsertConversationInCache(data, me?.user_id);
         onCreated?.(data);
-        navigate(`/messages/${data.id}`);
+        navigate(`${messagesBasePath}/${data.id}`);
       }
     } catch (e) {
       toast.error(errMsg(e, tr("messages_new_dm_err", "Gagal memulai pesan langsung")));
@@ -99,7 +101,19 @@ function NewDM({ open, onOpenChange, convs, onCreated }) {
         <DialogHeader><DialogTitle>{tr("messages_new_dm_title", "Pesan Baru")}</DialogTitle></DialogHeader>
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("messages_new_dm_search_ph", "Cari rekan kerja…")} className="h-11 rounded-xl border bg-surface2 px-3 text-sm outline-none" data-testid="new-dm-search" />
         <div className="max-h-80 overflow-y-auto">
-          {(users || []).filter((u) => u.user_id !== me?.user_id && (u.name || "").toLowerCase().includes(q.toLowerCase())).map((u) => (
+          {(users || [])
+            .filter(
+              (u) =>
+                u &&
+                u.user_id &&
+                u.user_id !== me?.user_id &&
+                !u.is_bot &&
+                u.role !== "assistant" &&
+                u.status !== "deleted" &&
+                u.status !== "rejected" &&
+                (u.name || "").toLowerCase().includes(q.toLowerCase())
+            )
+            .map((u) => (
             <button key={u.user_id} disabled={starting} onClick={() => start(u.user_id)} className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-surface2 disabled:opacity-50" data-testid={`new-dm-user-${u.user_id}`}>
               <Avatar user={u} size={34} /><span><span className="block text-sm font-semibold">{u.name}</span><span className="block text-xs text-sub">{u.job_title}</span></span>
             </button>
@@ -126,7 +140,8 @@ function getDefaultConvsForUser(user) {
 }
 
 export default function Messages() {
-  const { cid } = useParams();
+  const { cid, slug } = useParams();
+  const messagesBasePath = slug ? `/w/${slug}/messages` : "/messages";
   const { me, userMap, subscribe, ws, isAdmin, t } = useApp();
   const [convs, setConvs] = useState(() => {
     const cached = getCachedConversationList(me?.user_id);
@@ -310,15 +325,45 @@ export default function Messages() {
           saveConversationListCache(next, me?.user_id);
           return next;
         });
-        if (activeCid === e.id) navigate("/messages", { replace: true });
+        if (activeCid === e.id) navigate(messagesBasePath, { replace: true });
       }
+    } else if (e.type === "user:removed" && e.user_id) {
+      const remUid = String(e.user_id).trim();
+      purgeDeletedUserConversationsFromCache(remUid, me?.user_id);
+      const removedActive = (convsRef.current || []).some((c) => {
+        if (!c || c.id !== activeCid) return false;
+        if (c.id === `conv_circle_${remUid}`) return true;
+        if (c.type === "dm") {
+          const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+          return rawMems.includes(remUid);
+        }
+        return false;
+      });
+      setConvs((prev) => {
+        const next = (Array.isArray(prev) ? prev : []).filter((c) => {
+          if (!c || !c.id) return false;
+          if (c.id === `conv_circle_${remUid}`) return false;
+          if (c.type === "dm") {
+            const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+            const cleanMems = Array.from(new Set(rawMems.map((x) => String(x || "").trim()).filter((x) => Boolean(x) && x !== "user_circle_assistant")));
+            if (cleanMems.includes(remUid) || (cleanMems.length < 2 && !c.is_self_dm)) return false;
+          }
+          return true;
+        });
+        saveConversationListCache(next, me?.user_id);
+        return next;
+      });
+      if (removedActive) {
+        navigate(messagesBasePath, { replace: true });
+      }
+      loadRef.current();
     } else if (["conversation:new", "conversations:changed", "access_requests:changed"].includes(e.type)) {
       loadRef.current();
     } else if (e.type === "bootstrap:dashboard" || e.type === "bootstrap:messages") {
       const cached = getCachedConversationList(me?.user_id);
       if (Array.isArray(cached) && cached.length > 0) setConvs(cached);
     }
-  }), [subscribe, me?.user_id, handleRead, navigate, t]);
+  }), [subscribe, me?.user_id, handleRead, navigate, messagesBasePath, t]);
 
   const safeConvs = Array.isArray(convs) ? convs : [];
   const named = useMemo(() => safeConvs
@@ -332,13 +377,27 @@ export default function Messages() {
       return true;
     })
     .map((c) => {
-      const mems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
-      const otherId = mems.find((x) => x && x !== me?.user_id) || me?.user_id;
+      const rawMems = Array.isArray(c.member_ids) ? c.member_ids : (Array.isArray(c.members) ? c.members : []);
+      const cleanMems = Array.from(new Set(rawMems.map((x) => String(x || "").trim()).filter(Boolean)));
+      const isBotDM = c.type === "dm" && (cleanMems.includes("user_circle_assistant") || String(c.id || "").startsWith("conv_circle_"));
+
+      if (c.type === "dm" && !isBotDM) {
+        if (cleanMems.length < 2 && !c.is_self_dm) return null;
+        const candidateOtherId = cleanMems.find((x) => x !== me?.user_id) || (c.is_self_dm ? me?.user_id : null);
+        if (!candidateOtherId) return null;
+        const peer = userMap ? userMap[candidateOtherId] : null;
+        const usersLoaded = userMap && Object.keys(userMap).length > 1;
+        if (peer?.status === "deleted") return null;
+        if (candidateOtherId !== me?.user_id && usersLoaded && !peer) return null;
+      }
+
+      const otherId = isBotDM
+        ? "user_circle_assistant"
+        : (cleanMems.find((x) => x !== me?.user_id) || (c.is_self_dm ? me?.user_id : null));
       const botAvatar = ws?.assistant_avatar || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364";
       const botName = ws?.assistant_name || "Asli";
 
-      const isBotDM = c.type === "dm" && (otherId === "user_circle_assistant" || c.id?.startsWith("conv_circle_"));
-      const rawOther = userMap ? userMap[otherId] : null;
+      const rawOther = otherId && userMap ? userMap[otherId] : null;
       const other = c.type === "dm" ? (
         isBotDM ? {
           ...(rawOther || {}),
@@ -378,6 +437,7 @@ export default function Messages() {
         _sortTs: Number.isNaN(sortTs) ? 0 : sortTs
       };
     })
+    .filter(Boolean)
     .sort((a, b) => {
       if (a._hasActivity !== b._hasActivity) {
         return a._hasActivity ? -1 : 1;
@@ -422,17 +482,17 @@ export default function Messages() {
     const convKey = `conv_${rid}_${c.id}`;
     CHAT_CACHE[convKey] = { ...(CHAT_CACHE[convKey] || {}), ...c };
     prefetchConversation(c.id);
-    navigate(`/messages/${c.id}`);
-  }, [navigate]);
+    navigate(`${messagesBasePath}/${c.id}`);
+  }, [navigate, messagesBasePath]);
 
   useEffect(() => {
     if (!cid && searchParams.get("reviseTask") && named.length > 0) {
       const target = named.find((c) => c.type === "group") || named[0];
       if (target?.id) {
-        navigate(`/messages/${target.id}?${searchParams.toString()}`, { replace: true });
+        navigate(`${messagesBasePath}/${target.id}?${searchParams.toString()}`, { replace: true });
       }
     }
-  }, [cid, searchParams, named, navigate]);
+  }, [cid, searchParams, named, navigate, messagesBasePath]);
 
   const canDeleteConversation = useCallback((c) => {
     if (!c) return false;
@@ -504,7 +564,7 @@ export default function Messages() {
         });
         toast.success(t("messages_delete_chat_success", "Percakapan berhasil dihapus"));
         if (cid === target.id) {
-          navigate("/messages", { replace: true });
+          navigate(messagesBasePath, { replace: true });
         }
       }
       setDeleteTarget(null);
@@ -522,7 +582,7 @@ export default function Messages() {
       playSound("trash");
       handleLeftGroup(target.id);
       toast.success(t("groups_left_toast", "Keluar dari grup"));
-      if (cid === target.id) navigate("/messages", { replace: true });
+      if (cid === target.id) navigate(messagesBasePath, { replace: true });
     } catch (err) {
       toast.error(errMsg(err, "Gagal keluar dari grup"));
     }
@@ -583,7 +643,7 @@ export default function Messages() {
               const target = ctxMenu.conv;
               setCtxMenu(null);
               playSound("click");
-              navigate(`/messages/${target.id}`);
+              navigate(`${messagesBasePath}/${target.id}`);
             }}
             className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
             data-testid="ctx-open-chat"

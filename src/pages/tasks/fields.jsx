@@ -6,6 +6,7 @@ import { useApp } from "../../context/AppContext";
 import { LabelChip, PRIORITY, Avatar } from "../../components/common";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem, AppSelect } from "../../components/ui/select";
+import { getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
 
 export const CARD_COLORS = ["#FF5364", "#F59E0B", "#EAB308", "#22C55E", "#0EA5A4", "#2F7DE1", "#8B5CF6", "#EC4899", "#64748B"];
 export const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
@@ -1048,34 +1049,41 @@ export function AttachmentList({ items, onRemove }) {
             )}
           </div>
         ) : (
-          <div
-            key={a.id || a.key || idx}
-            className="flex h-14 items-center gap-2 rounded-xl border bg-surface2 px-2.5 text-xs"
-          >
-            <a
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              className="flex min-w-0 items-center gap-2"
-              data-testid={`attachment-${a.id || idx}`}
-            >
-              <FileText size={18} className="shrink-0 text-brand" />
-              <span className="max-w-[140px] truncate">
-                {a.uploading ? tr("task_field_uploading", "Mengunggah…") : a.name}
-              </span>
-            </a>
-            {onRemove && (
-              <button
-                type="button"
-                onClick={() => onRemove(a)}
-                className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ink/10 text-ink transition hover:bg-rose-500 hover:text-white cursor-pointer"
-                aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")}
-                data-testid={`remove-attachment-${a.id || idx}`}
+          (() => {
+            const badge = getDocBadgeMeta(a);
+            return (
+              <div
+                key={a.id || a.key || idx}
+                className="flex h-14 items-center gap-2 rounded-xl border bg-surface2 px-2.5 text-xs hover:border-brand/40 transition-colors"
               >
-                <X size={11} />
-              </button>
-            )}
-          </div>
+                <button
+                  type="button"
+                  disabled={Boolean(a.uploading || !a.id)}
+                  onClick={() => a.id && openDocumentPreview(a)}
+                  className="flex min-w-0 items-center gap-2 text-left cursor-pointer disabled:cursor-default"
+                  data-testid={`attachment-${a.id || idx}`}
+                >
+                  <span className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}>
+                    {badge.label}
+                  </span>
+                  <span className="max-w-[140px] truncate font-medium">
+                    {a.uploading ? tr("task_field_uploading", "Mengunggah…") : a.name}
+                  </span>
+                </button>
+                {onRemove && (
+                  <button
+                    type="button"
+                    onClick={() => onRemove(a)}
+                    className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ink/10 text-ink transition hover:bg-rose-500 hover:text-white cursor-pointer"
+                    aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")}
+                    data-testid={`remove-attachment-${a.id || idx}`}
+                  >
+                    <X size={11} />
+                  </button>
+                )}
+              </div>
+            );
+          })()
         );
       })}
     </div>

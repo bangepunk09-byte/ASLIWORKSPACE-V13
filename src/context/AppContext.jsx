@@ -10,6 +10,7 @@ import {
   getCachedConversationList,
   upsertConversationInCache,
   removeConversationFromCache,
+  purgeDeletedUserConversationsFromCache,
   clearConversationMessagesCache,
   appendMessageToCache,
   updateMessageInCache,
@@ -212,11 +213,13 @@ export function AppProvider({ children }) {
 
   const sortUsersAlphabetically = useCallback((list) => {
     if (!Array.isArray(list)) return [];
-    return [...list].sort((a, b) => {
-      const nameA = String(a?.name || a?.email || "").trim();
-      const nameB = String(b?.name || b?.email || "").trim();
-      return nameA.localeCompare(nameB, "id", { sensitivity: "base" });
-    });
+    return list
+      .filter((u) => u && u.user_id && u.status !== "deleted")
+      .sort((a, b) => {
+        const nameA = String(a?.name || a?.email || "").trim();
+        const nameB = String(b?.name || b?.email || "").trim();
+        return nameA.localeCompare(nameB, "id", { sensitivity: "base" });
+      });
   }, []);
 
   const [users, setUsersState] = useState(() => {
@@ -226,16 +229,20 @@ export function AppProvider({ children }) {
       if (cached) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return [...parsed].sort((a, b) =>
-            String(a?.name || a?.email || "").trim().localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
-          );
+          return parsed
+            .filter((u) => u && u.user_id && u.status !== "deleted")
+            .sort((a, b) =>
+              String(a?.name || a?.email || "").trim().localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+            );
         }
       }
       if (rid !== DEFAULT_ROOM_SLUG) return [];
     } catch {}
-    return [...DEFAULT_USERS].sort((a, b) =>
-      String(a?.name || a?.email || "").trim().localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
-    );
+    return DEFAULT_USERS
+      .filter((u) => u && u.user_id && u.status !== "deleted")
+      .sort((a, b) =>
+        String(a?.name || a?.email || "").trim().localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+      );
   });
   const setUsers = useCallback(
     (nextOrUpdater) => {
@@ -320,6 +327,15 @@ export function AppProvider({ children }) {
     setDismissedAnnouncementIds((prev) => (prev.includes(id) ? prev : [...prev, id]));
   }, []);
   const subs = useRef(new Set());
+  const emit = useCallback((evt) => {
+    subs.current.forEach((fn) => {
+      try {
+        fn(evt);
+      } catch (err) {
+        console.error("WS/event subscriber error:", err);
+      }
+    });
+  }, []);
   const sock = useRef(null);
   /** @type {import("react").MutableRefObject<((force?: boolean) => Promise<void>) | null>} */
   const loadAllRef = useRef(null);
@@ -359,7 +375,7 @@ export function AppProvider({ children }) {
               hydrateTasksWorkspaceCache({ tasks: normalized });
               scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache", rid), normalized);
               scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks", rid), normalized);
-              subs.current.forEach((fn) => fn({ type: "tasks:changed", silentSync: true }));
+              emit({ type: "tasks:changed", silentSync: true });
             }
           }).catch(() => {});
         } else {
@@ -367,7 +383,7 @@ export function AppProvider({ children }) {
           hydrateTasksWorkspaceCache({ tasks: [] });
           scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache", rid), []);
           scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks", rid), []);
-          subs.current.forEach((fn) => fn({ type: "tasks:changed", silentSync: true }));
+          emit({ type: "tasks:changed", silentSync: true });
         }
       }).catch(() => {});
       return false;
@@ -380,10 +396,10 @@ export function AppProvider({ children }) {
     scheduleJsonStorageWrite(roomStorageKey("circle_tasks_cache", rid), normalized);
     scheduleJsonStorageWrite(roomStorageKey("circle_cache_tasks", rid), normalized);
     if (silentSync) {
-      subs.current.forEach((fn) => fn({ type: "tasks:changed", silentSync: true }));
+      emit({ type: "tasks:changed", silentSync: true });
     }
     return true;
-  }, []);
+  }, [emit]);
 
   const { userDeadlinesToday, userDeadlineReasons } = useMemo(() => {
     const set = new Set();
@@ -490,7 +506,7 @@ export function AppProvider({ children }) {
       }
       if (Array.isArray(secData.conversations)) {
         hydrateConversationsCache(secData.conversations, uid);
-        subs.current.forEach((fn) => fn({ type: "bootstrap:messages", conversations: secData.conversations }));
+        emit({ type: "bootstrap:messages", conversations: secData.conversations });
       }
       if (Array.isArray(secData.tasks)) {
         applyServerTasksSafely(secData.tasks);
@@ -513,13 +529,11 @@ export function AppProvider({ children }) {
           Array.isArray(secData.posts) ? secData.posts : undefined,
           Array.isArray(secData.trending) ? secData.trending : undefined
         );
-        subs.current.forEach((fn) =>
-          fn({
-            type: "bootstrap:beranda",
-            posts: Array.isArray(secData.posts) ? secData.posts : undefined,
-            trending: Array.isArray(secData.trending) ? secData.trending : undefined,
-          })
-        );
+        emit({
+          type: "bootstrap:beranda",
+          posts: Array.isArray(secData.posts) ? secData.posts : undefined,
+          trending: Array.isArray(secData.trending) ? secData.trending : undefined,
+        });
       }
       if (Array.isArray(secData.groups)) {
         hydrateGroupsCache(secData.groups, uid);
@@ -533,13 +547,11 @@ export function AppProvider({ children }) {
         if (uid) {
           scheduleJsonStorageWrite(roomStorageKey(`circle_projects_cache_${uid}`, rid), secData.projects);
         }
-        subs.current.forEach((fn) =>
-          fn({
-            type: "bootstrap:dashboard",
-            projects: secData.projects,
-            meetings: secData.meetings,
-          })
-        );
+        emit({
+          type: "bootstrap:dashboard",
+          projects: secData.projects,
+          meetings: secData.meetings,
+        });
       }
     };
 
@@ -632,7 +644,9 @@ export function AppProvider({ children }) {
           );
         }
         if (Array.isArray(bootData.users) && bootData.users.length > 0) {
-          const syncedUsers = bootData.users.map((x) => (x.user_id === currentUid ? { ...x, online: true } : x));
+          const syncedUsers = bootData.users
+            .filter((x) => x && x.user_id && x.status !== "deleted")
+            .map((x) => (x.user_id === currentUid ? { ...x, online: true } : x));
           setUsers(syncedUsers);
           upsertAccountsListInVault(syncedUsers);
           setOnline(new Set([...syncedUsers.filter((x) => x.online).map((x) => x.user_id), currentUid]));
@@ -655,7 +669,7 @@ export function AppProvider({ children }) {
         }
         if (Array.isArray(bootData.conversations)) {
           hydrateConversationsCache(bootData.conversations, currentUid);
-          subs.current.forEach((fn) => fn({ type: "bootstrap:messages", conversations: bootData.conversations }));
+          emit({ type: "bootstrap:messages", conversations: bootData.conversations });
         }
         if (Array.isArray(bootData.tasks)) {
           applyServerTasksSafely(bootData.tasks);
@@ -709,13 +723,11 @@ export function AppProvider({ children }) {
               }, 30);
             }
           }
-          subs.current.forEach((fn) =>
-            fn({
-              type: "bootstrap:beranda",
-              posts: Array.isArray(bootData.posts) ? bootData.posts : undefined,
-              trending: Array.isArray(bootData.trending) ? bootData.trending : undefined,
-            })
-          );
+          emit({
+            type: "bootstrap:beranda",
+            posts: Array.isArray(bootData.posts) ? bootData.posts : undefined,
+            trending: Array.isArray(bootData.trending) ? bootData.trending : undefined,
+          });
         }
         if (Array.isArray(bootData.groups)) {
           hydrateGroupsCache(bootData.groups, currentUid);
@@ -773,18 +785,16 @@ export function AppProvider({ children }) {
           }));
         }
         recordBootstrapDashboardData(currentUid, bootData);
-        subs.current.forEach((fn) =>
-          fn({
-            type: "bootstrap:dashboard",
-            meetings: bootData.meetings,
-            notes: bootData.notes,
-            projects: bootData.projects,
-            boards: bootData.boards,
-            sales_overview: bootData.sales_overview,
-            stats_team: bootData.stats_team,
-            drive_shortcuts: bootData.drive_shortcuts,
-          })
-        );
+        emit({
+          type: "bootstrap:dashboard",
+          meetings: bootData.meetings,
+          notes: bootData.notes,
+          projects: bootData.projects,
+          boards: bootData.boards,
+          sales_overview: bootData.sales_overview,
+          stats_team: bootData.stats_team,
+          drive_shortcuts: bootData.drive_shortcuts,
+        });
         lastLoadAllAtRef.current = Date.now();
         if (usedStagedCore) {
           scheduleSecondaryBootstrap(currentUid, rid, force);
@@ -796,7 +806,7 @@ export function AppProvider({ children }) {
     })();
     loadAllInFlightRef.current = runPromise;
     return runPromise;
-  }, [me?.user_id, setSession, applyServerTasksSafely]);
+  }, [me?.user_id, setSession, applyServerTasksSafely, emit]);
   loadAllRef.current = loadAll;
 
   const checkAuth = useCallback(async () => {
@@ -829,10 +839,11 @@ export function AppProvider({ children }) {
         upsertAccountInVault(data.account_vault_entry || data.user);
       }
       if (Array.isArray(data.users) && data.users.length > 0) {
-        setUsers(data.users);
-        upsertAccountsListInVault(data.users);
-        setOnline(new Set(data.users.filter((x) => x.online).map((x) => x.user_id)));
-        scheduleJsonStorageWrite(roomStorageKey("circle_users_cache", rid), data.users);
+        const cleanUsers = data.users.filter((x) => x && x.user_id && x.status !== "deleted");
+        setUsers(cleanUsers);
+        upsertAccountsListInVault(cleanUsers);
+        setOnline(new Set(cleanUsers.filter((x) => x.online).map((x) => x.user_id)));
+        scheduleJsonStorageWrite(roomStorageKey("circle_users_cache", rid), cleanUsers);
       }
       if (Array.isArray(data.labels) && data.labels.length > 0) {
         setLabels(data.labels);
@@ -1225,8 +1236,6 @@ export function AppProvider({ children }) {
     return () => mq.removeEventListener("change", fn);
   }, [prefs, ws?.theme, themeDraft]);
 
-  const emit = (evt) => subs.current.forEach((fn) => fn(evt));
-
   useEffect(() => {
     if (!me?.user_id || me?.is_demo || me?.needs_onboarding || me?.is_verified) return;
     const seenKey = roomStorageKey(`circle_verify_prompt_seen_${me.user_id}`);
@@ -1275,6 +1284,7 @@ export function AppProvider({ children }) {
           return;
         }
         if (!evt || typeof evt !== "object") return;
+        try {
         if (evt.type === "presence" && evt.data?.user_id) {
           const targetUid = evt.data.user_id;
           const myUid = meRef.current?.user_id || me?.user_id;
@@ -1334,8 +1344,10 @@ export function AppProvider({ children }) {
         const myUid = meRef.current?.user_id || me?.user_id;
         if (evt.type === "notification") {
           if (evt.data?.user_id && myUid && evt.data.user_id !== myUid) return;
+          const curCid = evt.data?.conversation_id;
+          const curPath = typeof window !== "undefined" ? window.location.pathname : "";
           const isViewingThisChat = Boolean(
-            evt.data?.conversation_id && window.location.pathname === `/messages/${evt.data.conversation_id}`
+            curCid && (curPath === `/messages/${curCid}` || curPath.endsWith(`/messages/${curCid}`))
           );
           if (!isViewingThisChat) {
             setUnread((x) => x + 1);
@@ -1407,7 +1419,11 @@ export function AppProvider({ children }) {
             Boolean(myUid) &&
             evt.data.notified_user_ids.includes(myUid);
           if (evt.data.sender_id !== myUid && !evt.data.silent_popup && !alreadyNotifiedViaEvent) {
-            const isCurrentlyInThisChat = window.location.pathname === `/messages/${evt.data.conversation_id}`;
+            const curPath = typeof window !== "undefined" ? window.location.pathname : "";
+            const targetCid = evt.data.conversation_id;
+            const isCurrentlyInThisChat = Boolean(
+              targetCid && (curPath === `/messages/${targetCid}` || curPath.endsWith(`/messages/${targetCid}`))
+            );
             if (!isCurrentlyInThisChat) {
               const curUsers = usersRef.current || users;
               const curWs = wsRef.current || ws;
@@ -1674,6 +1690,22 @@ export function AppProvider({ children }) {
           const remEmail = String(evt.email || "").toLowerCase().trim();
           if (remUid || remEmail) {
             removeAccountFromVault({ user_id: remUid, email: remEmail });
+            setUsers((prev) => {
+              const next = (Array.isArray(prev) ? prev : []).filter(
+                (u) =>
+                  u &&
+                  u.status !== "deleted" &&
+                  (!remUid || u.user_id !== remUid) &&
+                  (!remEmail || String(u.email || "").toLowerCase().trim() !== remEmail)
+              );
+              scheduleJsonStorageWrite(roomStorageKey("circle_users_cache"), next);
+              return next;
+            });
+          }
+          if (remUid) {
+            purgeDeletedUserConversationsFromCache(remUid, myUid);
+            invalidateApiGetCache("/conversations");
+            invalidateApiGetCache("/users");
           }
           if (
             curMe &&
@@ -1690,7 +1722,9 @@ export function AppProvider({ children }) {
           api.get("/users").then((r) => {
             if (Array.isArray(r.data)) {
               const curUid = meRef.current?.user_id;
-              const synced = r.data.map((u) => (u.user_id === curUid ? { ...u, online: true } : u));
+              const synced = r.data
+                .filter((u) => u && u.user_id && u.status !== "deleted")
+                .map((u) => (u.user_id === curUid ? { ...u, online: true } : u));
               setUsers(synced);
               setOnline(new Set([...synced.filter((x) => x.online).map((x) => x.user_id), ...(curUid ? [curUid] : [])]));
               scheduleJsonStorageWrite(roomStorageKey("circle_users_cache"), synced);
@@ -1698,7 +1732,7 @@ export function AppProvider({ children }) {
                 if (!s?.user) return s;
                 const updatedMe = synced.find((u) => u.user_id === s.user.user_id);
                 if (!updatedMe) return s;
-                return { ...s, user: updatedMe };
+                return { ...s, user: { ...s.user, ...updatedMe } };
               });
             }
           }).catch(() => {});
@@ -1831,6 +1865,9 @@ export function AppProvider({ children }) {
             .catch(() => {});
         }
         emit(evt);
+        } catch (err) {
+          console.error("WS message handler error:", err);
+        }
       };
       s.onerror = () => {
         // Silent error handler to prevent unhandled rejection when connection closes prematurely
@@ -1922,7 +1959,9 @@ export function AppProvider({ children }) {
   const reloadUsers = useCallback(() => api.get("/users").then((r) => {
     if (Array.isArray(r.data)) {
       const curUid = meRef.current?.user_id;
-      const synced = r.data.map((u) => (u.user_id === curUid ? { ...u, online: true } : u));
+      const synced = r.data
+        .filter((u) => u && u.user_id && u.status !== "deleted")
+        .map((u) => (u.user_id === curUid ? { ...u, online: true } : u));
       setUsers(synced);
       setOnline(new Set([...synced.filter((x) => x.online).map((x) => x.user_id), ...(curUid ? [curUid] : [])]));
       scheduleJsonStorageWrite(roomStorageKey("circle_users_cache"), synced);
@@ -1930,7 +1969,7 @@ export function AppProvider({ children }) {
         if (!s?.user) return s;
         const updatedMe = synced.find((u) => u.user_id === s.user.user_id);
         if (!updatedMe) return s;
-        return { ...s, user: updatedMe };
+        return { ...s, user: { ...s.user, ...updatedMe } };
       });
     }
   }), [setSession]);

@@ -4,6 +4,7 @@ import { Toaster } from "./components/ui/sonner";
 import { AppProvider, useApp } from "./context/AppContext";
 import { routeLoaders } from "./lib/routePreload";
 import { isValidRoomSlug, OWNER_CONSOLE_PATH, roomStorageKey } from "./lib/roomContext";
+import { DOC_PREVIEW_EVENT } from "./lib/docPreview";
 import NotFoundPage from "./components/NotFoundPage";
 
 function Spinner({ label = "Memuat..." }) {
@@ -97,6 +98,7 @@ const NotificationList = lazyWithRetry(
   () => import("./components/NotificationPanel").then((m) => ({ default: m.NotificationList })),
   "notifications"
 );
+const DocumentPreviewModal = lazyWithRetry(() => import("./components/DocumentPreviewModal"), "doc_preview");
 
 function RouteFallback() {
   const [visible, setVisible] = useState(false);
@@ -141,6 +143,9 @@ class AppErrorBoundary extends Component {
   }
   static getDerivedStateFromError() {
     return { hasError: true };
+  }
+  componentDidCatch(error, info) {
+    console.error("AppErrorBoundary caught error:", error, info);
   }
   componentDidUpdate(prevProps) {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
@@ -321,6 +326,14 @@ function Router() {
         }
       />
       <Route
+        path={`${OWNER_CONSOLE_PATH}/*`}
+        element={
+          <Suspense fallback={<RouteFallback />}>
+            <PlatformOwnerConsole />
+          </Suspense>
+        }
+      />
+      <Route
         path="/offer/:token"
         element={
           <Suspense fallback={<Spinner label={t("err_loading_page", "Memuat Offering")} />}>
@@ -382,6 +395,24 @@ function PWANavigationBridge() {
   return null;
 }
 
+function DocumentPreviewHost() {
+  const [activeFile, setActiveFile] = useState(null);
+  useEffect(() => {
+    const onOpen = (e) => {
+      if (e?.detail) setActiveFile(e.detail);
+    };
+    window.addEventListener(DOC_PREVIEW_EVENT, onOpen);
+    return () => window.removeEventListener(DOC_PREVIEW_EVENT, onOpen);
+  }, []);
+
+  if (!activeFile) return null;
+  return (
+    <Suspense fallback={null}>
+      <DocumentPreviewModal file={activeFile} onClose={() => setActiveFile(null)} />
+    </Suspense>
+  );
+}
+
 export default function App() {
   return (
     <AppProvider>
@@ -391,6 +422,7 @@ export default function App() {
           <Router />
         </RouteErrorBoundary>
       </BrowserRouter>
+      <DocumentPreviewHost />
       <Toaster position="top-center" richColors closeButton />
     </AppProvider>
   );

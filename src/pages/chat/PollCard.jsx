@@ -138,7 +138,12 @@ export default function PollCard({ pollId, poll: initial, compact }) {
         })}
       </div>
       <div className="mt-3 flex items-center justify-between text-xs text-sub">
-        <span data-testid="poll-total-votes">{p.total_votes || 0} {tr("poll_votes_unit", "suara")} · <span className={open ? "text-emerald-600" : ""}>{open ? tr("poll_status_open", "Aktif") : tr("poll_status_closed", "Ditutup")}</span>{open && p.expires_at && <span className="ml-1 inline-flex items-center gap-1"><Clock size={11} />{tr("poll_remaining_prefix", "tersisa")} {formatDistanceToNowStrict(new Date(p.expires_at), { locale: localeId })}</span>}</span>
+        <span data-testid="poll-total-votes">{p.total_votes || 0} {tr("poll_votes_unit", "suara")} · <span className={open ? "text-emerald-600" : ""}>{open ? tr("poll_status_open", "Aktif") : tr("poll_status_closed", "Ditutup")}</span>{(() => {
+          if (!open || !p.expires_at) return null;
+          const expDate = new Date(p.expires_at);
+          if (Number.isNaN(expDate.getTime())) return null;
+          return <span className="ml-1 inline-flex items-center gap-1"><Clock size={11} />{tr("poll_remaining_prefix", "tersisa")} {formatDistanceToNowStrict(expDate, { locale: localeId })}</span>;
+        })()}</span>
         {canVote && <button onClick={submit} disabled={!sel.length} className="btn-accent h-8 px-3 text-xs font-semibold disabled:opacity-40" data-testid="poll-vote-btn">{voted ? tr("poll_change_vote_btn", "Ubah Pilihan") : tr("poll_vote_btn", "Pilih")}</button>}
       </div>
     </div>
