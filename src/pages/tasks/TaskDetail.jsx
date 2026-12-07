@@ -621,7 +621,13 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   return (
     <>
     <Sheet open={!!id} onOpenChange={(v) => !v && onClose()}>
-      <SheetContent className="w-full max-w-full overflow-y-auto overflow-x-hidden bg-surface p-0 sm:max-w-3xl print:max-w-none print:static print:shadow-none print:border-0" data-testid="task-detail-panel">
+      <SheetContent
+        onEscapeKeyDown={(e) => {
+          if (printPreviewOpen) e.preventDefault();
+        }}
+        className="w-full max-w-full overflow-y-auto overflow-x-hidden bg-surface p-0 sm:max-w-3xl print:max-w-none print:static print:shadow-none print:border-0"
+        data-testid="task-detail-panel"
+      >
         <SheetHeader className="flex flex-row items-center justify-between border-b px-4 py-3 sm:px-6 sm:py-4">
           <SheetTitle className="text-base font-bold">{tr("task_detail_title", "Detail Tugas")}</SheetTitle>
           <div className="flex items-center gap-1 print:hidden">

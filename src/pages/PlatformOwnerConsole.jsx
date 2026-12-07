@@ -477,6 +477,21 @@ export default function PlatformOwnerConsole() {
     maintenance_message: "",
   });
 
+  useEffect(() => {
+    if (!inspectSlug) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      if (document.querySelector('[data-radix-popper-content-wrapper], [role="alertdialog"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      setInspectSlug("");
+      setInspectData(null);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [inspectSlug]);
+
   // Cross-room Users Directory state
   const [userSearch, setUserSearch] = useState("");
   const [userRoomFilter, setUserRoomFilter] = useState("");
@@ -4660,6 +4675,8 @@ export default function PlatformOwnerConsole() {
       {/* Deep Room Inspector Slide-Over Drawer */}
       {inspectSlug && (
         <div
+          role="dialog"
+          aria-modal="true"
           className="fixed inset-0 z-50 flex justify-end"
           data-testid="owner-room-inspector-drawer"
         >

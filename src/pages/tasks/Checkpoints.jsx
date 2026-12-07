@@ -282,6 +282,7 @@ export function CommentMentionInput({
       }
       if (e.key === "Escape") {
         e.preventDefault();
+        e.stopPropagation();
         setMentionQuery(null);
         setPickerOpen(false);
         return;
@@ -1632,12 +1633,17 @@ export function CommentItem({ c, t, reload, showCheckpoint }) {
   const toggle = () => api.patch(`/tasks/${t.id}/comments/${c.id}`, { resolved: !c.resolved }).then(reload).catch((e) => toast.error(errMsg(e)));
 
   useEffect(() => {
-    if (!previewImg) return;
+    if (!previewImg) return undefined;
     const onKey = (e) => {
-      if (e.key === "Escape") setPreviewImg(null);
+      if (e.key === "Escape" || e.key === "Esc") {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+        setPreviewImg(null);
+      }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [previewImg]);
 
   return (

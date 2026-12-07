@@ -158,6 +158,19 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
     toast.success(`${t("nav_status_changed", "Status diubah ke")} ${t(`nav_status_${meta.value}`, meta.label)}`);
   };
 
+  useEffect(() => {
+    if (!statusMenuOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      setStatusMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [statusMenuOpen]);
+
   const toggleSound = () => {
     const next = !soundOn;
     setSoundOn(next);

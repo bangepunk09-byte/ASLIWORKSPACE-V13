@@ -6,6 +6,8 @@ import {
   Bell,
   Settings2,
   Download,
+  Upload,
+  ChevronDown,
   FileSpreadsheet,
   AlertTriangle,
   Scale,
@@ -21,6 +23,7 @@ import {
   FileText,
   Flame,
   Trash2,
+  X,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -29,6 +32,13 @@ import { api, invalidateApiGetCache } from "../../lib/api";
 import { Avatar, ExpandWidthButton, MentionText, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+} from "../../components/ui/dropdown-menu";
 import { SmartTextarea } from "../../components/SmartLinkPrompt";
 import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
 import {
@@ -37,6 +47,7 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
+  DialogFooter,
 } from "../../components/ui/dialog";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import SalesDealDrawer from "./SalesDealDrawer";
@@ -72,6 +83,7 @@ import {
   buildSalesLegalFollowUpMessage,
   exportSalesDealsToCsv,
   exportSalesDealsToExcel,
+  parseSalesImportFile,
   readCachedSalesOverview,
   writeCachedSalesOverview,
   clearCachedSalesOverview,
@@ -191,6 +203,14 @@ export default function SalesPipeline() {
   const [settingsInitialTab, setSettingsInitialTab] = useState("jadwal");
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [trashRefreshNonce, setTrashRefreshNonce] = useState(0);
+  const importInputRef = useRef(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importMode, setImportMode] = useState("upsert");
+  const [importParsing, setImportParsing] = useState(false);
+  const [importSubmitting, setImportSubmitting] = useState(false);
+  const [importDragActive, setImportDragActive] = useState(false);
+  const [importPreview, setImportPreview] = useState(null);
+  const [importError, setImportError] = useState("");
 
   // 1-Click Quick Follow-Up Modal state
   const [quickFollowupDeal, setQuickFollowupDeal] = useState(null);
@@ -917,6 +937,102 @@ export default function SalesPipeline() {
     }
   };
 
+  const resetImportModal = useCallback(() => {
+    setImportPreview(null);
+    setImportError("");
+    setImportDragActive(false);
+    setImportParsing(false);
+    if (importInputRef.current) {
+      importInputRef.current.value = "";
+    }
+  }, []);
+
+  const handleExportDeals = (format) => {
+    if (!filteredDeals.length) {
+      toast.info(t("sales_export_empty", "Tidak ada data deal yang sesuai filter untuk diexport."));
+      return;
+    }
+    if (format === "xlsx") {
+      exportSalesDealsToExcel(filteredDeals, "sales-pipeline-deals.xlsx", t);
+    } else {
+      exportSalesDealsToCsv(filteredDeals, "sales-pipeline-deals.csv", t);
+    }
+  };
+
+  const handleSelectImportFile = async (file) => {
+    if (!file) return;
+    if (!/\.(csv|xlsx|xls)$/i.test(file.name || "")) {
+      setImportError(
+        t("sales_import_invalid_ext", "Format file harus .xlsx, .xls, atau .csv hasil export Sales Pipeline.")
+      );
+      setImportPreview(null);
+      return;
+    }
+    setImportParsing(true);
+    setImportError("");
+    try {
+      const parsed = await parseSalesImportFile(file, {
+        customBottlenecks: overview?.settings?.custom_bottlenecks || [],
+        t,
+      });
+      if (!parsed.validRows) {
+        setImportError(
+          t(
+            "sales_import_no_valid_rows",
+            "Tidak ada baris deal dengan kolom Perusahaan yang valid di dalam file ini."
+          )
+        );
+        setImportPreview(null);
+      } else {
+        setImportPreview(parsed);
+      }
+    } catch (err) {
+      setImportError(
+        err?.message || t("sales_import_parse_error", "Gagal membaca isi file import.")
+      );
+      setImportPreview(null);
+    } finally {
+      setImportParsing(false);
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!importPreview?.rows?.length) return;
+    setImportSubmitting(true);
+    try {
+      const { data } = await api.post("/sales/deals/import", {
+        deals: importPreview.rows,
+        mode: importMode,
+      });
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+      const created = Number(data?.created_count || 0);
+      const updated = Number(data?.updated_count || 0);
+      const skipped = Number(data?.skipped_count || 0);
+      const parts = [];
+      if (created > 0) parts.push(`${created} ${t("sales_import_stat_created", "deal baru")}`);
+      if (updated > 0) parts.push(`${updated} ${t("sales_import_stat_updated", "diperbarui")}`);
+      if (skipped > 0) parts.push(`${skipped} ${t("sales_import_stat_skipped", "dilewati")}`);
+      toast.success(
+        parts.length > 0
+          ? `${t("sales_import_success_prefix", "Import selesai:")} ${parts.join(", ")}`
+          : t("sales_import_success_done", "Data Sales Pipeline berhasil diimpor")
+      );
+      setImportModalOpen(false);
+      resetImportModal();
+      await loadOverview({ silent: true, bypassCache: true });
+      reloadTasks?.();
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          t("sales_import_err_submit", "Gagal mengimpor data Sales Pipeline")
+      );
+    } finally {
+      setImportSubmitting(false);
+    }
+  };
+
   if (!canAccessSales) {
     const moduleDisabled = ws?.sales_enabled === false;
     const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
@@ -1363,7 +1479,7 @@ export default function SalesPipeline() {
               <button
                 type="button"
                 onClick={() => setViewMode("table")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                   viewMode === "table" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
                 }`}
               >
@@ -1373,7 +1489,7 @@ export default function SalesPipeline() {
               <button
                 type="button"
                 onClick={() => setViewMode("kanban")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
                   viewMode === "kanban" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
                 }`}
               >
@@ -1382,39 +1498,70 @@ export default function SalesPipeline() {
               </button>
             </div>
           )}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  data-testid="sales-export-dropdown-btn"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0 text-sub" />
+                  <span>{t("sales_btn_export", "Export")}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sub" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuLabel>
+                  {t("sales_export_menu_label", "Format File Export")}
+                </DropdownMenuLabel>
+                <DropdownMenuItem
+                  onClick={() => handleExportDeals("csv")}
+                  data-testid="sales-export-csv-item"
+                >
+                  <Download className="h-4 w-4 text-sub" />
+                  <span>{t("sales_btn_export_csv_full", "Export CSV (.csv)")}</span>
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => handleExportDeals("xlsx")}
+                  data-testid="sales-export-excel-item"
+                >
+                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
+                  <span>{t("sales_btn_export_excel_full", "Export Excel (.xlsx)")}</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
             <button
               type="button"
-              onClick={() => exportSalesDealsToCsv(filteredDeals, "sales-pipeline-deals.csv", t)}
+              onClick={() => {
+                resetImportModal();
+                setImportModalOpen(true);
+              }}
+              data-testid="sales-import-btn"
+              title={t("sales_btn_import_title", "Import data deal dari file CSV atau Excel hasil export")}
               className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
             >
-              <Download className="h-3.5 w-3.5 shrink-0 text-sub" />
-              {t("sales_btn_export_csv", "CSV")}
+              <Upload className="h-3.5 w-3.5 shrink-0 text-brand" />
+              <span>{t("sales_btn_import", "Import")}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => exportSalesDealsToExcel(filteredDeals, "sales-pipeline-deals.xlsx", t)}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
-            >
-              <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-              {t("sales_btn_export_excel", "Excel")}
-            </button>
+
             <button
               type="button"
               onClick={() => setTrashModalOpen(true)}
               title={t("sales_btn_trash_title", "Buka Trash Sales Pipeline")}
               className={`inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3.5 text-xs font-semibold shadow-xs transition cursor-pointer ${
                 trashCount > 0
-                  ? "border-rose-200 bg-rose-50/75 text-rose-700 hover:bg-rose-100/80"
+                  ? "border-rose-200 bg-rose-50/75 text-rose-700 hover:bg-rose-100/80 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
                   : "border-border bg-surface text-ink hover:bg-surface2"
               }`}
             >
               <Trash2
-                className={`h-3.5 w-3.5 shrink-0 ${trashCount > 0 ? "text-rose-600" : "text-sub"}`}
+                className={`h-3.5 w-3.5 shrink-0 ${trashCount > 0 ? "text-rose-600 dark:text-rose-400" : "text-sub"}`}
               />
               <span>{t("sales_btn_trash", "Trash")}</span>
               {trashCount > 0 && (
-                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-md bg-rose-600 px-1.5 text-[10px] font-bold text-white tabular-nums">
+                <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-rose-600 px-1.5 text-[10px] font-bold text-white tabular-nums">
                   {trashCount}
                 </span>
               )}
@@ -3105,6 +3252,213 @@ export default function SalesPipeline() {
           reloadTasks?.();
         }}
       />
+
+      {/* Sales Pipeline Import Dialog */}
+      <Dialog
+        open={importModalOpen}
+        onOpenChange={(open) => {
+          setImportModalOpen(open);
+          if (!open) resetImportModal();
+        }}
+      >
+        <DialogContent className="sm:max-w-lg rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-bold text-ink">
+              <Upload className="h-4 w-4 text-brand shrink-0" />
+              <span>{t("sales_import_modal_title", "Import Data Sales Pipeline")}</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-sub">
+              {t(
+                "sales_import_modal_desc",
+                "Unggah file Excel (.xlsx) atau CSV (.csv) hasil export Sales Pipeline untuk menambah atau memperbarui daftar deal."
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-1">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-ink">
+                {t("sales_import_mode_label", "Penanganan Perusahaan yang Sudah Ada")}
+              </label>
+              <AppSelect
+                value={importMode}
+                onValueChange={setImportMode}
+                className="h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink"
+                data-testid="sales-import-mode-select"
+                options={[
+                  {
+                    value: "upsert",
+                    label: t(
+                      "sales_import_mode_upsert",
+                      "Perbarui deal yang sudah ada & tambahkan yang baru"
+                    ),
+                  },
+                  {
+                    value: "skip_duplicates",
+                    label: t(
+                      "sales_import_mode_skip",
+                      "Lewati perusahaan yang sudah ada, tambahkan yang baru saja"
+                    ),
+                  },
+                  {
+                    value: "create_new",
+                    label: t(
+                      "sales_import_mode_create",
+                      "Selalu buat deal baru untuk semua baris"
+                    ),
+                  },
+                ]}
+              />
+            </div>
+
+            <div>
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".csv,.xlsx,.xls"
+                className="hidden"
+                data-testid="sales-import-file-input"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) handleSelectImportFile(file);
+                }}
+              />
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => importInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    importInputRef.current?.click();
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setImportDragActive(true);
+                }}
+                onDragLeave={() => setImportDragActive(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setImportDragActive(false);
+                  const file = e.dataTransfer?.files?.[0];
+                  if (file) handleSelectImportFile(file);
+                }}
+                className={`flex flex-col items-center justify-center rounded-2xl border border-dashed px-4 py-6 text-center transition cursor-pointer ${
+                  importDragActive
+                    ? "border-brand bg-brand/5"
+                    : "border-border bg-surface2/50 hover:border-brand/50 hover:bg-surface2"
+                }`}
+              >
+                <FileSpreadsheet className="h-7 w-7 text-brand mb-2" />
+                <p className="text-xs font-semibold text-ink">
+                  {importParsing
+                    ? t("sales_import_parsing", "Membaca file...")
+                    : importPreview
+                      ? importPreview.fileName
+                      : t("sales_import_drop_title", "Klik untuk pilih file atau tarik file ke sini")}
+                </p>
+                <p className="mt-1 text-[11px] text-sub">
+                  {t(
+                    "sales_import_drop_hint",
+                    "Mendukung .xlsx, .xls, dan .csv (pemisah koma atau titik koma)"
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {importError && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50/75 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+                {importError}
+              </div>
+            )}
+
+            {importPreview && (
+              <div className="rounded-xl border border-border bg-surface2/60 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="font-semibold text-ink">
+                    {t("sales_import_preview_ready", "Ringkasan Data Siap Impor")}
+                  </span>
+                  <div className="flex items-center gap-2 tabular-nums">
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                      {importPreview.validRows} {t("sales_import_valid_unit", "baris valid")}
+                    </span>
+                    {importPreview.skippedRows > 0 && (
+                      <span className="text-sub">
+                        · {importPreview.skippedRows} {t("sales_import_skipped_unit", "baris kosong dilewati")}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        resetImportModal();
+                      }}
+                      className="rounded-md p-0.5 text-sub hover:bg-surface hover:text-ink cursor-pointer"
+                      title={t("common_reset", "Reset")}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <div className="divide-y divide-border/70 rounded-lg border border-border/70 bg-surface px-2.5 text-[11px]">
+                  {importPreview.rows.slice(0, 3).map((r, idx) => (
+                    <div key={`${r.company_name}-${idx}`} className="flex items-center justify-between gap-2 py-1.5">
+                      <span className="font-semibold text-ink truncate">{r.company_name}</span>
+                      <span className="shrink-0 text-sub tabular-nums">
+                        {getLocalizedStageLabel(r.stage, t)} · {formatCompactIdr(r.deal_value || 0)}
+                      </span>
+                    </div>
+                  ))}
+                  {importPreview.rows.length > 3 && (
+                    <div className="py-1.5 text-center text-sub tabular-nums">
+                      +{importPreview.rows.length - 3} {t("sales_import_more_rows", "perusahaan lainnya")}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-xl bg-surface2/70 px-3 py-2.5 text-[11px] text-sub space-y-1">
+              <p className="font-semibold text-ink">
+                {t("sales_import_cols_title", "Kolom hasil export yang otomatis dikenali:")}
+              </p>
+              <p className="leading-relaxed">
+                Perusahaan (wajib), PIC Klien, WhatsApp PIC, Email PIC, PIC Sales, Produk Diminati, Nilai Deal (IDR), Proses Pipeline, Rencana Follow-Up, Tanggal Follow-Up, Hambatan, Status/Versi NDA & PKS, Nomor/Status/Jatuh Tempo Invoice, Catatan Terakhir.
+              </p>
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setImportModalOpen(false);
+                resetImportModal();
+              }}
+              className="inline-flex h-9 items-center justify-center rounded-full border border-border bg-surface px-4 text-xs font-semibold text-ink transition hover:bg-surface2 cursor-pointer"
+            >
+              {t("common_cancel", "Batal")}
+            </button>
+            <button
+              type="button"
+              disabled={!importPreview?.validRows || importSubmitting || importParsing}
+              onClick={handleConfirmImport}
+              data-testid="sales-confirm-import-btn"
+              className="btn-accent inline-flex h-9 items-center justify-center gap-1.5 rounded-full px-5 text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+            >
+              <Upload className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {importSubmitting
+                  ? t("sales_import_submitting", "Mengimpor...")
+                  : importPreview?.validRows
+                    ? `${t("sales_btn_import", "Import")} (${importPreview.validRows})`
+                    : t("sales_btn_import", "Import")}
+              </span>
+            </button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -1350,7 +1350,9 @@ export function AppProvider({ children }) {
             curCid && (curPath === `/messages/${curCid}` || curPath.endsWith(`/messages/${curCid}`))
           );
           if (!isViewingThisChat) {
-            setUnread((x) => x + 1);
+            if (!evt.data?.replaced_unread) {
+              setUnread((x) => x + 1);
+            }
             const nextNotif = {
               id: evt.data.id || `notif_${Date.now()}`,
               title: evt.data.title,

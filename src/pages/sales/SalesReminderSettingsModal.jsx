@@ -195,6 +195,20 @@ export default function SalesReminderSettingsModal({
     });
   }, [open, initialTab, settings, leaderUsers]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      if (document.querySelector('[data-radix-popper-content-wrapper], [role="listbox"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      onClose?.();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const toggleRecipient = (userId) => {
@@ -335,7 +349,15 @@ export default function SalesReminderSettingsModal({
   };
 
   const modalContent = (
-    <div className="fixed inset-0 z-50 !m-0 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+    <div
+      role="dialog"
+      aria-modal="true"
+      data-testid="sales-reminder-modal"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-50 !m-0 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+    >
       <div className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-border bg-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-border px-6 py-4">

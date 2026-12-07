@@ -10,6 +10,7 @@ import { getProfileCompletion } from "../lib/profileCompletion";
 import { isImageFailed, isImageLoaded, markImageFailed, markImageLoaded, optimizeAvatarUrl } from "../lib/imagePreloader";
 import SmartLinkChip from "./SmartLinkChip";
 import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken } from "../lib/smartLinks";
+import { cn } from "../lib/utils";
 
 const GRADS = ["from-[#FF8A9A] to-[#FF5364]", "from-[#8FB8FF] to-[#5B7CFA]", "from-[#C3A6FF] to-[#8B5CF6]", "from-[#7FE0B0] to-[#22A06B]", "from-[#FFD27A] to-[#F59E0B]", "from-[#7FD8E0] to-[#0EA5A4]"];
 const hash = (s = "") => [...s].reduce((a, c) => a + c.charCodeAt(0), 0);
@@ -248,11 +249,13 @@ export function ImageLightbox({ image, onClose }) {
     const onKeyDown = (e) => {
       if (e.key === "Escape" || e.key === "Esc") {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
         onClose?.();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [image, onClose]);
 
   useEffect(() => {
@@ -627,10 +630,10 @@ export function Spinner({ label }) {
 }
 
 export function AccentButton({ children, className = "", ...p }) {
-  return <button className={`btn-accent inline-flex h-10 items-center justify-center gap-2 px-4 text-sm font-semibold disabled:opacity-50 ${className}`} {...p}>{children}</button>;
+  return <button className={cn("btn-accent inline-flex h-10 items-center justify-center gap-2 px-4 text-sm font-semibold disabled:opacity-50", className)} {...p}>{children}</button>;
 }
 export function GhostButton({ children, className = "", ...p }) {
-  return <button className={`btn-ghost inline-flex h-10 items-center justify-center gap-2 border bg-surface px-4 text-sm font-semibold disabled:opacity-50 ${className}`} {...p}>{children}</button>;
+  return <button className={cn("btn-ghost inline-flex h-10 items-center justify-center gap-2 border bg-surface px-4 text-sm font-semibold disabled:opacity-50", className)} {...p}>{children}</button>;
 }
 
 export function ExpandWidthButton({ wideLayout, onToggle, className = "", testid = "expand-width-btn" }) {

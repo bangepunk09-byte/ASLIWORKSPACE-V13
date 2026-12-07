@@ -1070,6 +1070,19 @@ export default function Directory() {
   const [accessFilter, setAccessFilter] = useState("accessible"); // "accessible" | "all"
   const [filterMenuOpen, setFilterMenuOpen] = useState(false);
 
+  useEffect(() => {
+    if (!filterMenuOpen) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      setFilterMenuOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [filterMenuOpen]);
+
   // Modals State
   const [shortcutModalOpen, setShortcutModalOpen] = useState(false);
   const [editingShortcut, setEditingShortcut] = useState(null);

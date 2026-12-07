@@ -571,6 +571,7 @@ export default function DocumentPreviewModal({ file, onClose }) {
   const [wrapText, setWrapText] = useState(true);
 
   const objectUrlsRef = useRef([]);
+  const modalRef = useRef(null);
   const kind = useMemo(() => getDocumentKind(file), [file]);
   const badgeMeta = useMemo(() => getDocBadgeMeta(file), [file]);
   const fileName = file?.name || file?.filename || "Dokumen";
@@ -587,10 +588,12 @@ export default function DocumentPreviewModal({ file, onClose }) {
 
   useEffect(() => {
     if (!file) return;
+    requestAnimationFrame(() => modalRef.current?.focus?.());
     const onKeyDown = (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || e.key === "Esc") {
         e.preventDefault();
         e.stopPropagation();
+        e.stopImmediatePropagation?.();
         onClose?.();
       } else if (kind === "pptx" && pptData?.slides?.length > 1) {
         if (e.key === "ArrowRight" || e.key === "ArrowDown") {
@@ -810,7 +813,9 @@ export default function DocumentPreviewModal({ file, onClose }) {
 
   const modal = (
     <div
-      className="fixed inset-0 z-[9999] flex flex-col bg-black/85 backdrop-blur-sm animate-fadeIn"
+      ref={modalRef}
+      tabIndex={-1}
+      className="fixed inset-0 z-[9999] flex flex-col bg-black/85 backdrop-blur-sm animate-fadeIn outline-none"
       onClick={() => onClose?.()}
       role="dialog"
       aria-modal="true"

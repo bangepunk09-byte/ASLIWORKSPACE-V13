@@ -18,6 +18,8 @@ export interface SalesPipelineDeps {
     rawTargetIds: string[],
     actor: any
   ) => Array<{ user_id: string; name: string; invite_id: string; conversation_id: string; message_id: string }>;
+  ensureDirectDmConversation?: (senderId: string, targetUid: string) => any;
+  isHumanWorkspaceUser?: (uid: string | null | undefined) => boolean;
 }
 
 export function isSalesDealTrashed(deal: any): boolean {
@@ -851,6 +853,16 @@ function resolveDepartmentAssignees(
     return chosen ? [chosen] : [];
   }
 
+  if (kind === "escalation") {
+    const leaderUsers = humanUsers.filter((u: any) => {
+      const c = classifyUserSalesRole(u);
+      return c.persona === "leader" || c.persona === "admin";
+    });
+    if (leaderUsers.length > 0) {
+      return [leaderUsers[0].user_id];
+    }
+  }
+
   if (deal?.sales_owner_id && isValidHuman(deal.sales_owner_id)) {
     return [deal.sales_owner_id];
   }
@@ -1326,6 +1338,21 @@ function buildDepartmentTaskBriefHtml(
       .join("");
   }
 
+  if (canonicalKind === "escalation") {
+    const escalationReason = noteEsc || bottleneckEsc;
+    return [
+      `<p><strong>Eskalasi Deal ke Pimpinan — ${company}</strong></p>`,
+      `<p>Perusahaan Klien: <strong>${company}</strong> · PIC Klien: <strong>${clientPic}</strong> (${clientPhone} · ${clientEmail})</p>`,
+      `<p>PIC Sales: <strong>${salesOwnerLabel}</strong> · Proses Saat Ini: <strong>${stageLabel}</strong> · Nilai Deal: <strong>${dealValStr}</strong></p>`,
+      `<p>Produk / Layanan: <strong>${product}</strong> · Target Tindak Lanjut: <strong>${escapeHtml(formatShortDateNatural(deadline))}</strong></p>`,
+      escalationReason ? `<p><strong>Kendala / Catatan Eskalasi:</strong> ${escalationReason}</p>` : "",
+      bottleneckEsc && noteEsc && bottleneckEsc !== noteEsc ? `<p>Kendala Tercatat di Deal: ${bottleneckEsc}</p>` : "",
+      lastNoteEsc ? `<p>Catatan Update Sales: ${lastNoteEsc}</p>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+  }
+
   return [
     `<p><strong>Tindak Lanjut Sales Pipeline — ${company}</strong></p>`,
     `<p>Kontak Klien (PIC): <strong>${clientPic}</strong> (${clientPhone} · ${clientEmail})</p>`,
@@ -1508,6 +1535,9 @@ export function upsertSalesDealTask(
     existingTask.department = board.department || existingTask.department || "Sales";
     existingTask.sales_deal_id = deal.id;
     existingTask.sales_task_kind = canonicalKind;
+    if (opts.priority) {
+      existingTask.priority = opts.priority;
+    }
     if (!opts.preserveExistingAssignees && !isBroadcastDeptTask && assigneeIds.length > 0) {
       existingTask.assignee_ids = assigneeIds;
       existingTask.assignee_id = assigneeIds[0];
@@ -1754,6 +1784,222 @@ function notifyDepartmentTaskAssignment(
       });
     }
   }
+}
+
+function buildHumanEscalationDmText(params: {
+  firstName: string;
+  company: string;
+  valStr?: string;
+  stageLabel?: string;
+  clientPic?: string;
+  priority?: string;
+  reason?: string;
+  customMessage?: string;
+}): string {
+  const firstName = String(params.firstName || "").trim() || "Bapak/Ibu";
+  const custom = String(params.customMessage || "").trim();
+  if (custom) {
+    return custom.replace(/\{nama\}/gi, firstName);
+  }
+
+  const company = params.company || "klien ini";
+  const valPart = params.valStr && params.valStr !== "Rp 0" ? ` (${params.valStr})` : "";
+  const stageLabel = params.stageLabel || "proses berjalan";
+  const prio = String(params.priority || "urgent").toLowerCase();
+  const cleanReason = String(params.reason || "")
+    .trim()
+    .replace(/[.]+$/, "");
+  const clientPic = String(params.clientPic || "").trim();
+  const mentionsPic =
+    Boolean(clientPic) && cleanReason.toLowerCase().includes(clientPic.toLowerCase());
+  const picSuffix = clientPic && !mentionsPic ? ` (PIC klien: ${clientPic})` : "";
+
+  const reasonParagraph = cleanReason
+    ? `Kendalanya: ${cleanReason}${picSuffix}.`
+    : `Saat ini deal-nya masih perlu tinjauan bersama${picSuffix}.`;
+
+  if (prio === "urgent") {
+    return [
+      `Halo ${firstName}, izin minta bantuannya sebentar ya 🙏 Untuk deal ${company}${valPart} saat ini tertahan di tahap ${stageLabel} dan perlu penanganan cepat.`,
+      reasonParagraph,
+      `Mohon arahan atau bantuannya ya biar prosesnya bisa segera jalan lagi. Detail lengkapnya sudah saya lampirkan di kartu tugas di bawah ini.`,
+    ].join("\n\n");
+  }
+
+  if (prio === "high") {
+    return [
+      `Halo ${firstName}, izin koordinasi sebentar ya terkait deal ${company}${valPart} yang sekarang ada di tahap ${stageLabel}.`,
+      reasonParagraph,
+      `Kalau ada waktu, mohon arahannya untuk langkah selanjutnya ya. Detail lengkapnya ada di kartu tugas di bawah ini 🙏`,
+    ].join("\n\n");
+  }
+
+  return [
+    `Halo ${firstName}, izin update dan minta masukan terkait deal ${company}${valPart} di tahap ${stageLabel}.`,
+    reasonParagraph,
+    `Detail lengkapnya sudah saya lampirkan di kartu tugas di bawah ya, mohon arahannya bila ada catatan tambahan 🙏`,
+  ].join("\n\n");
+}
+
+function sendDirectEscalationDm(
+  deps: SalesPipelineDeps,
+  params: {
+    deal: any;
+    task: any;
+    board: any;
+    recipientIds: string[];
+    actorUser: any;
+    note?: string;
+    customMessage?: string;
+    created: boolean;
+  }
+): Array<{ user_id: string; name: string; conversation_id: string | null }> {
+  const { db, broadcast, createNotification, sanitizeUser, ensureDirectDmConversation, isHumanWorkspaceUser } = deps;
+  const { deal, task, recipientIds, actorUser, note, customMessage } = params;
+  const actorId = String(actorUser?.user_id || "").trim();
+  const actorName = String(actorUser?.name || "Tim Sales").trim() || "Tim Sales";
+  const actorSafe = actorUser ? sanitizeUser(actorUser) : undefined;
+  const humanUsers = getActiveHumanUsers(db);
+  const validHumanSet = new Set(
+    humanUsers
+      .map((u: any) => u?.user_id)
+      .filter((uid: string) => Boolean(uid) && (typeof isHumanWorkspaceUser !== "function" || isHumanWorkspaceUser(uid)))
+  );
+
+  const uniqueRecipients = Array.from(new Set((recipientIds || []).map((id) => String(id || "").trim()))).filter(
+    (uid) => Boolean(uid) && validHumanSet.has(uid)
+  );
+  if (uniqueRecipients.length === 0) return [];
+
+  if (!Array.isArray(db.messages)) db.messages = [];
+
+  const taskKey = task?.key || task?.number_str || "Task";
+  const company = deal.company_name || "Klien";
+  const clientPic = deal.client_pic_name || "";
+  const stageLabel = STAGE_LABEL_BY_ID[deal.stage] || deal.stage || "-";
+  const valStr = formatRupiahNatural(deal.deal_value);
+  const escalationReason = String(note || deal.bottleneck_note || deal.next_action || "").trim();
+  const delivered: Array<{ user_id: string; name: string; conversation_id: string | null }> = [];
+
+  for (const uid of uniqueRecipients) {
+    const recUser = humanUsers.find((u: any) => u.user_id === uid);
+    const recName = String(recUser?.name || "Pimpinan").trim() || "Pimpinan";
+    const firstName = recName.split(/\s+/)[0] || "Bapak/Ibu";
+
+    const dmText = buildHumanEscalationDmText({
+      firstName,
+      company,
+      valStr,
+      stageLabel,
+      clientPic,
+      priority: task?.priority,
+      reason: escalationReason,
+      customMessage,
+    });
+
+    let conv: any = null;
+    if (actorId && uid !== actorId && typeof ensureDirectDmConversation === "function") {
+      conv = ensureDirectDmConversation(actorId, uid);
+    }
+
+    if (conv) {
+      const mems = Array.isArray(conv.member_ids)
+        ? conv.member_ids
+        : Array.isArray(conv.members)
+        ? conv.members
+        : [actorId, uid];
+      const baseTs = Date.now();
+      const textIso = new Date(baseTs).toISOString();
+      const cardIso = new Date(baseTs + 1).toISOString();
+
+      const textMsg = {
+        id: `msg_escdm_${baseTs}_${crypto.randomBytes(3).toString("hex")}`,
+        conversation_id: conv.id,
+        sender_id: actorId,
+        user_id: actorId,
+        type: "text",
+        text: dmText,
+        attachments: [],
+        mention_ids: [],
+        created_at: textIso,
+      };
+      db.messages.push(textMsg);
+
+      const cardMsg = {
+        id: `msg_esctask_${baseTs + 1}_${crypto.randomBytes(3).toString("hex")}`,
+        conversation_id: conv.id,
+        sender_id: actorId,
+        user_id: actorId,
+        type: "task",
+        task_id: task.id,
+        task,
+        text: `Eskalasi Deal (${taskKey}): ${task?.title || company}`,
+        attachments: [],
+        mention_ids: [],
+        created_at: cardIso,
+      };
+      db.messages.push(cardMsg);
+
+      conv.last_message_preview = `Eskalasi Deal: ${company}`;
+      conv.last_message_at = cardIso;
+      conv.reads = conv.reads || {};
+      conv.reads[actorId] = Date.now();
+
+      for (const msg of [textMsg, cardMsg]) {
+        broadcast({
+          type: "message:new",
+          data: {
+            ...msg,
+            member_ids: mems,
+            conversation_type: "dm",
+            conversation_name: "",
+            notified_user_ids: [uid],
+          },
+        });
+      }
+      broadcast({ type: "conversations:changed" });
+    }
+
+    createNotification({
+      user_id: uid,
+      title: `${actorName} butuh arahan: ${company}`,
+      body: escalationReason
+        ? `Deal ${company} (${taskKey}): ${escalationReason}`
+        : `Deal ${company} (${valStr}) di tahap ${stageLabel} butuh tinjauan Anda.`,
+      type: "sales_escalation_direct",
+      category: "sales",
+      actor_id: actorId || undefined,
+      sender: actorSafe,
+      task_id: task?.id || undefined,
+      deal_id: deal.id,
+      company_name: company,
+      conversation_id: conv?.id || undefined,
+      link: conv?.id ? `/messages/${conv.id}` : `/tasks?task=${task?.id || ""}`,
+    });
+
+    delivered.push({
+      user_id: uid,
+      name: recName,
+      conversation_id: conv?.id || null,
+    });
+  }
+
+  if (delivered.length > 0) {
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    const recipientNames = delivered.map((r) => r.name).join(", ");
+    deal.activity_logs.unshift({
+      id: `act_escdm_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "deal_escalation_direct",
+      text: `${actorName} mengirim eskalasi deal (${taskKey}) secara langsung ke ${recipientNames}.`,
+      task_id: task?.id,
+      task_key: taskKey,
+      actor_id: actorId || undefined,
+      actor_name: actorName,
+      created_at: new Date().toISOString(),
+    });
+  }
+
+  return delivered;
 }
 
 function syncAutoDepartmentTasksForDeal(
@@ -5654,6 +5900,368 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
   });
 
+  // POST /api/sales/deals/import — Bulk import exported CSV/XLSX Sales Pipeline deals
+  app.post("/api/sales/deals/import", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const incomingDeals = Array.isArray(body.deals) ? body.deals : [];
+    const mode =
+      body.mode === "skip_duplicates" || body.mode === "create_new"
+        ? body.mode
+        : "upsert";
+
+    if (incomingDeals.length === 0) {
+      return res.status(400).json({ detail: "Tidak ada baris deal yang valid untuk diimpor." });
+    }
+    if (incomingDeals.length > 500) {
+      return res.status(400).json({ detail: "Maksimal 500 baris deal per proses import." });
+    }
+
+    const humanUsers = (Array.isArray(db.users) ? db.users : []).filter(
+      (u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "inactive"
+    );
+
+    const resolveOwnerId = (rawOwnerId: any, rawOwnerName: any): string => {
+      const idCand = String(rawOwnerId || "").trim();
+      if (idCand && humanUsers.some((u: any) => String(u.user_id) === idCand)) {
+        return idCand;
+      }
+      const nameCand = String(rawOwnerName || "").trim().toLowerCase();
+      if (nameCand) {
+        const exact = humanUsers.find(
+          (u: any) =>
+            String(u.name || "").trim().toLowerCase() === nameCand ||
+            String(u.email || "").trim().toLowerCase() === nameCand
+        );
+        if (exact) return String(exact.user_id);
+        const partial = humanUsers.find((u: any) =>
+          String(u.name || "").trim().toLowerCase().includes(nameCand)
+        );
+        if (partial) return String(partial.user_id);
+      }
+      return String(reqUser.user_id);
+    };
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const today = todayIso();
+    const autoSyncTasks =
+      body.sync_task !== false && db.sales_settings?.auto_create_sales_tasks !== false;
+
+    const existingByCompany = new Map<string, any>();
+    for (const d of db.sales_deals || []) {
+      if (!d || isSalesDealTrashed(d)) continue;
+      const key = String(d.company_name || "").trim().toLowerCase();
+      if (key && !existingByCompany.has(key)) {
+        existingByCompany.set(key, d);
+      }
+    }
+
+    let createdCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    const errors: Array<{ index: number; company_name: string; reason: string }> = [];
+
+    incomingDeals.forEach((rawRow: any, idx: number) => {
+      const row = rawRow && typeof rawRow === "object" ? rawRow : {};
+      const companyName = String(row.company_name || "").trim();
+      if (!companyName) {
+        skippedCount += 1;
+        errors.push({ index: idx + 1, company_name: "", reason: "Nama perusahaan kosong" });
+        return;
+      }
+
+      const companyKey = companyName.toLowerCase();
+      const existing = mode !== "create_new" ? existingByCompany.get(companyKey) : null;
+
+      if (existing && mode === "skip_duplicates") {
+        skippedCount += 1;
+        return;
+      }
+
+      const stage = SALES_PIPELINE_STAGES.some((s) => s.id === row.stage) ? row.stage : undefined;
+      const resolvedOwnerId = resolveOwnerId(row.sales_owner_id, row.sales_owner_name);
+      const dealValue =
+        row.deal_value !== undefined && row.deal_value !== ""
+          ? Math.max(0, Math.round(Number(row.deal_value) || 0))
+          : undefined;
+
+      if (existing && mode === "upsert") {
+        const prevStage = existing.stage;
+        const prevBnType = String(existing.bottleneck_type || "none");
+        const prevBnNote = String(existing.bottleneck_note || "").trim();
+
+        if (row.client_pic_name) existing.client_pic_name = String(row.client_pic_name).trim();
+        if (row.client_pic_phone) existing.client_pic_phone = String(row.client_pic_phone).trim();
+        if (row.client_pic_email) existing.client_pic_email = String(row.client_pic_email).trim();
+        if (row.product_interest) existing.product_interest = String(row.product_interest).trim();
+        if (row.sales_owner_name || row.sales_owner_id) existing.sales_owner_id = resolvedOwnerId;
+        if (dealValue !== undefined) existing.deal_value = dealValue;
+        if (row.next_action) existing.next_action = String(row.next_action).trim();
+        if (row.next_action_date && ISO_DATE_RE.test(String(row.next_action_date).slice(0, 10))) {
+          existing.next_action_date = String(row.next_action_date).slice(0, 10);
+        }
+        if (row.last_note !== undefined && String(row.last_note).trim() !== "") {
+          existing.last_note = String(row.last_note).trim();
+        }
+        if (row.bottleneck_type !== undefined) {
+          existing.bottleneck_type =
+            String(row.bottleneck_type || "none") === "no_reply"
+              ? "no_response"
+              : String(row.bottleneck_type || "none");
+        }
+        if (row.bottleneck_note !== undefined) {
+          existing.bottleneck_note = String(row.bottleneck_note || "").trim();
+        }
+        if (row.custom_bottleneck_label && String(row.custom_bottleneck_label).trim()) {
+          const savedCustom = ensureCustomBottleneckOption(
+            db,
+            String(row.custom_bottleneck_label),
+            existing.bottleneck_type
+          );
+          if (savedCustom) existing.bottleneck_type = savedCustom.key;
+        }
+        if (stage && stage !== existing.stage) {
+          existing.stage = stage;
+          existing.stage_entered_at =
+            row.stage_entered_at && ISO_DATE_RE.test(String(row.stage_entered_at).slice(0, 10))
+              ? String(row.stage_entered_at).slice(0, 10)
+              : today;
+          if (stage === "closed_lost") {
+            existing.lost_reason =
+              String(row.lost_reason || existing.lost_reason || existing.last_note || existing.bottleneck_note || "Diimpor sebagai Loss Client").trim();
+            existing.recheck_date =
+              existing.recheck_date ||
+              addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.lost_recheck || 90));
+          }
+          if (!Array.isArray(existing.stage_history)) existing.stage_history = [];
+          existing.stage_history.unshift({
+            from_stage: prevStage,
+            to_stage: stage,
+            changed_by: reqUser.user_id,
+            changed_at: nowIso,
+            note: "Diperbarui melalui import file Sales Pipeline.",
+          });
+        }
+
+        applyDealTrackerFieldsFromBody(existing, row, today, resolvedOwnerId, {
+          skipNdaNotStarted: true,
+          skipPksNotStarted: true,
+          skipInvoiceNotSent: true,
+          actorUser: reqUser,
+        });
+        syncBottleneckHistoryEntry(existing, {
+          actorUser: reqUser,
+          prevStage,
+          stageChanged: Boolean(stage && stage !== prevStage),
+          prevType: prevBnType,
+          prevNote: prevBnNote,
+          nowIso,
+        });
+        existing.updated_at = nowIso;
+        if (!Array.isArray(existing.activity_logs)) existing.activity_logs = [];
+        existing.activity_logs.unshift({
+          id: `act_${nowMs}_${idx}_upd`,
+          type: "imported",
+          text: `Data deal ${companyName} diperbarui via import file.`,
+          actor_id: reqUser.user_id,
+          created_at: nowIso,
+        });
+        if (autoSyncTasks) {
+          syncAutoDepartmentTasksForDeal(deps, existing, { actorUser: reqUser });
+        }
+        updatedCount += 1;
+        return;
+      }
+
+      const finalStage = stage || "lead";
+      const clientPicName = String(row.client_pic_name || "").trim() || "-";
+      const productInterest = String(row.product_interest || "").trim() || "Layanan B2B";
+      const finalValue = dealValue ?? 0;
+      const nextAction =
+        String(row.next_action || "").trim() ||
+        `Follow-up proses ${STAGE_LABEL_BY_ID[finalStage] || finalStage}${clientPicName !== "-" ? ` dengan ${clientPicName}` : ""}`;
+      const nextActionDate =
+        row.next_action_date && ISO_DATE_RE.test(String(row.next_action_date).slice(0, 10))
+          ? String(row.next_action_date).slice(0, 10)
+          : addDaysIso(today, 2);
+      const stageEnteredAt =
+        row.stage_entered_at && ISO_DATE_RE.test(String(row.stage_entered_at).slice(0, 10))
+          ? String(row.stage_entered_at).slice(0, 10)
+          : today;
+
+      const newDeal: any = {
+        id: `sdeal_${nowMs}_${idx}_${crypto.randomBytes(2).toString("hex")}`,
+        company_name: companyName,
+        client_pic_name: clientPicName,
+        client_pic_phone: String(row.client_pic_phone || "").trim(),
+        client_pic_email: String(row.client_pic_email || "").trim(),
+        client_message: "",
+        sales_owner_id: resolvedOwnerId,
+        product_interest: productInterest,
+        deal_value: finalValue,
+        stage: finalStage,
+        is_nurture: false,
+        stage_entered_at: stageEnteredAt,
+        last_contact_at: today,
+        expected_close_date: addDaysIso(today, 30),
+        next_action: nextAction,
+        next_action_date: nextActionDate,
+        reminder_config: {
+          enabled: true,
+          remind_before_days: 0,
+          repeat_every_days: 0,
+          custom_reminder_date: nextActionDate,
+          channels: { in_app: true, assistant_dm: true },
+        },
+        bottleneck_type:
+          String(row.bottleneck_type || "none") === "no_reply"
+            ? "no_response"
+            : String(row.bottleneck_type || "none"),
+        bottleneck_note: String(row.bottleneck_note || "").trim(),
+        last_note: String(row.last_note || "").trim(),
+        lost_reason:
+          finalStage === "closed_lost"
+            ? String(
+                row.lost_reason ||
+                  row.last_note ||
+                  row.bottleneck_note ||
+                  "Diimpor sebagai Loss Client"
+              ).trim()
+            : "",
+        recheck_date:
+          finalStage === "closed_lost"
+            ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.lost_recheck || 90))
+            : null,
+        legal_tracker: {
+          nda: {
+            status: "not_started",
+            draft_version: "v1.0",
+            last_position: "us",
+            pic_user_id: "",
+            started_at: null,
+            updated_at: today,
+            custom_followup_date: null,
+            notes: "",
+          },
+          pks: {
+            status: "not_started",
+            draft_version: "v1.0",
+            last_position: "us",
+            pic_user_id: "",
+            started_at: null,
+            updated_at: today,
+            custom_followup_date: null,
+            notes: "",
+          },
+        },
+        invoice_tracker: {
+          invoice_number: "",
+          amount: finalValue,
+          status: "not_sent",
+          sent_date: null,
+          due_date: null,
+          paid_date: null,
+          pic_finance_id: "",
+          custom_followup_date: null,
+          notes: "",
+        },
+        client_lifecycle: {
+          contract_start: finalStage === "closed_won" ? today : null,
+          contract_end: finalStage === "closed_won" ? addDaysIso(today, 365) : null,
+          next_checkin_date:
+            finalStage === "closed_won"
+              ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.checkin || 30))
+              : null,
+          next_upsell_date:
+            finalStage === "closed_won"
+              ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.upsell || 60))
+              : null,
+          renewal_date: finalStage === "closed_won" ? addDaysIso(today, 275) : null,
+          upsell_potential_value: 0,
+          notes: "",
+        },
+        linked_tasks: {},
+        stage_history: [
+          {
+            from_stage: null,
+            to_stage: finalStage,
+            changed_by: reqUser.user_id,
+            changed_at: nowIso,
+            note: "Deal diimpor ke Sales Pipeline.",
+          },
+        ],
+        activity_logs: [
+          {
+            id: `act_${nowMs}_${idx}_new`,
+            type: "imported",
+            text: `Deal ${companyName} diimpor pada proses ${STAGE_LABEL_BY_ID[finalStage] || finalStage}.`,
+            actor_id: reqUser.user_id,
+            created_at: nowIso,
+          },
+        ],
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      if (row.custom_bottleneck_label && String(row.custom_bottleneck_label).trim()) {
+        const savedCustom = ensureCustomBottleneckOption(
+          db,
+          String(row.custom_bottleneck_label),
+          newDeal.bottleneck_type
+        );
+        if (savedCustom) newDeal.bottleneck_type = savedCustom.key;
+      }
+
+      applyDealTrackerFieldsFromBody(newDeal, row, today, resolvedOwnerId, {
+        actorUser: reqUser,
+      });
+      syncBottleneckHistoryEntry(newDeal, {
+        actorUser: reqUser,
+        nowIso,
+      });
+
+      if (autoSyncTasks) {
+        upsertSalesDealTask(deps, newDeal, "next_action", {
+          title: `${nextAction} — ${companyName}`,
+          deadline: nextActionDate,
+          assigneeIds: [resolvedOwnerId],
+          actorId: reqUser.user_id,
+        });
+        syncAutoDepartmentTasksForDeal(deps, newDeal, {
+          actorUser: reqUser,
+        });
+      }
+
+      db.sales_deals.unshift(newDeal);
+      if (!existingByCompany.has(companyKey)) {
+        existingByCompany.set(companyKey, newDeal);
+      }
+      createdCount += 1;
+    });
+
+    createAuditLog?.(
+      reqUser.user_id,
+      `mengimpor data Sales Pipeline (${createdCount} baru, ${updatedCount} diperbarui, ${skippedCount} dilewati)`
+    );
+    saveDbToFile(false);
+    broadcast({ type: "sales:changed" });
+
+    res.json({
+      success: true,
+      created_count: createdCount,
+      updated_count: updatedCount,
+      skipped_count: skippedCount,
+      error_count: errors.length,
+      total_processed: incomingDeals.length,
+      errors,
+    });
+  });
+
   // PATCH /api/sales/deals/:id — Update deal fields, stage transitions, legal/invoice tracker, or follow-up schedule
   app.patch("/api/sales/deals/:id", (req, res) => {
     const auth = requireSalesAccess(req, res);
@@ -6635,21 +7243,54 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       }
     }
 
-    const explicitIds = Array.isArray(body.assignee_ids) && body.assignee_ids.length > 0 ? body.assignee_ids : undefined;
+    const allowedPriorities = new Set(["urgent", "high", "medium", "low"]);
+    const rawPriority = String(body.priority || "").trim().toLowerCase();
+    const safePriority = allowedPriorities.has(rawPriority) ? rawPriority : undefined;
+    const safeNote =
+      typeof body.note === "string" ? body.note.trim().slice(0, 2000) : undefined;
+
+    let explicitIds: string[] | undefined = undefined;
+    if (Array.isArray(body.assignee_ids)) {
+      const humanUsers = getActiveHumanUsers(db);
+      const validSet = new Set(
+        humanUsers
+          .map((u: any) => u?.user_id)
+          .filter(
+            (uid: string) =>
+              Boolean(uid) &&
+              (typeof deps.isHumanWorkspaceUser !== "function" || deps.isHumanWorkspaceUser(uid))
+          )
+      );
+      const cleanedIds = Array.from(
+        new Set(
+          body.assignee_ids
+            .map((id: any) => String(id || "").trim())
+            .filter((id: string) => id && validSet.has(id))
+        )
+      ) as string[];
+      if (canonicalKind === "escalation" && cleanedIds.length === 0) {
+        return res.status(400).json({ detail: "Pilih minimal 1 penerima eskalasi yang aktif." });
+      }
+      if (cleanedIds.length > 0) {
+        explicitIds = cleanedIds;
+      }
+    }
 
     const result = upsertSalesDealTask(deps, deal, canonicalKind, {
-      title: body.title,
+      title: typeof body.title === "string" ? body.title.trim().slice(0, 200) : undefined,
       deadline: body.deadline,
       assigneeIds: isTeamBroadcastKind ? [] : explicitIds,
-      priority: body.priority,
-      note: body.note,
+      priority: safePriority,
+      note: safeNote,
       actorId: reqUser.user_id,
       docType,
+      reopenIfDone: canonicalKind === "escalation",
       leaveUnassignedForBroadcast: isTeamBroadcastKind,
     });
 
     let invitedCount = 0;
     let invitedNames: string[] = [];
+    let escalationRecipients: Array<{ user_id: string; name: string; conversation_id: string | null }> = [];
 
     if (isTeamBroadcastKind) {
       const deptMemberIds = getActiveDepartmentMemberIds(db, canonicalKind);
@@ -6694,16 +7335,25 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       });
       broadcast({ type: "tasks:changed", task: result.task });
     } else if (canonicalKind === "escalation") {
-      const notifyIds: string[] = Array.isArray(result.task?.assignee_ids) ? result.task.assignee_ids : [];
-      notifyDepartmentTaskAssignment(deps, {
+      const safeCustomMessage =
+        typeof body.custom_message === "string" ? body.custom_message.trim().slice(0, 3000) : undefined;
+      const notifyIds: string[] =
+        explicitIds && explicitIds.length > 0
+          ? explicitIds
+          : Array.isArray(result.task?.assignee_ids)
+          ? result.task.assignee_ids
+          : [];
+      escalationRecipients = sendDirectEscalationDm(deps, {
         deal,
         task: result.task,
         board: result.board,
-        canonicalKind,
         recipientIds: notifyIds,
         actorUser: reqUser,
+        note: safeNote,
+        customMessage: safeCustomMessage,
         created: result.created,
       });
+      broadcast({ type: "tasks:changed", task: result.task });
     }
 
     saveDbToFile(false);
@@ -6714,6 +7364,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       already_assigned: false,
       invited_count: invitedCount,
       invited_names: invitedNames,
+      escalation_recipients: escalationRecipients,
       task: result.task,
       board_name: result.board?.name || result.board?.department || "Sales Pipeline",
       deal: decorateSalesDeal(deal, db),

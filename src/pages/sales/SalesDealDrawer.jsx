@@ -84,8 +84,90 @@ import {
   buildSalesLegalFollowUpMessage,
   clearCachedSalesOverview,
 } from "../../lib/salesUtils";
-import { partitionSalesDirectory } from "../../lib/orgLevels";
+import {
+  partitionSalesDirectory,
+  inferUserOrgLevel,
+  getOrgLevelRank,
+  getOrgLevelMeta,
+} from "../../lib/orgLevels";
 import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
+
+function isEscalationLeaderUser(u) {
+  if (!u || u.is_bot || u.role === "assistant" || u.status === "deleted") return false;
+  const salesRole = String(u.sales_team_role || "").toLowerCase();
+  if (salesRole === "atasan" || salesRole === "atasan_sales") return true;
+  const role = String(u.role || "").toLowerCase();
+  if (
+    [
+      "super_admin",
+      "owner",
+      "admin",
+      "workspace_admin",
+      "manager",
+      "department_manager",
+      "project_manager",
+      "head",
+      "lead",
+      "director",
+      "vp",
+      "c-level",
+    ].includes(role)
+  ) {
+    return true;
+  }
+  const rank = getOrgLevelRank(inferUserOrgLevel(u));
+  if (rank <= 4) return true;
+  const text = `${u.department || ""} ${u.job_title || ""} ${u.position || ""}`.toLowerCase();
+  return /\b(ceo|cto|cfo|coo|cmo|cio|chief|vp|vice president|director|direktur|general manager|gm|head|lead|manager|manajer|supervisor|komisaris|founder|owner|atasan|pimpinan|management)\b/i.test(
+    text
+  );
+}
+
+function buildHumanEscalationPreview({
+  firstName,
+  company,
+  valStr,
+  stageLabel,
+  clientPic,
+  priority,
+  reason,
+}) {
+  const nameLabel = String(firstName || "").trim() || "{nama}";
+  const co = company || "klien ini";
+  const valPart = valStr && valStr !== "Rp 0" ? ` (${valStr})` : "";
+  const st = stageLabel || "proses berjalan";
+  const prio = String(priority || "urgent").toLowerCase();
+  const cleanReason = String(reason || "")
+    .trim()
+    .replace(/[.]+$/, "");
+  const pic = String(clientPic || "").trim();
+  const mentionsPic = Boolean(pic) && cleanReason.toLowerCase().includes(pic.toLowerCase());
+  const picSuffix = pic && !mentionsPic ? ` (PIC klien: ${pic})` : "";
+
+  const reasonParagraph = cleanReason
+    ? `Kendalanya: ${cleanReason}${picSuffix}.`
+    : `Saat ini deal-nya masih perlu tinjauan bersama${picSuffix}.`;
+
+  if (prio === "urgent") {
+    return [
+      `Halo ${nameLabel}, izin minta bantuannya sebentar ya 🙏 Untuk deal ${co}${valPart} saat ini tertahan di tahap ${st} dan perlu penanganan cepat.`,
+      reasonParagraph,
+      `Mohon arahan atau bantuannya ya biar prosesnya bisa segera jalan lagi. Detail lengkapnya sudah saya lampirkan di kartu tugas di bawah ini.`,
+    ].join("\n\n");
+  }
+  if (prio === "high") {
+    return [
+      `Halo ${nameLabel}, izin koordinasi sebentar ya terkait deal ${co}${valPart} yang sekarang ada di tahap ${st}.`,
+      reasonParagraph,
+      `Kalau ada waktu, mohon arahannya untuk langkah selanjutnya ya. Detail lengkapnya ada di kartu tugas di bawah ini 🙏`,
+    ].join("\n\n");
+  }
+  return [
+    `Halo ${nameLabel}, izin update dan minta masukan terkait deal ${co}${valPart} di tahap ${st}.`,
+    reasonParagraph,
+    `Detail lengkapnya sudah saya lampirkan di kartu tugas di bawah ya, mohon arahannya bila ada catatan tambahan 🙏`,
+  ].join("\n\n");
+}
 
 const EMPTY_FORM = {
   company_name: "",
@@ -691,6 +773,14 @@ export default function SalesDealDrawer({
   const [localFeedbackLogs, setLocalFeedbackLogs] = useState({ nda: null, pks: null, invoice: null });
   const [deleting, setDeleting] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [escalateModalOpen, setEscalateModalOpen] = useState(false);
+  const [escalateRecipientIds, setEscalateRecipientIds] = useState([]);
+  const [escalateSearch, setEscalateSearch] = useState("");
+  const [escalatePriority, setEscalatePriority] = useState("urgent");
+  const [escalateNote, setEscalateNote] = useState("");
+  const [escalateCustomMsg, setEscalateCustomMsg] = useState("");
+  const [escalateEditingMsg, setEscalateEditingMsg] = useState(false);
+  const [escalateSubmitting, setEscalateSubmitting] = useState(false);
 
   // Quick Meeting Awal state (when stage === "initial_meeting")
   const [quickMeeting, setQuickMeeting] = useState({
@@ -798,6 +888,28 @@ export default function SalesDealDrawer({
     }
     return list;
   }, [allHumans, ctxUsers]);
+
+  const escalationCandidateGroups = useMemo(() => {
+    const othersOnly = meetingParticipantCandidates.filter(
+      (u) => !me?.user_id || u.user_id !== me.user_id
+    );
+    const pool = othersOnly.length > 0 ? othersOnly : meetingParticipantCandidates;
+    const leaders = [];
+    const members = [];
+    for (const u of pool) {
+      if (isEscalationLeaderUser(u)) leaders.push(u);
+      else members.push(u);
+    }
+    const sortByRankAndName = (a, b) => {
+      const ra = getOrgLevelRank(inferUserOrgLevel(a));
+      const rb = getOrgLevelRank(inferUserOrgLevel(b));
+      if (ra !== rb) return ra - rb;
+      return String(a.name || "").localeCompare(String(b.name || ""), "id");
+    };
+    leaders.sort(sortByRankAndName);
+    members.sort(sortByRankAndName);
+    return { pool, leaders, members };
+  }, [meetingParticipantCandidates, me?.user_id]);
 
   const buildPrioritizedGroups = (primaryTeam, primaryLabel, allList, fallbackId, fallbackName) => {
     const formatOpt = (u) => ({
@@ -1706,6 +1818,132 @@ export default function SalesDealDrawer({
     }
   };
 
+  const openEscalateModal = () => {
+    if (!deal?.id) {
+      toast.info(
+        tr(
+          "sales_drawer_toast_save_first",
+          "Simpan deal baru ini terlebih dahulu (otomatis membuat Card Tugas)"
+        )
+      );
+      return;
+    }
+    const existingEscTaskId = deal?.linked_tasks?.escalation_task_id;
+    const existingEscTask = existingEscTaskId
+      ? (Array.isArray(ctxTasks) ? ctxTasks : []).find((t) => t && t.id === existingEscTaskId)
+      : null;
+    const validCandidateIds = new Set(escalationCandidateGroups.pool.map((u) => u.user_id));
+    const existingAssignees = Array.isArray(existingEscTask?.assignee_ids)
+      ? existingEscTask.assignee_ids.filter((id) => validCandidateIds.has(id))
+      : [];
+    setEscalateRecipientIds(existingAssignees);
+    setEscalateSearch("");
+    setEscalatePriority("urgent");
+    setEscalateNote(String(form.bottleneck_note || deal?.bottleneck_note || "").trim());
+    setEscalateCustomMsg("");
+    setEscalateEditingMsg(false);
+    setEscalateModalOpen(true);
+  };
+
+  const toggleEscalateRecipient = (uid) => {
+    setEscalateRecipientIds((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  const generatedEscalationPreview = useMemo(() => {
+    const firstRecipient =
+      escalateRecipientIds.length === 1
+        ? escalationCandidateGroups.pool.find((u) => u.user_id === escalateRecipientIds[0])
+        : null;
+    const firstName =
+      escalateRecipientIds.length > 1
+        ? "{nama}"
+        : String(firstRecipient?.name || "").trim().split(/\s+/)[0] || "Bapak/Ibu";
+    const numVal = Number(form.deal_value || deal?.deal_value || 0);
+    const valStr = numVal > 0 ? formatIdrCurrency(numVal) : "";
+    const stageLabel = localizedStageMap[form.stage]?.label || form.stage || "proses berjalan";
+    return buildHumanEscalationPreview({
+      firstName,
+      company: form.company_name || deal?.company_name || "",
+      valStr,
+      stageLabel,
+      clientPic: form.client_pic_name || deal?.client_pic_name || "",
+      priority: escalatePriority,
+      reason: escalateNote,
+    });
+  }, [
+    escalateRecipientIds,
+    escalationCandidateGroups.pool,
+    form.deal_value,
+    form.stage,
+    form.company_name,
+    form.client_pic_name,
+    deal?.deal_value,
+    deal?.company_name,
+    deal?.client_pic_name,
+    localizedStageMap,
+    escalatePriority,
+    escalateNote,
+  ]);
+
+  const handleSubmitEscalation = async (e) => {
+    e?.preventDefault?.();
+    if (!deal?.id || escalateSubmitting) return;
+    if (escalateRecipientIds.length === 0) {
+      toast.error(
+        tr("sales_esc_err_pick_recipient", "Pilih minimal 1 pimpinan atau penerima eskalasi.")
+      );
+      return;
+    }
+    setEscalateSubmitting(true);
+    setCreatingTaskKind("manager_escalation");
+    try {
+      const { data } = await api.post(`/sales/deals/${deal.id}/create-task`, {
+        kind: "manager_escalation",
+        assignee_ids: escalateRecipientIds,
+        priority: escalatePriority,
+        note: escalateNote.trim(),
+        ...(escalateEditingMsg && escalateCustomMsg.trim()
+          ? { custom_message: escalateCustomMsg.trim() }
+          : {}),
+      });
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview(me?.user_id);
+
+      const deliveredList = Array.isArray(data?.escalation_recipients)
+        ? data.escalation_recipients
+        : [];
+      const names =
+        deliveredList.length > 0
+          ? deliveredList.map((r) => r.name).filter(Boolean)
+          : escalateRecipientIds.map((id) => {
+              const found = escalationCandidateGroups.pool.find((u) => u.user_id === id);
+              return found?.name || id;
+            });
+      const keyStr = data?.task?.key ? ` (${data.task.key})` : "";
+      toast.success(
+        tr(
+          "sales_esc_toast_sent_direct",
+          "Eskalasi{key} dikirim langsung via DM ke {names}"
+        )
+          .replace("{key}", keyStr)
+          .replace("{names}", names.join(", "))
+      );
+      setEscalateModalOpen(false);
+      onTaskCreated?.(data);
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          tr("sales_esc_err_failed", "Gagal mengirim eskalasi")
+      );
+    } finally {
+      setEscalateSubmitting(false);
+      setCreatingTaskKind(null);
+    }
+  };
+
   const handleSendReviewFeedback = async (target, text) => {
     if (!deal?.id) return false;
     const clean = String(text || "").trim();
@@ -2352,6 +2590,11 @@ export default function SalesDealDrawer({
     <Sheet open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
       <SheetContent
         side="right"
+        onEscapeKeyDown={(e) => {
+          if (escalateModalOpen || confirmDeleteOpen) {
+            e.preventDefault();
+          }
+        }}
         className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-[770px]"
       >
         {/* Balanced Header */}
@@ -3168,6 +3411,11 @@ export default function SalesDealDrawer({
                               if (e.key === "Enter") {
                                 e.preventDefault();
                                 handleAddCustomBottleneckOption();
+                              } else if (e.key === "Escape") {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                setShowCustomBnInput(false);
+                                setCustomBnDraft("");
                               }
                             }}
                             placeholder={tr("sales_drawer_ph_custom_bn", "Ketik kategori hambatan baru...")}
@@ -3930,8 +4178,8 @@ export default function SalesDealDrawer({
                     <button
                       type="button"
                       disabled={creatingTaskKind === "manager_escalation"}
-                      onClick={() => handleCreateOneClickTask("manager_escalation")}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                      onClick={openEscalateModal}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
                     >
                       {tr("sales_drawer_btn_escalate", "+ Eskalasi ke Pimpinan")}
                     </button>
@@ -4276,6 +4524,308 @@ export default function SalesDealDrawer({
             </span>
           </button>
         </div>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog
+      open={Boolean(open && escalateModalOpen)}
+      onOpenChange={(nextOpen) => {
+        if (!escalateSubmitting) setEscalateModalOpen(nextOpen);
+      }}
+    >
+      <DialogContent className="max-w-lg overflow-hidden p-0 rounded-2xl border border-border bg-[var(--c-surface)] shadow-xl">
+        <DialogHeader className="border-b border-border bg-[var(--c-surface)] px-5 py-4">
+          <div className="flex items-start gap-3">
+            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-600 dark:bg-rose-900/40 dark:text-rose-400">
+              <AlertTriangle className="h-5 w-5" />
+            </span>
+            <div className="min-w-0 flex-1 pr-6">
+              <DialogTitle className="text-base font-extrabold text-ink">
+                {tr("sales_esc_modal_title", "Eskalasi Deal ke Pimpinan")}
+              </DialogTitle>
+              <DialogDescription className="mt-0.5 text-xs leading-relaxed text-sub">
+                <strong className="text-ink">{form.company_name || deal?.company_name || "Deal"}</strong>
+                {Number(form.deal_value || deal?.deal_value || 0) > 0
+                  ? ` · ${formatIdrCurrency(Number(form.deal_value || deal?.deal_value || 0))}`
+                  : ""}
+              </DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmitEscalation} className="flex max-h-[78vh] flex-col">
+          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {/* Recipient Picker */}
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-extrabold tracking-wide text-ink">
+                  {tr("sales_esc_pick_recipients", "Pilih Tujuan Eskalasi")}{" "}
+                  <span className="text-rose-500">*</span>
+                </label>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <span className="font-semibold text-sub tabular-nums">
+                    {escalateRecipientIds.length} {tr("common_selected", "dipilih")}
+                  </span>
+                  {escalationCandidateGroups.leaders.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEscalateRecipientIds(
+                          escalationCandidateGroups.leaders.map((u) => u.user_id)
+                        )
+                      }
+                      className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      {tr("sales_esc_select_all_leaders", "Pilih Semua Pimpinan")}
+                    </button>
+                  )}
+                  {escalateRecipientIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setEscalateRecipientIds([])}
+                      className="rounded-md border border-border bg-surface2/60 px-2 py-0.5 font-semibold text-sub hover:text-ink cursor-pointer"
+                    >
+                      {tr("common_reset", "Reset")}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
+                <input
+                  type="text"
+                  value={escalateSearch}
+                  onChange={(e) => setEscalateSearch(e.target.value)}
+                  placeholder={tr("sales_esc_search_ph", "Cari nama, jabatan, atau divisi...")}
+                  className="h-9 w-full rounded-xl border border-border bg-surface pl-8 pr-8 text-xs text-ink outline-none focus:border-brand"
+                />
+                {escalateSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setEscalateSearch("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {(() => {
+                const q = escalateSearch.trim().toLowerCase();
+                const matchUser = (u) => {
+                  if (!q) return true;
+                  const hay = `${u.name || ""} ${u.job_title || ""} ${u.position || ""} ${u.department || ""} ${u.role || ""}`.toLowerCase();
+                  return hay.includes(q);
+                };
+                const filteredLeaders = escalationCandidateGroups.leaders.filter(matchUser);
+                const filteredMembers = escalationCandidateGroups.members.filter(matchUser);
+
+                const renderUserRow = (u) => {
+                  const selected = escalateRecipientIds.includes(u.user_id);
+                  const level = inferUserOrgLevel(u);
+                  const levelMeta = getOrgLevelMeta(level);
+                  const subtitle = [u.job_title || u.position, u.department]
+                    .filter(Boolean)
+                    .join(" · ");
+                  return (
+                    <button
+                      key={u.user_id}
+                      type="button"
+                      onClick={() => toggleEscalateRecipient(u.user_id)}
+                      className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition cursor-pointer ${
+                        selected
+                          ? "border-rose-300 bg-rose-50/70 dark:border-rose-800 dark:bg-rose-950/30"
+                          : "border-border bg-surface hover:bg-surface2/50"
+                      }`}
+                    >
+                      <Avatar user={u} size={32} />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-xs font-bold text-ink">{u.name}</span>
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded border px-1.5 py-0.5 text-[10px] font-bold ${levelMeta.badge}`}
+                          >
+                            {levelMeta.label}
+                          </span>
+                        </div>
+                        {subtitle && (
+                          <p className="truncate text-[11px] text-sub">{subtitle}</p>
+                        )}
+                      </div>
+                      <span
+                        className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition ${
+                          selected
+                            ? "border-rose-600 bg-rose-600 text-white"
+                            : "border-border bg-surface text-transparent"
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+                  );
+                };
+
+                if (filteredLeaders.length === 0 && filteredMembers.length === 0) {
+                  return (
+                    <div className="rounded-xl border border-dashed border-border py-6 text-center text-xs text-sub">
+                      {tr("sales_esc_no_match", "Tidak ada anggota yang sesuai pencarian.")}
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="max-h-56 space-y-3 overflow-y-auto rounded-xl border border-border bg-surface2/25 p-2.5">
+                    {filteredLeaders.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="px-1 text-[10px] font-extrabold tracking-wider text-rose-700 dark:text-rose-400 uppercase">
+                          {tr("sales_esc_group_leaders", "Pimpinan & Manajemen")} ({filteredLeaders.length})
+                        </div>
+                        <div className="space-y-1.5">{filteredLeaders.map(renderUserRow)}</div>
+                      </div>
+                    )}
+                    {filteredMembers.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="px-1 text-[10px] font-extrabold tracking-wider text-sub uppercase">
+                          {tr("sales_esc_group_members", "Anggota Tim Lainnya")} ({filteredMembers.length})
+                        </div>
+                        <div className="space-y-1.5">{filteredMembers.map(renderUserRow)}</div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+
+            {/* Priority */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold tracking-wide text-ink">
+                {tr("sales_esc_priority", "Tingkat Prioritas")}
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  {
+                    value: "urgent",
+                    label: tr("prio_urgent", "Urgent"),
+                    activeCls: "border-rose-500 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300",
+                  },
+                  {
+                    value: "high",
+                    label: tr("prio_high", "Tinggi"),
+                    activeCls: "border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300",
+                  },
+                  {
+                    value: "medium",
+                    label: tr("prio_medium", "Sedang"),
+                    activeCls: "border-sky-500 bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300",
+                  },
+                ].map((opt) => {
+                  const active = escalatePriority === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setEscalatePriority(opt.value)}
+                      className={`h-8 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                        active
+                          ? opt.activeCls
+                          : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Escalation Note */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold tracking-wide text-ink">
+                {tr("sales_esc_note_label", "Kendala / Hal yang Butuh Arahan")}
+              </label>
+              <textarea
+                rows={2}
+                value={escalateNote}
+                onChange={(e) => setEscalateNote(e.target.value)}
+                placeholder={tr(
+                  "sales_esc_note_ph",
+                  "Contoh: NDA sudah 11 hari di Legal klien, menunggu persetujuan klausul retensi data ISO 27001..."
+                )}
+                className="w-full rounded-xl border border-border bg-surface p-2.5 text-xs text-ink outline-none focus:border-brand"
+              />
+            </div>
+
+            {/* Human-centric DM Preview / Custom Message */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-extrabold tracking-wide text-ink">
+                  {tr("sales_esc_dm_preview_label", "Isi Pesan DM ke Penerima")}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!escalateEditingMsg) {
+                      setEscalateCustomMsg(generatedEscalationPreview);
+                      setEscalateEditingMsg(true);
+                    } else {
+                      setEscalateCustomMsg("");
+                      setEscalateEditingMsg(false);
+                    }
+                  }}
+                  className="text-[11px] font-bold text-brand hover:underline cursor-pointer"
+                >
+                  {escalateEditingMsg
+                    ? tr("sales_esc_use_auto_msg", "Pakai format otomatis")
+                    : tr("sales_esc_edit_msg", "Ubah kalimat pesan")}
+                </button>
+              </div>
+              {escalateEditingMsg ? (
+                <textarea
+                  rows={5}
+                  value={escalateCustomMsg}
+                  onChange={(e) => setEscalateCustomMsg(e.target.value)}
+                  className="w-full rounded-xl border border-border bg-surface p-2.5 text-xs leading-relaxed text-ink outline-none focus:border-brand"
+                />
+              ) : (
+                <div className="whitespace-pre-line rounded-xl border border-border bg-surface2/40 p-3 text-xs leading-relaxed text-ink">
+                  {generatedEscalationPreview}
+                </div>
+              )}
+              {escalateRecipientIds.length > 1 && (
+                <p className="text-[10px] text-sub">
+                  {tr(
+                    "sales_esc_multi_name_hint",
+                    "Sapaan {nama} akan menyesuaikan nama masing-masing penerima secara otomatis."
+                  )}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-border bg-[var(--c-surface)] px-5 py-3.5">
+            <button
+              type="button"
+              disabled={escalateSubmitting}
+              onClick={() => setEscalateModalOpen(false)}
+              className="inline-flex h-9 shrink-0 items-center justify-center whitespace-nowrap rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer"
+            >
+              {tr("common_cancel", "Batal")}
+            </button>
+            <button
+              type="submit"
+              disabled={escalateSubmitting || escalateRecipientIds.length === 0}
+              className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-rose-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {escalateSubmitting
+                  ? tr("sales_esc_sending", "Mengirim DM...")
+                  : tr("sales_esc_btn_send", "Kirim Eskalasi Langsung (DM)")}
+              </span>
+            </button>
+          </div>
+        </form>
       </DialogContent>
     </Dialog>
     </>

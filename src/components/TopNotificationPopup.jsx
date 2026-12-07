@@ -55,6 +55,31 @@ export default function TopNotificationPopup({ notif, onClose }) {
     }
   }, [notif?.id, notif?.title, notif?.body]);
 
+  useEffect(() => {
+    if (!notif) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [data-testid="image-lightbox-modal"], [data-testid="doc-preview-modal"]'
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      if (replyOpen) {
+        setReplyOpen(false);
+        return;
+      }
+      setTopQuickActionNotifActive(false);
+      onClose?.();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [notif, replyOpen, onClose]);
+
   if (!notif) return null;
 
   const { title, body, type, sender, access_request, group_id, requester_id, archive_request_id, conversation_id, task_id, post_id, link } = notif;

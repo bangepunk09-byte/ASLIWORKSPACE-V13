@@ -672,7 +672,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       }
       const hasBlockingOverlay = Boolean(
         document.querySelector(
-          '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper], [data-testid="image-lightbox-modal"], [data-testid="conversation-context-menu"], [data-testid="notification-rail-btn"][aria-expanded="true"]'
+          '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper], [data-testid="image-lightbox-modal"], [data-testid="doc-preview-modal"], [data-testid="sales-reminder-modal"], [data-testid="automation-dialog"], [data-testid="conversation-context-menu"], [data-testid="notification-rail-btn"][aria-expanded="true"]'
         )
       );
       if (hasBlockingOverlay) {
@@ -1148,17 +1148,20 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
   const safeMsgs = useMemo(() => (Array.isArray(msgs) ? msgs : []), [msgs]);
   const messageDayGroups = useMemo(() => {
     const groups = [];
+    const groupMap = new Map();
     for (let i = 0; i < safeMsgs.length; i += 1) {
       const m = safeMsgs[i];
       if (!m) continue;
       const d = getMessageDateObj(m);
       const dayKey = d ? format(d, "yyyy-MM-dd") : (groups[groups.length - 1]?.key || "undated");
-      const lastGroup = groups[groups.length - 1];
-      if (!lastGroup || lastGroup.key !== dayKey) {
-        groups.push({ key: dayKey, dateObj: d, items: [m] });
+      let targetGroup = groupMap.get(dayKey);
+      if (!targetGroup) {
+        targetGroup = { key: dayKey, dateObj: d, items: [m] };
+        groupMap.set(dayKey, targetGroup);
+        groups.push(targetGroup);
       } else {
-        if (!lastGroup.dateObj && d) lastGroup.dateObj = d;
-        lastGroup.items.push(m);
+        if (!targetGroup.dateObj && d) targetGroup.dateObj = d;
+        targetGroup.items.push(m);
       }
     }
     return groups;
@@ -1417,10 +1420,10 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
               <div key={group.key} data-testid={`chat-day-group-${group.key}`}>
                 {dateLabel && (
                   <div
-                    className="sticky top-2 z-10 mt-3 mb-1 flex justify-center pointer-events-none"
+                    className="my-3 flex justify-center"
                     data-testid={`chat-date-divider-${group.key}`}
                   >
-                    <span className="pointer-events-auto inline-flex items-center rounded-full border border-slate-200/80 bg-surface/95 px-3.5 py-1 text-[11px] font-semibold text-slate-600 shadow-xs backdrop-blur-sm dark:border-slate-700/80 dark:bg-slate-800/95 dark:text-slate-200 select-none">
+                    <span className="inline-flex items-center rounded-full border border-slate-200/80 bg-surface px-3.5 py-1 text-[11px] font-semibold text-slate-600 shadow-xs dark:border-slate-700/80 dark:bg-slate-800 dark:text-slate-200 select-none">
                       {dateLabel}
                     </span>
                   </div>

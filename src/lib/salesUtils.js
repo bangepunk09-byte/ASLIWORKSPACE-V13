@@ -904,6 +904,450 @@ export async function exportSalesDealsToExcel(deals = [], filename = "sales-pipe
   XLSX.writeFile(wb, filename);
 }
 
+function normalizeImportHeaderKey(raw) {
+  return String(raw || "")
+    .replace(/^\uFEFF/, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function normalizeImportDate(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === "") return "";
+  if (rawVal instanceof Date && !Number.isNaN(rawVal.getTime())) {
+    const y = rawVal.getFullYear();
+    const m = String(rawVal.getMonth() + 1).padStart(2, "0");
+    const d = String(rawVal.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  }
+  if (typeof rawVal === "number" && Number.isFinite(rawVal) && rawVal > 20000 && rawVal < 80000) {
+    const dt = new Date(Math.round((rawVal - 25569) * 86400 * 1000));
+    if (!Number.isNaN(dt.getTime())) {
+      return dt.toISOString().slice(0, 10);
+    }
+  }
+  const s = String(rawVal).trim();
+  if (!s || s === "-" || s === "—") return "";
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    const day = Number(dmy[1]);
+    const mon = Number(dmy[2]);
+    const year = Number(dmy[3]);
+    if (mon >= 1 && mon <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+  }
+  const monthNames = {
+    jan: "01",
+    feb: "02",
+    mar: "03",
+    apr: "04",
+    mei: "05",
+    may: "05",
+    jun: "06",
+    jul: "07",
+    agu: "08",
+    aug: "08",
+    sep: "09",
+    okt: "10",
+    oct: "10",
+    nov: "11",
+    des: "12",
+    dec: "12",
+  };
+  const named = s.match(/^(\d{1,2})\s+([a-zA-Z]{3,})\s+(\d{4})$/);
+  if (named) {
+    const m = monthNames[named[2].slice(0, 3).toLowerCase()];
+    if (m) {
+      return `${named[3]}-${m}-${String(Number(named[1])).padStart(2, "0")}`;
+    }
+  }
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return "";
+}
+
+function parseImportCurrencyValue(rawVal) {
+  if (typeof rawVal === "number" && Number.isFinite(rawVal)) {
+    return Math.max(0, Math.round(rawVal));
+  }
+  const str = String(rawVal ?? "").trim();
+  if (!str) return 0;
+  // Remove currency symbol & spaces, strip trailing ",00" or ".00" decimals if present
+  const cleaned = str
+    .replace(/idr|rp/gi, "")
+    .replace(/\s+/g, "")
+    .replace(/[.,]00$/, "");
+  const digits = cleaned.replace(/\D+/g, "");
+  return digits ? Math.max(0, Number(digits) || 0) : 0;
+}
+
+function resolveImportStageKey(rawStage, t = null) {
+  const s = String(rawStage || "").trim();
+  if (!s) return "lead";
+  const lower = s.toLowerCase();
+  const exact = SALES_STAGES.find((st) => st.key === lower);
+  if (exact) return exact.key;
+
+  const stripped = lower.replace(/^\d+\.\s*/, "").trim();
+  const orderMatch = lower.match(/^(\d{1,2})\.?$/);
+  if (orderMatch) {
+    const byOrder = SALES_STAGES.find((st) => st.order === Number(orderMatch[1]));
+    if (byOrder) return byOrder.key;
+  }
+
+  for (const st of SALES_STAGES) {
+    const candidates = [
+      st.key,
+      st.label,
+      st.shortLabel,
+      getLocalizedStageLabel(st.key, t, st.label),
+    ]
+      .filter(Boolean)
+      .map((c) => String(c).toLowerCase().trim());
+    if (candidates.includes(lower) || candidates.includes(stripped)) {
+      return st.key;
+    }
+  }
+
+  const aliasMap = {
+    "incoming lead": "lead",
+    "lead masuk": "lead",
+    lead: "lead",
+    "initial meeting": "initial_meeting",
+    "meeting awal": "initial_meeting",
+    meeting: "initial_meeting",
+    qualification: "qualification",
+    kualifikasi: "qualification",
+    "nda (legal)": "nda",
+    nda: "nda",
+    "poc / uji coba": "poc",
+    "poc / trial": "poc",
+    poc: "poc",
+    "proposal & nego": "proposal_negotiation",
+    "proposal & negotiation": "proposal_negotiation",
+    proposal: "proposal_negotiation",
+    "pks review": "pks",
+    "contract review": "pks",
+    pks: "pks",
+    "po & invoice": "po_invoice",
+    "po / invoice": "po_invoice",
+    "existing client": "closed_won",
+    "closed won": "closed_won",
+    won: "closed_won",
+    "loss client": "closed_lost",
+    "lost client": "closed_lost",
+    "closed lost": "closed_lost",
+    lost: "closed_lost",
+  };
+  if (aliasMap[stripped]) return aliasMap[stripped];
+  if (stripped.includes("existing") || stripped.includes("won")) return "closed_won";
+  if (stripped.includes("loss") || stripped.includes("lost")) return "closed_lost";
+  if (stripped.includes("invoice") || stripped.includes("po ")) return "po_invoice";
+  if (stripped.includes("pks")) return "pks";
+  if (stripped.includes("proposal")) return "proposal_negotiation";
+  if (stripped.includes("poc")) return "poc";
+  if (stripped.includes("nda")) return "nda";
+  if (stripped.includes("kualifikasi") || stripped.includes("qualif")) return "qualification";
+  if (stripped.includes("meeting")) return "initial_meeting";
+  return "lead";
+}
+
+function resolveImportBottleneck(rawVal, customBottlenecks = [], t = null) {
+  const s = String(rawVal || "").trim();
+  if (!s || s === "-" || s === "—") {
+    return { bottleneck_type: "none", custom_bottleneck_label: "" };
+  }
+  const lower = s.toLowerCase();
+  if (lower === "none" || lower.includes("lancar") || lower.includes("smooth") || lower.includes("tanpa hambatan")) {
+    return { bottleneck_type: "none", custom_bottleneck_label: "" };
+  }
+  if (lower === "no_reply" || lower === "no_response") {
+    return { bottleneck_type: "no_response", custom_bottleneck_label: "" };
+  }
+  const options = getLocalizedBottleneckOptions(customBottlenecks, t);
+  for (const opt of options) {
+    if (
+      opt.key.toLowerCase() === lower ||
+      String(opt.label || "").toLowerCase().trim() === lower
+    ) {
+      return { bottleneck_type: opt.key, custom_bottleneck_label: "" };
+    }
+  }
+  const baseMatch = BOTTLENECK_OPTIONS.find(
+    (b) => b.key.toLowerCase() === lower || b.label.toLowerCase() === lower
+  );
+  if (baseMatch) {
+    return { bottleneck_type: baseMatch.key, custom_bottleneck_label: "" };
+  }
+  return { bottleneck_type: "none", custom_bottleneck_label: s };
+}
+
+function resolveImportLegalStatus(rawVal, t = null) {
+  const s = String(rawVal || "").trim();
+  if (!s || s === "-" || s === "—") return "not_started";
+  const lower = s.toLowerCase();
+  const localized = getLocalizedLegalStatusOptions(t);
+  for (const opt of [...LEGAL_STATUS_OPTIONS, ...localized]) {
+    if (opt.key.toLowerCase() === lower || opt.label.toLowerCase() === lower) {
+      return opt.key;
+    }
+  }
+  if (lower.includes("tanda tangan") || lower.includes("signed") || lower === "ttd") return "signed";
+  if (lower.includes("nego") || lower.includes("revisi")) return "negotiation";
+  if (lower.includes("terkirim") || lower.includes("sent")) return "sent_to_client";
+  if (lower.includes("menunggu") || lower.includes("waiting")) return "waiting_client";
+  if (lower.includes("review")) return "review";
+  if (lower.includes("draf") || lower.includes("draft")) return "drafting";
+  return "not_started";
+}
+
+function resolveImportInvoiceStatus(rawVal, t = null) {
+  const s = String(rawVal || "").trim();
+  if (!s || s === "-" || s === "—") return "not_sent";
+  const lower = s.toLowerCase();
+  const localized = getLocalizedInvoiceStatusOptions(t);
+  for (const opt of [...INVOICE_STATUS_OPTIONS, ...localized]) {
+    if (opt.key.toLowerCase() === lower || opt.label.toLowerCase() === lower) {
+      return opt.key;
+    }
+  }
+  if (lower.includes("dibayar") || lower.includes("paid") || lower.includes("lunas")) return "paid";
+  if (lower.includes("jatuh tempo") || lower.includes("overdue") || lower.includes("telat")) return "overdue";
+  if (lower.includes("terkirim") || lower.includes("sent")) return "sent";
+  return "not_sent";
+}
+
+function parseImportVersionAndPosition(rawCombined, rawVersion, rawPosition) {
+  let version = String(rawVersion || "").trim();
+  let position = String(rawPosition || "").trim().toLowerCase();
+  const combined = String(rawCombined || "").trim();
+  if (combined && combined !== "-") {
+    const match = combined.match(/^(.+?)\s*\(([^)]+)\)\s*$/);
+    if (match) {
+      if (!version) {
+        const v = match[1].trim();
+        version = v === "-" ? "" : v;
+      }
+      if (!position) {
+        position = match[2].trim().toLowerCase();
+      }
+    } else if (!version && !combined.startsWith("(")) {
+      version = combined;
+    }
+  }
+  const normalizedPos =
+    position.includes("klien") || position.includes("client") ? "client" : "us";
+  return {
+    version: version || "v1.0",
+    position: normalizedPos,
+  };
+}
+
+export async function parseSalesImportFile(file, { customBottlenecks = [], t = null } = {}) {
+  if (!file) throw new Error("File tidak ditemukan.");
+  const XLSX = await import("xlsx");
+  const fileName = String(file.name || "import.xlsx");
+  const isCsv = /\.csv$/i.test(fileName);
+
+  let wb;
+  if (isCsv) {
+    const text = (await file.text()).replace(/^\uFEFF/, "");
+    const firstLine = text.split(/\r?\n/).find((l) => l.trim().length > 0) || "";
+    const semiCount = (firstLine.match(/;/g) || []).length;
+    const commaCount = (firstLine.match(/,/g) || []).length;
+    wb = XLSX.read(text, {
+      type: "string",
+      FS: semiCount > commaCount ? ";" : ",",
+    });
+  } else {
+    const buf = await file.arrayBuffer();
+    wb = XLSX.read(buf, { type: "array", cellDates: true });
+  }
+
+  const firstSheetName = wb.SheetNames?.[0];
+  if (!firstSheetName) {
+    throw new Error("Sheet data pada file tidak ditemukan.");
+  }
+  const sheet = wb.Sheets[firstSheetName];
+  const rawObjects = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+
+  const pickCell = (normMap, keys) => {
+    for (const k of keys) {
+      if (normMap[k] !== undefined && String(normMap[k]).trim() !== "") {
+        return normMap[k];
+      }
+    }
+    return "";
+  };
+
+  const rows = [];
+  let skippedRows = 0;
+
+  for (const rawRow of rawObjects) {
+    if (!rawRow || typeof rawRow !== "object") continue;
+    const normMap = {};
+    for (const [k, v] of Object.entries(rawRow)) {
+      normMap[normalizeImportHeaderKey(k)] = v;
+    }
+
+    const companyName = String(
+      pickCell(normMap, [
+        "perusahaan",
+        "company",
+        "company_name",
+        "nama_perusahaan",
+        "client",
+        "klien",
+      ])
+    ).trim();
+
+    if (!companyName) {
+      skippedRows += 1;
+      continue;
+    }
+
+    const stageRaw = pickCell(normMap, [
+      "proses_pipeline",
+      "pipeline_stage",
+      "stage",
+      "proses",
+      "tahap",
+    ]);
+    const stage = resolveImportStageKey(stageRaw, t);
+
+    const daysRaw = Number(
+      pickCell(normMap, ["hari_di_proses_ini", "days_in_stage", "durasi_hari"])
+    );
+    const stageEnteredAt =
+      Number.isFinite(daysRaw) && daysRaw > 0
+        ? addDaysIsoDate(-Math.min(3650, Math.round(daysRaw)))
+        : "";
+
+    const bnRaw = pickCell(normMap, [
+      "hambatan_bottleneck",
+      "bottleneck",
+      "bottleneck_type",
+      "hambatan",
+    ]);
+    const resolvedBn = resolveImportBottleneck(bnRaw, customBottlenecks, t);
+
+    const ndaVerPos = parseImportVersionAndPosition(
+      pickCell(normMap, ["versi_posisi_nda", "nda_version_position"]),
+      pickCell(normMap, ["versi_nda", "nda_draft_version"]),
+      pickCell(normMap, ["posisi_nda", "nda_position"])
+    );
+    const pksVerPos = parseImportVersionAndPosition(
+      pickCell(normMap, ["versi_posisi_pks", "pks_version_position"]),
+      pickCell(normMap, ["versi_pks", "pks_draft_version"]),
+      pickCell(normMap, ["posisi_pks", "pks_position"])
+    );
+
+    const ndaStatus = resolveImportLegalStatus(
+      pickCell(normMap, ["status_nda", "nda_status"]),
+      t
+    );
+    const pksStatus = resolveImportLegalStatus(
+      pickCell(normMap, ["status_pks", "pks_status"]),
+      t
+    );
+    const invoiceStatus = resolveImportInvoiceStatus(
+      pickCell(normMap, ["status_invoice", "invoice_status"]),
+      t
+    );
+
+    const dealValue = parseImportCurrencyValue(
+      pickCell(normMap, ["nilai_deal_idr", "nilai_deal", "deal_value", "value"])
+    );
+    const nextAction = String(
+      pickCell(normMap, [
+        "rencana_follow_up_next_action",
+        "rencana_follow_up",
+        "next_action",
+        "follow_up",
+      ])
+    ).trim();
+    const nextActionDate = normalizeImportDate(
+      pickCell(normMap, [
+        "tanggal_follow_up",
+        "next_action_date",
+        "follow_up_date",
+        "tanggal_next_action",
+      ])
+    );
+    const invoiceDueDate = normalizeImportDate(
+      pickCell(normMap, ["jatuh_tempo_invoice", "invoice_due_date", "due_date"])
+    );
+
+    const clientPicPhoneRaw = pickCell(normMap, [
+      "whatsapp_pic",
+      "client_pic_phone",
+      "whatsapp",
+      "phone",
+      "no_hp",
+    ]);
+
+    rows.push({
+      company_name: companyName,
+      client_pic_name: String(
+        pickCell(normMap, ["pic_klien", "client_pic_name", "client_pic", "pic_client"])
+      ).trim(),
+      client_pic_phone:
+        typeof clientPicPhoneRaw === "number"
+          ? String(Math.round(clientPicPhoneRaw))
+          : String(clientPicPhoneRaw || "").trim(),
+      client_pic_email: String(
+        pickCell(normMap, ["email_pic", "client_pic_email", "email"])
+      ).trim(),
+      sales_owner_name: String(
+        pickCell(normMap, ["pic_sales", "sales_owner_name", "sales_owner", "owner"])
+      ).trim(),
+      product_interest: String(
+        pickCell(normMap, ["produk_diminati", "product_interest", "produk", "product"])
+      ).trim(),
+      deal_value: dealValue,
+      stage,
+      stage_entered_at: stageEnteredAt || undefined,
+      next_action: nextAction,
+      next_action_date: nextActionDate || undefined,
+      bottleneck_type: resolvedBn.bottleneck_type,
+      custom_bottleneck_label: resolvedBn.custom_bottleneck_label || undefined,
+      bottleneck_note: String(
+        pickCell(normMap, ["catatan_hambatan", "bottleneck_note"])
+      ).trim(),
+      nda_status: ndaStatus,
+      nda_draft_version: ndaVerPos.version,
+      nda_position: ndaVerPos.position,
+      pks_status: pksStatus,
+      pks_draft_version: pksVerPos.version,
+      pks_position: pksVerPos.position,
+      invoice_number: String(
+        pickCell(normMap, ["nomor_invoice", "invoice_number", "no_invoice"])
+      ).trim(),
+      invoice_status: invoiceStatus,
+      invoice_due_date: invoiceDueDate || undefined,
+      last_note: String(
+        pickCell(normMap, ["catatan_terakhir", "last_note", "notes", "catatan"])
+      ).trim(),
+      lost_reason: String(
+        pickCell(normMap, ["alasan_batal", "lost_reason"])
+      ).trim(),
+    });
+  }
+
+  return {
+    fileName,
+    totalRows: rawObjects.length,
+    validRows: rows.length,
+    skippedRows,
+    rows,
+  };
+}
+
 export function buildInitialSalesOverviewFallback(users = []) {
   const today = addDaysIsoDate(0);
   const nowIso = new Date().toISOString();

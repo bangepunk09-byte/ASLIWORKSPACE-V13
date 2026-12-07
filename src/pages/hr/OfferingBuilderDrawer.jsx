@@ -481,6 +481,9 @@ export default function OfferingBuilderDrawer({
       <Sheet open={open} onOpenChange={onOpenChange}>
         <SheetContent
           side="right"
+          onEscapeKeyDown={(e) => {
+            if (previewOpen || confirmSendOpen) e.preventDefault();
+          }}
           className="w-full sm:max-w-2xl overflow-y-auto bg-surface p-0 flex flex-col"
           data-testid="offering-builder-drawer"
         >

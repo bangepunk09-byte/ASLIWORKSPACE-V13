@@ -511,14 +511,21 @@ export default function Messages() {
   useEffect(() => {
     if (!ctxMenu) return undefined;
     const close = () => setCtxMenu(null);
-    const onKey = (ev) => { if (ev.key === "Escape") { ev.preventDefault(); close(); } };
+    const onKey = (ev) => {
+      if (ev.key === "Escape" || ev.key === "Esc") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        close();
+      }
+    };
     window.addEventListener("mousedown", close);
     window.addEventListener("scroll", close, true);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("scroll", close, true);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [ctxMenu]);
 

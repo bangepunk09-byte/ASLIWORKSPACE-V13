@@ -256,7 +256,11 @@ function TitleCell({ row, patch, onOpen, t }) {
           }}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
-            if (e.key === "Escape") setEditing(false);
+            if (e.key === "Escape") {
+              e.preventDefault();
+              e.stopPropagation();
+              setEditing(false);
+            }
           }}
           className={`${ci} text-[13px] font-medium`}
           data-testid={`list-title-${taskItem.id}`}
@@ -1233,17 +1237,22 @@ const ListView = memo(function ListView({
       setCtxMenu(null);
     };
     const onKey = (ev) => {
-      if (ev.key === "Escape") setCtxMenu(null);
+      if (ev.key === "Escape" || ev.key === "Esc") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation?.();
+        setCtxMenu(null);
+      }
     };
     window.addEventListener("mousedown", close);
     window.addEventListener("scroll", close, { capture: true, passive: true });
     window.addEventListener("resize", close);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       window.removeEventListener("mousedown", close);
       window.removeEventListener("scroll", close, { capture: true });
       window.removeEventListener("resize", close);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   }, [ctxMenu]);
 

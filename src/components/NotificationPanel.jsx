@@ -8,6 +8,44 @@ import { roomStorageKey } from "../lib/roomContext";
 import { Avatar, rel } from "./common";
 import { showSystemNotification } from "../lib/systemNotifications";
 
+function isChatNotifItem(n) {
+  if (!n) return false;
+  if (n.category === "dm" && (!n.type || n.type === "dm" || n.type === "message" || n.type === "message_mention")) {
+    return true;
+  }
+  return n.type === "dm" || n.type === "message";
+}
+
+function collapseChatNotifications(rawItems) {
+  const list = Array.isArray(rawItems) ? rawItems : [];
+  const bySender = new Map();
+  const result = [];
+  for (const n of list) {
+    if (!n) continue;
+    if (!isChatNotifItem(n)) {
+      result.push(n);
+      continue;
+    }
+    const senderKey = String(n.actor_id || n.sender?.user_id || n.conversation_id || n.title || n.id || "");
+    const existingIdx = bySender.get(senderKey);
+    if (existingIdx === undefined) {
+      bySender.set(senderKey, result.length);
+      result.push({ ...n, _collapsedIds: [n.id] });
+    } else {
+      const existing = result[existingIdx];
+      const existingTs = new Date(existing.created_at || 0).getTime() || 0;
+      const currTs = new Date(n.created_at || 0).getTime() || 0;
+      const ids = [...(existing._collapsedIds || [existing.id]), n.id];
+      if (currTs > existingTs) {
+        result[existingIdx] = { ...n, _collapsedIds: ids };
+      } else {
+        existing._collapsedIds = ids;
+      }
+    }
+  }
+  return result;
+}
+
 export function NotificationList({ onNavigate }) {
   const { me, setUnread, userMap, subscribe, showTopNotif, t, currentRoomSlug } = useApp();
   const cacheKey = roomStorageKey(
@@ -39,10 +77,12 @@ export function NotificationList({ onNavigate }) {
   useEffect(() => { load(); }, [me?.user_id]); // eslint-disable-line
   useEffect(() => subscribe((e) => e.type === "notification" && load()), [subscribe, me?.user_id]); // eslint-disable-line
   const open = (n) => {
+    const idSet = new Set(Array.isArray(n._collapsedIds) && n._collapsedIds.length > 0 ? n._collapsedIds : [n.id]);
     setData((prev) => {
       if (!prev) return prev;
-      const items = (prev.items || []).map((item) => (item.id === n.id ? { ...item, read: true } : item));
-      const unread = n.read ? prev.unread : Math.max(0, Number(prev.unread || 0) - 1);
+      const items = (prev.items || []).map((item) => (idSet.has(item.id) ? { ...item, read: true } : item));
+      const nextCollapsed = collapseChatNotifications(items);
+      const unread = nextCollapsed.filter((item) => !item.read).length;
       setUnread(unread);
       return { ...prev, items, unread };
     });
@@ -100,8 +140,10 @@ export function NotificationList({ onNavigate }) {
       navigate(-1);
     }
   };
-  const cats = ["all", ...new Set((data?.items || []).map((n) => n.category))];
-  const items = (data?.items || []).filter((n) => cat === "all" || n.category === cat);
+  const collapsedItems = collapseChatNotifications(data?.items);
+  const unreadDisplayCount = collapsedItems.filter((n) => !n.read).length;
+  const cats = ["all", ...new Set(collapsedItems.map((n) => n.category))];
+  const items = collapsedItems.filter((n) => cat === "all" || n.category === cat);
 
   const testPopup = () => {
     const payload = {
@@ -143,7 +185,7 @@ export function NotificationList({ onNavigate }) {
           <p className="font-bold text-sm text-ink whitespace-nowrap">{t("notif_title", "Notifikasi")}</p>
           {data && (
             <span className="text-[11px] font-medium text-sub whitespace-nowrap">
-              · {data.unread} {t("notif_unread_suffix", "belum dibaca")}
+              · {unreadDisplayCount} {t("notif_unread_suffix", "belum dibaca")}
             </span>
           )}
         </div>
@@ -237,10 +279,21 @@ export function NotificationRail({ open, setOpen }) {
   useEffect(() => {
     if (!open) return undefined;
     const onKey = (e) => {
-      if (e.key === "Escape") { e.preventDefault(); setOpen(false); }
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      if (
+        document.querySelector(
+          '[role="dialog"], [role="alertdialog"], [data-radix-popper-content-wrapper], [data-testid="image-lightbox-modal"], [data-testid="doc-preview-modal"], [data-testid="sales-reminder-modal"], [data-testid="automation-dialog"], [data-testid="owner-room-inspector-drawer"]'
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      setOpen(false);
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open, setOpen]);
 
   const shouldRenderList = ready || open;

@@ -1278,16 +1278,16 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                   </DropdownMenu>
                 )}
 
-                <GhostButton
+                <button
                   type="button"
                   onClick={handlePrint}
-                  className="h-10 w-10 shrink-0 rounded-full p-0 text-sub shadow-xs hover:text-ink"
+                  className="btn-ghost inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs transition-colors duration-120 hover:bg-surface2 hover:text-ink cursor-pointer"
                   title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
                   aria-label={t("tasks_print", "Cetak / PDF")}
                   data-testid="print-tasks-btn"
                 >
-                  <Printer size={15} />
-                </GhostButton>
+                  <Printer size={16} className="shrink-0" />
+                </button>
 
                 <button
                   type="button"
@@ -1330,16 +1330,16 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
               </GhostButton>
             </>
           )}
-          <GhostButton
+          <button
             type="button"
             onClick={handlePrint}
-            className="h-10 w-10 shrink-0 rounded-full p-0 text-sub shadow-xs hover:text-ink"
+            className="btn-ghost inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-sub shadow-xs transition-colors duration-120 hover:bg-surface2 hover:text-ink cursor-pointer"
             title={t("tasks_print_title", "Cetak / Simpan PDF langsung tampilan ini")}
             aria-label={t("tasks_print", "Cetak / PDF")}
             data-testid="print-tasks-btn"
           >
-            <Printer size={15} />
-          </GhostButton>
+            <Printer size={16} className="shrink-0" />
+          </button>
           <button
             type="button"
             onClick={() => switchView("archive")}

@@ -84,6 +84,7 @@ import {
   saveWorkspaceSnapshotToPostgres,
   listWorkspaceSnapshotsFromPostgres,
   getWorkspaceSnapshotFromPostgres,
+  pruneWorkspaceSnapshotsInPostgres,
   loadSaasPlatformFromPostgres,
   saveSaasPlatformToPostgres,
   saveSaasRoomToPostgres,
@@ -314,6 +315,54 @@ async function startServer() {
     }
   };
 
+  const isChatNotification = (n: any) =>
+    Boolean(
+      n &&
+        ((n.category === "dm" && (!n.type || n.type === "dm" || n.type === "message" || n.type === "message_mention")) ||
+          n.type === "dm" ||
+          n.type === "message")
+    );
+
+  const getChatNotificationSenderKey = (n: any) =>
+    String(n?.actor_id || n?.sender?.user_id || n?.conversation_id || n?.title || n?.id || "");
+
+  const compactUserChatNotifications = (targetUserId?: string): boolean => {
+    if (!Array.isArray(db.notifications) || db.notifications.length === 0) return false;
+    const bestByKey = new Map<string, any>();
+    for (const n of db.notifications) {
+      if (!n || (targetUserId && n.user_id !== targetUserId) || !isChatNotification(n)) continue;
+      const key = `${n.user_id}::${getChatNotificationSenderKey(n)}`;
+      const prev = bestByKey.get(key);
+      if (!prev) {
+        bestByKey.set(key, n);
+      } else {
+        const prevTs = new Date(prev.created_at || 0).getTime() || 0;
+        const currTs = new Date(n.created_at || 0).getTime() || 0;
+        if (currTs > prevTs) {
+          bestByKey.set(key, n);
+        }
+      }
+    }
+    const nextList: any[] = [];
+    let removedAny = false;
+    for (const n of db.notifications) {
+      if (!n || (targetUserId && n.user_id !== targetUserId) || !isChatNotification(n)) {
+        nextList.push(n);
+        continue;
+      }
+      const key = `${n.user_id}::${getChatNotificationSenderKey(n)}`;
+      if (bestByKey.get(key) === n) {
+        nextList.push(n);
+      } else {
+        removedAny = true;
+      }
+    }
+    if (removedAny) {
+      db.notifications = nextList;
+    }
+    return removedAny;
+  };
+
   const createNotification = (params: { 
     user_id: string, 
     title: string, 
@@ -340,11 +389,21 @@ async function startServer() {
       ...params
     };
     if (!db.notifications) db.notifications = [];
+    let replacedUnread = false;
+    if (isChatNotification(notif)) {
+      const senderKey = getChatNotificationSenderKey(notif);
+      db.notifications = db.notifications.filter((x: any) => {
+        if (!x || x.user_id !== notif.user_id || !isChatNotification(x)) return true;
+        if (getChatNotificationSenderKey(x) !== senderKey) return true;
+        if (!x.read) replacedUnread = true;
+        return false;
+      });
+    }
     db.notifications.unshift(notif);
     // Keep only last 100 notifications per user or overall
     if (db.notifications.length > 1000) db.notifications = db.notifications.slice(0, 1000);
     
-    broadcast({ type: "notification", data: notif });
+    broadcast({ type: "notification", data: replacedUnread ? { ...notif, replaced_unread: true } : notif });
     try {
       const targetUrl =
         notif.link ||
@@ -4381,6 +4440,8 @@ async function startServer() {
     };
   }
 
+  const DAILY_BACKUP_RETENTION_DAYS = 7;
+
   function ensureAutoBackupConfig() {
     if (!db.auto_backup_config || typeof db.auto_backup_config !== "object") {
       db.auto_backup_config = {};
@@ -4394,9 +4455,7 @@ async function startServer() {
     if (!db.auto_backup_config.timezone) {
       db.auto_backup_config.timezone = "Asia/Jakarta";
     }
-    if (typeof db.auto_backup_config.retention_days !== "number") {
-      db.auto_backup_config.retention_days = 30;
-    }
+    db.auto_backup_config.retention_days = DAILY_BACKUP_RETENTION_DAYS;
     return db.auto_backup_config;
   }
   ensureAutoBackupConfig();
@@ -4886,11 +4945,31 @@ async function startServer() {
     };
   }
 
-  function pruneOldBackupFolders(retentionDays: number) {
+  function isWithinLastNDaysJakarta(dateOrIso: any, retentionDays = DAILY_BACKUP_RETENTION_DAYS): boolean {
+    if (!retentionDays || retentionDays <= 0) return true;
+    const nowParts = getJakartaParts(new Date());
+    const todayUtcMs = Date.UTC(Number(nowParts.year), Number(nowParts.month) - 1, Number(nowParts.day));
+    let targetUtcMs: number | null = null;
+    if (typeof dateOrIso === "string") {
+      const mDdMmYyyy = /^(\d{2})-(\d{2})-(\d{4})$/.exec(dateOrIso.trim());
+      if (mDdMmYyyy) {
+        targetUtcMs = Date.UTC(Number(mDdMmYyyy[3]), Number(mDdMmYyyy[2]) - 1, Number(mDdMmYyyy[1]));
+      }
+    }
+    if (targetUtcMs === null) {
+      const d = dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso || 0);
+      if (Number.isNaN(d.getTime())) return false;
+      const parts = getJakartaParts(d);
+      targetUtcMs = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+    }
+    const ageDays = Math.floor((todayUtcMs - targetUtcMs) / 86400000);
+    return ageDays < retentionDays;
+  }
+
+  function pruneOldBackupFolders(retentionDays: number = DAILY_BACKUP_RETENTION_DAYS) {
     if (!retentionDays || retentionDays <= 0) return;
     try {
       if (!fs.existsSync(BACKUPS_DIR)) return;
-      const cutoffMs = Date.now() - retentionDays * 86400000;
       const years = fs.readdirSync(BACKUPS_DIR);
       for (const yr of years) {
         const yrPath = path.join(BACKUPS_DIR, yr);
@@ -4903,12 +4982,8 @@ async function startServer() {
           for (const dy of days) {
             const dyPath = path.join(moPath, dy);
             if (!fs.statSync(dyPath).isDirectory()) continue;
-            const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(dy);
-            if (m) {
-              const folderDate = new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]), 23, 59, 59);
-              if (!Number.isNaN(folderDate.getTime()) && folderDate.getTime() < cutoffMs) {
-                fs.rmSync(dyPath, { recursive: true, force: true });
-              }
+            if (/^\d{2}-\d{2}-\d{4}$/.test(dy) && !isWithinLastNDaysJakarta(dy, retentionDays)) {
+              fs.rmSync(dyPath, { recursive: true, force: true });
             }
           }
           if (fs.existsSync(moPath) && fs.readdirSync(moPath).length === 0) {
@@ -4923,6 +4998,7 @@ async function startServer() {
       console.warn("Prune old auto backups warning:", e);
     }
   }
+  pruneOldBackupFolders(DAILY_BACKUP_RETENTION_DAYS);
 
   function executeServerAutoBackup(triggerType: "auto" | "manual" = "auto", actor?: any) {
     const cfg = ensureAutoBackupConfig();
@@ -4976,10 +5052,10 @@ async function startServer() {
     cfg.last_run_date = parts.ddMmYyyy;
     cfg.last_status = "success";
     cfg.last_error = null;
-    if (triggerType === "auto") {
-      pruneOldBackupFolders(Number(cfg.retention_days || 0));
-    }
+    cfg.retention_days = DAILY_BACKUP_RETENTION_DAYS;
+    pruneOldBackupFolders(DAILY_BACKUP_RETENTION_DAYS);
     saveDbToFile();
+    void pruneWorkspaceSnapshotsInPostgres(DAILY_BACKUP_RETENTION_DAYS).catch(() => {});
     void saveWorkspaceSnapshotToPostgres({
       snapshotId: id,
       label,
@@ -5092,13 +5168,22 @@ async function startServer() {
     if (!reqUser || !["super_admin", "workspace_admin"].includes(reqUser.role)) {
       return res.status(403).json({ detail: "Hanya Admin / Super Admin yang dapat mengakses backup." });
     }
-    const diskSnaps = listAutoBackupSnapshots();
+    pruneOldBackupFolders(DAILY_BACKUP_RETENTION_DAYS);
+    void pruneWorkspaceSnapshotsInPostgres(DAILY_BACKUP_RETENTION_DAYS).catch(() => {});
+    const diskSnaps = listAutoBackupSnapshots().filter((s: any) =>
+      isWithinLastNDaysJakarta(s?.ddMmYyyy || s?.createdAtIso, DAILY_BACKUP_RETENTION_DAYS)
+    );
     const pgSnaps = await listWorkspaceSnapshotsFromPostgres(30);
     const seen = new Set(diskSnaps.map((s: any) => s.id));
     const mergedSnaps = [
       ...diskSnaps,
       ...pgSnaps
-        .filter((s: any) => s?.snapshotId && !seen.has(s.snapshotId))
+        .filter(
+          (s: any) =>
+            s?.snapshotId &&
+            !seen.has(s.snapshotId) &&
+            isWithinLastNDaysJakarta(s.createdAt, DAILY_BACKUP_RETENTION_DAYS)
+        )
         .map((s: any) => ({
           id: s.snapshotId,
           label: s.label,
@@ -5123,13 +5208,22 @@ async function startServer() {
     if (!reqUser || !["super_admin", "workspace_admin"].includes(reqUser.role)) {
       return res.status(403).json({ detail: "Hanya Admin / Super Admin yang dapat mengakses auto backup." });
     }
-    const diskSnaps = listAutoBackupSnapshots();
+    pruneOldBackupFolders(DAILY_BACKUP_RETENTION_DAYS);
+    void pruneWorkspaceSnapshotsInPostgres(DAILY_BACKUP_RETENTION_DAYS).catch(() => {});
+    const diskSnaps = listAutoBackupSnapshots().filter((s: any) =>
+      isWithinLastNDaysJakarta(s?.ddMmYyyy || s?.createdAtIso, DAILY_BACKUP_RETENTION_DAYS)
+    );
     const pgSnaps = await listWorkspaceSnapshotsFromPostgres(30);
     const seen = new Set(diskSnaps.map((s: any) => s.id));
     const mergedSnaps = [
       ...diskSnaps,
       ...pgSnaps
-        .filter((s: any) => s?.snapshotId && !seen.has(s.snapshotId))
+        .filter(
+          (s: any) =>
+            s?.snapshotId &&
+            !seen.has(s.snapshotId) &&
+            isWithinLastNDaysJakarta(s.createdAt, DAILY_BACKUP_RETENTION_DAYS)
+        )
         .map((s: any) => ({
           id: s.snapshotId,
           label: s.label,
@@ -5151,7 +5245,7 @@ async function startServer() {
       return res.status(403).json({ detail: "Hanya Admin / Super Admin yang dapat mengubah konfigurasi auto backup." });
     }
     const cfg = ensureAutoBackupConfig();
-    const { enabled, schedule_time, retention_days } = req.body || {};
+    const { enabled, schedule_time } = req.body || {};
     if (typeof enabled === "boolean") {
       cfg.enabled = enabled;
     }
@@ -5161,12 +5255,8 @@ async function startServer() {
         cfg.schedule_time = schedule_time.trim();
       }
     }
-    if (retention_days !== undefined) {
-      const num = Number(retention_days);
-      if (Number.isFinite(num) && num >= 0 && num <= 3650) {
-        cfg.retention_days = num;
-      }
-    }
+    cfg.retention_days = DAILY_BACKUP_RETENTION_DAYS;
+    pruneOldBackupFolders(DAILY_BACKUP_RETENTION_DAYS);
     saveDbToFile();
     res.json({ success: true, config: cfg });
   });
@@ -9662,6 +9752,9 @@ async function startServer() {
   app.get("/api/notifications", (req, res) => {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    if (compactUserChatNotifications(user.user_id)) {
+      saveDbToFile();
+    }
     const list = db.notifications || [];
     const myNotifs = list.filter((n: any) => n.user_id === user.user_id);
     res.json({
@@ -9674,7 +9767,17 @@ async function startServer() {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const n = (db.notifications || []).find((x: any) => x.id === req.params.id && x.user_id === user.user_id);
-    if (n) n.read = true;
+    if (n) {
+      n.read = true;
+      if (isChatNotification(n)) {
+        const senderKey = getChatNotificationSenderKey(n);
+        (db.notifications || []).forEach((x: any) => {
+          if (x && x.user_id === user.user_id && isChatNotification(x) && getChatNotificationSenderKey(x) === senderKey) {
+            x.read = true;
+          }
+        });
+      }
+    }
     saveDbToFile();
     res.json({ success: true });
   });
@@ -17678,6 +17781,9 @@ async function startServer() {
       return res.send(cachedJson);
     }
 
+    if (compactUserChatNotifications(uid)) {
+      saveDbToFile();
+    }
     const myNotifs = (db.notifications || []).filter((n: any) => n.user_id === uid);
     const unreadNotifs = myNotifs.filter((n: any) => !n.read).length;
 
@@ -22865,6 +22971,8 @@ async function startServer() {
     normalizeEmployeeOrgLevel,
     recordDeletedIds: recordServerDeletedIds,
     sendTaskAssignmentInvites,
+    ensureDirectDmConversation,
+    isHumanWorkspaceUser,
   });
 
   // Periodic HR contract/probation expiry & Sales pipeline reminder sweep

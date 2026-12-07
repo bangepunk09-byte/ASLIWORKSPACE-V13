@@ -56,6 +56,24 @@ export default function AutomationDialog({ open, onClose, onGenerated }) {
     }
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key !== "Escape" && e.key !== "Esc") return;
+      if (document.querySelector('[data-radix-popper-content-wrapper], [role="listbox"]')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      if (confirmDeleteId) {
+        setConfirmDeleteId(null);
+      } else {
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open, confirmDeleteId, onClose]);
+
   if (!open) return null;
 
   const handleCreate = async (e) => {
@@ -113,7 +131,15 @@ export default function AutomationDialog({ open, onClose, onGenerated }) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4">
+    <div
+      role="dialog"
+      aria-modal="true"
+      data-testid="automation-dialog"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+    >
       <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-200 bg-surface p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b pb-4">
           <div className="flex items-center gap-2.5">

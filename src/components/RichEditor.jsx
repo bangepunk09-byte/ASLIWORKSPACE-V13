@@ -216,6 +216,35 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
   }, [computeImgOverlay]);
 
   useEffect(() => {
+    if (!linkPopover && !imgOverlay && !linkBarOpen) return undefined;
+    const onKeyDown = (ev) => {
+      if (ev.key !== "Escape" && ev.key !== "Esc") return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      ev.stopImmediatePropagation?.();
+      if (editingPopoverLabel) {
+        setEditingPopoverLabel(false);
+        return;
+      }
+      if (linkPopover) {
+        activeAnchorRef.current = null;
+        setLinkPopover(null);
+        return;
+      }
+      if (imgOverlay) {
+        activeImgRef.current = null;
+        setImgOverlay(null);
+        return;
+      }
+      if (linkBarOpen) {
+        setLinkBarOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [linkPopover, imgOverlay, linkBarOpen, editingPopoverLabel]);
+
+  useEffect(() => {
     if (!linkPopover && !imgOverlay) return;
     const onDocPointerDown = (ev) => {
       if (popoverRef.current?.contains(ev.target)) return;
@@ -739,7 +768,7 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
             onChange={(e) => setLinkUrl(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") { e.preventDefault(); applyLink(); }
-              if (e.key === "Escape") { e.preventDefault(); setLinkBarOpen(false); }
+              if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.nativeEvent?.stopImmediatePropagation?.(); setLinkBarOpen(false); }
             }}
             placeholder="https://contoh.com/dokumen"
             autoFocus
@@ -801,6 +830,8 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
             }
             if (e.key === "Escape") {
               e.preventDefault();
+              e.stopPropagation();
+              e.nativeEvent?.stopImmediatePropagation?.();
               dismissedUrlsRef.current.add(pendingChip.url);
               pendingAnchorRef.current = null;
               setPendingChip(null);
@@ -848,6 +879,8 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
                   }
                   if (e.key === "Escape") {
                     e.preventDefault();
+                    e.stopPropagation();
+                    e.nativeEvent?.stopImmediatePropagation?.();
                     setEditingPopoverLabel(false);
                   }
                 }}

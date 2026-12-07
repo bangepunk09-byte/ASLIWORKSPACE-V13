@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { eq, like, notInArray, desc, sql } from 'drizzle-orm';
+import { eq, like, notInArray, desc, sql, lt } from 'drizzle-orm';
 import { db as pgDb } from './index.ts';
 import {
   users,
@@ -732,6 +732,18 @@ export async function getWorkspaceSnapshotFromPostgres(snapshotId: string) {
   } catch {
     markPostgresUnavailable();
     return null;
+  }
+}
+
+export async function pruneWorkspaceSnapshotsInPostgres(retentionDays = 7) {
+  if (!retentionDays || retentionDays <= 0 || !isPostgresSocketReachable()) {
+    return;
+  }
+  try {
+    const cutoff = new Date(Date.now() - retentionDays * 86400000);
+    await pgDb.delete(workspaceSnapshots).where(lt(workspaceSnapshots.createdAt, cutoff));
+  } catch {
+    markPostgresUnavailable();
   }
 }
 

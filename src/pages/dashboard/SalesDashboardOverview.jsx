@@ -90,9 +90,55 @@ export default function SalesDashboardOverview({
     return !readCachedOverview(currentUserId);
   });
   const [selectedDealId, setSelectedDealId] = useState(null);
+  const [openMoreStageKey, setOpenMoreStageKey] = useState(null);
+  const moreHoverTimerRef = useRef(null);
+  const funnelContainerRef = useRef(null);
   const lastBootstrapSalesAtRef = useRef(
     getRecentBootstrapDashboard(currentUserId)?.sales_overview ? getRecentBootstrapDashboard(currentUserId).at : 0
   );
+
+  const openMorePopover = useCallback((stageKey) => {
+    if (moreHoverTimerRef.current) {
+      clearTimeout(moreHoverTimerRef.current);
+      moreHoverTimerRef.current = null;
+    }
+    setOpenMoreStageKey(stageKey);
+  }, []);
+
+  const scheduleCloseMorePopover = useCallback(() => {
+    if (moreHoverTimerRef.current) clearTimeout(moreHoverTimerRef.current);
+    moreHoverTimerRef.current = setTimeout(() => {
+      setOpenMoreStageKey(null);
+    }, 140);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (moreHoverTimerRef.current) clearTimeout(moreHoverTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!openMoreStageKey) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape" || e.key === "Esc") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpenMoreStageKey(null);
+      }
+    };
+    const onDocDown = (e) => {
+      if (!funnelContainerRef.current?.contains(e.target)) {
+        setOpenMoreStageKey(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("mousedown", onDocDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("mousedown", onDocDown);
+    };
+  }, [openMoreStageKey]);
 
   const loadOverview = useCallback(async ({ silent = false, bypassCache = true } = {}) => {
     const cached = readCachedOverview(currentUserId);
@@ -565,7 +611,8 @@ export default function SalesDashboardOverview({
     >
       {/* Left: 10-Process List with Client Chips */}
       <div
-        className={`lg:col-span-7 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
+        ref={funnelContainerRef}
+        className={`lg:col-span-7 overflow-visible rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard}`}
       >
         <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5 mb-3">
           <div className="min-w-0">
@@ -587,6 +634,10 @@ export default function SalesDashboardOverview({
         <div className="divide-y divide-slate-100/80 dark:divide-slate-800/70">
           {computed.funnelStages.map((st) => {
             const hasDeals = st.count > 0;
+            const visibleDeals = st.deals.slice(0, 3);
+            const hiddenDeals = st.deals.slice(3);
+            const isMoreOpen = openMoreStageKey === st.key;
+            const openUpward = st.order >= 7;
             return (
               <div
                 key={st.key}
@@ -599,9 +650,9 @@ export default function SalesDashboardOverview({
                     navigate(`/sales?stage=${st.key}`);
                   }
                 }}
-                className="group flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 py-2.5 first:pt-1 last:pb-1 px-2 -mx-2 rounded-xl transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/50 cursor-pointer text-left"
+                className="group flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 py-2.5 first:pt-1.5 last:pb-1.5 px-2 -mx-2 rounded-xl transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/50 cursor-pointer text-left"
               >
-                <div className="flex items-center gap-2 sm:w-32 md:w-36 shrink-0 min-w-0">
+                <div className="flex items-center gap-2 sm:w-36 shrink-0 min-w-0">
                   <span
                     className={`h-2 w-2 rounded-full shrink-0 ${
                       hasDeals ? st.dotClass || "bg-brand" : "bg-slate-300 dark:bg-slate-600"
@@ -619,28 +670,124 @@ export default function SalesDashboardOverview({
                 <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5 pl-4 sm:pl-0">
                   {hasDeals ? (
                     <>
-                      {st.deals.slice(0, 4).map((d) => (
+                      {visibleDeals.map((d) => (
                         <button
                           key={d.id}
                           type="button"
                           title={`${d.company_name} · ${formatCompactIdr(d.deal_value)}`}
                           onClick={(e) => {
                             e.stopPropagation();
+                            setOpenMoreStageKey(null);
                             setSelectedDealId(d.id);
                           }}
-                          className="inline-flex max-w-[180px] items-center rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-ink shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-colors hover:border-brand/50 hover:text-brand cursor-pointer"
+                          className="inline-flex h-6 max-w-[155px] items-center rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 text-[11px] font-medium text-ink shadow-[0_1px_1px_rgba(15,23,42,0.03)] transition-colors hover:border-brand/50 hover:text-brand cursor-pointer"
                         >
                           <span className="truncate">{d.company_name}</span>
                         </button>
                       ))}
-                      {st.deals.length > 4 && (
-                        <span className="text-[11px] font-semibold text-sub px-1">
-                          +{st.deals.length - 4} lainnya
-                        </span>
+                      {hiddenDeals.length > 0 && (
+                        <div
+                          className="relative inline-flex"
+                          onMouseEnter={() => openMorePopover(st.key)}
+                          onMouseLeave={scheduleCloseMorePopover}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              if (isMoreOpen) {
+                                setOpenMoreStageKey(null);
+                              } else {
+                                openMorePopover(st.key);
+                              }
+                            }}
+                            aria-expanded={isMoreOpen}
+                            data-testid={`funnel-more-btn-${st.key}`}
+                            className={`inline-flex h-6 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                              isMoreOpen
+                                ? "border-brand/50 bg-brand/10 text-brand"
+                                : "border-slate-200/90 dark:border-slate-700 bg-slate-50/90 dark:bg-slate-800/80 text-sub hover:border-brand/50 hover:text-brand hover:bg-brand/5"
+                            }`}
+                          >
+                            +{hiddenDeals.length} lainnya
+                          </button>
+
+                          {isMoreOpen && (
+                            <div
+                              role="dialog"
+                              aria-label={`${st.shortLabel || st.label} · ${hiddenDeals.length} klien lainnya`}
+                              onMouseEnter={() => openMorePopover(st.key)}
+                              onMouseLeave={scheduleCloseMorePopover}
+                              onClick={(e) => e.stopPropagation()}
+                              data-testid={`funnel-more-popover-${st.key}`}
+                              className={`absolute left-0 sm:left-auto sm:right-0 z-50 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 shadow-xl shadow-slate-900/12 dark:shadow-black/50 overflow-hidden ${
+                                openUpward ? "bottom-full mb-1.5" : "top-full mt-1.5"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-800/60 px-3 py-2">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className={`h-2 w-2 rounded-full shrink-0 ${st.dotClass || "bg-brand"}`} />
+                                  <span className="truncate text-[11px] font-bold text-ink">
+                                    {st.order}. {st.shortLabel || st.label}
+                                  </span>
+                                </div>
+                                <span className="shrink-0 rounded-md bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-sub tabular-nums">
+                                  +{hiddenDeals.length} lainnya
+                                </span>
+                              </div>
+
+                              <div className="max-h-60 overflow-y-auto scroll-thin divide-y divide-slate-100 dark:divide-slate-800/80">
+                                {hiddenDeals.map((d) => (
+                                  <button
+                                    key={d.id}
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setOpenMoreStageKey(null);
+                                      setSelectedDealId(d.id);
+                                    }}
+                                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
+                                  >
+                                    <div className="min-w-0 flex-1">
+                                      <p className="truncate text-xs font-semibold text-ink">
+                                        {d.company_name}
+                                      </p>
+                                      {(d.pic_name || d.product_name) && (
+                                        <p className="truncate text-[10.5px] text-sub">
+                                          {d.pic_name || d.product_name}
+                                        </p>
+                                      )}
+                                    </div>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                      <span className="text-[11px] font-semibold text-sub tabular-nums">
+                                        {Number(d.deal_value || 0) > 0 ? formatCompactIdr(d.deal_value) : "Rp 0"}
+                                      </span>
+                                      <ChevronRight size={12} className="text-slate-400 shrink-0" />
+                                    </div>
+                                  </button>
+                                ))}
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMoreStageKey(null);
+                                  navigate(`/sales?stage=${st.key}`);
+                                }}
+                                className="flex w-full items-center justify-center gap-1 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 text-[11px] font-bold text-brand hover:bg-brand/10 transition-colors cursor-pointer"
+                              >
+                                <span>Lihat semua {st.count} klien di papan</span>
+                                <ChevronRight size={12} />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       )}
                     </>
                   ) : (
-                    <span className="text-xs text-slate-300 dark:text-slate-700 select-none">
+                    <span className="inline-flex h-6 items-center text-xs text-slate-300 dark:text-slate-700 select-none">
                       —
                     </span>
                   )}
@@ -648,7 +795,7 @@ export default function SalesDashboardOverview({
 
                 <div className="flex items-center justify-end gap-2 shrink-0 text-xs tabular-nums pl-4 sm:pl-0">
                   <span
-                    className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[11px] font-bold whitespace-nowrap ${
+                    className={`inline-flex h-6 min-w-[54px] items-center justify-center rounded-md px-1.5 text-[11px] font-bold whitespace-nowrap ${
                       hasDeals
                         ? "bg-slate-100 text-ink dark:bg-slate-800 dark:text-slate-200"
                         : "text-slate-400 dark:text-slate-600 font-medium"
@@ -657,7 +804,7 @@ export default function SalesDashboardOverview({
                     {st.count} klien
                   </span>
                   <span
-                    className={`whitespace-nowrap text-right min-w-[62px] ${
+                    className={`whitespace-nowrap text-right min-w-[66px] ${
                       hasDeals ? "font-semibold text-ink" : "text-slate-400 dark:text-slate-600"
                     }`}
                   >

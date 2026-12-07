@@ -51,7 +51,6 @@ import {
   DialogDescription,
   DialogFooter,
 } from "../../components/ui/dialog";
-import { AppSelect } from "../../components/ui/select";
 
 let BACKUP_CACHE_ROOM = null;
 let BACKUP_SUMMARY_CACHE = null;
@@ -246,6 +245,23 @@ function getWibDateParts(isoOrDate) {
     ddMmYyyy,
     hhmm: `${hour}:${minute}`,
   };
+}
+
+function isWithinLast7WibDays(snap) {
+  const nowParts = getWibDateParts(new Date());
+  const todayUtcMs = Date.UTC(Number(nowParts.year), Number(nowParts.month) - 1, Number(nowParts.day));
+  let targetUtcMs = null;
+  const rawDay = String(snap?.ddMmYyyy || "").trim();
+  const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(rawDay);
+  if (m) {
+    targetUtcMs = Date.UTC(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  } else if (snap?.createdAtIso) {
+    const parts = getWibDateParts(snap.createdAtIso);
+    targetUtcMs = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+  }
+  if (targetUtcMs === null || Number.isNaN(targetUtcMs)) return false;
+  const ageDays = Math.floor((todayUtcMs - targetUtcMs) / 86400000);
+  return ageDays < 7;
 }
 
 function formatBytes(bytes) {
@@ -456,11 +472,15 @@ export default function BackupRestorePanel() {
   const [downloading, setDownloading] = useState(false);
   const [restoring, setRestoring] = useState(false);
 
-  // Auto backup daily state (23:59 WIB)
+  // Auto backup daily state (23:59 WIB · hanya 7 hari terakhir)
   const [autoConfig, setAutoConfig] = useState(
-    () => AUTO_BACKUP_CACHE?.config || { enabled: true, schedule_time: "23:59", timezone: "Asia/Jakarta", retention_days: 30 }
+    () => AUTO_BACKUP_CACHE?.config || { enabled: true, schedule_time: "23:59", timezone: "Asia/Jakarta", retention_days: 7 }
   );
   const [autoSnapshots, setAutoSnapshots] = useState(() => AUTO_BACKUP_CACHE?.snapshots || []);
+  const visibleAutoSnapshots = useMemo(
+    () => (Array.isArray(autoSnapshots) ? autoSnapshots.filter(isWithinLast7WibDays) : []),
+    [autoSnapshots]
+  );
   const [runningAutoNow, setRunningAutoNow] = useState(false);
   const [savingAutoCfg, setSavingAutoCfg] = useState(false);
   const [loadingAutoId, setLoadingAutoId] = useState(null);
@@ -1071,7 +1091,8 @@ export default function BackupRestorePanel() {
                     </span>
                   </div>
                   <p className="text-[11px] text-sub mt-0.5">
-                    {t("backup_auto_schedule_desc", "Tersimpan otomatis tiap malam ke folder")} <span className="font-semibold text-ink">{t("backup_folder_pattern", "Tahun / Bulan / DD-MM-YYYY")}</span>.
+                    {t("backup_auto_schedule_desc_7d", "Backup jalan otomatis tiap hari pukul 23:59 WIB dan hanya menyimpan 7 hari terakhir ke folder")}{" "}
+                    <span className="font-semibold text-ink">{t("backup_folder_pattern", "Tahun / Bulan / DD-MM-YYYY")}</span>.
                   </p>
                 </div>
               </div>
@@ -1088,20 +1109,14 @@ export default function BackupRestorePanel() {
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 dark:border-slate-800/70 pt-3">
               <div className="flex flex-wrap items-center gap-2">
-                <AppSelect
-                  value={String(autoConfig.retention_days ?? 30)}
-                  disabled={savingAutoCfg}
-                  onChange={(e) => handleUpdateAutoConfig({ retention_days: Number(e.target.value) })}
-                  className="h-9 text-xs"
-                  title={t("backup_retention_title", "Batas simpan folder harian")}
-                  data-testid="auto-backup-retention-select"
+                <span
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-surface px-3 text-xs font-semibold text-ink"
+                  title={t("backup_retention_title_7d", "Hanya menyimpan backup 7 hari terakhir (otomatis terhapus setelah lewat 7 hari)")}
+                  data-testid="auto-backup-retention-badge"
                 >
-                  <option value="14">{t("backup_retain_14", "Simpan 14 Hari")}</option>
-                  <option value="30">{t("backup_retain_30", "Simpan 30 Hari")}</option>
-                  <option value="60">{t("backup_retain_60", "Simpan 60 Hari")}</option>
-                  <option value="90">{t("backup_retain_90", "Simpan 90 Hari")}</option>
-                  <option value="0">{t("backup_retain_forever", "Simpan Selamanya")}</option>
-                </AppSelect>
+                  <Clock size={13} className="text-brand shrink-0" />
+                  <span>{t("backup_retain_7", "Hanya 7 Hari Terakhir")}</span>
+                </span>
 
                 <button
                   type="button"
@@ -1131,19 +1146,24 @@ export default function BackupRestorePanel() {
             </div>
           </div>
 
-          {/* Foldering Explorer (Tahun -> Bulan -> Hari-Bulan-Tahun) */}
+          {/* Foldering Explorer (Hanya 7 Hari Terakhir · Tahun -> Bulan -> Hari-Bulan-Tahun) */}
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <p className="flex items-center gap-1.5 text-xs font-bold text-ink">
                 <HardDrive size={14} className="text-brand" />
                 <span>{t("backup_daily_archive_title", "Arsip Folder Harian")}</span>
+                <span className="rounded-full bg-surface2 px-2 py-0.5 text-[10px] font-semibold text-sub border">
+                  {t("backup_last_7_days_tag", "7 Hari Terakhir")}
+                </span>
               </p>
-              <span className="text-[11px] font-semibold text-sub">{autoSnapshots.length} {t("backup_unit_snapshot", "snapshot")}</span>
+              <span className="text-[11px] font-semibold text-sub">
+                {visibleAutoSnapshots.length} {t("backup_unit_snapshot", "snapshot")}
+              </span>
             </div>
 
             <FolderTreeExplorer
               t={t}
-              items={autoSnapshots}
+              items={visibleAutoSnapshots}
               testIdPrefix="auto-backup"
               emptyText={t("backup_daily_archive_empty", "Belum ada arsip harian. Klik 'Backup Hari Ini Sekarang' untuk membuat snapshot ke folder hari ini, atau tunggu jadwal otomatis pukul 23:59 WIB.")}
               renderItem={(snap) => {
