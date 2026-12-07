@@ -313,6 +313,9 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
     onRestore: (saved) => {
       if (saved && saved.value && typeof saved.value === "object") {
         setF((prev) => ({ ...prev, ...saved.value }));
+      } else if (!preset) {
+        const fresh = applyBoardDefaults(blank(me, defaults), boards);
+        setF(fresh);
       }
     },
   });
@@ -394,6 +397,7 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
         ? { ...next, ...savedDraft.value }
         : next;
       setF(mergedDraft);
+      setLink("");
       setMore(false);
       api.get("/boards").then((r) => {
         const list = Array.isArray(r.data) ? r.data : [];
@@ -484,10 +488,16 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
       playSound("task_create");
       clearTaskCreateDraft();
       clearDraft(taskDraftScope, { userId: me?.user_id });
+      setF(applyBoardDefaults(blank(me, defaults), boards));
+      setLink("");
+      setMore(false);
+      setBusy(false);
       onOpenChange(false);
       onCreated?.(data);
-    } catch (er) { toast.error(errMsg(er)); }
-    setBusy(false);
+    } catch (er) {
+      toast.error(errMsg(er));
+      setBusy(false);
+    }
   };
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

@@ -252,8 +252,10 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
       return;
     }
     const clean = sanitize(ref.current.innerHTML);
-    lastAppliedValueRef.current = clean;
-    onChange?.(clean);
+    if (clean !== lastAppliedValueRef.current) {
+      lastAppliedValueRef.current = clean;
+      onChange?.(clean);
+    }
     onBlur?.(clean);
   };
   const cmd = (c, v) => { ref.current.focus(); document.execCommand(c, false, v); emit(); };

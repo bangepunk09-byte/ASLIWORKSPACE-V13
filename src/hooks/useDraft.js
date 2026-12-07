@@ -117,6 +117,7 @@ export function useDraftPersistence({
   const lastSaveCompositeRef = useRef(null);
   const lastSavedDigestRef = useRef("");
   const lastBaselineDigestRef = useRef(baselineValue !== undefined ? stableSerialize(baselineValue) : "");
+  const suppressedDigestRef = useRef(null);
 
   const computedDirty = typeof isDirty === "function"
     ? Boolean(isDirty(value, baselineValue))
@@ -146,8 +147,10 @@ export function useDraftPersistence({
     }
 
     activeCompositeRef.current = compositeId;
+    suppressedDigestRef.current = null;
     lastBaselineDigestRef.current = baselineValue !== undefined ? stableSerialize(baselineValue) : "";
     if (!compositeId) {
+      lastSaveCompositeRef.current = null;
       lastSavedDigestRef.current = "";
       return;
     }
@@ -166,15 +169,23 @@ export function useDraftPersistence({
   useEffect(() => {
     return () => {
       const cur = latestRef.current;
-      if (cur.enabled && cur.scopeKey && cur.userId) {
-        flushDraft(cur.scopeKey, { userId: cur.userId });
+      if (cur.enabled && cur.scopeKey && cur.userId && cur.dirty) {
+        const curDigest = stableSerialize({ value: cur.value, meta: cur.meta || null });
+        if (suppressedDigestRef.current !== curDigest) {
+          flushDraft(cur.scopeKey, { userId: cur.userId });
+        }
       }
     };
   }, []);
 
   // Persist changes only after scope hydration has settled
   useEffect(() => {
-    if (!compositeId) return;
+    if (!compositeId) {
+      lastSaveCompositeRef.current = null;
+      lastBaselineDigestRef.current = "";
+      lastSavedDigestRef.current = "";
+      return;
+    }
     if (lastSaveCompositeRef.current !== compositeId) {
       lastSaveCompositeRef.current = compositeId;
       lastBaselineDigestRef.current = baselineValue !== undefined ? stableSerialize(baselineValue) : "";
@@ -186,17 +197,26 @@ export function useDraftPersistence({
       return;
     }
     if (!computedDirty) {
+      suppressedDigestRef.current = null;
       clearDraft(scopeKey, { userId: effectiveUserId });
       lastSavedDigestRef.current = "";
       return;
     }
     const digest = stableSerialize({ value, meta: meta || null });
+    if (suppressedDigestRef.current !== null) {
+      if (digest === suppressedDigestRef.current) return;
+      suppressedDigestRef.current = null;
+    }
     if (digest === lastSavedDigestRef.current) return;
     lastSavedDigestRef.current = digest;
     scheduleDraftWrite(scopeKey, { value, meta }, { userId: effectiveUserId, delayMs });
   }, [compositeId, scopeKey, effectiveUserId, value, meta, baselineValue, computedDirty, delayMs]);
 
   const clearCurrentDraft = useCallback(() => {
+    const cur = latestRef.current;
+    suppressedDigestRef.current = cur?.dirty
+      ? stableSerialize({ value: cur.value, meta: cur.meta || null })
+      : null;
     lastSavedDigestRef.current = "";
     if (scopeKey && effectiveUserId) {
       clearDraft(scopeKey, { userId: effectiveUserId });
@@ -210,6 +230,7 @@ export function useDraftPersistence({
       clearDraft(scopeKey, { userId: effectiveUserId });
       return;
     }
+    suppressedDigestRef.current = null;
     writeDraftNow(scopeKey, { value: cur.value, meta: cur.meta }, { userId: effectiveUserId });
   }, [enabled, scopeKey, effectiveUserId]);
 
