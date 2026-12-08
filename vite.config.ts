@@ -199,6 +199,12 @@ export default defineConfig(() => {
         '@radix-ui/react-switch',
         '@radix-ui/react-tabs',
         '@radix-ui/react-tooltip',
+        'jszip',
+        'mammoth',
+        'pdfjs-dist',
+        'xlsx',
+        'jspdf',
+        'jspdf-autotable',
       ],
     },
     resolve: {

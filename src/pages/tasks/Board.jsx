@@ -388,7 +388,7 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
         completed_at: isDone ? nowIso : null,
         deadline_compliance: nextCompliance,
         updated_at: nowIso,
-        progress: isDone ? 100 : t.progress
+        progress: isDone ? 100 : key === "signing" ? Math.max(Number(t.progress) || 0, 90) : t.progress
       });
     }
 

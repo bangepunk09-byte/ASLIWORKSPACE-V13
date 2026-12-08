@@ -1511,6 +1511,9 @@ export function AppProvider({ children }) {
             if (Array.isArray(r.data)) hydrateConversationsCache(r.data, myUid);
           }).catch(() => {});
         }
+        if (evt.type === "sales:changed") {
+          invalidateApiGetCache("/sales");
+        }
         if (
           evt.type === "tasks:changed" ||
           evt.type === "boards:changed" ||

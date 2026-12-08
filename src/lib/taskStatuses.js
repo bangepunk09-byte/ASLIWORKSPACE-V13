@@ -5,6 +5,14 @@ export const DEFAULT_TASK_STATUSES = [
   { key: "done", name: "Done", color: "#DCFCE7", is_done: true },
 ];
 
+export const DEFAULT_LEGAL_TASK_STATUSES = [
+  { key: "todo", name: "To Do", color: "#F0F4FA", is_done: false },
+  { key: "in_progress", name: "In Progress", color: "#EEF2FF", is_done: false },
+  { key: "in_review", name: "In Review", color: "#FEF3C7", is_done: false },
+  { key: "signing", name: "Signing", color: "#EDE9FE", is_done: false },
+  { key: "done", name: "Done", color: "#DCFCE7", is_done: true },
+];
+
 export function normalizeTaskStatusList(arr, fallbackToDefault = true) {
   const source = Array.isArray(arr) && arr.length > 0 ? arr : fallbackToDefault ? DEFAULT_TASK_STATUSES : [];
   const seen = new Set();
@@ -19,7 +27,7 @@ export function normalizeTaskStatusList(arr, fallbackToDefault = true) {
       item = {
         key,
         name: key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
-        color: key === "done" ? "#DCFCE7" : "#F0F4FA",
+        color: key === "done" ? "#DCFCE7" : key === "signing" ? "#EDE9FE" : "#F0F4FA",
         is_done: key === "done",
       };
     } else {
@@ -30,7 +38,7 @@ export function normalizeTaskStatusList(arr, fallbackToDefault = true) {
       item = {
         key,
         name: rawName || key.replace(/_/g, " "),
-        color: raw.color || "#F0F4FA",
+        color: raw.color || (key === "signing" ? "#EDE9FE" : "#F0F4FA"),
         is_done: Boolean(raw.is_done || key === "done"),
       };
     }
@@ -58,6 +66,9 @@ export function getDivisionTaskStatuses(ws, division) {
   if (entry && entry.list.length > 0) {
     return entry.list;
   }
+  if (String(division || "").trim().toLowerCase() === "legal") {
+    return DEFAULT_LEGAL_TASK_STATUSES;
+  }
   return normalizeTaskStatusList(ws?.task_statuses, true);
 }
 
@@ -65,6 +76,9 @@ export function getAllKnownTaskStatuses(ws) {
   const base = normalizeTaskStatusList(ws?.task_statuses, true);
   const map = new Map();
   base.forEach((s) => map.set(s.key, s));
+  DEFAULT_LEGAL_TASK_STATUSES.forEach((s) => {
+    if (!map.has(s.key)) map.set(s.key, s);
+  });
   const divMap = ws?.division_task_statuses;
   if (divMap && typeof divMap === "object") {
     Object.values(divMap).forEach((arr) => {

@@ -57,6 +57,7 @@ const CACHEABLE_GET_PREFIXES = [
   "/billing/overview",
   "/hr/overview",
   "/sales/overview",
+  "/sales/deals",
   "/sales/reminder-settings",
   "/employee-archives",
 ];
@@ -130,10 +131,13 @@ function invalidateAffectedGetCache(reqUrl = "") {
     invalidateApiGetCache("/boards");
     invalidateApiGetCache("/stats/team");
     invalidateApiGetCache("/projects");
+    invalidateApiGetCache("/sales");
     return;
   }
   if (clean.startsWith("/sales")) {
     invalidateApiGetCache("/sales");
+    invalidateApiGetCache("/tasks");
+    invalidateApiGetCache("/conversations");
     return;
   }
   if (clean.startsWith("/hr")) {

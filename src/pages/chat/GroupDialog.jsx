@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { ShieldCheck } from "lucide-react";
+import { Search, ShieldCheck, X } from "lucide-react";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Avatar } from "../../components/common";
@@ -19,8 +19,8 @@ export function MemberPicker({ open, onOpenChange, exclude = [], onPick, title, 
         <DialogHeader><DialogTitle>{resolvedTitle}</DialogTitle></DialogHeader>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("groups_member_picker_search_ph", "Cari rekan kerja…")} className="h-10 rounded-xl border bg-surface2 px-3 text-sm outline-none" />
         <div className="max-h-72 overflow-y-auto">
-          {users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant" && !exclude.includes(u.user_id) && u.name.toLowerCase().includes(q.toLowerCase())).map((u) => (
-            <label key={u.user_id} className="flex items-center gap-3 rounded-xl p-2 hover:bg-surface2"><input type="checkbox" checked={sel.includes(u.user_id)} onChange={() => setSel(sel.includes(u.user_id) ? sel.filter((x) => x !== u.user_id) : [...sel, u.user_id])} className="h-4 w-4 accent-[var(--c-accent)]" data-testid={`pick-member-${u.user_id}`} /><Avatar user={u} size={28} showStatus={false} /><span className="text-sm">{u.name}</span></label>
+          {users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant" && !exclude.includes(u.user_id) && `${u.name || ""} ${u.department || ""} ${u.job_title || ""}`.toLowerCase().includes(q.toLowerCase())).map((u) => (
+            <label key={u.user_id} className="flex items-center gap-3 rounded-xl p-2 hover:bg-surface2"><input type="checkbox" checked={sel.includes(u.user_id)} onChange={() => setSel(sel.includes(u.user_id) ? sel.filter((x) => x !== u.user_id) : [...sel, u.user_id])} className="h-4 w-4 accent-[var(--c-accent)]" data-testid={`pick-member-${u.user_id}`} /><Avatar user={u} size={28} showStatus={false} /><div className="min-w-0"><div className="truncate text-sm">{u.name}</div>{(u.department || u.job_title) && <div className="truncate text-[11px] text-sub">{[u.department, u.job_title].filter(Boolean).join(" · ")}</div>}</div></label>
           ))}
         </div>
         <button onClick={() => { onPick(sel); setSel([]); onOpenChange(false); }} disabled={!sel.length} className="btn-accent h-11 font-semibold disabled:opacity-50" data-testid="confirm-members-btn">{resolvedSubmit} {sel.length || ""}</button>
@@ -59,6 +59,15 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
   }, [group, me?.user_id]);
 
   const [f, setF] = useState(() => baselineGroupForm);
+  const [memberQuery, setMemberQuery] = useState("");
+  const [deputyQuery, setDeputyQuery] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      setMemberQuery("");
+      setDeputyQuery("");
+    }
+  }, [open]);
 
   const { clearDraft: clearGroupDraft } = useDraftPersistence({
     scopeKey: open ? (group?.id ? `group:edit:${group.id}` : "group:create") : null,
@@ -148,9 +157,27 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
   };
   const img = async (e) => { try { const up = await uploadFile(e.target.files[0]); setF({ ...f, image: up.id }); } catch (er) { toast.error(errMsg(er)); } };
   const humanUsers = users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant");
+  const eligibleInitialMembers = humanUsers.filter((u) => u.user_id !== me?.user_id);
+  const memberNeedle = memberQuery.trim().toLowerCase();
+  const filteredInitialMembers = memberNeedle
+    ? eligibleInitialMembers.filter((u) =>
+        `${u.name || ""} ${u.department || ""} ${u.job_title || ""} ${u.email || ""}`
+          .toLowerCase()
+          .includes(memberNeedle)
+      )
+    : eligibleInitialMembers;
+
   const eligibleDeputies = group
     ? humanUsers.filter((u) => u.user_id !== creatorId && (f.member_ids.includes(u.user_id) || (f.admin_ids || []).includes(u.user_id)))
     : humanUsers.filter((u) => u.user_id !== creatorId);
+  const deputyNeedle = deputyQuery.trim().toLowerCase();
+  const filteredDeputies = deputyNeedle
+    ? eligibleDeputies.filter((u) =>
+        `${u.name || ""} ${u.department || ""} ${u.job_title || ""} ${u.email || ""}`
+          .toLowerCase()
+          .includes(deputyNeedle)
+      )
+    : eligibleDeputies;
 
   const groupTypeLabels = {
     public: tr("groups_filter_public", "Publik"),
@@ -216,15 +243,51 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
         </p>
         <input value={f.location || ""} onChange={(e) => setF({ ...f, location: e.target.value })} placeholder={tr("groups_dialog_loc_ph", "Lokasi / divisi")} className="h-10 rounded-xl border bg-surface2 px-3 text-sm outline-none" data-testid="group-location-input" />
         {!group && (
-          <div className="space-y-1">
-            <span className="block text-xs font-bold text-sub">{tr("groups_dialog_initial_members", "Anggota Awal:")}</span>
-            <div className="max-h-36 overflow-y-auto rounded-xl border p-1">
-              {humanUsers.filter((u) => u.user_id !== me?.user_id).map((u) => (
-                <label key={u.user_id} className="flex items-center gap-2 rounded-lg p-1.5 text-sm hover:bg-surface2 cursor-pointer">
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-sub">{tr("groups_dialog_initial_members", "Anggota Awal:")}</span>
+              <span className="text-[11px] font-semibold text-brand tabular-nums">
+                {f.member_ids.length} dipilih
+              </span>
+            </div>
+            <div className="relative">
+              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+              <input
+                type="text"
+                value={memberQuery}
+                onChange={(e) => setMemberQuery(e.target.value)}
+                placeholder="Cari nama, divisi, atau jabatan..."
+                className="h-9 w-full rounded-xl border bg-surface2 pl-8 pr-8 text-xs text-ink placeholder:text-sub outline-none focus:border-[var(--c-accent)]"
+                data-testid="group-member-search-input"
+              />
+              {memberQuery && (
+                <button
+                  type="button"
+                  onClick={() => setMemberQuery("")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
+                  aria-label="Hapus pencarian anggota"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
+            <div className="max-h-40 overflow-y-auto rounded-xl border p-1">
+              {filteredInitialMembers.length > 0 ? filteredInitialMembers.map((u) => (
+                <label key={u.user_id} className="flex items-center gap-2.5 rounded-lg p-1.5 text-sm hover:bg-surface2 cursor-pointer">
                   <input type="checkbox" checked={f.member_ids.includes(u.user_id)} onChange={() => toggleMember(u.user_id)} className="accent-[var(--c-accent)]" data-testid={`group-member-${u.user_id}`} />
-                  <span>{u.name}</span>
+                  <Avatar user={u} size={22} showStatus={false} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm leading-tight text-ink">{u.name}</div>
+                    {(u.department || u.job_title) && (
+                      <div className="truncate text-[10.5px] text-sub">
+                        {[u.department, u.job_title].filter(Boolean).join(" · ")}
+                      </div>
+                    )}
+                  </div>
                 </label>
-              ))}
+              )) : (
+                <p className="p-3 text-center text-xs text-sub">Tidak ada rekan kerja yang cocok dengan pencarian.</p>
+              )}
             </div>
           </div>
         )}
@@ -234,8 +297,31 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
               <span className="text-xs font-bold text-sub">{tr("groups_manage_admins_title", "Admin Utama & Co-Admin Grup")}</span>
               <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-bold text-brand">{tr("groups_dialog_creator_auto", "Pembuat = Admin Otomatis")}</span>
             </div>
-            <div className="max-h-32 overflow-y-auto rounded-xl border p-1.5 space-y-1">
-              {eligibleDeputies.length > 0 ? eligibleDeputies.map((u) => (
+            {eligibleDeputies.length > 0 && (
+              <div className="relative">
+                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
+                <input
+                  type="text"
+                  value={deputyQuery}
+                  onChange={(e) => setDeputyQuery(e.target.value)}
+                  placeholder="Cari Co-Admin (nama atau divisi)..."
+                  className="h-9 w-full rounded-xl border bg-surface2 pl-8 pr-8 text-xs text-ink placeholder:text-sub outline-none focus:border-[var(--c-accent)]"
+                  data-testid="group-deputy-search-input"
+                />
+                {deputyQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setDeputyQuery("")}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
+                    aria-label="Hapus pencarian co-admin"
+                  >
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="max-h-36 overflow-y-auto rounded-xl border p-1.5 space-y-1">
+              {filteredDeputies.length > 0 ? filteredDeputies.map((u) => (
                 <label key={u.user_id} className="flex items-center justify-between gap-2 rounded-lg p-1.5 text-sm hover:bg-surface2 cursor-pointer">
                   <span className="flex items-center gap-2 min-w-0">
                     <input
@@ -245,7 +331,14 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
                       className="accent-[var(--c-accent)]"
                       data-testid={`group-deputy-${u.user_id}`}
                     />
-                    <span className="truncate">{u.name}</span>
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm text-ink">{u.name}</span>
+                      {(u.department || u.job_title) && (
+                        <span className="block truncate text-[10.5px] text-sub">
+                          {[u.department, u.job_title].filter(Boolean).join(" · ")}
+                        </span>
+                      )}
+                    </span>
                   </span>
                   {(f.admin_ids || []).includes(u.user_id) && (
                     <span className="shrink-0 rounded-full bg-amber-100 dark:bg-amber-900/40 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
@@ -253,7 +346,9 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
                     </span>
                   )}
                 </label>
-              )) : (
+              )) : eligibleDeputies.length > 0 ? (
+                <p className="p-2 text-center text-xs text-sub">Tidak ada Co-Admin yang cocok dengan pencarian.</p>
+              ) : (
                 <p className="p-2 text-xs text-sub">{tr("groups_co_admin_empty_hint", "Tambahkan anggota untuk menunjuk Co-Admin Grup.")}</p>
               )}
             </div>

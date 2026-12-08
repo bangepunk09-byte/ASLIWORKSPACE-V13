@@ -115,8 +115,10 @@ export default function SalesPipeline() {
       not_started: t("sales_compact_legal_not_started", "Belum"),
       drafting: t("sales_compact_legal_drafting", "Draf"),
       sent_to_client: t("sales_compact_legal_sent", "Terkirim"),
+      waiting_client: t("sales_compact_legal_waiting", "Menunggu"),
       review: t("sales_compact_legal_review", "Review"),
       negotiation: t("sales_compact_legal_negotiation", "Revisi"),
+      signing: t("sales_compact_legal_signing", "Signing"),
       signed: t("sales_compact_legal_signed", "TTD"),
     }),
     [t]
@@ -146,6 +148,10 @@ export default function SalesPipeline() {
       in_review: {
         label: t("tasks_status_in_review", "In Review"),
         className: "border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100",
+      },
+      signing: {
+        label: t("tasks_status_signing", "Signing"),
+        className: "border-violet-300 bg-violet-50 text-violet-700 hover:bg-violet-100",
       },
       done: {
         label: t("common_done", "Selesai"),
@@ -2024,7 +2030,9 @@ export default function SalesPipeline() {
                                   className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold leading-tight ${
                                     d.nda_status === "signed"
                                       ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                      : "border-indigo-200 bg-indigo-50 text-indigo-800"
+                                      : d.nda_status === "signing"
+                                        ? "border-violet-200 bg-violet-50 text-violet-800"
+                                        : "border-indigo-200 bg-indigo-50 text-indigo-800"
                                   }`}
                                 >
                                   <strong>{t("sales_doc_nda", "NDA")}:</strong> {compactLegalStatus[d.nda_status] || d.nda_status}{" "}
@@ -2036,7 +2044,9 @@ export default function SalesPipeline() {
                                   className={`inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold leading-tight ${
                                     d.pks_status === "signed"
                                       ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                                      : "border-purple-200 bg-purple-50 text-purple-800"
+                                      : d.pks_status === "signing"
+                                        ? "border-violet-200 bg-violet-50 text-violet-800"
+                                        : "border-purple-200 bg-purple-50 text-purple-800"
                                   }`}
                                 >
                                   <strong>{t("sales_doc_pks", "PKS")}:</strong> {compactLegalStatus[d.pks_status] || d.pks_status}{" "}
@@ -2058,7 +2068,31 @@ export default function SalesPipeline() {
                                   {d.invoice_due_date ? ` · ${formatShortDateId(d.invoice_due_date)}` : ""}
                                 </span>
                               )}
-                              {!hasNda && !hasPks && !hasInv && (
+                              {Array.isArray(d.linked_task_list) &&
+                                d.linked_task_list
+                                  .filter((lt) => lt && lt.id !== d.primary_task_id)
+                                  .slice(0, 2)
+                                  .map((lt) => {
+                                    const stKey = lt.is_done ? "done" : lt.status || "todo";
+                                    const stMeta = taskStatusChipMeta[stKey] || taskStatusChipMeta.todo;
+                                    const stText = lt.status_label || stMeta.label;
+                                    return (
+                                      <Link
+                                        key={lt.id}
+                                        to={`/tasks?task=${lt.id}`}
+                                        onClick={(e) => e.stopPropagation()}
+                                        className={`inline-flex w-fit max-w-full items-center gap-1 rounded-md border px-1.5 py-0.2 text-[10px] font-bold transition ${stMeta.className}`}
+                                        title={`${lt.board_name || "Board"}: ${lt.key} · ${stText}`}
+                                      >
+                                        <span>{lt.key}</span>
+                                        <span className="opacity-75">·</span>
+                                        <span className="truncate max-w-[110px]">
+                                          {lt.board_name ? `${lt.board_name}: ` : ""}{stText}
+                                        </span>
+                                      </Link>
+                                    );
+                                  })}
+                              {!hasNda && !hasPks && !hasInv && (!Array.isArray(d.linked_task_list) || d.linked_task_list.filter((lt) => lt && lt.id !== d.primary_task_id).length === 0) && (
                                 <span className="text-[11px] text-sub">—</span>
                               )}
                             </div>
@@ -2565,6 +2599,20 @@ export default function SalesPipeline() {
                                 </span>
                               </>
                             )}
+                            {d.nda_task_id && (
+                              <Link
+                                to={`/tasks?task=${d.nda_task_id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition ${
+                                  (taskStatusChipMeta[d.nda_task_status] || taskStatusChipMeta.todo).className
+                                }`}
+                                title={`Board Legal · ${d.nda_task_key || "Task"}`}
+                              >
+                                {d.nda_task_key || "Task"} ·{" "}
+                                {d.nda_task_status_label ||
+                                  (taskStatusChipMeta[d.nda_task_status] || taskStatusChipMeta.todo).label}
+                              </Link>
+                            )}
                           </div>
                           {d.nda_note && (
                             <p className="mt-1 max-w-[230px] truncate text-[11px] text-sub">
@@ -2590,6 +2638,20 @@ export default function SalesPipeline() {
                                   {pksPosLabel}
                                 </span>
                               </>
+                            )}
+                            {d.pks_task_id && (
+                              <Link
+                                to={`/tasks?task=${d.pks_task_id}`}
+                                onClick={(e) => e.stopPropagation()}
+                                className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-bold transition ${
+                                  (taskStatusChipMeta[d.pks_task_status] || taskStatusChipMeta.todo).className
+                                }`}
+                                title={`Board Legal · ${d.pks_task_key || "Task"}`}
+                              >
+                                {d.pks_task_key || "Task"} ·{" "}
+                                {d.pks_task_status_label ||
+                                  (taskStatusChipMeta[d.pks_task_status] || taskStatusChipMeta.todo).label}
+                              </Link>
                             )}
                           </div>
                           {d.pks_note && (

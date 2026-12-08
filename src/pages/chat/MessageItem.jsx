@@ -1,6 +1,6 @@
 import { memo, useMemo, useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Reply, Smile, Pencil, Trash2, Pin, CheckSquare, FileText, MoreHorizontal, Check, CheckCheck, StickyNote, CheckCircle2 } from "lucide-react";
+import { Reply, Smile, Pencil, Trash2, Pin, CheckSquare, FileText, MoreHorizontal, Check, CheckCheck, StickyNote, CheckCircle2, Clock, Eye, Paperclip } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../../lib/api";
 import { playSound } from "../../lib/sound";
@@ -19,7 +19,7 @@ import { StickerTile } from "./Composer";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken, normalizeExplicitLinkInput } from "../../lib/smartLinks";
 import { useDraftText } from "../../hooks/useDraft";
-import { formatDocSize, getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
+import { formatDocSize, getDocBadgeMeta, isImageFile, openDocumentPreview } from "../../lib/docPreview";
 
 const STICKY_THEMES = {
   amber: {
@@ -234,11 +234,48 @@ const StickyNoteMessageCard = memo(function StickyNoteMessageCard({ m }) {
   );
 });
 
+function parseSalesVersionScore(ver) {
+  const m = String(ver || "").trim().match(/^v?(\d+)(?:\.(\d+))?/i);
+  if (!m) return -1;
+  return Number(m[1] || 0) * 1000 + Number(m[2] || 0);
+}
+
+function pickLatestVersionAttachments(list) {
+  if (!Array.isArray(list) || list.length === 0) return [];
+  let maxScore = -1;
+  for (const a of list) {
+    const score = parseSalesVersionScore(a?.sales_version);
+    if (score > maxScore) maxScore = score;
+  }
+  if (maxScore >= 0) {
+    return list.filter((a) => parseSalesVersionScore(a?.sales_version) === maxScore);
+  }
+  return list;
+}
+
+const prefetchedDealIds = new Set();
+let salesDrawerPreloaded = false;
+function prefetchSalesDealCard(dealId) {
+  if (!salesDrawerPreloaded) {
+    salesDrawerPreloaded = true;
+    import("../sales/SalesDealDrawer").catch(() => {
+      salesDrawerPreloaded = false;
+    });
+  }
+  if (dealId && !prefetchedDealIds.has(dealId)) {
+    prefetchedDealIds.add(dealId);
+    api.get(`/sales/deals/${encodeURIComponent(dealId)}`).catch(() => {
+      prefetchedDealIds.delete(dealId);
+    });
+  }
+}
+
 const TaskPreview = memo(function TaskPreview({ m }) {
   const { userMap, me, tasks: ctxTasks = [], subscribe, t: tr } = useApp();
   const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
   const [task, setTask] = useState(m.task || {});
+  const [lightboxImg, setLightboxImg] = useState(null);
 
   useEffect(() => {
     if (m.task) setTask(m.task);
@@ -247,7 +284,17 @@ const TaskPreview = memo(function TaskPreview({ m }) {
   useEffect(() => {
     return subscribe((e) => {
       if (e.type === "tasks:changed" && e.task?.id === task.id) {
-        setTask((prev) => ({ ...(prev || {}), ...e.task }));
+        setTask((prev) => {
+          const keepFrozenAtts =
+            m.type === "approval_card" &&
+            (Array.isArray(m.shared_attachments) || (Array.isArray(prev?.attachments) && prev.attachments.length > 0));
+          return {
+            ...(prev || {}),
+            ...e.task,
+            ...(keepFrozenAtts ? { attachments: m.shared_attachments || prev?.attachments } : {}),
+            ...(m.shared_link_url ? { link_url: m.shared_link_url } : {}),
+          };
+        });
       } else if (e.type === "message:update" && e.data?.id === m.id) {
         if (e.data.task || e.data.approvals) {
           setTask((prev) => ({
@@ -258,14 +305,34 @@ const TaskPreview = memo(function TaskPreview({ m }) {
         }
       }
     });
-  }, [subscribe, task.id, m.id]);
+  }, [subscribe, task.id, m.id, m.type, m.shared_attachments, m.shared_link_url]);
 
   const liveTask = useMemo(
     () => (Array.isArray(ctxTasks) ? ctxTasks.find((x) => x && x.id === (task?.id || m.task_id)) : null),
     [ctxTasks, task?.id, m.task_id]
   );
   const t = liveTask ? { ...(task || {}), ...liveTask } : (task || {});
-  const previewHref = normalizeExplicitLinkInput(t.link_url || task?.link_url || "");
+  const previewHref = normalizeExplicitLinkInput(
+    (m.type === "approval_card" ? (m.shared_link_url || task?.link_url) : "") || t.link_url || task?.link_url || ""
+  );
+  const taskAttachments = useMemo(() => {
+    const frozenAtts = Array.isArray(m.shared_attachments) ? m.shared_attachments : null;
+    const embeddedAtts = Array.isArray(task?.attachments) ? task.attachments : [];
+    const liveAtts = Array.isArray(t.attachments) ? t.attachments : [];
+    const msgAtts = Array.isArray(m.attachments) ? m.attachments : [];
+    const raw =
+      frozenAtts !== null
+        ? frozenAtts
+        : m.type === "approval_card" && embeddedAtts.length > 0
+        ? embeddedAtts
+        : liveAtts.length > 0
+        ? liveAtts
+        : embeddedAtts.length > 0
+        ? embeddedAtts
+        : msgAtts;
+    const valid = raw.filter((a) => a && (a.id || a.url || a.name));
+    return pickLatestVersionAttachments(valid);
+  }, [m.shared_attachments, m.type, t.attachments, task?.attachments, m.attachments]);
   // Handle approvals on both t.approvals, t.approval, and m.approvals
   const approval = t.approvals || t.approval || m.approvals || {
     needed: 2,
@@ -273,14 +340,29 @@ const TaskPreview = memo(function TaskPreview({ m }) {
     status: t.status === "done" ? "approved" : "pending"
   };
   const approvedList = Array.isArray(approval.approved_by) ? approval.approved_by : [];
-  const approvedCount = approvedList.length;
-  const isApprovedFull = approvedCount >= 2 || approval.status === "approved" || t.status === "done";
-  
+  const salesSlots = approval.sales_slots && typeof approval.sales_slots === "object" ? approval.sales_slots : null;
+  const isSalesDocApproval =
+    Boolean(salesSlots) || ["legal_nda", "legal_pks", "legal", "finance"].includes(t.sales_task_kind);
+  const slot1Label = t.sales_task_kind === "finance" ? "Manager Finance" : "Manager Legal";
+  const slot2Label = "PIC Sales";
+  const slot1Done = Boolean(salesSlots?.dept_manager?.user_id);
+  const slot2Done = Boolean(salesSlots?.sales_pic?.user_id);
+  const slot1Name = salesSlots?.dept_manager?.user_name || (slot1Done ? slot1Label : "");
+  const slot2Name = salesSlots?.sales_pic?.user_name || (slot2Done ? slot2Label : "");
+
+  const approvedCount = salesSlots
+    ? (slot1Done ? 1 : 0) + (slot2Done ? 1 : 0)
+    : approvedList.length;
+  const isApprovedFull = salesSlots
+    ? Boolean(slot1Done && slot2Done) || approval.status === "approved"
+    : approvedCount >= 2 || approval.status === "approved" || t.status === "done";
+
   // 1 approval = 50%, 2 or more = 100%
-  const progressPercent = approvedCount === 0 ? 0 : approvedCount === 1 ? 50 : 100;
-  
-  const alreadyApproved = approvedList.includes(me?.user_id);
-  const can = true; // In group chat, team members can participate in approval
+  const progressPercent = isApprovedFull ? 100 : approvedCount === 1 ? 50 : 0;
+
+  const alreadyApproved = approvedList.includes(me?.user_id) ||
+    (salesSlots && (salesSlots.dept_manager?.user_id === me?.user_id || salesSlots.sales_pic?.user_id === me?.user_id));
+  const can = true; // Backend enforces exact role eligibility for Sales Legal/Finance approvals
 
   const decide = async (decision) => {
     if (busy || !t?.id) return;
@@ -300,7 +382,11 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           res.data?.approvals?.approved_by ||
           updatedTask?.approvals?.approved_by ||
           [];
-        if (updatedTask?.status === "done" || nextApproved.length >= 2) {
+        const nextSlots = res.data?.approvals?.sales_slots || updatedTask?.approvals?.sales_slots;
+        const doneNow = nextSlots
+          ? Boolean(nextSlots.dept_manager?.user_id && nextSlots.sales_pic?.user_id)
+          : updatedTask?.status === "done" || nextApproved.length >= 2;
+        if (doneNow) {
           playSound("task_done");
           toast.success(tr("chat_task_approved_done_toast", "Approval tercapai 2/2 (100%)! Tugas otomatis pindah ke Done."));
         } else {
@@ -343,9 +429,45 @@ const TaskPreview = memo(function TaskPreview({ m }) {
     }
   };
 
+  const salesDealId = t?.sales_deal_id || task?.sales_deal_id || m?.sales_deal_id || "";
+  const salesTaskKind = String(t?.sales_task_kind || task?.sales_task_kind || "").toLowerCase();
+  const salesDealTab =
+    salesTaskKind === "legal_nda" || salesTaskKind === "legal_pks" || salesTaskKind === "legal"
+      ? "legal"
+      : salesTaskKind === "finance"
+      ? "invoice"
+      : "utama";
+
+  const openDealSidebarOrTask = () => {
+    if (salesDealId) {
+      window.dispatchEvent(
+        new CustomEvent("circle:open-sales-deal", {
+          detail: {
+            dealId: salesDealId,
+            tab: salesDealTab,
+            fallbackTask: t?.id ? t : null,
+          },
+        })
+      );
+      return;
+    }
+    openInPlaceTaskDetail();
+  };
+
+  const warmDealIfApplicable = () => {
+    if (salesDealId) prefetchSalesDealCard(salesDealId);
+  };
+
   return (
     <div className="w-[min(20rem,calc(100vw-5.5rem))] sm:w-80 max-w-full rounded-2xl border border-slate-200/80 bg-surface p-3.5 sm:p-4 text-left text-ink shadow-sm" data-testid={`message-task-card-${t.id}`}>
-      <button onClick={openInPlaceTaskDetail} className="block w-full text-left group cursor-pointer">
+      <button
+        type="button"
+        onClick={openDealSidebarOrTask}
+        onMouseEnter={warmDealIfApplicable}
+        onPointerDown={warmDealIfApplicable}
+        onFocus={warmDealIfApplicable}
+        className="block w-full text-left group cursor-pointer"
+      >
         <div className="flex items-center justify-end text-sub mb-1">
           <span className="text-xs font-semibold text-slate-500">{t.number_str || `T-${t.number}`}</span>
         </div>
@@ -356,25 +478,87 @@ const TaskPreview = memo(function TaskPreview({ m }) {
         </div>
       </button>
 
-      {previewHref ? (
+      {previewHref || taskAttachments.length > 0 ? (
         <div
-          className="mt-3 pt-2.5 border-t border-border/60 flex items-center justify-between gap-2"
+          className="mt-3 pt-2.5 border-t border-border/60 space-y-1.5"
           data-testid={`task-preview-link-chip-${t.id}`}
         >
-          <span className="shrink-0 text-xs font-medium text-sub">
-            {tr("task_field_link_url", "Preview")}
-          </span>
-          <SmartLinkChip href={previewHref} autoResolve className="min-w-0 max-w-[220px]" />
+          {previewHref && (
+            <div className="flex items-center justify-between gap-2">
+              <span className="shrink-0 text-xs font-medium text-sub">
+                {tr("task_field_link_url", "Preview")}
+              </span>
+              <SmartLinkChip href={previewHref} autoResolve className="min-w-0 max-w-[220px]" />
+            </div>
+          )}
+          {taskAttachments.length > 0 && (
+            <div className="space-y-1">
+              {taskAttachments.slice(0, 4).map((att, idx) => {
+                const badge = getDocBadgeMeta(att);
+                const sizeText = formatDocSize(att.size);
+                return (
+                  <button
+                    key={att.id || att.url || `${att.name}-${idx}`}
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isImageFile(att)) {
+                        setLightboxImg({
+                          src: att.id ? fileUrl(att.id) : att.url,
+                          name: att.name || "Lampiran",
+                        });
+                      } else {
+                        openDocumentPreview(att);
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg border border-border/80 bg-surface2/50 px-2.5 py-1.5 text-left text-xs text-ink transition hover:border-brand/50 hover:bg-surface2 cursor-pointer"
+                    title={tr("chat_doc_preview_tip", "Klik untuk pratinjau dokumen")}
+                    data-testid={`task-preview-attachment-${t.id}-${idx}`}
+                  >
+                    <span
+                      className={`inline-flex items-center justify-center rounded border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}
+                    >
+                      {badge.label}
+                    </span>
+                    {(att.sales_version || m.shared_version) && (
+                      <span className="shrink-0 text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                        {att.sales_version || m.shared_version}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate font-semibold">
+                      {att.name || "Dokumen"}
+                    </span>
+                    {sizeText && (
+                      <span className="shrink-0 text-[10.5px] text-sub tabular-nums">
+                        {sizeText}
+                      </span>
+                    )}
+                    <Eye className="h-3.5 w-3.5 shrink-0 text-brand" />
+                  </button>
+                );
+              })}
+              {taskAttachments.length > 4 && (
+                <button
+                  type="button"
+                  onClick={openDealSidebarOrTask}
+                  className="text-[11px] font-semibold text-brand hover:underline cursor-pointer"
+                >
+                  +{taskAttachments.length - 4} dokumen lainnya di detail
+                </button>
+              )}
+            </div>
+          )}
         </div>
       ) : (
-        <div className="mt-2.5 flex items-center justify-between gap-2 text-[11px] text-sub">
-          <span>{tr("task_field_link_url", "Preview")}</span>
+        <div className="mt-3 pt-2.5 border-t border-border/60 flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-sub">{tr("task_field_link_url", "Preview")}</span>
           <button
             type="button"
-            onClick={openInPlaceTaskDetail}
-            className="font-semibold text-brand hover:underline cursor-pointer"
+            onClick={openDealSidebarOrTask}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface2/50 px-2.5 py-1 text-[11px] font-semibold text-ink transition hover:border-brand/50 hover:text-brand cursor-pointer"
           >
-            {tr("chat_task_open_detail_link", "Tambah di detail")}
+            <Paperclip className="h-3 w-3 text-brand" />
+            <span>Preview Dokumen</span>
           </button>
         </div>
       )}
@@ -398,10 +582,40 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           />
         </div>
 
-        {approvedList.length > 0 && (
-          <p className="mt-2 text-[11px] text-slate-500">
-            {tr("chat_task_approved_suffix", "Approved")}: <b className="text-ink">{approvedList.map((uid) => userMap[uid]?.name?.split(" ")[0] || uid).join(", ")}</b>
-          </p>
+        {isSalesDocApproval ? (
+          <div className="mt-2 space-y-1">
+            {[
+              { key: "dept_manager", label: slot1Label, done: slot1Done, byName: slot1Name },
+              { key: "sales_pic", label: slot2Label, done: slot2Done, byName: slot2Name },
+            ].map((slot) => (
+              <div
+                key={slot.key}
+                className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] ${
+                  slot.done
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-700"
+                    : "border-dashed border-border bg-surface2/50 text-sub"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1 font-bold truncate">
+                  {slot.done ? (
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600" />
+                  ) : (
+                    <Clock className="h-3 w-3 shrink-0 opacity-70" />
+                  )}
+                  <span className="truncate">{slot.label}</span>
+                </span>
+                <span className="truncate font-semibold max-w-[110px]">
+                  {slot.done ? slot.byName?.split(" ")[0] || "Approved" : "Menunggu"}
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          approvedList.length > 0 && (
+            <p className="mt-2 text-[11px] text-slate-500">
+              {tr("chat_task_approved_suffix", "Approved")}: <b className="text-ink">{approvedList.map((uid) => userMap[uid]?.name?.split(" ")[0] || uid).join(", ")}</b>
+            </p>
+          )
         )}
       </div>
 
@@ -451,6 +665,7 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           )}
         </div>
       )}
+      <ImageLightbox image={lightboxImg} onClose={() => setLightboxImg(null)} />
     </div>
   );
 });

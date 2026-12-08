@@ -501,9 +501,7 @@ export function createDivisionScopedDb(
   );
   let scopedSalesDeals: any[] = [];
   if (scope.salesAccessMode === "sales") {
-    scopedSalesDeals = allSalesDeals.filter(
-      (d: any) => d && (!d.sales_owner_id || allowedUserIds.has(String(d.sales_owner_id)) || d.sales_owner_id === scope.userId)
-    );
+    scopedSalesDeals = allSalesDeals;
   }
 
   const scopedDb: Record<string, any> = {

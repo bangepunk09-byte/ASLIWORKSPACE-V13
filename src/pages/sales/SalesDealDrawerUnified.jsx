@@ -1,0 +1,1922 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  RefreshCw,
+  CheckCircle2,
+  MessageCircle,
+  Mail,
+  Send,
+  ListTodo,
+  ArrowUpRight,
+  History,
+  Link2,
+  Clock,
+  Users,
+  Search,
+  Check,
+  ExternalLink,
+  X,
+  Paperclip,
+  FileText,
+  Lock,
+  MessageSquare,
+  Share2,
+  Download,
+  RotateCcw,
+  Reply,
+  Unlink,
+  ChevronDown,
+  ChevronUp,
+  Edit3,
+} from "lucide-react";
+import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import { useApp } from "../../context/AppContext";
+import { api, fileUrl } from "../../lib/api";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "../../components/ui/dialog";
+import { AppSelect } from "../../components/ui/select";
+import { Avatar } from "../../components/common";
+import SmartLinkChip from "../../components/SmartLinkChip";
+import { normalizeExplicitLinkInput, normalizeSafeHttpUrl } from "../../lib/smartLinks";
+import { isPreviewableDocument, openDocumentPreview } from "../../lib/docPreview";
+import {
+  googleGmailOAuthSignIn,
+  getGmailAccessToken,
+  clearGmailAuth,
+  getConnectedGmailEmail,
+} from "../../lib/auth";
+import {
+  buildSalesDocumentCopy,
+  buildSalesDocumentWhatsAppUrl,
+  buildSalesDocumentMailtoUrl,
+} from "../../lib/salesUtils";
+import { ReviewFeedbackComposer, formatFeedbackTimestamp } from "./ReviewFeedbackComposer";
+
+function isEscalationLeaderUser(u) {
+  if (!u || u.is_bot || u.role === "assistant" || u.status === "deleted") return false;
+  const salesRole = String(u.sales_team_role || "").toLowerCase();
+  if (salesRole === "atasan" || salesRole === "atasan_sales") return true;
+  const role = String(u.role || "").toLowerCase();
+  if (
+    [
+      "super_admin",
+      "owner",
+      "admin",
+      "workspace_admin",
+      "manager",
+      "department_manager",
+      "project_manager",
+      "head",
+      "lead",
+      "director",
+      "vp",
+      "cxo",
+    ].includes(role)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const inpCls =
+  "h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink outline-none transition focus:border-brand";
+const selCls = "w-full text-xs font-semibold";
+const areaCls =
+  "w-full rounded-xl border border-border bg-surface p-3 text-xs text-ink outline-none transition focus:border-brand";
+const dateCls = "w-full";
+
+function resolveAbsoluteDocHref(att) {
+  if (!att) return "";
+  const rawUrl = String(att.url || att.link_url || "").trim();
+  if (!rawUrl) return "";
+  if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
+  return fileUrl(rawUrl);
+}
+
+function formatFileBytes(bytes) {
+  const num = Number(bytes);
+  if (!num || Number.isNaN(num)) return "";
+  if (num < 1024) return `${num} B`;
+  if (num < 1024 * 1024) return `${(num / 1024).toFixed(1)} KB`;
+  return `${(num / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function evaluateSalesDocApproval(deal, target, linkedTask, db) {
+  const isInvoice = target === "invoice";
+  const slot1Label = isInvoice ? "Finance Manager" : "Legal Manager";
+  const slot2Label = "PIC Sales";
+
+  let slot1Approved = false;
+  let slot1By = null;
+  let slot1ByName = null;
+  let slot1At = null;
+
+  let slot2Approved = false;
+  let slot2By = null;
+  let slot2ByName = null;
+  let slot2At = null;
+
+  const serverApp = deal?.[`${target}_approval`] || linkedTask?.approvals || linkedTask?.approval || null;
+  if (serverApp && typeof serverApp === "object") {
+    const slots = serverApp.sales_slots || serverApp.slots || {};
+    const s1 = slots.dept_manager || slots.slot1 || null;
+    const s2 = slots.sales_pic || slots.slot2 || null;
+
+    if (s1 && (s1.approved || s1.user_id || s1.approved_at)) {
+      slot1Approved = true;
+      slot1By = s1.user_id || s1.approved_by || null;
+      slot1ByName = s1.user_name || s1.name || "Manager";
+      slot1At = s1.approved_at || s1.at || null;
+    }
+    if (s2 && (s2.approved || s2.user_id || s2.approved_at)) {
+      slot2Approved = true;
+      slot2By = s2.user_id || s2.approved_by || null;
+      slot2ByName = s2.user_name || s2.name || "Sales PIC";
+      slot2At = s2.approved_at || s2.at || null;
+    }
+
+    if (!slot1Approved && Array.isArray(serverApp.approved_by)) {
+      const foundMgr = serverApp.approved_by.find((u) => {
+        const r = String(u.role || u.bucket || "").toLowerCase();
+        return r.includes("manager") || r.includes("legal") || r.includes("finance") || r.includes("admin");
+      });
+      if (foundMgr) {
+        slot1Approved = true;
+        slot1By = foundMgr.user_id;
+        slot1ByName = foundMgr.name;
+        slot1At = foundMgr.approved_at;
+      }
+    }
+  }
+
+  const dealDocObj = deal && typeof deal === "object" ? deal[target] || deal[`${target}_doc`] || {} : {};
+  if (dealDocObj.approved_by_manager || dealDocObj.slot1_approved) {
+    slot1Approved = true;
+    slot1By = dealDocObj.slot1_by || slot1By;
+    slot1ByName = dealDocObj.slot1_by_name || slot1ByName;
+  }
+  if (dealDocObj.approved_by_sales || dealDocObj.slot2_approved) {
+    slot2Approved = true;
+    slot2By = dealDocObj.slot2_by || slot2By;
+    slot2ByName = dealDocObj.slot2_by_name || slot2ByName;
+  }
+
+  const count = (slot1Approved ? 1 : 0) + (slot2Approved ? 1 : 0);
+  const isFullyApproved = count >= 2;
+
+  return {
+    target,
+    needed: 2,
+    slot1_label: slot1Label,
+    slot1_approved: slot1Approved,
+    slot1_by: slot1By,
+    slot1_by_name: slot1ByName,
+    slot1_at: slot1At,
+    slot2_label: slot2Label,
+    slot2_approved: slot2Approved,
+    slot2_by: slot2By,
+    slot2_by_name: slot2ByName,
+    slot2_at: slot2At,
+    count,
+    status: isFullyApproved ? "approved" : count === 1 ? "partial" : serverApp?.status || "pending",
+    is_fully_approved: isFullyApproved,
+  };
+}
+
+function DocApprovalStatusPanel({ approval, docLabel, onApprove, onRevisionRequest, approving = false, canApprove = true, blockReason = "" }) {
+  const [showRevisionInput, setShowRevisionInput] = useState(false);
+  const [revisionNote, setRevisionNote] = useState("");
+  if (!approval) return null;
+  const pct = approval.is_fully_approved ? 100 : approval.count === 1 ? 50 : 0;
+
+  return (
+    <div className="border-t border-border/70 pt-3.5 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          {approval.is_fully_approved ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+          ) : (
+            <Lock className="h-4 w-4 shrink-0 text-amber-600" />
+          )}
+          <span className="text-xs font-bold text-ink truncate">
+            Approval 2 Pihak ({docLabel})
+          </span>
+          <span
+            className={`text-[11px] font-semibold tabular-nums ${
+              approval.is_fully_approved
+                ? "text-emerald-600 dark:text-emerald-400"
+                : approval.count === 1
+                ? "text-amber-600 dark:text-amber-400"
+                : "text-sub"
+            }`}
+          >
+            · {approval.is_fully_approved ? "2/2 Approved · Siap Kirim" : `${approval.count}/2 Approved`}
+          </span>
+        </div>
+
+        {!approval.is_fully_approved && (
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={approving || !canApprove}
+              onClick={() => onApprove?.("")}
+              className="inline-flex h-7 items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-bold text-white shadow-2xs transition hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+              title={blockReason || "Berikan persetujuan Anda"}
+            >
+              <Check className="h-3 w-3 shrink-0" />
+              <span>{approving ? "Menyetujui..." : "Approve"}</span>
+            </button>
+            <button
+              type="button"
+              disabled={approving}
+              onClick={() => setShowRevisionInput((v) => !v)}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              <span>Revisi</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface2">
+        <div
+          className={`h-full transition-all duration-300 ${
+            approval.is_fully_approved ? "bg-emerald-500" : "bg-amber-500"
+          }`}
+          style={{ width: `${pct}%` }}
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-x-4 gap-y-1.5 sm:grid-cols-2 text-xs">
+        {[
+          {
+            key: "slot1",
+            label: approval.slot1_label,
+            done: approval.slot1_approved,
+            byName: approval.slot1_by_name,
+          },
+          {
+            key: "slot2",
+            label: approval.slot2_label,
+            done: approval.slot2_approved,
+            byName: approval.slot2_by_name,
+          },
+        ].map((slot) => (
+          <div key={slot.key} className="flex items-center gap-1.5 min-w-0">
+            {slot.done ? (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            ) : (
+              <Clock className="h-3.5 w-3.5 shrink-0 text-sub/70" />
+            )}
+            <span className="font-semibold text-ink truncate">{slot.label}:</span>
+            <span
+              className={`truncate ${
+                slot.done
+                  ? "font-semibold text-emerald-700 dark:text-emerald-400"
+                  : "text-sub"
+              }`}
+            >
+              {slot.done ? slot.byName || "Approved" : "Menunggu"}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {showRevisionInput && (
+        <div className="flex items-center gap-2 pt-1">
+          <input
+            type="text"
+            value={revisionNote}
+            onChange={(e) => setRevisionNote(e.target.value)}
+            placeholder="Tulis catatan revisi singkat..."
+            className="h-8 flex-1 rounded-lg border border-amber-300 bg-surface px-2.5 text-xs text-ink outline-none focus:border-brand"
+          />
+          <button
+            type="button"
+            disabled={approving || !revisionNote.trim()}
+            onClick={() => {
+              onRevisionRequest?.(revisionNote.trim());
+              setRevisionNote("");
+              setShowRevisionInput(false);
+            }}
+            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-3 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+          >
+            Kirim Revisi
+          </button>
+        </div>
+      )}
+
+      {!approval.is_fully_approved && blockReason && !showRevisionInput && (
+        <p className="text-[11px] text-sub">{blockReason}</p>
+      )}
+    </div>
+  );
+}
+
+function DocShareApprovalPicker({
+  open,
+  target,
+  docLabel,
+  groups = [],
+  loadingGroups = false,
+  users = [],
+  me,
+  sending = false,
+  onSelectGroup,
+  onSelectUser,
+  onClose,
+}) {
+  const [tab, setTab] = useState("group");
+  const [search, setSearch] = useState("");
+
+  useEffect(() => {
+    if (open) {
+      setTab("group");
+      setSearch("");
+    }
+  }, [open, target]);
+
+  const officialCollabGroupId =
+    target === "invoice" ? "group_private_salesxfinance" : "group_private_salesxlegal";
+  const officialCollabName = target === "invoice" ? "salesxfinance" : "salesxlegal";
+
+  const sortedFilteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = (Array.isArray(groups) ? groups : []).filter((g) => {
+      if (!g || !g.id) return false;
+      if (!q) return true;
+      return String(g.name || "").toLowerCase().includes(q);
+    });
+    return [...list].sort((a, b) => {
+      const aOfficial =
+        a.id === officialCollabGroupId ||
+        String(a.name || "").trim().toLowerCase() === officialCollabName;
+      const bOfficial =
+        b.id === officialCollabGroupId ||
+        String(b.name || "").trim().toLowerCase() === officialCollabName;
+      if (aOfficial && !bOfficial) return -1;
+      if (!aOfficial && bOfficial) return 1;
+      return String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" });
+    });
+  }, [groups, search, officialCollabGroupId, officialCollabName]);
+
+  const filteredUsers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (Array.isArray(users) ? users : []).filter((u) => {
+      if (!u || u.user_id === me?.user_id || u.is_bot) return false;
+      if (!q) return true;
+      return (
+        String(u.name || "").toLowerCase().includes(q) ||
+        String(u.department || "").toLowerCase().includes(q) ||
+        String(u.job_title || "").toLowerCase().includes(q)
+      );
+    });
+  }, [users, search, me?.user_id]);
+
+  return (
+    <div className="border-t border-border/70 pt-3.5 space-y-2.5 animate-fadeIn">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Share2 className="h-3.5 w-3.5 text-brand" />
+          <p className="text-xs font-bold text-ink">
+            Kirim Approval {docLabel} ke Group / Rekan
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onClose}
+          className="inline-flex h-6 w-6 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <div className="flex items-center gap-1 rounded-lg bg-surface2/60 p-1">
+        <button
+          type="button"
+          onClick={() => setTab("group")}
+          className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition ${
+            tab === "group" ? "bg-surface text-brand shadow-2xs" : "text-sub hover:text-ink"
+          }`}
+        >
+          Pilih Group Privat / Divisi
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("user")}
+          className={`flex-1 rounded-md py-1 text-center text-xs font-bold transition ${
+            tab === "user" ? "bg-surface text-brand shadow-2xs" : "text-sub hover:text-ink"
+          }`}
+        >
+          Cari Rekan / PIC
+        </button>
+      </div>
+
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={tab === "group" ? "Cari nama group..." : "Cari nama rekan atau jabatan..."}
+          className="h-8 w-full rounded-lg border border-border bg-surface pl-8 pr-2.5 text-xs text-ink outline-none focus:border-brand"
+        />
+      </div>
+
+      {tab === "group" ? (
+        loadingGroups ? (
+          <p className="py-3 text-center text-xs text-sub">Memuat daftar group...</p>
+        ) : sortedFilteredGroups.length === 0 ? (
+          <p className="py-3 text-center text-xs text-sub">Tidak ada group yang cocok.</p>
+        ) : (
+          <div className="max-h-48 divide-y divide-border/60 overflow-y-auto">
+            {sortedFilteredGroups.map((g) => {
+              const isOfficial =
+                g.id === officialCollabGroupId ||
+                String(g.name || "").trim().toLowerCase() === officialCollabName;
+              return (
+                <button
+                  key={g.id}
+                  type="button"
+                  disabled={sending}
+                  onClick={() => onSelectGroup?.(g.id)}
+                  className="flex w-full items-center justify-between gap-2 px-1.5 py-2 text-left text-xs font-semibold text-ink transition hover:bg-surface2/60 cursor-pointer"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Users className="h-3.5 w-3.5 shrink-0 text-brand" />
+                    <span className="truncate">{g.name}</span>
+                  </div>
+                  {isOfficial && (
+                    <span className="shrink-0 text-[10px] font-bold text-brand">
+                      Resmi
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )
+      ) : filteredUsers.length === 0 ? (
+        <p className="py-2 text-xs text-sub">Tidak ada rekan yang cocok.</p>
+      ) : (
+        <div className="grid max-h-44 gap-1 overflow-y-auto sm:grid-cols-2">
+          {filteredUsers.map((u) => (
+            <button
+              key={u.user_id}
+              type="button"
+              disabled={sending}
+              onClick={() => onSelectUser?.(u.user_id)}
+              className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs font-semibold transition hover:bg-surface2/70 disabled:opacity-50 cursor-pointer"
+            >
+              <Avatar user={u} size={24} showStatus={false} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-ink">{u.name}</p>
+                {(u.department || u.job_title) && (
+                  <p className="truncate text-[10.5px] font-normal text-sub">
+                    {u.department || u.job_title}
+                  </p>
+                )}
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function formatGmailAuthError(err, fallback = "Gagal terhubung ke akun Gmail.") {
+  const code = String(err?.code || "");
+  if (code === "auth/popup-closed-by-user") return "Popup login Gmail ditutup sebelum selesai.";
+  if (code === "auth/popup-blocked") return "Popup login Gmail diblokir browser. Izinkan popup lalu coba lagi.";
+  return err?.response?.data?.detail || err?.message || fallback;
+}
+
+async function ensureSalesGmailToken(forcePrompt = false) {
+  if (!forcePrompt) {
+    const existing = await getGmailAccessToken();
+    if (existing) {
+      return { token: existing, email: getConnectedGmailEmail() || "" };
+    }
+  }
+  if (forcePrompt) {
+    clearGmailAuth();
+  }
+  const authRes = await googleGmailOAuthSignIn();
+  if (!authRes?.accessToken) {
+    throw new Error("Token akses Gmail tidak diperoleh. Pastikan izin membaca & mengirim Gmail disetujui.");
+  }
+  return {
+    token: authRes.accessToken,
+    email: authRes.email || getConnectedGmailEmail() || "",
+  };
+}
+
+function GmailThreadPickerBox({
+  dealId,
+  defaultQuery = "",
+  linkedThreadId = "",
+  onPickThread,
+  picking = false,
+  onClose,
+}) {
+  const [query, setQuery] = useState(defaultQuery || "");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [threads, setThreads] = useState([]);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [accountEmail, setAccountEmail] = useState(() => getConnectedGmailEmail() || "");
+
+  useEffect(() => {
+    setQuery((prev) => prev || defaultQuery || "");
+  }, [defaultQuery]);
+
+  const loadThreads = async (searchText, forcePrompt = false) => {
+    if (!dealId) return;
+    setLoading(true);
+    setError("");
+    try {
+      let authInfo = await ensureSalesGmailToken(forcePrompt);
+      if (authInfo.email) setAccountEmail(authInfo.email);
+
+      const postSearch = async (token) =>
+        api.post(`/sales/deals/${dealId}/gmail/threads`, {
+          gmail_access_token: token,
+          query: String(searchText ?? query).trim(),
+          max_results: 12,
+        });
+
+      let resp;
+      try {
+        resp = await postSearch(authInfo.token);
+      } catch (err) {
+        const status = err?.response?.status;
+        const expired = Boolean(err?.response?.data?.gmail_auth_expired);
+        if ((status === 401 || status === 403 || expired) && !forcePrompt) {
+          authInfo = await ensureSalesGmailToken(true);
+          if (authInfo.email) setAccountEmail(authInfo.email);
+          resp = await postSearch(authInfo.token);
+        } else {
+          throw err;
+        }
+      }
+
+      const data = resp?.data || {};
+      if (data.account_email) setAccountEmail(data.account_email);
+      setThreads(Array.isArray(data.threads) ? data.threads : []);
+      setHasLoaded(true);
+    } catch (err) {
+      setError(formatGmailAuthError(err, "Gagal memuat daftar thread Gmail."));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const existingToken = await getGmailAccessToken();
+      if (existingToken && !cancelled && !hasLoaded && dealId) {
+        loadThreads(defaultQuery || "", false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [dealId]);
+
+  return (
+    <div className="space-y-2.5 rounded-xl border border-sky-200/80 bg-surface p-3 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="min-w-0">
+          <p className="text-xs font-extrabold text-ink">Pilih Thread Email Awal (Gmail)</p>
+          <p className="text-[11px] text-sub">
+            {accountEmail
+              ? `Akun terhubung: ${accountEmail}`
+              : "Hubungkan Gmail untuk mencari riwayat email approach klien"}
+          </p>
+        </div>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                loadThreads(query, false);
+              }
+            }}
+            placeholder="Cari email klien, nama PT, atau subjek..."
+            className="h-8 w-full rounded-lg border border-border bg-surface2/40 pl-8 pr-2.5 text-xs text-ink outline-none focus:border-brand"
+          />
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => loadThreads(query, false)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-sky-600 px-3 text-[11px] font-bold text-white shadow-2xs transition hover:bg-sky-700 disabled:opacity-55 cursor-pointer"
+          >
+            <RefreshCw className={`h-3 w-3 shrink-0 ${loading ? "animate-spin" : ""}`} />
+            <span>
+              {loading
+                ? "Memuat..."
+                : hasLoaded
+                ? "Cari Thread"
+                : accountEmail
+                ? "Muat Thread"
+                : "Hubungkan & Cari"}
+            </span>
+          </button>
+          {accountEmail && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => loadThreads(query, true)}
+              title="Ganti akun Gmail"
+              className="inline-flex h-8 items-center rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer"
+            >
+              Ganti Akun
+            </button>
+          )}
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-medium text-rose-700">
+          {error}
+        </div>
+      )}
+
+      {hasLoaded && threads.length === 0 && !loading && !error && (
+        <div className="rounded-lg border border-dashed border-border bg-surface2/40 px-3 py-3 text-center text-[11px] text-sub">
+          Tidak ditemukan thread Gmail untuk kata kunci{" "}
+          <span className="font-bold text-ink">{query || "(kosong)"}</span>. Coba ubah kata kunci atau kosongkan untuk melihat email terbaru.
+        </div>
+      )}
+
+      {threads.length > 0 && (
+        <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+          {threads.map((th) => {
+            const isSelected = Boolean(linkedThreadId && linkedThreadId === th.thread_id);
+            const recentMsgs = Array.isArray(th.messages) ? th.messages.slice(-2) : [];
+            return (
+              <div
+                key={th.thread_id}
+                className={`rounded-xl border p-2.5 transition ${
+                  isSelected
+                    ? "border-sky-400 bg-sky-50/70"
+                    : "border-border bg-surface2/30 hover:border-sky-300"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-xs font-bold text-ink">
+                        {th.subject || "(Tanpa Subjek)"}
+                      </p>
+                      <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+                        {th.message_count || 1} email
+                      </span>
+                    </div>
+                    <p className="truncate text-[11px] text-sub">
+                      {th.from || th.to || "-"}
+                      {th.last_message_date ? ` · ${th.last_message_date}` : ""}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={picking}
+                    onClick={() => onPickThread?.({ ...th, account_email: accountEmail })}
+                    className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition cursor-pointer ${
+                      isSelected
+                        ? "bg-sky-600 text-white"
+                        : "border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"
+                    }`}
+                  >
+                    {isSelected ? <Check className="h-3 w-3" /> : <Reply className="h-3 w-3" />}
+                    <span>{isSelected ? "Terpilih" : "Pilih Thread"}</span>
+                  </button>
+                </div>
+                {recentMsgs.length > 0 ? (
+                  <div className="mt-1.5 space-y-1 border-t border-border/60 pt-1.5">
+                    {recentMsgs.map((m, idx) => (
+                      <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
+                        <span className="font-semibold text-ink/80">
+                          {String(m.from || "").replace(/<[^>]+>/g, "").trim() || "Email"}:
+                        </span>{" "}
+                        {m.snippet || "(Tanpa pratinjau)"}
+                      </p>
+                    ))}
+                  </div>
+                ) : th.snippet ? (
+                  <p className="mt-1 truncate text-[10.5px] text-sub">{th.snippet}</p>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpdated }) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const handleLink = async (th) => {
+    if (!dealId || !th?.thread_id) return;
+    setSaving(true);
+    try {
+      const { data } = await api.post(`/sales/deals/${dealId}/email-thread/link`, th);
+      setPickerOpen(false);
+      onUpdated?.(data?.deal || null, data?.email_thread || th);
+      toast.success(`Thread "${th.subject || "Email"}" ditautkan ke deal.`);
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal menautkan thread Gmail.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleUnlink = async () => {
+    if (!dealId) return;
+    setSaving(true);
+    try {
+      const { data } = await api.delete(`/sales/deals/${dealId}/email-thread`);
+      onUpdated?.(data?.deal || null, null);
+      toast.success("Tautan thread Gmail dilepas dari deal.");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || err?.message || "Gagal melepas tautan thread.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="sm:col-span-2 rounded-xl border border-border bg-surface px-3.5 py-3 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700 border border-sky-200">
+            <Reply className="h-3.5 w-3.5" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-ink">
+              Thread Email Awal Klien (Gmail)
+            </p>
+            <p className="text-[11px] text-sub">
+              {linkedThread?.thread_id
+                ? "Pengiriman NDA, PKS & Invoice via Email akan membalas thread ini agar history menyambung."
+                : "Tautkan thread approach awal sales supaya pengiriman NDA, PKS & Invoice bisa langsung reply."}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            disabled={saving}
+            onClick={() => setPickerOpen((v) => !v)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+          >
+            <Mail className="h-3.5 w-3.5 shrink-0" />
+            <span>{linkedThread?.thread_id ? "Ganti Thread" : "Tautkan Thread Gmail"}</span>
+          </button>
+          {linkedThread?.thread_id && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={handleUnlink}
+              title="Lepas tautan thread"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
+            >
+              <Unlink className="h-3 w-3 shrink-0" />
+              <span>Putus</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {linkedThread?.thread_id && (
+        <div className="rounded-lg border border-sky-200/70 bg-sky-50/40 px-3 py-2 text-xs space-y-1">
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            <span className="font-bold text-ink truncate">
+              {linkedThread.subject || "(Tanpa Subjek)"}
+            </span>
+            <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+              {linkedThread.message_count || 1} email dalam thread
+            </span>
+          </div>
+          {(linkedThread.from || linkedThread.last_message_date) && (
+            <p className="truncate text-[11px] text-sub">
+              {linkedThread.from || "-"}
+              {linkedThread.last_message_date ? ` · ${linkedThread.last_message_date}` : ""}
+            </p>
+          )}
+          {Array.isArray(linkedThread.messages) && linkedThread.messages.length > 0 ? (
+            <div className="space-y-0.5 border-t border-sky-200/60 pt-1">
+              {linkedThread.messages.slice(-2).map((m, idx) => (
+                <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
+                  <span className="font-semibold text-ink/80">
+                    {String(m.from || "").replace(/<[^>]+>/g, "").trim() || "Email"}:
+                  </span>{" "}
+                  {m.snippet || "(Tanpa pratinjau)"}
+                </p>
+              ))}
+            </div>
+          ) : linkedThread.snippet ? (
+            <p className="truncate text-[10.5px] text-sub">{linkedThread.snippet}</p>
+          ) : null}
+        </div>
+      )}
+
+      {pickerOpen && (
+        <GmailThreadPickerBox
+          dealId={dealId}
+          defaultQuery={defaultQuery}
+          linkedThreadId={linkedThread?.thread_id || ""}
+          picking={saving}
+          onPickThread={handleLink}
+          onClose={() => setPickerOpen(false)}
+        />
+      )}
+    </div>
+  );
+}
+
+function SalesGmailSendModal({
+  open,
+  target,
+  deal,
+  form,
+  linkedThread,
+  attachments = [],
+  docUrl = "",
+  mailDocUrl = "",
+  senderName = "Tim ASLI RI",
+  onClose,
+  onSent,
+  onMailtoFallback,
+}) {
+  const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+  const draftVersion =
+    target === "nda"
+      ? form?.nda_draft_version
+      : target === "pks"
+      ? form?.pks_draft_version
+      : "";
+  const fileAttachments = useMemo(
+    () => (Array.isArray(attachments) ? attachments.filter((a) => a && a.id) : []),
+    [attachments]
+  );
+
+  const [selectedThread, setSelectedThread] = useState(null);
+  const [replyInThread, setReplyInThread] = useState(false);
+  const [showThreadPicker, setShowThreadPicker] = useState(false);
+  const [toEmail, setToEmail] = useState("");
+  const [ccEmail, setCcEmail] = useState("");
+  const [subject, setSubject] = useState("");
+  const [bodyText, setBodyText] = useState("");
+  const [selectedAttIds, setSelectedAttIds] = useState([]);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!open || !target) return;
+    const baseCopy = buildSalesDocumentCopy(
+      { ...(deal || {}), ...(form || {}) },
+      { docLabel, draftVersion, docUrl, senderName }
+    );
+    const hasLinked = Boolean(linkedThread?.thread_id);
+    setSelectedThread(hasLinked ? linkedThread : null);
+    setReplyInThread(hasLinked);
+    setShowThreadPicker(false);
+    setToEmail(String(form?.client_pic_email || "").trim());
+    setCcEmail("");
+    if (hasLinked && linkedThread?.subject) {
+      const cleanSubj = String(linkedThread.subject).replace(/^re:\s*/i, "").trim();
+      setSubject(cleanSubj ? `Re: ${cleanSubj}` : baseCopy.subject);
+    } else {
+      setSubject(baseCopy.subject);
+    }
+    setBodyText(baseCopy.message);
+    setSelectedAttIds(fileAttachments.map((a) => String(a.id)));
+    setError("");
+  }, [open, target]);
+
+  const handleToggleReplyMode = (nextReply) => {
+    setReplyInThread(nextReply);
+    if (nextReply && selectedThread?.subject) {
+      const cleanSubj = String(selectedThread.subject).replace(/^re:\s*/i, "").trim();
+      if (cleanSubj) setSubject(`Re: ${cleanSubj}`);
+    } else if (!nextReply) {
+      const baseCopy = buildSalesDocumentCopy(
+        { ...(deal || {}), ...(form || {}) },
+        { docLabel, draftVersion, docUrl, senderName }
+      );
+      setSubject(baseCopy.subject);
+    }
+  };
+
+  const handlePickThreadInModal = (th) => {
+    setSelectedThread(th);
+    setReplyInThread(true);
+    setShowThreadPicker(false);
+    if (th?.subject) {
+      const cleanSubj = String(th.subject).replace(/^re:\s*/i, "").trim();
+      if (cleanSubj) setSubject(`Re: ${cleanSubj}`);
+    }
+  };
+
+  const toggleAttachment = (attId) => {
+    setSelectedAttIds((prev) =>
+      prev.includes(attId) ? prev.filter((id) => id !== attId) : [...prev, attId]
+    );
+  };
+
+  const handleConfirmSend = async (e) => {
+    e?.preventDefault?.();
+    if (!deal?.id || !target || sending) return;
+    const cleanTo = String(toEmail || "").trim();
+    if (!cleanTo || !cleanTo.includes("@")) {
+      setError("Masukkan alamat email tujuan (Kepada) yang valid.");
+      return;
+    }
+    if (!String(bodyText || "").trim()) {
+      setError("Isi pesan email tidak boleh kosong.");
+      return;
+    }
+    if (replyInThread && !selectedThread?.thread_id) {
+      setError("Pilih thread email terlebih dahulu atau ubah mode ke Email Baru.");
+      return;
+    }
+
+    setSending(true);
+    setError("");
+    try {
+      let authInfo = await ensureSalesGmailToken(false);
+      const sendReq = async (token, accountEmail) =>
+        api.post(`/sales/deals/${deal.id}/documents/${target}/send-gmail`, {
+          gmail_access_token: token,
+          account_email: accountEmail || "",
+          to_email: cleanTo,
+          cc_email: String(ccEmail || "").trim(),
+          subject: String(subject || "").trim(),
+          body: String(bodyText || "").trim(),
+          reply_in_thread: Boolean(replyInThread && selectedThread?.thread_id),
+          thread_id: replyInThread ? selectedThread?.thread_id || "" : "",
+          in_reply_to: replyInThread ? selectedThread?.last_message_id || "" : "",
+          references: replyInThread ? selectedThread?.references || "" : "",
+          attach_files: selectedAttIds.length > 0,
+          attachment_ids: selectedAttIds,
+        });
+
+      let resp;
+      try {
+        resp = await sendReq(authInfo.token, authInfo.email);
+      } catch (err) {
+        const status = err?.response?.status;
+        const expired = Boolean(err?.response?.data?.gmail_auth_expired);
+        if (status === 401 || status === 403 || expired) {
+          if (status === 403 && !expired) throw err;
+          authInfo = await ensureSalesGmailToken(true);
+          resp = await sendReq(authInfo.token, authInfo.email);
+        } else {
+          throw err;
+        }
+      }
+
+      onSent?.(resp?.data || {});
+      onClose?.();
+    } catch (err) {
+      setError(formatGmailAuthError(err, `Gagal mengirim ${docLabel} via Gmail.`));
+    } finally {
+      setSending(false);
+    }
+  };
+
+  if (!open || !target) return null;
+
+  const connectedEmail = getConnectedGmailEmail() || selectedThread?.account_email || "";
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && !sending && onClose?.()}>
+      <DialogContent className="max-w-2xl overflow-hidden bg-[var(--c-surface)] p-0">
+        <DialogHeader className="border-b border-border bg-surface2/40 px-5 py-4 text-left">
+          <div className="flex items-center gap-2.5 pr-6">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700">
+              {replyInThread && selectedThread?.thread_id ? (
+                <Reply className="h-4 w-4" />
+              ) : (
+                <Mail className="h-4 w-4" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <DialogTitle className="text-base font-extrabold text-ink">
+                Konfirmasi Kirim {docLabel} via Gmail
+              </DialogTitle>
+              <DialogDescription className="text-xs text-sub">
+                {form?.company_name || deal?.company_name || "Klien"}
+                {connectedEmail ? ` · Akun pengirim: ${connectedEmail}` : ""}
+              </DialogDescription>
+            </div>
+          </div>
+        </DialogHeader>
+
+        <form onSubmit={handleConfirmSend} className="flex max-h-[78vh] flex-col overflow-hidden">
+          <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
+            {/* Mode Toggle: Reply Thread vs New Email */}
+            <div className="rounded-xl border border-border bg-surface2/35 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex rounded-lg bg-surface p-0.5 border border-border">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleReplyMode(true)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-bold transition cursor-pointer ${
+                      replyInThread
+                        ? "bg-sky-600 text-white shadow-2xs"
+                        : "text-sub hover:text-ink"
+                    }`}
+                  >
+                    <Reply className="h-3 w-3" />
+                    <span>Balas Thread Email Awal</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleReplyMode(false)}
+                    className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-bold transition cursor-pointer ${
+                      !replyInThread
+                        ? "bg-brand text-white shadow-2xs"
+                        : "text-sub hover:text-ink"
+                    }`}
+                  >
+                    <Mail className="h-3 w-3" />
+                    <span>Email Baru</span>
+                  </button>
+                </div>
+
+                {replyInThread && (
+                  <button
+                    type="button"
+                    onClick={() => setShowThreadPicker((v) => !v)}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                  >
+                    <Search className="h-3 w-3" />
+                    <span>{selectedThread?.thread_id ? "Ganti Thread" : "Cari & Pilih Thread"}</span>
+                  </button>
+                )}
+              </div>
+
+              {replyInThread && selectedThread?.thread_id && (
+                <div className="rounded-lg border border-sky-200/80 bg-sky-50/50 px-3 py-2 text-xs space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="font-bold text-ink truncate">
+                      Membalas thread: {selectedThread.subject || "(Tanpa Subjek)"}
+                    </span>
+                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+                      {selectedThread.message_count || 1} email sebelumnya
+                    </span>
+                  </div>
+                  {Array.isArray(selectedThread.messages) && selectedThread.messages.length > 0 && (
+                    <div className="space-y-1 border-t border-sky-200/60 pt-1">
+                      {selectedThread.messages.slice(-3).map((m, idx) => (
+                        <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
+                          <span className="font-semibold text-ink/85">
+                            {String(m.from || "").replace(/<[^>]+>/g, "").trim() || "Email"}:
+                          </span>{" "}
+                          {m.snippet || "(Tanpa pratinjau)"}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {replyInThread && !selectedThread?.thread_id && !showThreadPicker && (
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                  Belum ada thread email awal yang dipilih. Klik{" "}
+                  <button
+                    type="button"
+                    onClick={() => setShowThreadPicker(true)}
+                    className="font-bold underline cursor-pointer"
+                  >
+                    Cari &amp; Pilih Thread
+                  </button>{" "}
+                  atau pilih mode Email Baru.
+                </p>
+              )}
+
+              {showThreadPicker && (
+                <GmailThreadPickerBox
+                  dealId={deal?.id}
+                  defaultQuery={form?.client_pic_email || form?.company_name || ""}
+                  linkedThreadId={selectedThread?.thread_id || ""}
+                  onPickThread={handlePickThreadInModal}
+                  onClose={() => setShowThreadPicker(false)}
+                />
+              )}
+            </div>
+
+            {/* Recipient & Subject */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  Kepada (Email Klien) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={toEmail}
+                  onChange={(e) => setToEmail(e.target.value)}
+                  placeholder="nama@perusahaan.co.id"
+                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs text-ink outline-none focus:border-brand"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  CC (Opsional, pisahkan koma)
+                </label>
+                <input
+                  type="text"
+                  value={ccEmail}
+                  onChange={(e) => setCcEmail(e.target.value)}
+                  placeholder="legal@klien.co.id, finance@..."
+                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs text-ink outline-none focus:border-brand"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-sub">Subjek Email</label>
+                <input
+                  type="text"
+                  value={subject}
+                  onChange={(e) => setSubject(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink outline-none focus:border-brand"
+                />
+              </div>
+            </div>
+
+            {/* Body */}
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">Isi Email</label>
+              <textarea
+                rows={6}
+                value={bodyText}
+                onChange={(e) => setBodyText(e.target.value)}
+                className="w-full rounded-xl border border-border bg-surface p-3 text-xs leading-relaxed text-ink outline-none focus:border-brand"
+              />
+            </div>
+
+            {/* File Attachments */}
+            {fileAttachments.length > 0 && (
+              <div className="rounded-xl border border-border bg-surface2/30 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-ink">
+                    Lampirkan File Dokumen ({selectedAttIds.length}/{fileAttachments.length})
+                  </span>
+                  <span className="text-[10.5px] text-sub">Otomatis terlampir di email</span>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {fileAttachments.map((att) => {
+                    const aid = String(att.id);
+                    const checked = selectedAttIds.includes(aid);
+                    return (
+                      <button
+                        key={aid}
+                        type="button"
+                        onClick={() => toggleAttachment(aid)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
+                          checked
+                            ? "border-sky-300 bg-sky-50 text-sky-800"
+                            : "border-border bg-surface text-sub opacity-70"
+                        }`}
+                      >
+                        <Paperclip className="h-3 w-3 shrink-0" />
+                        <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
+                        {att.sales_version && (
+                          <span className="rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700">
+                            {att.sales_version}
+                          </span>
+                        )}
+                        {checked && <Check className="h-3 w-3 text-sky-600" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {error && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+                {error}
+              </div>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-[var(--c-surface)] px-5 py-3.5">
+            {mailDocUrl ? (
+              <a
+                href={mailDocUrl}
+                onClick={() => {
+                  onMailtoFallback?.();
+                  onClose?.();
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
+              >
+                <ExternalLink className="h-3 w-3 shrink-0" />
+                <span>Buka App Email (mailto:)</span>
+              </a>
+            ) : (
+              <span />
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={sending}
+                onClick={onClose}
+                className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={sending}
+                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-55 cursor-pointer"
+              >
+                {replyInThread && selectedThread?.thread_id ? (
+                  <Reply className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Send className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>
+                  {sending
+                    ? "Mengirim via Gmail..."
+                    : replyInThread && selectedThread?.thread_id
+                    ? "Konfirmasi & Balas Thread"
+                    : "Konfirmasi & Kirim via Gmail"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function UnifiedDocumentCard({
+  target,
+  docLabel,
+  teamLabel,
+  form,
+  setField,
+  approval,
+  preview,
+  canUpload = true,
+  uploading = false,
+  onUploadVersion,
+  onSendDocument,
+  onOpenGmailModal,
+  onShare,
+  sharePickerOpen,
+  shareGroups,
+  shareLoading,
+  meetingParticipantCandidates,
+  me,
+  onShareApproval,
+  onCreateTask,
+  creatingTask,
+  feedbackLog = [],
+  legacyNote = "",
+  onSendFeedback,
+  onApproveReview,
+  sendingFeedback,
+  approving,
+  onCloseDrawer,
+  isCreate,
+  localizedStatuses = [],
+  localizedPositions = [],
+  extraContent = null,
+  deal = null,
+  linkedThread = null,
+}) {
+  const { t: tr } = useApp();
+  const [isEditMetaOpen, setIsEditMetaOpen] = useState(false);
+  const [showVersions, setShowVersions] = useState(false);
+  const [isCommentsOpen, setIsCommentsOpen] = useState(false);
+
+  const fileInputRef = useRef(null);
+  const [pendingFiles, setPendingFiles] = useState([]);
+  const [linkDraft, setLinkDraft] = useState("");
+  const [noteDraft, setNoteDraft] = useState("");
+
+  const statusKey = target === "invoice" ? "invoice_status" : `${target}_status`;
+  const versionKey = target === "invoice" ? "" : `${target}_draft_version`;
+  const positionKey = target === "invoice" ? "" : `${target}_position`;
+
+  const currentStatusVal = form[statusKey] || "not_started";
+  const currentVersionVal = versionKey ? form[versionKey] || "v1.0" : "v1.0";
+  const currentPositionVal = positionKey ? form[positionKey] || "internal" : "internal";
+
+  const statusObj = localizedStatuses.find((s) => s.key === currentStatusVal);
+  const positionObj = localizedPositions.find((p) => p.key === currentPositionVal);
+
+  const safeUrl = normalizeExplicitLinkInput(preview.previewUrl) || normalizeSafeHttpUrl(preview.previewUrl);
+  const attList = Array.isArray(preview.attachments) ? preview.attachments : [];
+  const versionList = Array.isArray(preview.versions) ? preview.versions : [];
+  const hasDocContent = Boolean(safeUrl || attList.length > 0 || versionList.length > 0);
+  const isFullyApproved = Boolean(approval?.is_fully_approved);
+  const canSendToClient = Boolean(hasDocContent && isFullyApproved);
+
+  const salesOwnerUser = useMemo(() => {
+    const ownerId = deal?.sales_owner_id || form?.sales_owner_id;
+    if (!ownerId || !Array.isArray(meetingParticipantCandidates)) return null;
+    return meetingParticipantCandidates.find((u) => u?.user_id === ownerId) || null;
+  }, [deal?.sales_owner_id, form?.sales_owner_id, meetingParticipantCandidates]);
+
+  const legacyAuthor = useMemo(
+    () => ({
+      name: salesOwnerUser?.name || deal?.sales_owner_name || tr("sales_team_sales", "PIC Sales"),
+      avatar: salesOwnerUser?.avatar || "",
+      roleLabel: "PIC Sales",
+      createdAt: deal?.[`${target}_updated_at`] || deal?.updated_at || "",
+    }),
+    [salesOwnerUser, deal, target, tr]
+  );
+
+  const lockHint = !hasDocContent
+    ? `Unggah file atau tambahkan link ${docLabel} & lengkapi approval 2/2 agar tombol kirim aktif`
+    : !isFullyApproved
+    ? `Terkunci: butuh approval ${approval?.missing_roles_label || "2 pihak"} (${approval?.count || 0}/2)`
+    : "";
+
+  const handleFilesSelected = (e) => {
+    const picked = Array.from(e.target.files || []);
+    if (picked.length > 0) {
+      setPendingFiles((prev) => [...prev, ...picked].slice(0, 15));
+    }
+    e.target.value = "";
+  };
+
+  const handleUploadSubmit = async () => {
+    if (uploading || isCreate || !canUpload) return;
+    const cleanLink = linkDraft.trim();
+    if (pendingFiles.length === 0 && !cleanLink) return;
+    const ok = await onUploadVersion?.({
+      files: pendingFiles,
+      linkUrl: cleanLink,
+      note: noteDraft.trim(),
+    });
+    if (ok) {
+      setPendingFiles([]);
+      setLinkDraft("");
+      setNoteDraft("");
+    }
+  };
+
+  const waUrl = buildSalesDocumentWhatsAppUrl(form, {
+    docLabel,
+    draftVersion: currentVersionVal,
+    docUrl: safeUrl || (attList[0] ? resolveAbsoluteDocHref(attList[0]) : ""),
+    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+    t: tr,
+  });
+
+  const mailUrl = buildSalesDocumentMailtoUrl(form, {
+    docLabel,
+    draftVersion: currentVersionVal,
+    docUrl: safeUrl || (attList[0] ? resolveAbsoluteDocHref(attList[0]) : ""),
+    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+    t: tr,
+  });
+
+  return (
+    <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5 space-y-4">
+      {/* Top Bar: Title & Unboxed Inline Metadata / Actions */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
+          <h3 className="text-sm font-extrabold text-ink">{docLabel}</h3>
+          <span className="text-sub">·</span>
+          <span className="text-xs font-semibold text-ink">
+            {statusObj?.label || currentStatusVal}
+          </span>
+          {versionKey && (
+            <>
+              <span className="text-sub">·</span>
+              <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                {currentVersionVal}
+              </span>
+            </>
+          )}
+          {positionKey && (
+            <>
+              <span className="text-sub">·</span>
+              <span className="text-xs font-medium text-sub">
+                {positionObj?.label || currentPositionVal}
+              </span>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setIsEditMetaOpen((v) => !v)}
+            className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-bold text-sub transition hover:border-brand hover:text-ink cursor-pointer"
+          >
+            <Edit3 className="h-3 w-3" />
+            <span>{isEditMetaOpen ? "Selesai" : "Ubah"}</span>
+          </button>
+
+          {!isCreate && (
+            <button
+              type="button"
+              onClick={onShare}
+              disabled={uploading}
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-brand/30 bg-brand/5 px-2.5 text-[11px] font-bold text-brand transition hover:bg-brand/10 cursor-pointer"
+            >
+              <Share2 className="h-3 w-3" />
+              <span>Approval Group</span>
+            </button>
+          )}
+
+          {!isCreate && (
+            preview.assigned ? (
+              <span className="inline-flex h-7 items-center gap-1 px-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>Assigned</span>
+              </span>
+            ) : (
+              <button
+                type="button"
+                disabled={creatingTask}
+                onClick={onCreateTask}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 text-[11px] font-bold text-purple-700 transition hover:bg-purple-100 cursor-pointer"
+              >
+                <ListTodo className="h-3 w-3" />
+                <span>Buat Task {docLabel}</span>
+              </button>
+            )
+          )}
+        </div>
+      </div>
+
+      {/* Inline Meta Editor (Collapsible, Flat) */}
+      {isEditMetaOpen && (
+        <div className="border-t border-border/70 pt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-sub">Status {docLabel}</label>
+            <AppSelect
+              value={currentStatusVal}
+              onValueChange={(v) => setField(statusKey, v)}
+              className={selCls}
+              options={localizedStatuses.map((opt) => ({ value: opt.key, label: opt.label }))}
+            />
+          </div>
+          {versionKey && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">Versi Draf</label>
+              <input
+                type="text"
+                value={currentVersionVal}
+                onChange={(e) => setField(versionKey, e.target.value)}
+                placeholder="v1.0 / v2.0"
+                className={inpCls}
+              />
+            </div>
+          )}
+          {positionKey && (
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">Posisi Dokumen</label>
+              <AppSelect
+                value={currentPositionVal}
+                onValueChange={(v) => setField(positionKey, v)}
+                className={selCls}
+                options={localizedPositions.map((opt) => ({ value: opt.key, label: opt.label }))}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {extraContent}
+
+      {/* Group Approval Share Picker */}
+      {!isCreate && sharePickerOpen && (
+        <DocShareApprovalPicker
+          open
+          target={target}
+          docLabel={docLabel}
+          groups={shareGroups || []}
+          loadingGroups={shareLoading}
+          users={meetingParticipantCandidates}
+          me={me}
+          onSelectGroup={(cid) => onShareApproval?.({ conversationId: cid })}
+          onSelectUser={(uid) => onShareApproval?.({ recipientUserId: uid })}
+          onClose={onShare}
+        />
+      )}
+
+      {/* Unified Approval Status Panel */}
+      {!isCreate && (
+        <DocApprovalStatusPanel
+          approval={approval}
+          docLabel={docLabel}
+          approving={approving}
+          canApprove={approval?.can_current_user_approve}
+          blockReason={approval?.block_reason}
+          onApprove={(txt) => onApproveReview?.(txt, "approve")}
+          onRevisionRequest={(txt) => onApproveReview?.(txt, "revision")}
+        />
+      )}
+
+      {/* Active Files, Links & Version History (Flat Section) */}
+      <div className="border-t border-border/70 pt-3.5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <span className="text-xs font-bold text-ink">File &amp; Pratinjau Dokumen</span>
+            {versionList.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowVersions((v) => !v)}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:underline dark:text-indigo-400 cursor-pointer"
+              >
+                <History className="h-3 w-3" />
+                <span className="tabular-nums">
+                  Riwayat Versi ({versionList.length} · {versionList[0]?.version || currentVersionVal})
+                </span>
+              </button>
+            )}
+          </div>
+          {preview.taskKey && (
+            <Link
+              to={`/tasks?task=${preview.taskId}`}
+              onClick={() => onCloseDrawer?.()}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline"
+            >
+              <span>{preview.taskKey}</span>
+              <ArrowUpRight className="h-3 w-3" />
+            </Link>
+          )}
+        </div>
+
+        {/* Collapsible Version History (Flat Divide-Y) */}
+        {showVersions && versionList.length > 0 && (
+          <div className="max-h-44 divide-y divide-border/60 overflow-y-auto border-l-2 border-indigo-300/70 pl-3 text-[11px]">
+            {versionList.map((v) => (
+              <div key={v.id || v.version} className="py-2 first:pt-0.5 last:pb-0.5 space-y-1">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-extrabold text-indigo-600 dark:text-indigo-400 tabular-nums">
+                      {v.version}
+                    </span>
+                    <span className="font-bold text-ink">{v.uploaded_by_name || teamLabel}</span>
+                  </div>
+                  <span className="text-[10.5px] text-sub tabular-nums">
+                    {formatFeedbackTimestamp(v.created_at)}
+                  </span>
+                </div>
+                {(v.note || (Array.isArray(v.files) && v.files.length > 0) || v.link_url) && (
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                    {v.note && <p className="text-ink/90">{v.note}</p>}
+                    {Array.isArray(v.files) && v.files.map((f, idx) => {
+                      const canPreview = isPreviewableDocument(f) && Boolean(f.id || f.url);
+                      if (canPreview) {
+                        return (
+                          <button
+                            key={f.id || `${v.version}-${idx}`}
+                            type="button"
+                            onClick={() => openDocumentPreview(f)}
+                            className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface2/40 px-2 py-0.5 text-xs font-medium text-ink hover:border-brand hover:text-brand cursor-pointer"
+                            title="Klik untuk pratinjau dokumen"
+                          >
+                            <FileText className="h-3 w-3 shrink-0" />
+                            <span className="max-w-[180px] truncate">{f.name}</span>
+                          </button>
+                        );
+                      }
+                      return (
+                        <a
+                          key={f.id || `${v.version}-${idx}`}
+                          href={resolveAbsoluteDocHref(f)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface2/40 px-2 py-0.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
+                        >
+                          <FileText className="h-3 w-3 shrink-0" />
+                          <span className="max-w-[180px] truncate">{f.name}</span>
+                        </a>
+                      );
+                    })}
+                    {v.link_url && (
+                      <a
+                        href={v.link_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
+                      >
+                        <Link2 className="h-3 w-3" />
+                        <span className="max-w-[260px] truncate">{v.link_url}</span>
+                      </a>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Active Files & Link Chip */}
+        {hasDocContent ? (
+          <div className="space-y-2">
+            {safeUrl && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SmartLinkChip href={safeUrl} autoResolve className="min-w-0" />
+                <a
+                  href={safeUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border bg-surface2/50 px-2.5 text-xs font-bold text-ink transition hover:border-brand/40 hover:text-brand"
+                >
+                  Buka Link
+                  <ArrowUpRight className="h-3 w-3" />
+                </a>
+              </div>
+            )}
+            {attList.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {attList.map((att, idx) => {
+                  const href = resolveAbsoluteDocHref(att);
+                  const sz = formatFileBytes(att.size);
+                  const canPreview = isPreviewableDocument(att) && Boolean(att.id || att.url);
+                  if (canPreview) {
+                    return (
+                      <div
+                        key={att.id || `${att.url}-${idx}`}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-surface2/40 px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openDocumentPreview(att)}
+                          className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-brand cursor-pointer"
+                          title="Klik untuk pratinjau dokumen"
+                        >
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
+                          {att.sales_version && (
+                            <span className="shrink-0 font-extrabold text-indigo-600 dark:text-indigo-400">
+                              {att.sales_version}
+                            </span>
+                          )}
+                          <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
+                          {sz && <span className="shrink-0 text-xs text-sub tabular-nums">{sz}</span>}
+                        </button>
+                        <a
+                          href={href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          download={att.name || undefined}
+                          onClick={(e) => e.stopPropagation()}
+                          className="shrink-0 text-sub hover:text-brand"
+                          title="Unduh file"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </a>
+                      </div>
+                    );
+                  }
+                  return (
+                    <a
+                      key={att.id || `${att.url}-${idx}`}
+                      href={href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-surface2/40 px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand hover:text-brand"
+                      title={att.name}
+                    >
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
+                      {att.sales_version && (
+                        <span className="shrink-0 font-extrabold text-indigo-600 dark:text-indigo-400">
+                          {att.sales_version}
+                        </span>
+                      )}
+                      <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
+                      {sz && <span className="shrink-0 text-xs text-sub tabular-nums">{sz}</span>}
+                      <Download className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-sub">Belum ada file atau link di dokumen {docLabel}.</p>
+        )}
+
+        {/* Direct Uploader (Flat Sub-Block) */}
+        {!isCreate && canUpload && (
+          <div className="border-t border-border/60 pt-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-sub">
+                Upload Versi Baru ({currentVersionVal}) · Sinkron ke {preview.taskKey || teamLabel}
+              </span>
+              <input ref={fileInputRef} type="file" multiple onChange={handleFilesSelected} className="hidden" />
+              <button
+                type="button"
+                disabled={uploading}
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-bold text-ink transition hover:border-brand hover:text-brand cursor-pointer"
+              >
+                <Paperclip className="h-3 w-3" />
+                <span>Tambah File</span>
+              </button>
+            </div>
+
+            {pendingFiles.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {pendingFiles.map((pf, idx) => (
+                  <span
+                    key={`${pf.name}-${pf.size}-${idx}`}
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                  >
+                    <FileText className="h-3 w-3 shrink-0" />
+                    <span className="max-w-[160px] truncate">{pf.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                      className="ml-0.5 text-indigo-500 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="grid flex-1 grid-cols-1 gap-1.5 sm:grid-cols-2">
+                <input
+                  type="url"
+                  value={linkDraft}
+                  onChange={(e) => setLinkDraft(e.target.value)}
+                  placeholder="Link Google Docs/Drive (opsional)..."
+                  className="h-8 w-full rounded-lg border border-border bg-surface px-2.5 text-xs text-ink outline-none focus:border-brand"
+                />
+                <input
+                  type="text"
+                  value={noteDraft}
+                  onChange={(e) => setNoteDraft(e.target.value)}
+                  placeholder={`Catatan versi ${currentVersionVal} (opsional)...`}
+                  className="h-8 w-full rounded-lg border border-border bg-surface px-2.5 text-xs text-ink outline-none focus:border-brand"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={uploading || (pendingFiles.length === 0 && !linkDraft.trim())}
+                onClick={handleUploadSubmit}
+                className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg bg-brand px-3.5 text-xs font-bold text-white shadow-2xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5 shrink-0" />
+                <span>{uploading ? "Mengirim..." : "Upload"}</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Client Dispatch Bar (Flat Section) */}
+      {!isCreate && (
+        <div className="border-t border-border/70 pt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {!canSendToClient ? (
+              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            ) : (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            )}
+            <span className="text-[11px] font-medium text-sub truncate">
+              {canSendToClient ? `${docLabel} siap dikirim ke klien (Approval 2/2 lengkap)` : lockHint}
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {canSendToClient && waUrl ? (
+              <a
+                href={waUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onSendDocument?.("whatsapp", safeUrl)}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+              >
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                <span>Kirim WA</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title={lockHint}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-[11px] font-bold text-sub opacity-50 cursor-not-allowed"
+              >
+                <Lock className="h-3 w-3 shrink-0" />
+                <span>Kirim WA</span>
+              </button>
+            )}
+
+            {canSendToClient ? (
+              <button
+                type="button"
+                onClick={() => onOpenGmailModal?.(safeUrl)}
+                title={
+                  (linkedThread?.thread_id || preview.linkedThread?.thread_id)
+                    ? `Balas thread Gmail & lampirkan file ${docLabel}`
+                    : `Kirim ${docLabel} via Email`
+                }
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 cursor-pointer"
+              >
+                {(linkedThread?.thread_id || preview.linkedThread?.thread_id) ? (
+                  <Reply className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <Mail className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span>{(linkedThread?.thread_id || preview.linkedThread?.thread_id) ? "Balas Thread Email" : "Kirim Email"}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled
+                title={lockHint}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-[11px] font-bold text-sub opacity-50 cursor-not-allowed"
+              >
+                <Lock className="h-3 w-3 shrink-0" />
+                <span>Kirim Email</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Collapsible Beranda-Style 2-Way Discussion Thread (Flat Section) */}
+      {!isCreate && (
+        <div className="border-t border-border/70 pt-3.5 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-brand" />
+              <span className="text-xs font-bold text-ink truncate">
+                Diskusi &amp; Review
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsCommentsOpen((v) => !v)}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline cursor-pointer"
+            >
+              <span>{isCommentsOpen ? "Tutup" : "Buka Diskusi"}</span>
+              {isCommentsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+
+          {isCommentsOpen && (
+            <ReviewFeedbackComposer
+              label=""
+              placeholder={`Tulis komentar untuk ${teamLabel} atau PIC Sales...`}
+              teamLabel={teamLabel}
+              docLabel={docLabel}
+              taskId={preview.taskId}
+              taskKey={preview.taskKey}
+              isCreate={false}
+              feedbackLog={feedbackLog}
+              legacyNote={legacyNote}
+              legacyAuthor={legacyAuthor}
+              me={me}
+              sending={sendingFeedback}
+              approving={approving}
+              onSend={(text, mode) => onSendFeedback?.(text, mode)}
+              onCloseDrawer={onCloseDrawer}
+              draftScopeKey={deal?.id ? `sales:feedback:${deal.id}:${target}` : null}
+            />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

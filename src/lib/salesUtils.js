@@ -186,6 +186,7 @@ export const LEGAL_STATUS_OPTIONS = [
   { key: "negotiation", label: "Negosiasi Klausul", badgeClass: "bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/40 dark:text-indigo-300" },
   { key: "sent_to_client", label: "Terkirim ke Klien", badgeClass: "bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/40 dark:text-sky-300" },
   { key: "waiting_client", label: "Menunggu Klien", badgeClass: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300" },
+  { key: "signing", label: "Proses Signing (TTD)", badgeClass: "bg-violet-50 text-violet-700 border-violet-200 dark:bg-violet-950/40 dark:text-violet-300" },
   { key: "signed", label: "Sudah Tanda Tangan", badgeClass: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300" },
 ];
 
@@ -864,6 +865,11 @@ export function buildSalesExportRows(deals = [], t = null) {
     [tr("sales_exp_inv_number", "Nomor Invoice")]: d.invoice_number || "",
     [tr("sales_exp_inv_status", "Status Invoice")]: findLabel(invStatusOpts, d.invoice_status, INVOICE_STATUS_MAP),
     [tr("sales_exp_inv_due", "Jatuh Tempo Invoice")]: d.invoice_due_date || "",
+    [tr("sales_exp_board_tasks", "Status Tugas (Semua Board)")]: Array.isArray(d.linked_task_list) && d.linked_task_list.length > 0
+      ? d.linked_task_list
+          .map((lt) => `${lt.board_name || lt.kind || "Board"}: ${lt.key} (${lt.status_label || lt.status || "-"})`)
+          .join(" · ")
+      : d.board_task_statuses_summary || "",
     [tr("sales_exp_last_note", "Catatan Terakhir")]: d.last_note || "",
   }));
 }

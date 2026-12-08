@@ -28,15 +28,17 @@ import {
 } from './snapshotMerge';
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+const firestoreDatabaseId =
+  (firebaseConfig as Record<string, any>).firestoreDatabaseId || undefined;
 function createFirestoreInstance(): Firestore {
   try {
     return initializeFirestore(
       app,
       { experimentalAutoDetectLongPolling: true },
-      firebaseConfig.firestoreDatabaseId
+      firestoreDatabaseId
     );
   } catch {
-    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+    return firestoreDatabaseId ? getFirestore(app, firestoreDatabaseId) : getFirestore(app);
   }
 }
 export const firestoreDb = createFirestoreInstance();
@@ -67,7 +69,7 @@ try {
   localStorage.removeItem('circle_firestore_quota_paused_until');
 } catch {}
 export const FIRESTORE_PRICING_URL = 'https://firebase.google.com/pricing#cloud-firestore';
-export const FIRESTORE_CONSOLE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+export const FIRESTORE_CONSOLE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firestoreDatabaseId || '(default)'}/data?openUpgradeDialog=true`;
 
 export enum OperationType {
   CREATE = 'create',

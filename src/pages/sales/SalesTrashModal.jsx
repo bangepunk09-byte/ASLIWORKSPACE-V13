@@ -29,6 +29,7 @@ const TASK_STATUS_BADGE = {
   todo: { label: "To Do", cls: "border-brand/25 bg-brand/10 text-brand" },
   in_progress: { label: "In Progress", cls: "border-sky-300 bg-sky-50 text-sky-700" },
   in_review: { label: "In Review", cls: "border-amber-300 bg-amber-50 text-amber-700" },
+  signing: { label: "Signing", cls: "border-violet-300 bg-violet-50 text-violet-700" },
   done: { label: "Selesai", cls: "border-emerald-300 bg-emerald-50 text-emerald-700" },
 };
 

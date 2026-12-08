@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { MessageSquare, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil, ImagePlus, Loader2, Download } from "lucide-react";
+import { MessageSquare, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil, ImagePlus, Loader2, Download, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
@@ -13,6 +13,7 @@ import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../.
 import { roomStorageKey } from "../../lib/roomContext";
 import { syncWorkspaceMirror, getLocalDeletedCheckpointTemplateIds, recordDeletedCheckpointTemplateIds } from "../../lib/persistentMirror";
 import { isBoardCollaborative } from "./boardScope";
+import { formatDocSize, getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
 
 export function extractCommentMentions(text, explicitIds = [], users = []) {
   const raw = String(text || "");
@@ -56,8 +57,10 @@ export function extractCommentMentions(text, explicitIds = [], users = []) {
 
 export function isImageFileCandidate(file) {
   if (!file) return false;
-  if (typeof file.type === "string" && file.type.startsWith("image/")) return true;
-  return /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif)$/i.test(String(file.name || ""));
+  const mime = String(file.type || file.content_type || file.mimetype || "").toLowerCase();
+  if (mime.startsWith("image/")) return true;
+  const name = String(file.name || file.filename || file.original_name || "").trim();
+  return /\.(png|jpe?g|gif|webp|bmp|svg|heic|heif)$/i.test(name);
 }
 
 export function resolveCommentAttachmentUrl(att) {
@@ -407,11 +410,46 @@ export function CommentMentionInput({
             data-testid={testid}
           />
 
-          {/* Pending Image Previews */}
+          {/* Pending Image & Document Previews */}
           {(attachments.length > 0 || uploading) && (
             <div className="flex flex-wrap items-center gap-2.5 border-t border-border/50 bg-surface2/25 px-4 py-2.5">
               {attachments.map((att, idx) => {
                 const src = resolveCommentAttachmentUrl(att);
+                const isImg = isImageFileCandidate(att);
+                if (!isImg) {
+                  const badge = getDocBadgeMeta(att);
+                  return (
+                    <div
+                      key={att.id || att.url || idx}
+                      className="flex h-12 max-w-[260px] items-center gap-2 rounded-xl border border-border bg-surface px-2.5 text-xs shadow-xs"
+                      title={att.name || "Dokumen"}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openDocumentPreview({ ...att, url: src })}
+                        className="flex min-w-0 items-center gap-2 text-left cursor-pointer"
+                      >
+                        <span className={`inline-flex shrink-0 items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold ${badge.badgeClass}`}>
+                          {badge.label}
+                        </span>
+                        <span className="truncate font-semibold text-ink">
+                          {att.name || "Dokumen"}
+                        </span>
+                      </button>
+                      {onRemoveAttachment && (
+                        <button
+                          type="button"
+                          onClick={() => onRemoveAttachment(att, idx)}
+                          className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-slate-900/10 text-ink transition hover:bg-rose-600 hover:text-white cursor-pointer"
+                          aria-label="Hapus lampiran"
+                          data-testid={`${testid}-remove-img-${idx}`}
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  );
+                }
                 return (
                   <div
                     key={att.id || att.url || idx}
@@ -1691,10 +1729,43 @@ export function CommentItem({ c, t, reload, showCheckpoint }) {
           )}
 
           {attachments.length > 0 && (
-            <div className={`${String(c.text || "").trim() ? "mt-2.5" : "mt-1"} flex flex-wrap gap-2.5`}>
+            <div className={`${String(c.text || "").trim() ? "mt-2.5" : "mt-1"} flex flex-wrap gap-2`}>
               {attachments.map((att, idx) => {
                 const src = resolveCommentAttachmentUrl(att);
                 if (!src) return null;
+                const isImg = isImageFileCandidate(att);
+                if (!isImg) {
+                  const badge = getDocBadgeMeta(att);
+                  const sizeStr = formatDocSize(att.size);
+                  return (
+                    <button
+                      key={att.id || att.url || idx}
+                      type="button"
+                      onClick={() => openDocumentPreview({ ...att, url: src })}
+                      className="group inline-flex max-w-full items-center gap-2 rounded-xl border border-border/80 bg-surface px-3 py-2 text-left text-xs shadow-2xs transition hover:border-brand/60 hover:bg-surface2/50 cursor-pointer"
+                      title={att.name || "Pratinjau dokumen"}
+                      data-testid={`comment-doc-${c.id}-${idx}`}
+                    >
+                      <span className={`inline-flex shrink-0 items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide ${badge.badgeClass}`}>
+                        {badge.label}
+                      </span>
+                      {att.sales_version && (
+                        <span className="shrink-0 text-[11px] font-extrabold text-indigo-600 dark:text-indigo-400">
+                          {att.sales_version}
+                        </span>
+                      )}
+                      <span className="max-w-[220px] truncate font-semibold text-ink group-hover:text-brand">
+                        {att.name || "Dokumen"}
+                      </span>
+                      {sizeStr && (
+                        <span className="shrink-0 text-[11px] text-sub tabular-nums">
+                          {sizeStr}
+                        </span>
+                      )}
+                      <Eye size={13} className="shrink-0 text-sub transition group-hover:text-brand" />
+                    </button>
+                  );
+                }
                 return (
                   <button
                     key={att.id || att.url || idx}

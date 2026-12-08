@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Archive, Share2, Paperclip, CheckCircle2, RotateCcw, Send, MessageSquare, History, Link2, X, Printer, Users, User, Search } from "lucide-react";
+import { Archive, Share2, Paperclip, CheckCircle2, Clock, RotateCcw, Send, MessageSquare, History, Link2, X, Printer, Users, User, Search } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, uploadFile } from "../../lib/api";
 import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../../lib/roomContext";
@@ -534,10 +534,27 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
     status: done ? "approved" : "pending",
   };
   const approvedList = Array.isArray(approvalObj.approved_by) ? approvalObj.approved_by : [];
-  const approvedCount = approvedList.length;
-  const isApprovedFull = approvedCount >= 2 || approvalObj.status === "approved" || Boolean(done && approvedCount > 0);
+  const salesSlots =
+    approvalObj.sales_slots && typeof approvalObj.sales_slots === "object" ? approvalObj.sales_slots : null;
+  const isSalesDocApproval =
+    Boolean(salesSlots) || ["legal_nda", "legal_pks", "legal", "finance"].includes(t?.sales_task_kind);
+  const slot1Label = t?.sales_task_kind === "finance" ? "Manager Finance" : "Manager Legal";
+  const slot2Label = "PIC Sales";
+  const slot1Done = Boolean(salesSlots?.dept_manager?.user_id);
+  const slot2Done = Boolean(salesSlots?.sales_pic?.user_id);
+  const approvedCount = salesSlots
+    ? (slot1Done ? 1 : 0) + (slot2Done ? 1 : 0)
+    : approvedList.length;
+  const isApprovedFull = salesSlots
+    ? Boolean(slot1Done && slot2Done) || approvalObj.status === "approved"
+    : approvedCount >= 2 || approvalObj.status === "approved" || Boolean(done && approvedCount > 0);
   const approvalProgressPct = isApprovedFull ? 100 : approvedCount === 1 ? 50 : 0;
-  const alreadyApprovedByMe = Boolean(me?.user_id && approvedList.includes(me.user_id));
+  const alreadyApprovedByMe = Boolean(
+    me?.user_id &&
+      (approvedList.includes(me.user_id) ||
+        salesSlots?.dept_manager?.user_id === me.user_id ||
+        salesSlots?.sales_pic?.user_id === me.user_id)
+  );
 
   const cachedBoardObj = boards.find((b) => b.id === t?.board_id) || null;
   const activeBoardObj = t?.board
@@ -739,17 +756,57 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                       data-testid="review-approval-progress-bar"
                     />
                   </div>
-                  {approvedList.length > 0 && (
-                    <div
-                      className={`flex flex-wrap items-center gap-1.5 text-xs ${
-                        isApprovedFull
-                          ? "text-emerald-800 dark:text-emerald-300"
-                          : "text-amber-800 dark:text-amber-300"
-                      }`}
-                    >
-                      <span>{tr("task_approval_approved_by", "Telah di-approve oleh:")}</span>
-                      <b>{approvedList.map((uid) => userMap[uid]?.name?.split(" ")[0] || uid).join(", ")}</b>
+                  {isSalesDocApproval ? (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {[
+                        {
+                          key: "dept_manager",
+                          label: slot1Label,
+                          done: slot1Done,
+                          byName: salesSlots?.dept_manager?.user_name || (slot1Done ? slot1Label : ""),
+                        },
+                        {
+                          key: "sales_pic",
+                          label: slot2Label,
+                          done: slot2Done,
+                          byName: salesSlots?.sales_pic?.user_name || (slot2Done ? slot2Label : ""),
+                        },
+                      ].map((slot) => (
+                        <div
+                          key={slot.key}
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-1.5 text-xs ${
+                            slot.done
+                              ? "border-emerald-200 bg-white/80 text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-300"
+                              : "border-dashed border-amber-300/70 bg-white/50 text-amber-900 dark:bg-black/15 dark:text-amber-200"
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 font-bold truncate">
+                            {slot.done ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                            ) : (
+                              <Clock className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                            )}
+                            <span className="truncate">{slot.label}</span>
+                          </span>
+                          <span className="truncate font-semibold max-w-[140px]">
+                            {slot.done ? slot.byName || "Approved" : "Menunggu"}
+                          </span>
+                        </div>
+                      ))}
                     </div>
+                  ) : (
+                    approvedList.length > 0 && (
+                      <div
+                        className={`flex flex-wrap items-center gap-1.5 text-xs ${
+                          isApprovedFull
+                            ? "text-emerald-800 dark:text-emerald-300"
+                            : "text-amber-800 dark:text-amber-300"
+                        }`}
+                      >
+                        <span>{tr("task_approval_approved_by", "Telah di-approve oleh:")}</span>
+                        <b>{approvedList.map((uid) => userMap[uid]?.name?.split(" ")[0] || uid).join(", ")}</b>
+                      </div>
+                    )
                   )}
                   {!isApprovedFull ? (
                     <div className="flex items-center gap-2 pt-1">

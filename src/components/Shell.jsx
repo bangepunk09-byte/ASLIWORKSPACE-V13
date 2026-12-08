@@ -40,11 +40,13 @@ import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
 import { DEFAULT_SIDEBAR_NAV, getOrderedSidebarNav } from "../lib/sidebarNav";
 import { bgLayer, resolveMode } from "../lib/theme";
 import { api, fileUrl } from "../lib/api";
+import { readCachedSalesOverview } from "../lib/salesCache";
 import SeasonalAmbientOverlay from "./SeasonalAmbientOverlay";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 
 const SearchDialog = lazy(() => import("./SearchDialog"));
 const TaskDetail = lazy(() => import("../pages/tasks/TaskDetail"));
+const SalesDealDrawer = lazy(() => import("../pages/sales/SalesDealDrawer"));
 const SidebarOrderDialog = lazy(() =>
   import("./SidebarOrderEditor").then((m) => ({ default: m.SidebarOrderDialog }))
 );
@@ -775,11 +777,13 @@ function MobileNav({ openSearch }) {
 }
 
 export default function Shell() {
-  const { me, prefs, ws, tasks = [], boards = [], reloadTasks, topNotif, closeTopNotif, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement } = useApp();
+  const { me, prefs, ws, tasks = [], boards = [], reloadTasks, subscribe, topNotif, closeTopNotif, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement } = useApp();
   const [search, setSearch] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [globalTaskDetail, setGlobalTaskDetail] = useState(null);
   const [taskDetailReady, setTaskDetailReady] = useState(false);
+  const [globalSalesDeal, setGlobalSalesDeal] = useState(null);
+  const [salesDrawerReady, setSalesDrawerReady] = useState(false);
   const [compact, setCompactState] = useState(() => window.innerWidth < 1024 || !!prefs.sidebar_compact);
   const loc = useLocation();
   const chatOpen = /^(\/w\/[^/]+)?\/messages\/.+/.test(loc.pathname);
@@ -787,6 +791,8 @@ export default function Shell() {
   const [mobileViewportStyle, setMobileViewportStyle] = useState(null);
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
+  const meRef = useRef(me);
+  meRef.current = me;
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -794,11 +800,24 @@ export default function Shell() {
         .then(() => setTaskDetailReady(true))
         .catch(() => {});
     }, 250);
-    return () => clearTimeout(timer);
+    const salesTimer = setTimeout(() => {
+      import("../pages/sales/SalesDealDrawer")
+        .then(() => setSalesDrawerReady(true))
+        .catch(() => {});
+    }, 400);
+    const previewTimer = setTimeout(() => {
+      import("./DocumentPreviewModal").catch(() => {});
+    }, 750);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(salesTimer);
+      clearTimeout(previewTimer);
+    };
   }, []);
 
   useEffect(() => {
     setGlobalTaskDetail(null);
+    setGlobalSalesDeal(null);
   }, [loc.pathname]);
 
   useEffect(() => {
@@ -862,6 +881,124 @@ export default function Shell() {
     window.addEventListener("circle:open-task-detail", handleOpenTaskDetail);
     return () => window.removeEventListener("circle:open-task-detail", handleOpenTaskDetail);
   }, []);
+
+  useEffect(() => {
+    const fetchDealIntoDrawer = (dealId, tab = "utama", fallbackTask = null) => {
+      if (!dealId) return;
+      import("../pages/sales/SalesDealDrawer")
+        .then(() => setSalesDrawerReady(true))
+        .catch(() => {});
+
+      const cachedOverview = readCachedSalesOverview(meRef.current?.user_id);
+      const cachedDeal = Array.isArray(cachedOverview?.deals)
+        ? cachedOverview.deals.find((d) => d && d.id === dealId)
+        : null;
+
+      if (cachedDeal) {
+        setGlobalSalesDeal({
+          deal: cachedDeal,
+          tab: tab || "utama",
+          directory: Array.isArray(cachedOverview?.users) ? cachedOverview.users : [],
+          customBottlenecks: Array.isArray(cachedOverview?.custom_bottlenecks)
+            ? cachedOverview.custom_bottlenecks
+            : [],
+          loading: false,
+        });
+      } else {
+        setGlobalSalesDeal({
+          deal: null,
+          dealId,
+          tab: tab || "utama",
+          directory: Array.isArray(cachedOverview?.users) ? cachedOverview.users : [],
+          customBottlenecks: Array.isArray(cachedOverview?.custom_bottlenecks)
+            ? cachedOverview.custom_bottlenecks
+            : [],
+          fallbackTask,
+          loading: true,
+        });
+      }
+
+      api
+        .get(`/sales/deals/${encodeURIComponent(dealId)}`)
+        .then((r) => {
+          if (r.data?.deal) {
+            setGlobalSalesDeal((prev) => {
+              if (prev && prev.dealId && prev.dealId !== dealId && prev.deal?.id !== dealId) {
+                return prev;
+              }
+              return {
+                deal: r.data.deal,
+                tab: prev?.tab || tab || "utama",
+                directory: Array.isArray(r.data.directory) ? r.data.directory : [],
+                customBottlenecks: Array.isArray(r.data.custom_bottlenecks) ? r.data.custom_bottlenecks : [],
+                loading: false,
+              };
+            });
+          } else if (fallbackTask?.id) {
+            setGlobalSalesDeal(null);
+            setTaskDetailReady(true);
+            setGlobalTaskDetail({ id: fallbackTask.id, initialTask: fallbackTask });
+          } else {
+            setGlobalSalesDeal(null);
+          }
+        })
+        .catch((err) => {
+          if (!cachedDeal) {
+            setGlobalSalesDeal(null);
+            if (fallbackTask?.id) {
+              setTaskDetailReady(true);
+              setGlobalTaskDetail({ id: fallbackTask.id, initialTask: fallbackTask });
+            } else {
+              toast.error(err?.response?.data?.detail || "Gagal membuka detail deal.");
+            }
+          }
+        });
+    };
+
+    const handleOpenSalesDeal = (evt) => {
+      const detail = evt?.detail || {};
+      const dealId = String(detail.dealId || detail.id || "").trim();
+      const tab = String(detail.tab || "utama").trim() || "utama";
+      const fallbackTask = detail.fallbackTask || null;
+      if (dealId) {
+        fetchDealIntoDrawer(dealId, tab, fallbackTask);
+      } else if (fallbackTask?.id) {
+        setTaskDetailReady(true);
+        setGlobalTaskDetail({ id: fallbackTask.id, initialTask: fallbackTask });
+      }
+    };
+
+    window.addEventListener("circle:open-sales-deal", handleOpenSalesDeal);
+    return () => window.removeEventListener("circle:open-sales-deal", handleOpenSalesDeal);
+  }, []);
+
+  useEffect(() => {
+    const openDealId = globalSalesDeal?.deal?.id;
+    if (!openDealId || typeof subscribe !== "function") return undefined;
+    return subscribe((e) => {
+      if (e.type === "sales:changed" && (!e.deal_id || e.deal_id === openDealId)) {
+        api
+          .get(`/sales/deals/${encodeURIComponent(openDealId)}`, { noCache: true })
+          .then((r) => {
+            if (r.data?.deal) {
+              setGlobalSalesDeal((prev) =>
+                prev && prev.deal?.id === openDealId
+                  ? {
+                      ...prev,
+                      deal: r.data.deal,
+                      directory: Array.isArray(r.data.directory) ? r.data.directory : prev.directory,
+                      customBottlenecks: Array.isArray(r.data.custom_bottlenecks)
+                        ? r.data.custom_bottlenecks
+                        : prev.customBottlenecks,
+                    }
+                  : prev
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    });
+  }, [globalSalesDeal?.deal?.id, subscribe]);
 
   useEffect(() => {
     if (!chatOpen || typeof window === "undefined") {
@@ -1016,6 +1153,72 @@ export default function Shell() {
             boards={boards}
             onClose={() => setGlobalTaskDetail(null)}
             onChanged={() => reloadTasks?.({ silent: true })}
+          />
+        </Suspense>
+      )}
+      {Boolean(globalSalesDeal?.loading && !globalSalesDeal?.deal) && (
+        <Sheet open onOpenChange={(nextOpen) => !nextOpen && setGlobalSalesDeal(null)}>
+          <SheetContent
+            side="right"
+            className="w-full sm:max-w-3xl bg-surface p-6 overflow-y-auto"
+          >
+            <SheetHeader className="text-left border-b border-border pb-4 mb-5">
+              <SheetTitle className="text-base font-extrabold text-ink">
+                {globalSalesDeal?.fallbackTask?.title || "Memuat Detail Deal..."}
+              </SheetTitle>
+            </SheetHeader>
+            <div className="space-y-4 animate-pulse">
+              <div className="h-9 w-2/3 rounded-xl bg-surface2" />
+              <div className="h-28 w-full rounded-2xl bg-surface2" />
+              <div className="h-40 w-full rounded-2xl bg-surface2" />
+            </div>
+          </SheetContent>
+        </Sheet>
+      )}
+      {Boolean(globalSalesDeal?.deal) && (salesDrawerReady || Boolean(globalSalesDeal?.deal)) && (
+        <Suspense
+          fallback={
+            <Sheet open onOpenChange={(nextOpen) => !nextOpen && setGlobalSalesDeal(null)}>
+              <SheetContent
+                side="right"
+                className="w-full sm:max-w-3xl bg-surface p-6 overflow-y-auto"
+              >
+                <SheetHeader className="text-left border-b border-border pb-4 mb-5">
+                  <SheetTitle className="text-base font-extrabold text-ink">
+                    {globalSalesDeal?.deal?.company_name || "Memuat Detail Deal..."}
+                  </SheetTitle>
+                </SheetHeader>
+                <div className="space-y-4 animate-pulse">
+                  <div className="h-9 w-2/3 rounded-xl bg-surface2" />
+                  <div className="h-28 w-full rounded-2xl bg-surface2" />
+                  <div className="h-40 w-full rounded-2xl bg-surface2" />
+                </div>
+              </SheetContent>
+            </Sheet>
+          }
+        >
+          <SalesDealDrawer
+            open={Boolean(globalSalesDeal?.deal)}
+            deal={globalSalesDeal?.deal || null}
+            initialTab={globalSalesDeal?.tab || "utama"}
+            directory={globalSalesDeal?.directory || []}
+            customBottlenecks={globalSalesDeal?.customBottlenecks || []}
+            onCustomBottlenecksChanged={(nextCustom) =>
+              setGlobalSalesDeal((prev) => (prev ? { ...prev, customBottlenecks: nextCustom } : prev))
+            }
+            me={me}
+            canDelete={me?.role === "super_admin" || me?.role === "workspace_admin"}
+            onClose={() => setGlobalSalesDeal(null)}
+            onSaved={(savedDeal) => {
+              if (savedDeal?.id) {
+                setGlobalSalesDeal((prev) => (prev ? { ...prev, deal: savedDeal } : prev));
+              }
+              reloadTasks?.({ silent: true });
+            }}
+            onDeleted={() => {
+              setGlobalSalesDeal(null);
+              reloadTasks?.({ silent: true });
+            }}
           />
         </Suspense>
       )}

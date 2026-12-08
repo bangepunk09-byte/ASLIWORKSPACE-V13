@@ -10,8 +10,8 @@ export const DEFAULTS = {
     accent: "#FF5364",
     accentHover: "#F04456",
     accent2: "#6C8CFF",
-    chatBubbleMine: "#FF5364",
-    chatBubbleOther: "#FFFFFF",
+    chatBubbleMine: "#0B7F52",
+    chatBubbleOther: "#ECFDF5",
   },
   dark: {
     bg: "#101522",
@@ -24,8 +24,8 @@ export const DEFAULTS = {
     accent: "#FF5364",
     accentHover: "#F04456",
     accent2: "#7C9BFF",
-    chatBubbleMine: "#FF5364",
-    chatBubbleOther: "#171E2E",
+    chatBubbleMine: "#0B7F52",
+    chatBubbleOther: "#132E25",
   },
 };
 const SOFT = {
@@ -33,10 +33,10 @@ const SOFT = {
   dark: { red: "#3A2230", blue: "#1E2F4A", purple: "#2C2546", green: "#1B3A2E", yellow: "#3A3420" },
 };
 export const CHAT_BUBBLE_PRESETS = [
+  { id: "emerald", name: "Emerald Mint", mine: "#0B7F52", otherLight: "#ECFDF5", otherDark: "#132E25" },
   { id: "coral", name: "Coral Brand", mine: "#FF5364", otherLight: "#FFFFFF", otherDark: "#171E2E" },
   { id: "rose_tint", name: "Soft Rose", mine: "#FF5364", otherLight: "#FFF0F2", otherDark: "#2A1822" },
   { id: "ocean", name: "Ocean Blue", mine: "#2563EB", otherLight: "#EFF6FF", otherDark: "#172544" },
-  { id: "emerald", name: "Emerald Mint", mine: "#10B981", otherLight: "#ECFDF5", otherDark: "#132E25" },
   { id: "violet", name: "Royal Violet", mine: "#7C3AED", otherLight: "#F5F3FF", otherDark: "#251B42" },
   { id: "indigo", name: "Deep Indigo", mine: "#4F46E5", otherLight: "#EEF2FF", otherDark: "#1E1B4B" },
   { id: "amber", name: "Warm Amber", mine: "#D97706", otherLight: "#FFFBEB", otherDark: "#2E2212" },
@@ -129,8 +129,8 @@ export function buildTheme(wsTheme, prefs, draft) {
   const hasExplicitOther = Boolean(pMode.chatBubbleOther || wsMode.chatBubbleOther);
   const tokens = {
     ...merged,
-    chatBubbleMine: hasExplicitMine ? merged.chatBubbleMine : (merged.accent || DEFAULTS[mode].chatBubbleMine),
-    chatBubbleOther: hasExplicitOther ? merged.chatBubbleOther : (merged.surface || DEFAULTS[mode].chatBubbleOther),
+    chatBubbleMine: hasExplicitMine ? merged.chatBubbleMine : DEFAULTS[mode].chatBubbleMine,
+    chatBubbleOther: hasExplicitOther ? merged.chatBubbleOther : DEFAULTS[mode].chatBubbleOther,
   };
   return {
     mode,
@@ -149,8 +149,8 @@ export function applyTheme(t) {
   Object.entries(VAR).forEach(([k, v]) => root.style.setProperty(v, t.tokens[k]));
   Object.entries(SOFT[t.mode]).forEach(([k, v]) => root.style.setProperty(`--s-${k}`, v));
 
-  const mineBg = t.tokens.chatBubbleMine || t.tokens.accent || "#FF5364";
-  const otherBg = t.tokens.chatBubbleOther || t.tokens.surface || (t.mode === "dark" ? "#171E2E" : "#FFFFFF");
+  const mineBg = t.tokens.chatBubbleMine || DEFAULTS[t.mode]?.chatBubbleMine || "#0B7F52";
+  const otherBg = t.tokens.chatBubbleOther || DEFAULTS[t.mode]?.chatBubbleOther || (t.mode === "dark" ? "#132E25" : "#ECFDF5");
   const mineText = getReadableTextColor(mineBg, "#FFFFFF");
   const otherText = getReadableTextColor(otherBg, t.mode === "dark" ? "#F4F6FC" : "#20283B");
   const otherLink = getReadableBubbleLinkColor(otherBg, mineBg, otherText);
@@ -211,7 +211,7 @@ export const BG_PRESETS = {
     { id: "p3", name: "Waves", css: "repeating-radial-gradient(circle at 0 100%, transparent 0 22px, var(--s-red) 22px 24px), var(--c-bg)" },
   ],
 };
-export const DEFAULT_BG = { type: "gradient", value: "g1", position: "center", brightness: 100, blur: 0, overlay: 0, tint: "#FFFFFF" };
+export const DEFAULT_BG = { type: "pattern", value: "p1", position: "center", brightness: 100, blur: 0, overlay: 0, tint: "#FFFFFF" };
 
 export function bgLayer(bg, imgUrl, mode) {
   const b = { ...DEFAULT_BG, ...(bg || {}) };
@@ -220,7 +220,7 @@ export function bgLayer(bg, imgUrl, mode) {
   else if (b.type === "image" && imgUrl) background = `url(${imgUrl}) ${b.position}/cover no-repeat`;
   else {
     const resolvedVal =
-      mode === "dark" && b.type === "gradient" && b.value === DEFAULT_BG.value ? "g4" : b.value;
+      mode === "dark" && b.type === "gradient" && b.value === "g1" ? "g4" : b.value;
     const p = (BG_PRESETS[b.type] || []).find((x) => x.id === resolvedVal);
     if (p) background = p.url ? `url(${p.url}) ${b.position}/cover no-repeat` : p.css;
   }

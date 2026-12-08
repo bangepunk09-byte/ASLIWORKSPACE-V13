@@ -22,6 +22,7 @@ const STATUS_FALLBACK_LABELS = {
   doing: "In Progress",
   in_review: "In Review",
   review: "In Review",
+  signing: "Signing",
   done: "Selesai",
   completed: "Selesai",
 };
@@ -102,6 +103,7 @@ function computeLiveProgress(t) {
     return Math.min(100, Math.max(0, Math.round(Math.max(explicitProgress, approvalPct))));
   }
   const st = String(t.status || "").toLowerCase();
+  if (st === "signing") return Math.max(90, approvalPct);
   if (st === "in_review" || st === "review") return Math.max(80, approvalPct);
   if (st === "in_progress" || st === "doing") return Math.max(40, approvalPct);
   return approvalPct;
@@ -150,7 +152,7 @@ function formatCheckpointStatus(item, tr) {
   return {
     label: stLabel,
     tooltip: `${tr("chat_report_status_tooltip", "Status tugas:")} ${stLabel}`,
-    tone: item.is_done ? "done" : stKey === "in_review" || stKey === "review" ? "active" : "idle",
+    tone: item.is_done ? "done" : stKey === "in_review" || stKey === "review" || stKey === "signing" ? "active" : "idle",
   };
 }
 

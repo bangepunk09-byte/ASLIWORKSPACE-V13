@@ -10,6 +10,7 @@ const auth = getAuth(app);
 export const SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/gmail.readonly',
 ];
 
 const loginProvider = new GoogleAuthProvider();
@@ -27,11 +28,13 @@ const gmailProvider = new GoogleAuthProvider();
 gmailProvider.addScope('email');
 gmailProvider.addScope('profile');
 gmailProvider.addScope('https://www.googleapis.com/auth/gmail.send');
+gmailProvider.addScope('https://www.googleapis.com/auth/gmail.readonly');
 gmailProvider.setCustomParameters({ prompt: 'consent select_account' });
 
 let isSigningIn = false;
 const calendarAuthByUid = new Map();
 let cachedGmailAccessToken = null;
+let cachedGmailEmail = '';
 let hasGmailScope = false;
 
 function getActiveWorkspaceUserId() {
@@ -149,6 +152,7 @@ async function runPopupSignIn(targetProvider, { withCalendarScope = false, withG
         throw new Error('Token akses Gmail tidak diterima dari popup OAuth.');
       }
       cachedGmailAccessToken = realToken;
+      cachedGmailEmail = result.user?.email || '';
       hasGmailScope = true;
     }
     const fbUser = result.user;
@@ -191,8 +195,13 @@ export const getGmailAccessToken = async () => {
   return null;
 };
 
+export const getConnectedGmailEmail = () => {
+  return hasGmailScope ? cachedGmailEmail || '' : '';
+};
+
 export const clearGmailAuth = () => {
   cachedGmailAccessToken = null;
+  cachedGmailEmail = '';
   hasGmailScope = false;
 };
 
@@ -209,6 +218,7 @@ export const getConnectedCalendarEmail = (uid = getActiveWorkspaceUserId()) => {
 export const logout = async () => {
   const uid = getActiveWorkspaceUserId();
   cachedGmailAccessToken = null;
+  cachedGmailEmail = '';
   hasGmailScope = false;
   clearCalendarAuth(uid);
 };

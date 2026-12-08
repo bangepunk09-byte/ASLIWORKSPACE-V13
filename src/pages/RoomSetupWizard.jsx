@@ -106,7 +106,7 @@ export default function RoomSetupWizard() {
     const bgVal = activeBg?.value;
     if (bgType === "solid") return "plain";
     const found = BG_OPTIONS.find((opt) => opt.type === bgType && opt.value === bgVal);
-    return found ? found.key : "g1";
+    return found ? found.key : "p1";
   });
 
   // Step 2 (Creator only): Modules & Assistant state
@@ -118,7 +118,7 @@ export default function RoomSetupWizard() {
   const resolvedMode = resolveMode(themeMode);
 
   const selectedBgObject = useMemo(() => {
-    const opt = BG_OPTIONS.find((o) => o.key === selectedBgKey) || BG_OPTIONS[1];
+    const opt = BG_OPTIONS.find((o) => o.key === selectedBgKey) || BG_OPTIONS.find((o) => o.key === "p1") || BG_OPTIONS[0];
     if (opt.key === "plain") {
       return {
         ...DEFAULT_BG,
@@ -144,7 +144,6 @@ export default function RoomSetupWizard() {
     const modeTokens = {
       accent: cleanAccent,
       accentHover: cleanHover,
-      chatBubbleMine: cleanAccent,
     };
     return {
       button: shapeMode,

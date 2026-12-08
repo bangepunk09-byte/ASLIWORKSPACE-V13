@@ -37,6 +37,13 @@ import {
   syncSalesDealOnTaskAssignmentChange,
   isSalesDealTrashed,
   isTaskSalesTrashed,
+  findLinkedDealForTask,
+  resolveDocTargetForTask,
+  recordSalesDocApproval,
+  recordSalesDocRevisionOrReset,
+  syncSalesDealOnTaskComment,
+  syncSalesDealOnTaskAttachmentsChange,
+  syncSalesDealOnChatApprovalReply,
 } from './src/server/salesPipeline.js';
 import {
   makeMeetingKey,
@@ -626,7 +633,15 @@ async function startServer() {
       login_image_file_id: "default_login_bg",
       theme: { primary: "#2F7DE1", mode: "light" },
       task_statuses: ["todo", "in_progress", "in_review", "done"],
-      division_task_statuses: {},
+      division_task_statuses: {
+        Legal: [
+          { key: "todo", name: "To Do", color: "#F0F4FA", is_done: false },
+          { key: "in_progress", name: "In Progress", color: "#EEF2FF", is_done: false },
+          { key: "in_review", name: "In Review", color: "#FEF3C7", is_done: false },
+          { key: "signing", name: "Signing", color: "#EDE9FE", is_done: false },
+          { key: "done", name: "Done", color: "#DCFCE7", is_done: true },
+        ],
+      },
       task_fields: [],
       divisions: ["Engineering", "Product", "Operations", "Design"],
       item_types: [],
@@ -726,6 +741,51 @@ async function startServer() {
 
   let serverBootedFreshSeed = false;
 
+  const DEFAULT_LEGAL_STATUS_COLUMNS = [
+    { key: "todo", name: "To Do", color: "#F0F4FA", is_done: false },
+    { key: "in_progress", name: "In Progress", color: "#EEF2FF", is_done: false },
+    { key: "in_review", name: "In Review", color: "#FEF3C7", is_done: false },
+    { key: "signing", name: "Signing", color: "#EDE9FE", is_done: false },
+    { key: "done", name: "Done", color: "#DCFCE7", is_done: true },
+  ];
+
+  function ensureLegalDivisionStatuses(wsObj: any): boolean {
+    if (!wsObj || typeof wsObj !== "object") return false;
+    if (!wsObj.division_task_statuses || typeof wsObj.division_task_statuses !== "object") {
+      wsObj.division_task_statuses = {};
+    }
+    const divMap = wsObj.division_task_statuses;
+    const existingKey = Object.keys(divMap).find(
+      (k) => String(k || "").trim().toLowerCase() === "legal"
+    );
+    const targetKey = existingKey || "Legal";
+    const curList = Array.isArray(divMap[targetKey]) ? divMap[targetKey] : [];
+    if (curList.length === 0) {
+      divMap[targetKey] = DEFAULT_LEGAL_STATUS_COLUMNS.map((s) => ({ ...s }));
+      return true;
+    }
+    const hasSigning = curList.some(
+      (s: any) => String(typeof s === "string" ? s : s?.key || "").trim().toLowerCase() === "signing"
+    );
+    if (!hasSigning) {
+      const normalized = curList.map((s: any) =>
+        typeof s === "string"
+          ? { key: s, name: s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()), color: s === "done" ? "#DCFCE7" : "#F0F4FA", is_done: s === "done" }
+          : { ...s }
+      );
+      const doneIdx = normalized.findIndex((s: any) => s.is_done || s.key === "done");
+      const signingCol = { key: "signing", name: "Signing", color: "#EDE9FE", is_done: false };
+      if (doneIdx >= 0) {
+        normalized.splice(doneIdx, 0, signingCol);
+      } else {
+        normalized.push(signingCol);
+      }
+      divMap[targetKey] = normalized;
+      return true;
+    }
+    return false;
+  }
+
   function applyLoadedDbObject(parsed: any) {
     if (!parsed || typeof parsed !== 'object') return false;
     const rawData = parsed.data && typeof parsed.data === 'object' ? parsed.data : parsed;
@@ -746,6 +806,7 @@ async function startServer() {
     }
     decryptDbSensitiveInPlace(db, MASTER_KEY);
     migrateLegacyCircleBranding();
+    ensureLegalDivisionStatuses(db.workspace);
     return true;
   }
 
@@ -1582,9 +1643,146 @@ async function startServer() {
     return changed ? replaced : html;
   }
 
-  function slimEmbeddedTaskSnapshot(taskObj: any) {
+  function parseSalesVersionScore(ver: any): number {
+    const m = String(ver || "").trim().match(/^v?(\d+)(?:\.(\d+))?/i);
+    if (!m) return -1;
+    return Number(m[1] || 0) * 1000 + Number(m[2] || 0);
+  }
+
+  function pickLatestSalesAttachments(list: any[]): any[] {
+    if (!Array.isArray(list) || list.length === 0) return [];
+    let maxScore = -1;
+    for (const a of list) {
+      const score = parseSalesVersionScore(a?.sales_version);
+      if (score > maxScore) maxScore = score;
+    }
+    if (maxScore >= 0) {
+      return list.filter((a) => parseSalesVersionScore(a?.sales_version) === maxScore);
+    }
+    return list;
+  }
+
+  function resolvePointInTimeTaskMediaForMsg(taskObj: any, msgContext?: any) {
+    if (!taskObj || typeof taskObj !== "object") {
+      return { attachments: [], link_url: "", version: "" };
+    }
+    const slimAtt = (a: any) => ({
+      id: a.id,
+      name: a.name,
+      size: a.size,
+      url: a.url,
+      content_type: a.content_type || a.mimetype || "",
+      sales_version: a.sales_version || "",
+      sales_doc_target: a.sales_doc_target || "",
+      uploaded_at: a.uploaded_at || a.created_at || "",
+    });
+    if (msgContext && Array.isArray(msgContext.shared_attachments)) {
+      return {
+        attachments: msgContext.shared_attachments.slice(0, 12).map(slimAtt),
+        link_url: msgContext.shared_link_url ?? msgContext.task?.link_url ?? taskObj.link_url ?? "",
+        version: msgContext.shared_version || msgContext.shared_attachments[0]?.sales_version || "",
+      };
+    }
+
+    const msgTs = msgContext?.created_at ? new Date(msgContext.created_at).getTime() : NaN;
+    const hasMsgCutoff = Number.isFinite(msgTs);
+
+    if (taskObj.sales_deal_id) {
+      const linkedDeal = (Array.isArray(db?.sales_deals) ? db.sales_deals : []).find(
+        (d: any) => d && d.id === taskObj.sales_deal_id
+      );
+      if (linkedDeal) {
+        const kind = String(taskObj.sales_task_kind || "").toLowerCase();
+        const docTarget =
+          kind === "legal_nda" ? "nda" : kind === "legal_pks" ? "pks" : kind === "finance" ? "invoice" : "";
+        const docNode =
+          docTarget === "invoice"
+            ? linkedDeal.invoice_tracker
+            : docTarget
+            ? linkedDeal.legal_tracker?.[docTarget]
+            : null;
+        const versions = Array.isArray(docNode?.versions) ? docNode.versions : [];
+        if (versions.length > 0) {
+          let eligible = versions;
+          if (hasMsgCutoff) {
+            eligible = versions.filter((v: any) => {
+              const vTsStr = v?.created_at || v?.files?.[0]?.uploaded_at || v?.files?.[0]?.created_at || "";
+              if (!vTsStr) return true;
+              const vTs = new Date(vTsStr).getTime();
+              return !Number.isFinite(vTs) || vTs <= msgTs + 2000;
+            });
+          }
+          let chosenVer: any = null;
+          let bestScore = -1;
+          for (const v of eligible) {
+            const sc = parseSalesVersionScore(v?.version);
+            if (!chosenVer || sc > bestScore) {
+              chosenVer = v;
+              bestScore = sc;
+            }
+          }
+          if (chosenVer && Array.isArray(chosenVer.files) && chosenVer.files.length > 0) {
+            const pickedAtts = chosenVer.files.slice(0, 12).map(slimAtt);
+            const pickedLink = chosenVer.link_url || docNode?.preview_url || (docTarget ? linkedDeal[`${docTarget}_preview_url`] : "") || taskObj.link_url || "";
+            if (msgContext && msgContext.type === "approval_card") {
+              msgContext.shared_version = chosenVer.version || pickedAtts[0]?.sales_version || "";
+              msgContext.shared_attachments = pickedAtts;
+              msgContext.shared_link_url = pickedLink;
+            }
+            return {
+              attachments: pickedAtts,
+              link_url: pickedLink,
+              version: chosenVer.version || pickedAtts[0]?.sales_version || "",
+            };
+          }
+          if (hasMsgCutoff && eligible.length === 0) {
+            // Card was shared before any document version existed
+            if (msgContext && msgContext.type === "approval_card") {
+              msgContext.shared_version = "";
+              msgContext.shared_attachments = [];
+              msgContext.shared_link_url = msgContext.task?.link_url ?? taskObj.link_url ?? "";
+            }
+            return {
+              attachments: [],
+              link_url: msgContext?.task?.link_url ?? taskObj.link_url ?? "",
+              version: "",
+            };
+          }
+        }
+      }
+    }
+
+    const rawTaskAtts = Array.isArray(taskObj.attachments) ? taskObj.attachments : [];
+    const rawMsgAtts = Array.isArray(msgContext?.task?.attachments) ? msgContext.task.attachments : [];
+    let pool = rawTaskAtts.length > 0 ? rawTaskAtts : rawMsgAtts;
+    if (hasMsgCutoff && pool.length > 0) {
+      const attsBeforeMsg = pool.filter((a: any) => {
+        const tsStr = a?.uploaded_at || a?.created_at || "";
+        if (!tsStr) return false;
+        const ts = new Date(tsStr).getTime();
+        return Number.isFinite(ts) && ts <= msgTs + 2000;
+      });
+      if (attsBeforeMsg.length > 0) {
+        pool = attsBeforeMsg;
+      } else if (rawMsgAtts.length > 0 && rawMsgAtts.length <= rawTaskAtts.length) {
+        pool = rawMsgAtts;
+      }
+    }
+    const latestAttachments = pickLatestSalesAttachments(pool).slice(0, 12).map(slimAtt);
+    const linkOut = msgContext?.shared_link_url ?? msgContext?.task?.link_url ?? taskObj.link_url ?? "";
+    const verOut = latestAttachments[0]?.sales_version || "";
+    if (msgContext && msgContext.type === "approval_card" && !Array.isArray(msgContext.shared_attachments)) {
+      msgContext.shared_attachments = latestAttachments;
+      msgContext.shared_version = verOut;
+      msgContext.shared_link_url = linkOut;
+    }
+    return { attachments: latestAttachments, link_url: linkOut, version: verOut };
+  }
+
+  function slimEmbeddedTaskSnapshot(taskObj: any, msgContext?: any) {
     if (!taskObj || typeof taskObj !== "object") return taskObj;
     const approvals = taskObj.approvals || taskObj.approval || undefined;
+    const media = resolvePointInTimeTaskMediaForMsg(taskObj, msgContext);
     return {
       id: taskObj.id,
       number: taskObj.number,
@@ -1603,7 +1801,10 @@ async function startServer() {
       requestor_id: taskObj.requestor_id ?? null,
       requestor_ids: Array.isArray(taskObj.requestor_ids) ? taskObj.requestor_ids : [],
       created_by: taskObj.created_by ?? null,
-      link_url: taskObj.link_url ?? "",
+      link_url: media.link_url ?? "",
+      attachments: media.attachments,
+      sales_deal_id: taskObj.sales_deal_id ?? null,
+      sales_task_kind: taskObj.sales_task_kind ?? null,
       completed_at: taskObj.completed_at ?? null,
       updated_at: taskObj.updated_at ?? null,
       ...(approvals ? { approvals: { ...approvals }, approval: { ...approvals } } : {}),
@@ -1632,13 +1833,12 @@ async function startServer() {
             "description" in m.task ||
             "activity" in m.task ||
             "comments" in m.task ||
-            "checkpoints" in m.task ||
-            "attachments" in m.task;
+            "checkpoints" in m.task;
           if (hasHeavyFields) {
             if (typeof m.task.description === "string" && m.task.description.includes("data:image/")) {
               externalizeInlineImagesInHtml(m.task.description);
             }
-            m.task = slimEmbeddedTaskSnapshot(m.task);
+            m.task = slimEmbeddedTaskSnapshot(m.task, m);
             migrated = true;
           }
         }
@@ -2722,6 +2922,162 @@ async function startServer() {
     }
   });
 
+  function syncSalesCollabPrivateGroups() {
+    if (!Array.isArray(db.groups)) db.groups = [];
+    if (!Array.isArray(db.conversations)) db.conversations = [];
+    const activeHumans = (Array.isArray(db.users) ? db.users : []).filter(
+      (u: any) =>
+        u &&
+        u.user_id &&
+        !u.is_bot &&
+        u.role !== "assistant" &&
+        u.user_id !== CIRCLE_BOT_ID &&
+        u.status !== "suspended" &&
+        u.status !== "deleted"
+    );
+    const specs = [
+      {
+        id: "group_private_salesxlegal",
+        name: "SalesxLegal",
+        description: "Grup privat resmi koordinasi Sales & Legal untuk review dan approval dokumen NDA/PKS Sales Pipeline.",
+        partnerDept: "legal",
+      },
+      {
+        id: "group_private_salesxfinance",
+        name: "SalesxFinance",
+        description: "Grup privat resmi koordinasi Sales & Finance untuk review dan approval dokumen Invoice Sales Pipeline.",
+        partnerDept: "finance",
+      },
+    ];
+    const isMgrOrAdmin = (u: any) => {
+      const role = String(u?.role || "").toLowerCase();
+      const title = String(u?.job_title || "").toLowerCase();
+      const empLevel = String(u?.org_level || u?.employee_level || "").toLowerCase();
+      return (
+        ["super_admin", "workspace_admin", "department_manager", "project_manager", "manager"].includes(role) ||
+        /\b(manager|manajer|head|lead|supervisor|direktur|director|chief|vp|ceo|coo|cfo|cto)\b/i.test(title) ||
+        ["c level", "direktur", "manager", "lead"].includes(empLevel)
+      );
+    };
+
+    specs.forEach((spec) => {
+      let existingGroup = db.groups.find(
+        (x: any) =>
+          x &&
+          (x.id === spec.id ||
+            (String(x.name || "").trim().toLowerCase() === spec.name.toLowerCase() &&
+              x.group_type !== "department" &&
+              !x.is_verified))
+      );
+      let existingConv = db.conversations.find(
+        (c: any) =>
+          c &&
+          (c.id === spec.id ||
+            (String(c.name || "").trim().toLowerCase() === spec.name.toLowerCase() &&
+              c.type === "group" &&
+              c.group_type !== "department" &&
+              !c.is_verified))
+      );
+      const baseRef = existingGroup || existingConv || {};
+      const manualIds = Array.isArray(baseRef.manually_joined_ids) ? baseRef.manually_joined_ids : [];
+      const leftIds = new Set(Array.isArray(baseRef.left_member_ids) ? baseRef.left_member_ids : []);
+
+      const autoMemberIds = activeHumans
+        .filter((u: any) => {
+          if (leftIds.has(u.user_id)) return false;
+          const dept = String(u.department || "").trim().toLowerCase();
+          const role = String(u.role || "").trim().toLowerCase();
+          return (
+            dept === "sales" ||
+            dept === spec.partnerDept ||
+            role === "super_admin" ||
+            role === "workspace_admin"
+          );
+        })
+        .map((u: any) => u.user_id);
+
+      const memberIds = Array.from(new Set([...autoMemberIds, ...manualIds])).filter(
+        (id: string) => Boolean(id) && id !== CIRCLE_BOT_ID && !leftIds.has(id)
+      );
+
+      const adminIds = Array.from(
+        new Set([
+          ...(Array.isArray(baseRef.admin_ids) ? baseRef.admin_ids : []),
+          ...activeHumans
+            .filter((u: any) => {
+              if (!memberIds.includes(u.user_id)) return false;
+              const role = String(u.role || "").toLowerCase();
+              return role === "super_admin" || role === "workspace_admin" || isMgrOrAdmin(u);
+            })
+            .map((u: any) => u.user_id),
+        ])
+      ).filter((id: string) => memberIds.includes(id));
+
+      const creatorId =
+        baseRef.created_by && memberIds.includes(baseRef.created_by)
+          ? baseRef.created_by
+          : adminIds[0] || memberIds[0] || "user_superadmin_saeful";
+      const createdAt = baseRef.created_at || new Date().toISOString();
+
+      if (existingGroup) {
+        existingGroup.id = spec.id;
+        existingGroup.name = spec.name;
+        existingGroup.description = existingGroup.description || spec.description;
+        existingGroup.type = "group";
+        existingGroup.group_type = "private";
+        existingGroup.is_verified = false;
+        existingGroup.is_sales_collab_group = true;
+        existingGroup.created_by = creatorId;
+        existingGroup.admin_ids = adminIds;
+        existingGroup.member_ids = memberIds;
+        existingGroup.members = memberIds;
+        existingGroup.member_count = memberIds.length;
+      } else {
+        existingGroup = {
+          id: spec.id,
+          name: spec.name,
+          description: spec.description,
+          type: "group",
+          group_type: "private",
+          is_verified: false,
+          is_sales_collab_group: true,
+          created_by: creatorId,
+          admin_ids: adminIds,
+          join_requests: [],
+          member_ids: memberIds,
+          members: memberIds,
+          member_count: memberIds.length,
+          created_at: createdAt,
+        };
+        db.groups.push(existingGroup);
+      }
+
+      if (existingConv) {
+        existingConv.id = spec.id;
+        existingConv.name = spec.name;
+        existingConv.description = existingConv.description || spec.description;
+        existingConv.type = "group";
+        existingConv.group_type = "private";
+        existingConv.is_verified = false;
+        existingConv.is_sales_collab_group = true;
+        existingConv.created_by = creatorId;
+        existingConv.admin_ids = adminIds;
+        existingConv.member_ids = [...memberIds];
+        existingConv.members = [...memberIds];
+        existingConv.member_count = memberIds.length;
+      } else {
+        db.conversations.push({
+          ...existingGroup,
+          unread: 0,
+          last_message_preview: "",
+          last_message_at: createdAt,
+        });
+      }
+    });
+  }
+
+  syncSalesCollabPrivateGroups();
+
   // Remove Circle Assistant from ALL group conversations and groups (Circle is strictly a DM chat bot)
   // Also ensure users invited "board_only" are never left inside collaborative board-linked group chats
   const boardByIdForGroupSync = new Map<string, any>();
@@ -3016,6 +3372,7 @@ async function startServer() {
 
     syncGroupList(db.groups);
     syncGroupList(db.conversations);
+    syncSalesCollabPrivateGroups();
 
     // 3. Also add user to matching department boards
     (db.boards || []).forEach((b: any) => {
@@ -3191,6 +3548,7 @@ async function startServer() {
 
     // Automatically sync boards whenever workspace divisions change
     syncDivisionsToBoards(cleaned);
+    syncSalesCollabPrivateGroups();
     try { broadcast({ type: "boards:changed" }); } catch {}
     try { broadcast({ type: "tasks:changed" }); } catch {}
   }
@@ -5655,11 +6013,19 @@ async function startServer() {
       : [];
     const mergedApproved = getTaskApprovedList(task, [...extraApproved, ...cardApproved]);
     const prevApproved = Array.isArray(task.approvals?.approved_by) ? task.approvals.approved_by : [];
-    const hasFullApproval = mergedApproved.length >= 2;
+    const salesKind = String(task.sales_task_kind || "").trim().toLowerCase();
+    const isSalesSlotApproval =
+      Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
+      ["legal_nda", "legal_pks", "legal", "finance"].includes(salesKind);
+    const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
+    const hasBothSalesSlots = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
+    const hasFullApproval = isSalesSlotApproval
+      ? hasBothSalesSlots && mergedApproved.length >= 2
+      : mergedApproved.length >= 2;
     const expectedAppStatus =
-      hasFullApproval || task.status === "done"
+      hasFullApproval || (!isSalesSlotApproval && task.status === "done")
         ? "approved"
-        : mergedApproved.length === 1
+        : mergedApproved.length === 1 || (isSalesSlotApproval && (salesSlots?.dept_manager?.user_id || salesSlots?.sales_pic?.user_id))
         ? "partial"
         : (task.approvals?.status || task.approval?.status || "pending");
 
@@ -5711,7 +6077,7 @@ async function startServer() {
         if (m && m.task_id === tid && m.type === "approval_card") {
           const cardCount = Array.isArray(m.approvals?.approved_by) ? m.approvals.approved_by.length : 0;
           if (m.task?.status !== "done" || cardCount < mergedApproved.length) {
-            m.task = slimEmbeddedTaskSnapshot(task);
+            m.task = slimEmbeddedTaskSnapshot(task, m);
             m.approvals = { ...task.approvals };
             changed = true;
           }
@@ -10223,6 +10589,9 @@ async function startServer() {
       .trim()
       .slice(0, 200);
     const nowIso = new Date().toISOString();
+    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "finance"].includes(
+      String(task.sales_task_kind || "").trim().toLowerCase()
+    );
     const sentInvites: Array<{ user_id: string; name: string; invite_id: string; conversation_id: string; message_id: string }> = [];
 
     uniqueTargets.forEach((targetUid) => {
@@ -10264,6 +10633,9 @@ async function startServer() {
         board_name: boardName,
         department: task.department || "",
         item_type: task.item_type || null,
+        sales_task_kind: task.sales_task_kind || null,
+        exclusive_team: isExclusiveTeamTask,
+        no_reject: isExclusiveTeamTask,
         invited_by: actorId,
         invited_by_name: actorName,
         assignee_id: targetUid,
@@ -10309,7 +10681,9 @@ async function startServer() {
       createNotification({
         user_id: targetUid,
         title: "Konfirmasi Penugasan Tugas",
-        body: `${actorName} menugaskan "${task.title}" (${task.number_str || "Tugas"}) kepada Anda. Buka pesan langsung untuk menerima atau menolak.`,
+        body: isExclusiveTeamTask
+          ? `${actorName} mengirimkan tugas "${task.title}" (${task.number_str || "Tugas"}) kepada tim Anda. Terima penugasan bila Anda yang mengerjakan (penawaran rekan lain otomatis hangus).`
+          : `${actorName} menugaskan "${task.title}" (${task.number_str || "Tugas"}) kepada Anda. Buka pesan langsung untuk menerima atau menolak.`,
         type: "task_assign_invite",
         category: "tasks",
         actor_id: actorId,
@@ -10454,7 +10828,7 @@ async function startServer() {
     );
     const effectiveDivisionStatuses = (matchedDivStatusKey && Array.isArray(divStatusMap[matchedDivStatusKey]) && divStatusMap[matchedDivStatusKey].length > 0)
       ? divStatusMap[matchedDivStatusKey]
-      : (db.workspace?.task_statuses || []);
+      : (String(resolvedDept || "").trim().toLowerCase() === "legal" ? DEFAULT_LEGAL_STATUS_COLUMNS : (db.workspace?.task_statuses || []));
     const validStatuses = effectiveDivisionStatuses
       .map((s: any) => (typeof s === "string" ? s : s?.key))
       .filter(Boolean);
@@ -10472,6 +10846,7 @@ async function startServer() {
     const normalizedCreateStatus = exactMatch
       ? (typeof exactMatch === "string" ? exactMatch : exactMatch.key)
       : ["done", "selesai", "completed", "complete"].includes(rawCreateStatusLower) ? "done"
+      : ["signing", "ttd", "tanda_tangan", "menunggu_ttd", "proses_ttd"].includes(rawCreateStatusLower) ? "signing"
       : ["in_review", "review", "approval"].includes(rawCreateStatusLower) ? "in_review"
       : ["in_progress", "on_progress", "progress", "sedang_dikerjakan", "ongoing"].includes(rawCreateStatusLower) ? "in_progress"
       : ["todo", "to_do", "open", "pending"].includes(rawCreateStatusLower) ? "todo"
@@ -10567,6 +10942,10 @@ async function startServer() {
       };
       t.activity.unshift(invAct);
       db.activity.unshift(invAct);
+    }
+
+    if (t.sales_deal_id) {
+      syncSalesDealOnTaskStatusChange(db, t, curUser, t.status === "done", broadcast);
     }
 
     saveDbToFile(true);
@@ -10716,7 +11095,9 @@ async function startServer() {
       );
       const workspaceStatuses = (matchedImportDivKey && Array.isArray(importDivMap[matchedImportDivKey]) && importDivMap[matchedImportDivKey].length > 0)
         ? importDivMap[matchedImportDivKey]
-        : (Array.isArray(db.workspace?.task_statuses) ? db.workspace.task_statuses : []);
+        : (String(resolvedDept || "").trim().toLowerCase() === "legal"
+          ? DEFAULT_LEGAL_STATUS_COLUMNS
+          : (Array.isArray(db.workspace?.task_statuses) ? db.workspace.task_statuses : []));
       const validStatuses = workspaceStatuses
         .map((s: any) => (typeof s === "string" ? s : s?.key))
         .filter(Boolean);
@@ -10735,11 +11116,12 @@ async function startServer() {
         : "";
       const normalizedImportStatus =
         ["done", "selesai", "completed", "complete", "finish", "finished", "approved", "on_time"].includes(rawStatus) ? "done"
+        : ["signing", "ttd", "tanda_tangan", "menunggu_ttd", "proses_ttd"].includes(rawStatus) ? "signing"
         : ["in_review", "review", "approval", "waiting_review", "waiting_approval", "menunggu_review", "menunggu_approval", "need_review", "inreview"].includes(rawStatus) ? "in_review"
         : ["in_progress", "on_progress", "progress", "sedang_dikerjakan", "sedang_berjalan", "ongoing", "doing", "working", "wip", "inprogress"].includes(rawStatus) ? "in_progress"
         : ["todo", "to_do", "open", "pending", "backlog"].includes(rawStatus) ? "todo"
         : (matchedWsKey || rawStatus);
-      const standardStatusSet = new Set(["todo", "in_progress", "in_review", "done"]);
+      const standardStatusSet = new Set(["todo", "in_progress", "in_review", "signing", "done"]);
       let resolvedStatus =
         normalizedImportStatus && (validStatuses.length === 0 || validStatuses.includes(normalizedImportStatus) || standardStatusSet.has(normalizedImportStatus))
           ? normalizedImportStatus
@@ -11510,6 +11892,9 @@ async function startServer() {
       if (matchedKey && Array.isArray(divMap[matchedKey]) && divMap[matchedKey].length > 0) {
         return divMap[matchedKey];
       }
+      if (divName === "legal") {
+        return DEFAULT_LEGAL_STATUS_COLUMNS;
+      }
       return Array.isArray(db.workspace?.task_statuses) ? db.workspace.task_statuses : [];
     };
     const isTaskStatusDone = (key: string | null | undefined) => {
@@ -12241,6 +12626,7 @@ async function startServer() {
 
     const oldStatus = t.status;
     const oldLinkUrl = String(t.link_url || "").trim();
+    const oldAttachmentsSnapshot = Array.isArray(t.attachments) ? [...t.attachments] : [];
 
     // Strict automatic computation of status compliance:
     const effectiveDeadline = req.body.deadline !== undefined ? req.body.deadline : t.deadline;
@@ -12262,6 +12648,16 @@ async function startServer() {
         t.completed_at = null;
         t.completed_by = null;
         req.body.completed_at = null;
+        if (req.body.progress === undefined) {
+          req.body.progress =
+            effectiveStatus === "signing"
+              ? 90
+              : effectiveStatus === "in_review"
+              ? 75
+              : effectiveStatus === "in_progress"
+              ? 40
+              : 0;
+        }
         const existingAppCount = Array.isArray(t.approvals?.approved_by)
           ? t.approvals.approved_by.length
           : Array.isArray(t.approval?.approved_by)
@@ -12279,12 +12675,19 @@ async function startServer() {
           t.approval = resetApprovals;
           (db.messages || []).forEach((m: any) => {
             if (m.task_id === t.id && m.type === "approval_card") {
-              m.task = slimEmbeddedTaskSnapshot({ ...t, status: effectiveStatus, approvals: resetApprovals, approval: resetApprovals });
+              m.task = slimEmbeddedTaskSnapshot({ ...t, status: effectiveStatus, approvals: resetApprovals, approval: resetApprovals }, m);
               m.approvals = { ...resetApprovals };
               broadcast({ type: "message:update", data: m });
             }
           });
         }
+      } else if (
+        effectiveStatus === "signing" &&
+        req.body.status === "signing" &&
+        req.body.progress === undefined &&
+        (!Array.isArray(t.checkpoints) || t.checkpoints.length === 0)
+      ) {
+        req.body.progress = Math.max(Number(t.progress) || 0, 90);
       }
       if (effectiveDeadline && new Date() > new Date(effectiveDeadline)) {
         req.body.deadline_compliance = "Overdue";
@@ -12389,12 +12792,15 @@ async function startServer() {
       });
     }
 
-    if ((t.status === "done" && oldStatus !== "done") || (t.status !== "done" && oldStatus === "done")) {
+    if (t.status !== oldStatus) {
       syncSalesDealOnTaskStatusChange(db, t, user, t.status === "done", broadcast);
     }
     const newLinkUrl = String(t.link_url || "").trim();
     if (newLinkUrl !== oldLinkUrl) {
       syncSalesDealOnTaskLinkChange(db, t, user, oldLinkUrl, broadcast);
+    }
+    if (Array.isArray(req.body.attachments)) {
+      syncSalesDealOnTaskAttachmentsChange(db, t, user, oldAttachmentsSnapshot, broadcast);
     }
     if (req.body.assignee_ids !== undefined || req.body.assignee_id !== undefined) {
       syncSalesDealOnTaskAssignmentChange(db, t, user, "sync", broadcast);
@@ -12403,7 +12809,7 @@ async function startServer() {
     // Keep embedded task snapshots in chat approval_card / task messages synced (including preview link_url)
     (db.messages || []).forEach((m: any) => {
       if (m && m.task_id === t.id && (m.type === "approval_card" || m.type === "task")) {
-        m.task = slimEmbeddedTaskSnapshot(t);
+        m.task = slimEmbeddedTaskSnapshot(t, m);
         if (t.approvals) m.approvals = { ...t.approvals };
         broadcast({ type: "message:update", data: m });
       }
@@ -12418,7 +12824,7 @@ async function startServer() {
     res.json({ ...t, board, newly_invited_assignees: newlyInvitedAssignees });
   });
 
-  // Accept or reject a pending task assignment invitation from DM approval box
+  // Accept, reject, or unaccept a task assignment invitation from DM approval box
   app.post("/api/tasks/:id/assignment-response", (req, res) => {
     const curUser = getReqUser(req);
     if (!curUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
@@ -12426,14 +12832,247 @@ async function startServer() {
     if (!t) return res.status(404).json({ detail: "Tugas tidak ditemukan." });
 
     const decision = String(req.body?.decision || "").trim().toLowerCase();
-    if (decision !== "accept" && decision !== "reject") {
-      return res.status(400).json({ detail: "Keputusan tidak valid. Gunakan 'accept' atau 'reject'." });
+    if (decision !== "accept" && decision !== "reject" && decision !== "unaccept") {
+      return res.status(400).json({ detail: "Keputusan tidak valid. Gunakan 'accept', 'reject', atau 'unaccept'." });
     }
     const inviteId = typeof req.body?.invite_id === "string" ? req.body.invite_id.trim() : "";
     const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 300) : "";
 
+    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "finance"].includes(
+      String(t.sales_task_kind || "").trim().toLowerCase()
+    );
+
+    if (decision === "reject" && isExclusiveTeamTask) {
+      return res.status(403).json({
+        detail: "Penugasan tim Legal & Finance tidak menggunakan tombol Tolak. Silakan Terima jika Anda yang mengerjakan, atau biarkan rekan tim lain mengambilnya.",
+      });
+    }
+
     t.pending_assignees = Array.isArray(t.pending_assignees) ? t.pending_assignees : [];
-    const invite = t.pending_assignees.find(
+
+    const nowIso = new Date().toISOString();
+    const actorName = curUser.name || "Anggota Tim";
+    const actorSafe = sanitizeUser(curUser);
+    const taskRef = t.number_str || t.title;
+    const autoExpiredInvites: any[] = [];
+    const reopenedInvites: any[] = [];
+    let invite: any = null;
+
+    if (decision === "unaccept") {
+      if (!isExclusiveTeamTask) {
+        return res.status(400).json({ detail: "Fitur Batal Terima hanya berlaku untuk penugasan tim Legal & Finance." });
+      }
+      const acceptedInv = t.pending_assignees.find(
+        (p: any) =>
+          p &&
+          p.user_id === curUser.user_id &&
+          p.status === "accepted" &&
+          (!inviteId || p.id === inviteId)
+      );
+      const isCurrentlyAssigned =
+        (Array.isArray(t.assignee_ids) && t.assignee_ids.includes(curUser.user_id)) ||
+        t.assignee_id === curUser.user_id;
+      if (!acceptedInv && !isCurrentlyAssigned) {
+        return res.status(409).json({
+          detail: "Anda tidak tercatat sebagai penerima aktif pada penugasan ini.",
+        });
+      }
+
+      if (acceptedInv) {
+        acceptedInv.status = "pending";
+        acceptedInv.responded_at = null;
+        acceptedInv.note = "";
+        invite = acceptedInv;
+      }
+
+      // Reopen all expired/auto-rejected offers back to pending so teammates can accept again
+      for (const otherInv of t.pending_assignees) {
+        if (!otherInv || !otherInv.user_id) continue;
+        if (acceptedInv && otherInv.id === acceptedInv.id) continue;
+        if (String(otherInv.user_id) === String(curUser.user_id)) {
+          if (otherInv.status !== "pending") {
+            otherInv.status = "pending";
+            otherInv.responded_at = null;
+            otherInv.note = "";
+            if (!invite) invite = otherInv;
+          }
+          continue;
+        }
+        const wasExpiredOrAutoClosed =
+          otherInv.status === "expired" ||
+          (otherInv.status === "rejected" &&
+            /otomatis|hangus/i.test(String(otherInv.note || "")));
+        if (wasExpiredOrAutoClosed) {
+          otherInv.status = "pending";
+          otherInv.responded_at = null;
+          otherInv.note = "";
+          reopenedInvites.push(otherInv);
+        }
+      }
+
+      // Clear actor from assignees and uncompleted checkpoints
+      t.assignee_ids = (Array.isArray(t.assignee_ids) ? t.assignee_ids : []).filter(
+        (id: any) => String(id) !== String(curUser.user_id)
+      );
+      t.assignee_id = t.assignee_ids[0] || null;
+      if (Array.isArray(t.checkpoints)) {
+        t.checkpoints = t.checkpoints.map((c: any) => {
+          if (!c || typeof c !== "object") return c;
+          if (c.assignee_id === curUser.user_id && !c.done) {
+            return {
+              ...c,
+              assignee_id: null,
+              notified_ready_for: c.notified_ready_for === curUser.user_id ? null : c.notified_ready_for,
+            };
+          }
+          return c;
+        });
+      }
+
+      t.updated_at = nowIso;
+      const act = {
+        id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        actor_id: curUser.user_id,
+        action: `membatalkan penerimaan penugasan "${t.title}" — penawaran dibuka kembali ke tim`,
+        detail: note || undefined,
+        task_id: t.id,
+        task_title: t.title,
+        created_at: nowIso,
+      };
+      t.activity = Array.isArray(t.activity) ? t.activity : [];
+      t.activity.unshift(act);
+      db.activity.unshift(act);
+      db.audit_logs.unshift({
+        id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        actor_id: curUser.user_id,
+        actor_name: actorName,
+        action: `membatalkan penerimaan ${taskRef} ("${t.title}") dan membuka kembali penawaran ke tim`,
+        created_at: nowIso,
+      });
+
+      // Notify reopened teammates & inviter/requestors
+      const notifiedUid = new Set<string>([String(curUser.user_id)]);
+      reopenedInvites.forEach((roInv: any) => {
+        if (!roInv?.user_id || notifiedUid.has(String(roInv.user_id))) return;
+        notifiedUid.add(String(roInv.user_id));
+        createNotification({
+          user_id: roInv.user_id,
+          title: "Penugasan Dibuka Kembali",
+          body: `${actorName} membatalkan penerimaan tugas "${t.title}" (${taskRef}). Penawaran kini aktif kembali di DM Anda.`,
+          type: "task_assign_invite",
+          category: "tasks",
+          actor_id: curUser.user_id,
+          sender: actorSafe,
+          link: roInv.dm_conversation_id ? `/messages/${roInv.dm_conversation_id}` : `/tasks?task=${t.id}`,
+          conversation_id: roInv.dm_conversation_id || undefined,
+          task_id: t.id,
+        });
+      });
+      const reqIds = Array.from(
+        new Set([
+          ...(invite?.invited_by ? [invite.invited_by] : []),
+          ...(Array.isArray(t.requestor_ids) ? t.requestor_ids : []),
+          t.created_by,
+        ].filter(Boolean))
+      );
+      reqIds.forEach((uid: string) => {
+        if (notifiedUid.has(String(uid))) return;
+        notifiedUid.add(String(uid));
+        createNotification({
+          user_id: uid,
+          title: "Batal Terima Penugasan",
+          body: `${actorName} membatalkan penerimaan tugas "${t.title}" (${taskRef}). Penugasan dibuka kembali ke tim terkait.`,
+          type: "task_assign_reopened",
+          category: "tasks",
+          actor_id: curUser.user_id,
+          sender: actorSafe,
+          link: `/tasks?task=${t.id}`,
+          task_id: t.id,
+        });
+      });
+
+      // Sync DM cards back to pending for actor and reopened teammates
+      const reopenedByUserId = new Map<string, any>(reopenedInvites.map((p: any) => [String(p.user_id), p]));
+      const reopenedByMsgId = new Map<string, any>(
+        reopenedInvites.filter((p: any) => p.dm_message_id).map((p: any) => [String(p.dm_message_id), p])
+      );
+      const reopenedByInvId = new Map<string, any>(
+        reopenedInvites.filter((p: any) => p.id).map((p: any) => [String(p.id), p])
+      );
+      const updatedMessages: any[] = [];
+
+      (db.messages || []).forEach((m: any) => {
+        if (!m || m.type !== "task_assignment_approval" || !m.task_assignment) return;
+        const isActorMsg =
+          (invite?.dm_message_id && m.id === invite.dm_message_id) ||
+          (invite?.id && m.task_assignment.invite_id === invite.id) ||
+          (m.task_id === t.id && m.task_assignment.assignee_id === curUser.user_id && m.task_assignment.status === "accepted");
+
+        if (isActorMsg) {
+          m.task_assignment = {
+            ...m.task_assignment,
+            status: "pending",
+            responded_at: null,
+            note: "",
+            claimed_by: null,
+            claimed_by_name: null,
+            exclusive_team: true,
+            no_reject: true,
+          };
+          m.updated_at = nowIso;
+          updatedMessages.push(m);
+          const dmConv = (db.conversations || []).find((c: any) => c.id === m.conversation_id);
+          if (dmConv) {
+            dmConv.last_message_preview = `📋 Konfirmasi Tugas (Dibuka Kembali): ${t.title}`;
+            dmConv.last_message_at = nowIso;
+          }
+          broadcast({ type: "message:update", data: m });
+          return;
+        }
+
+        const matchedReopen =
+          reopenedByMsgId.get(String(m.id || "")) ||
+          reopenedByInvId.get(String(m.task_assignment.invite_id || "")) ||
+          (m.task_id === t.id && ["expired", "rejected"].includes(String(m.task_assignment.status || ""))
+            ? reopenedByUserId.get(String(m.task_assignment.assignee_id || ""))
+            : null);
+
+        if (matchedReopen) {
+          m.task_assignment = {
+            ...m.task_assignment,
+            status: "pending",
+            responded_at: null,
+            note: "",
+            claimed_by: null,
+            claimed_by_name: null,
+            exclusive_team: true,
+            no_reject: true,
+          };
+          m.updated_at = nowIso;
+          const dmConv = (db.conversations || []).find((c: any) => c.id === m.conversation_id);
+          if (dmConv) {
+            dmConv.last_message_preview = `📋 Penugasan ${taskRef} dibuka kembali untuk diambil`;
+            dmConv.last_message_at = nowIso;
+          }
+          broadcast({ type: "message:update", data: m });
+        }
+      });
+
+      syncSalesDealOnTaskAssignmentChange(db, t, curUser, "unaccept", broadcast);
+      saveDbToFile(true);
+      broadcast({ type: "tasks:changed", task: t });
+      broadcast({ type: "conversations:changed" });
+
+      return res.json({
+        ok: true,
+        decision,
+        task: t,
+        invite,
+        message: updatedMessages[0] || null,
+      });
+    }
+
+    invite = t.pending_assignees.find(
       (p: any) =>
         p &&
         p.user_id === curUser.user_id &&
@@ -12449,6 +13088,8 @@ async function startServer() {
           detail:
             existingSame.status === "accepted"
               ? "Penugasan ini sudah kamu terima sebelumnya."
+              : existingSame.status === "expired"
+              ? "Penawaran penugasan ini sudah hangus karena telah diterima oleh rekan tim lain."
               : existingSame.status === "rejected"
               ? "Penugasan ini sudah kamu tolak sebelumnya."
               : "Undangan penugasan ini sudah dibatalkan."
@@ -12456,16 +13097,6 @@ async function startServer() {
       }
       return res.status(403).json({ detail: "Hanya penerima penugasan yang dapat merespons undangan ini." });
     }
-
-    const nowIso = new Date().toISOString();
-    const actorName = curUser.name || "Anggota Tim";
-    const actorSafe = sanitizeUser(curUser);
-    const taskRef = t.number_str || t.title;
-
-    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "finance"].includes(
-      String(t.sales_task_kind || "").trim().toLowerCase()
-    );
-    const autoRejectedInvites: any[] = [];
 
     if (decision === "accept") {
       if (isExclusiveTeamTask) {
@@ -12475,11 +13106,33 @@ async function startServer() {
         if (existingAccepted.length > 0) {
           const winnerUser = (db.users || []).find((u: any) => u && u.user_id === existingAccepted[0]);
           const winnerName = winnerUser?.name || "rekan tim lain";
-          invite.status = "rejected";
+          invite.status = "expired";
           invite.responded_at = nowIso;
-          invite.note = `Otomatis ditolak — tugas sudah diterima oleh ${winnerName}`;
+          invite.note = `Hangus — tugas sudah diterima oleh ${winnerName}`;
+          (db.messages || []).forEach((m: any) => {
+            if (
+              m &&
+              m.type === "task_assignment_approval" &&
+              m.task_assignment &&
+              (m.id === invite.dm_message_id || m.task_assignment.invite_id === invite.id)
+            ) {
+              m.task_assignment = {
+                ...m.task_assignment,
+                status: "expired",
+                responded_at: nowIso,
+                claimed_by: existingAccepted[0],
+                claimed_by_name: winnerName,
+                exclusive_team: true,
+                no_reject: true,
+                note: invite.note,
+              };
+              m.updated_at = nowIso;
+              broadcast({ type: "message:update", data: m });
+            }
+          });
           saveDbToFile(true);
           broadcast({ type: "tasks:changed", task: t });
+          broadcast({ type: "conversations:changed" });
           return res.status(409).json({
             detail: `Tugas ini sudah diterima oleh ${winnerName}.`,
           });
@@ -12495,7 +13148,7 @@ async function startServer() {
         t.assignee_ids = [curUser.user_id];
         t.assignee_id = curUser.user_id;
 
-        const autoRejectReason = `Otomatis ditolak — tugas sudah diterima oleh ${actorName}`;
+        const autoExpireReason = `Hangus — tugas sudah diterima oleh ${actorName}`;
         for (const otherInv of t.pending_assignees) {
           if (
             otherInv &&
@@ -12503,10 +13156,10 @@ async function startServer() {
             otherInv.user_id &&
             String(otherInv.user_id) !== String(curUser.user_id)
           ) {
-            otherInv.status = "rejected";
+            otherInv.status = "expired";
             otherInv.responded_at = nowIso;
-            otherInv.note = autoRejectReason;
-            autoRejectedInvites.push(otherInv);
+            otherInv.note = autoExpireReason;
+            autoExpiredInvites.push(otherInv);
           }
         }
       } else {
@@ -12518,7 +13171,7 @@ async function startServer() {
         t.assignee_id = curAssignees[0] || curUser.user_id;
       }
 
-      const autoRejectedUserIds = new Set(autoRejectedInvites.map((p: any) => String(p.user_id)));
+      const autoExpiredUserIds = new Set(autoExpiredInvites.map((p: any) => String(p.user_id)));
 
       // Activate any checkpoints for this assignee (both legacy pending_assignee_id and immediately-set assignee_id)
       if (Array.isArray(t.checkpoints)) {
@@ -12537,7 +13190,7 @@ async function startServer() {
             }
             return nextCp;
           }
-          if (c.pending_assignee_id && autoRejectedUserIds.has(String(c.pending_assignee_id))) {
+          if (c.pending_assignee_id && autoExpiredUserIds.has(String(c.pending_assignee_id))) {
             const nextCp = { ...c };
             delete nextCp.pending_assignee_id;
             return nextCp;
@@ -12648,18 +13301,18 @@ async function startServer() {
       }
     }
 
-    // Sync DM approval card message(s) in real time (actor + auto-rejected teammates on exclusive Legal/Finance requests)
+    // Sync DM approval card message(s) in real time (actor + auto-expired teammates on exclusive Legal/Finance requests)
     const updatedMessages: any[] = [];
-    const autoRejectedByUserId = new Map<string, any>(
-      autoRejectedInvites.map((p: any) => [String(p.user_id), p])
+    const autoExpiredByUserId = new Map<string, any>(
+      autoExpiredInvites.map((p: any) => [String(p.user_id), p])
     );
-    const autoRejectedByMsgId = new Map<string, any>(
-      autoRejectedInvites
+    const autoExpiredByMsgId = new Map<string, any>(
+      autoExpiredInvites
         .filter((p: any) => p.dm_message_id)
         .map((p: any) => [String(p.dm_message_id), p])
     );
-    const autoRejectedByInvId = new Map<string, any>(
-      autoRejectedInvites
+    const autoExpiredByInvId = new Map<string, any>(
+      autoExpiredInvites
         .filter((p: any) => p.id)
         .map((p: any) => [String(p.id), p])
     );
@@ -12678,6 +13331,8 @@ async function startServer() {
           status: invite.status,
           responded_at: nowIso,
           note,
+          exclusive_team: isExclusiveTeamTask,
+          no_reject: isExclusiveTeamTask,
         };
         m.updated_at = nowIso;
         updatedMessages.push(m);
@@ -12694,26 +13349,30 @@ async function startServer() {
         return;
       }
 
-      if (autoRejectedInvites.length > 0) {
+      if (autoExpiredInvites.length > 0) {
         const matchedAuto =
-          autoRejectedByMsgId.get(String(m.id || "")) ||
-          autoRejectedByInvId.get(String(m.task_assignment.invite_id || "")) ||
+          autoExpiredByMsgId.get(String(m.id || "")) ||
+          autoExpiredByInvId.get(String(m.task_assignment.invite_id || "")) ||
           (m.task_id === t.id && m.task_assignment.status === "pending"
-            ? autoRejectedByUserId.get(String(m.task_assignment.assignee_id || ""))
+            ? autoExpiredByUserId.get(String(m.task_assignment.assignee_id || ""))
             : null);
 
         if (matchedAuto) {
           m.task_assignment = {
             ...m.task_assignment,
-            status: "rejected",
+            status: "expired",
             responded_at: nowIso,
-            note: matchedAuto.note || `Otomatis ditolak — tugas sudah diterima oleh ${actorName}`,
+            claimed_by: curUser.user_id,
+            claimed_by_name: actorName,
+            exclusive_team: true,
+            no_reject: true,
+            note: matchedAuto.note || `Hangus — tugas sudah diterima oleh ${actorName}`,
           };
           m.updated_at = nowIso;
 
           const dmConv = (db.conversations || []).find((c: any) => c.id === m.conversation_id);
           if (dmConv) {
-            dmConv.last_message_preview = `✕ Tugas ${taskRef} sudah diambil oleh ${actorName}`;
+            dmConv.last_message_preview = `⏳ Tugas ${taskRef} sudah diambil oleh ${actorName}`;
             dmConv.last_message_at = nowIso;
           }
           broadcast({ type: "message:update", data: m });
@@ -12721,7 +13380,7 @@ async function startServer() {
       }
     });
 
-    syncSalesDealOnTaskAssignmentChange(db, t, curUser, decision as "accept" | "reject", broadcast);
+    syncSalesDealOnTaskAssignmentChange(db, t, curUser, decision as "accept" | "reject" | "unaccept", broadcast);
     saveDbToFile(true);
     broadcast({ type: "tasks:changed", task: t });
     broadcast({ type: "conversations:changed" });
@@ -13019,6 +13678,7 @@ async function startServer() {
       });
     });
 
+    syncSalesDealOnTaskComment(db, t, actor, c, broadcast);
     saveDbToFile();
     broadcast({ type: "tasks:changed", task: t });
     res.json(c);
@@ -18310,14 +18970,27 @@ async function startServer() {
     }
     const reqMap = new Map((db.access_requests || []).map((r: any) => [r.id, r]));
     const pollMap = new Map((db.polls || []).map((p: any) => [p.id, p]));
+    const taskMap = new Map((db.tasks || []).map((t: any) => [t.id, t]));
     list = list.map((m: any) => {
       const pollId = m.poll_id || m.poll?.id;
       const foundPoll = pollId ? pollMap.get(pollId) || m.poll : null;
+      const tid = m.task_id || m.task?.id;
+      const foundTask: any = tid ? taskMap.get(tid) : null;
+      let hydratedTask = m.task;
+      let hydratedApprovals = m.approvals;
+      if (foundTask) {
+        hydratedTask = slimEmbeddedTaskSnapshot(foundTask, m);
+        if (foundTask.approvals || foundTask.approval) {
+          hydratedApprovals = { ...(foundTask.approvals || foundTask.approval) };
+        }
+      }
       return {
         ...m,
         type: foundPoll || m.poll_id ? "poll" : (m.type || "text"),
         sender_id: m.sender_id || m.user_id,
         ...(foundPoll ? { poll_id: foundPoll.id, poll: formatPollForUser(foundPoll, userId) } : {}),
+        ...(hydratedTask ? { task: hydratedTask } : {}),
+        ...(hydratedApprovals ? { approvals: hydratedApprovals } : {}),
         access_request: m.access_request?.id && reqMap.has(m.access_request.id)
           ? reqMap.get(m.access_request.id)
           : m.access_request
@@ -18404,7 +19077,11 @@ async function startServer() {
       new Set([...explicitMsgMentionIds, ...(hasMsgAllMention ? validMemberHumanIds : [])])
     );
 
-    const msg = {
+    const replyTargetMsg = req.body.reply_to
+      ? (db.messages || []).find((x: any) => x && x.id === req.body.reply_to) || null
+      : null;
+
+    const msg: any = {
       id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       conversation_id: id,
       sender_id,
@@ -18414,10 +19091,50 @@ async function startServer() {
       sticker_id: req.body.sticker_id || stickerObj?.id || null,
       sticker: stickerObj || null,
       attachments: req.body.attachments || [],
-      reply_to: req.body.reply_to ? db.messages.find((x: any) => x.id === req.body.reply_to) : null,
+      reply_to: replyTargetMsg,
       mention_ids: storedMsgMentionIds,
       created_at: new Date().toISOString()
     };
+
+    // Sync any reply to an approval card (including "Balas", "Revisi ...", or nested replies in that thread)
+    // into the linked Sales Deal's "Diskusi & Review" log and task comments.
+    if (msg.type !== "approval_card" && msg.type !== "task") {
+      let chatReplyTaskId = String(
+        replyTargetMsg?.linked_task_id ||
+          replyTargetMsg?.task_id ||
+          replyTargetMsg?.task?.id ||
+          ""
+      ).trim();
+      let chatReplyTask = chatReplyTaskId
+        ? (db.tasks || []).find((t: any) => t && t.id === chatReplyTaskId && !isTaskSalesTrashed(t))
+        : null;
+      if (!chatReplyTask) {
+        const revPrefixMatch = String(msg.text || "").match(/^\s*revisi\s+((?:tsk|t)-\d+)\b/i);
+        if (revPrefixMatch?.[1]) {
+          const targetCode = revPrefixMatch[1].toUpperCase();
+          chatReplyTask = (db.tasks || []).find((t: any) => {
+            if (!t || isTaskSalesTrashed(t)) return false;
+            const code = String(t.number_str || t.key || (t.number ? `T-${t.number}` : "")).toUpperCase();
+            return code === targetCode;
+          }) || null;
+        }
+      }
+      if (chatReplyTask) {
+        const syncedDeal = syncSalesDealOnChatApprovalReply(
+          db,
+          chatReplyTask,
+          senderUser,
+          msg,
+          { conversationName: conv?.name || "" },
+          broadcast
+        );
+        if (syncedDeal) {
+          msg.linked_task_id = chatReplyTask.id;
+          msg.linked_deal_id = syncedDeal.id;
+        }
+      }
+    }
+
     db.messages.push(msg);
 
     if (conv) {
@@ -19795,20 +20512,34 @@ async function startServer() {
     res.json({ ...formatted, poll: formatted, message: msg });
   });
 
-  app.post("/api/tasks/:id/share", (req, res) => {
-    const actor = getReqUser(req);
-    if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const task = db.tasks.find((t: any) => t.id === req.params.id && !isTaskSalesTrashed(t));
-    if (!task) return res.status(404).json({ detail: "Task not found" });
-    if (!isTaskAccessible(task, actor)) return res.status(403).json({ detail: "Anda tidak memiliki akses ke tugas ini." });
-    const { conversation_id, recipient_user_id } = req.body || {};
+  let salesPipelineDepsRef: any = null;
+
+  function shareTaskToConversation(
+    task: any,
+    actor: any,
+    opts: {
+      conversation_id?: string;
+      recipient_user_id?: string;
+      shared_version?: string;
+      shared_attachments?: any[];
+      shared_link_url?: string;
+    } = {}
+  ): { task: any; message: any | null; conversation: any | null } {
     const actorId = actor.user_id;
     const actorName = actor.name || "User";
-    
+    const { conversation_id, recipient_user_id } = opts;
+
     enforceTaskSaklekDone(task);
+    const prevStatusBeforeShare = task.status;
     const existingApproved = getTaskApprovedList(task);
-    // Preserve Done if 2 approvals already collected; otherwise transition to In Review for 2-person approval
-    if (existingApproved.length >= 2) {
+    const isSalesSlotTask =
+      Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
+      ["legal_nda", "legal_pks", "legal", "finance"].includes(String(task.sales_task_kind || "").trim().toLowerCase());
+    const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
+    const hasFullSalesApproval = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
+    const isFullyDone = isSalesSlotTask ? (hasFullSalesApproval && existingApproved.length >= 2) : existingApproved.length >= 2;
+
+    if (isFullyDone) {
       task.status = "done";
       task.progress = 100;
       task.completed_at = task.completed_at || new Date().toISOString();
@@ -19821,13 +20552,17 @@ async function startServer() {
     }
     task.approvals = {
       needed: 2,
+      ...(task.approvals || task.approval || {}),
       approved_by: existingApproved,
-      status: existingApproved.length >= 2 ? "approved" : existingApproved.length === 1 ? "partial" : "pending",
+      status: isFullyDone ? "approved" : existingApproved.length >= 1 ? "partial" : "pending",
       revised_by: task.approvals?.revised_by || null,
-      revision_note: task.approvals?.revision_note || ""
+      revision_note: task.approvals?.revision_note || "",
     };
     task.approval = task.approvals;
     task.updated_at = new Date().toISOString();
+    if (task.status !== prevStatusBeforeShare) {
+      syncSalesDealOnTaskStatusChange(db, task, actor, task.status === "done", broadcast);
+    }
 
     let resolvedConvId = conversation_id ? String(conversation_id).trim() : "";
     let shareConv = resolvedConvId
@@ -19843,6 +20578,7 @@ async function startServer() {
       }
     }
 
+    let createdMsg: any = null;
     if (resolvedConvId) {
       const shareLeft = new Set(Array.isArray(shareConv?.left_member_ids) ? shareConv.left_member_ids : []);
       const rawShareMems = Array.isArray(shareConv?.member_ids)
@@ -19851,29 +20587,33 @@ async function startServer() {
       const shareMems = Array.from(
         new Set(rawShareMems.filter((mid: any) => Boolean(mid) && mid !== CIRCLE_BOT_ID && !shareLeft.has(mid)))
       );
-      const msg = {
-        id: `msg_${Date.now()}`,
+      const createdAtIso = new Date().toISOString();
+      createdMsg = {
+        id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         conversation_id: resolvedConvId,
         sender_id: actorId,
         user_id: actorId,
-        text: `${task.title} (${task.number_str})`,
+        text: `${task.title} (${task.number_str || task.key || "Task"})`,
         type: "approval_card",
         task_id: task.id,
-        task: slimEmbeddedTaskSnapshot(task),
         approvals: { ...task.approvals },
-        created_at: new Date().toISOString()
+        created_at: createdAtIso,
+        ...(Array.isArray(opts.shared_attachments) ? { shared_attachments: opts.shared_attachments } : {}),
+        ...(typeof opts.shared_version === "string" ? { shared_version: opts.shared_version } : {}),
+        ...(typeof opts.shared_link_url === "string" ? { shared_link_url: opts.shared_link_url } : {}),
       };
-      db.messages.push(msg);
+      createdMsg.task = slimEmbeddedTaskSnapshot(task, createdMsg);
+      db.messages.push(createdMsg);
       if (shareConv) {
-        shareConv.last_message_preview = msg.text;
-        shareConv.last_message_at = msg.created_at;
+        shareConv.last_message_preview = createdMsg.text;
+        shareConv.last_message_at = createdMsg.created_at;
         shareConv.reads = shareConv.reads || {};
         shareConv.reads[actorId] = Date.now();
       }
       broadcast({
         type: "message:new",
         data: {
-          ...msg,
+          ...createdMsg,
           member_ids: shareMems,
           conversation_type: shareConv?.type || "group",
           conversation_name: shareConv?.name || "",
@@ -19901,13 +20641,24 @@ async function startServer() {
       id: `log_${Date.now()}`,
       actor_id: actorId,
       actor_name: actorName,
-      action: `mengirimkan tugas ${task.number_str} - "${task.title}" ke grup untuk approval`,
+      action: `mengirimkan tugas ${task.number_str || task.key || ""} - "${task.title}" ke ${shareConv?.name || (targetIsDm ? "chat personal" : "grup")} untuk approval`,
       created_at: new Date().toISOString()
     });
 
     saveDbToFile();
     broadcast({ type: "tasks:changed", task });
-    res.json({ success: true, task });
+    return { task, message: createdMsg, conversation: shareConv };
+  }
+
+  app.post("/api/tasks/:id/share", (req, res) => {
+    const actor = getReqUser(req);
+    if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    const task = db.tasks.find((t: any) => t.id === req.params.id && !isTaskSalesTrashed(t));
+    if (!task) return res.status(404).json({ detail: "Task not found" });
+    if (!isTaskAccessible(task, actor)) return res.status(403).json({ detail: "Anda tidak memiliki akses ke tugas ini." });
+    const { conversation_id, recipient_user_id } = req.body || {};
+    const result = shareTaskToConversation(task, actor, { conversation_id, recipient_user_id });
+    res.json({ success: true, task: result.task, message: result.message });
   });
 
   // Approval endpoint: Requires 2 distinct approvals to reach 100% and move to done
@@ -19920,6 +20671,91 @@ async function startServer() {
     const { decision, note } = req.body;
     const userId = actor.user_id;
     const actorName = actor.name || "User";
+
+    // Role-based 2-party approval for Sales Legal (NDA/PKS) & Finance (Invoice) tasks
+    const linkedDeal = findLinkedDealForTask(db, task);
+    const docTarget = linkedDeal ? resolveDocTargetForTask(linkedDeal, task) : null;
+    if (linkedDeal && docTarget) {
+      if (decision === "approve") {
+        const resApp = recordSalesDocApproval(
+          salesPipelineDepsRef || {
+            db,
+            getReqUser,
+            sanitizeUser,
+            saveDbToFile,
+            broadcast,
+            createNotification,
+            normalizeEmployeeOrgLevel,
+            slimEmbeddedTaskSnapshot,
+          },
+          linkedDeal,
+          docTarget,
+          task,
+          actor,
+          note ? String(note) : ""
+        );
+        if (!resApp.ok) {
+          return res.status(resApp.statusCode || 403).json({ detail: resApp.error || "Approval gagal." });
+        }
+        saveDbToFile();
+        return res.json({
+          ...task,
+          success: true,
+          task,
+          approvals: task.approvals,
+          approval: task.approvals,
+          sales_approval: resApp.approval,
+          deal: linkedDeal,
+        });
+      } else if (decision === "revise") {
+        recordSalesDocRevisionOrReset(
+          db,
+          linkedDeal,
+          docTarget,
+          task,
+          actor,
+          note ? String(note) : "",
+          broadcast
+        );
+        const reviseNowIso = new Date().toISOString();
+        const prevTaskStatusBeforeRev = task.status;
+        task.status = "in_progress";
+        task.completed_at = null;
+        task.completed_by = null;
+        task.sales_review_approved = false;
+        task.approvals = {
+          needed: 2,
+          approved_by: [],
+          status: "revised",
+          sales_slots: { dept_manager: null, sales_pic: null },
+          revised_by: userId,
+          revised_at: reviseNowIso,
+          revision_note: note ? String(note) : "",
+        };
+        task.approval = task.approvals;
+        task.updated_at = reviseNowIso;
+        if (task.status !== prevTaskStatusBeforeRev) {
+          syncSalesDealOnTaskStatusChange(db, task, actor, false, broadcast);
+        }
+        (db.messages || []).forEach((m: any) => {
+          if (m && m.task_id === task.id && m.type === "approval_card") {
+            m.task = slimEmbeddedTaskSnapshot(task, m);
+            m.approvals = { ...task.approvals };
+            broadcast({ type: "message:update", data: m });
+          }
+        });
+        saveDbToFile();
+        broadcast({ type: "tasks:changed", task });
+        return res.json({
+          ...task,
+          success: true,
+          task,
+          approvals: task.approvals,
+          approval: task.approvals,
+          deal: linkedDeal,
+        });
+      }
+    }
 
     enforceTaskSaklekDone(task);
     const prevApproved = getTaskApprovedList(task);
@@ -20012,6 +20848,7 @@ async function startServer() {
         });
       }
       const reviseNowIso = new Date().toISOString();
+      const prevTaskStatusBeforeRev = task.status;
       task.status = "in_progress";
       task.completed_at = null;
       task.completed_by = null;
@@ -20023,6 +20860,9 @@ async function startServer() {
       task.approvals.revision_note = note ? String(note) : "";
       if (!Array.isArray(task.checkpoints) || task.checkpoints.length === 0) {
         task.progress = 0;
+      }
+      if (task.status !== prevTaskStatusBeforeRev) {
+        syncSalesDealOnTaskStatusChange(db, task, actor, false, broadcast);
       }
 
       const revAct = {
@@ -20052,7 +20892,7 @@ async function startServer() {
     // Sync any message cards in db.messages
     db.messages.forEach((m: any) => {
       if (m.task_id === task.id && m.type === "approval_card") {
-        m.task = slimEmbeddedTaskSnapshot(task);
+        m.task = slimEmbeddedTaskSnapshot(task, m);
         m.approvals = { ...task.approvals };
         broadcast({ type: "message:update", data: m });
       }
@@ -22197,6 +23037,7 @@ async function startServer() {
 
   app.get("/api/workspace", (req, res) => {
     ensureWorkspaceCheckpointTemplates();
+    ensureLegalDivisionStatuses(db.workspace);
     res.json(db.workspace);
   });
 
@@ -22961,7 +23802,7 @@ async function startServer() {
     computeProfileCompletion,
   });
 
-  registerSalesPipelineRoutes(app, {
+  salesPipelineDepsRef = {
     db,
     getReqUser,
     sanitizeUser,
@@ -22973,7 +23814,28 @@ async function startServer() {
     sendTaskAssignmentInvites,
     ensureDirectDmConversation,
     isHumanWorkspaceUser,
-  });
+    shareTaskToConversation,
+    slimEmbeddedTaskSnapshot,
+    resolveFileBuffer: async (rawFileId: string) => {
+      const resolved: any = await resolveAndCacheFileBuffer(rawFileId, "application/octet-stream");
+      if (!resolved) return null;
+      let buffer: Buffer | null = Buffer.isBuffer(resolved.buffer) ? resolved.buffer : null;
+      if (!buffer && resolved.diskPath) {
+        try {
+          buffer = await fs.promises.readFile(resolved.diskPath);
+        } catch {
+          buffer = null;
+        }
+      }
+      if (!buffer) return null;
+      return {
+        buffer,
+        mimetype: resolved.mimetype || "application/octet-stream",
+        name: resolved.name || `${rawFileId}.bin`,
+      };
+    },
+  };
+  registerSalesPipelineRoutes(app, salesPipelineDepsRef);
 
   // Periodic HR contract/probation expiry & Sales pipeline reminder sweep
   setTimeout(() => {

@@ -80,8 +80,8 @@ export default function ThemeEditor({ scope }) {
 
   const activeShape = draft.button || source.button || ws?.theme?.button || "pill";
   const activeRadius = draft.radius ?? source.radius ?? ws?.theme?.radius ?? 14;
-  const mineBubbleBg = isHex(tokens.chatBubbleMine) ? tokens.chatBubbleMine : (tokens.accent || "#FF5364");
-  const otherBubbleBg = isHex(tokens.chatBubbleOther) ? tokens.chatBubbleOther : (tokens.surface || (mode === "dark" ? "#171E2E" : "#FFFFFF"));
+  const mineBubbleBg = isHex(tokens.chatBubbleMine) ? tokens.chatBubbleMine : DEFAULTS[mode].chatBubbleMine;
+  const otherBubbleBg = isHex(tokens.chatBubbleOther) ? tokens.chatBubbleOther : DEFAULTS[mode].chatBubbleOther;
   const mineBubbleText = getReadableTextColor(mineBubbleBg, "#FFFFFF");
   const otherBubbleText = getReadableTextColor(otherBubbleBg, mode === "dark" ? "#F4F6FC" : "#20283B");
 
