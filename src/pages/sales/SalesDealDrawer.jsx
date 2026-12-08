@@ -110,7 +110,7 @@ import {
   getUserSalesTeamBucket,
 } from "../../lib/orgLevels";
 import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
-import { UnifiedDocumentCard } from "./SalesDealDrawerUnified";
+import { UnifiedDocumentCard, CustomDocumentRequestCard } from "./SalesDealDrawerUnified";
 import { ReviewFeedbackComposer, formatFeedbackTimestamp } from "./ReviewFeedbackComposer";
 
 export { ReviewFeedbackComposer, formatFeedbackTimestamp };
@@ -400,11 +400,12 @@ function isClientManagerOrLead(user, orgUnits = []) {
 
 function computeSalesDocApprovalView(
   target,
-  { deal, liveTask, me, orgUnits = [], salesOwnerId = "", overrideApproval = null }
+  { deal, liveTask, me, orgUnits = [], salesOwnerId = "", overrideApproval = null, team = null, docObj = null }
 ) {
-  const slot1Label = target === "invoice" ? "Manager Finance" : "Manager Legal";
+  const isFinanceDoc = team ? team === "finance" : target === "invoice";
+  const slot1Label = isFinanceDoc ? "Manager Finance" : "Manager Legal";
   const slot2Label = "PIC Sales";
-  const serverApp = overrideApproval || deal?.[`${target}_approval`] || null;
+  const serverApp = overrideApproval || docObj?.approval || deal?.[`${target}_approval`] || null;
   const taskSlots = liveTask?.approvals?.sales_slots || liveTask?.approval?.sales_slots || null;
 
   let slot1Approved = Boolean(serverApp?.slot1_approved);
@@ -445,7 +446,7 @@ function computeSalesDocApprovalView(
   const isAdmin = roleLower === "super_admin" || roleLower === "workspace_admin";
   const bucket = getUserSalesTeamBucket(me);
   const deptLower = String(me?.department || me?.division || "").trim().toLowerCase();
-  const requiredDept = target === "invoice" ? "finance" : "legal";
+  const requiredDept = isFinanceDoc ? "finance" : "legal";
   const isMgr = isClientManagerOrLead(me, orgUnits);
   const isUnitHeadOfRequired =
     Array.isArray(orgUnits) &&
@@ -1184,6 +1185,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
 function SalesGmailSendModal({
   open,
   target,
+  customDoc = null,
   deal,
   form,
   linkedThread,
@@ -1195,13 +1197,15 @@ function SalesGmailSendModal({
   onSent,
   onMailtoFallback,
 }) {
-  const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-  const draftVersion =
-    target === "nda"
-      ? form?.nda_draft_version
-      : target === "pks"
-      ? form?.pks_draft_version
-      : "";
+  const docLabel =
+    customDoc?.title || (target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice");
+  const draftVersion = customDoc
+    ? customDoc.draft_version || ""
+    : target === "nda"
+    ? form?.nda_draft_version
+    : target === "pks"
+    ? form?.pks_draft_version
+    : "";
   const fileAttachments = useMemo(() => {
     if (!Array.isArray(attachments)) return [];
     return attachments
@@ -2117,6 +2121,11 @@ export default function SalesDealDrawer({
   const [sharingTarget, setSharingTarget] = useState(null);
   const [uploadingTarget, setUploadingTarget] = useState(null);
   const [localDocOverrides, setLocalDocOverrides] = useState({ nda: null, pks: null, invoice: null });
+  const [localDeadlines, setLocalDeadlines] = useState({});
+  const [localCustomDocs, setLocalCustomDocs] = useState(null);
+  const [negotiatingDeadlineTarget, setNegotiatingDeadlineTarget] = useState(null);
+  const [creatingCustomTeam, setCreatingCustomTeam] = useState(null);
+  const [deletingCustomDocId, setDeletingCustomDocId] = useState(null);
   const [localEmailThread, setLocalEmailThread] = useState(undefined);
   const [gmailModalTarget, setGmailModalTarget] = useState(null);
   const [gmailModalDocUrl, setGmailModalDocUrl] = useState("");
@@ -2404,6 +2413,8 @@ export default function SalesDealDrawer({
       setLocalApprovedTargets({});
       setLocalFeedbackLogs({ nda: null, pks: null, invoice: null });
       setLocalDocOverrides({ nda: null, pks: null, invoice: null });
+      setLocalDeadlines({});
+      setLocalCustomDocs(null);
       setLocalEmailThread(undefined);
       setGmailModalTarget(null);
       setGmailModalDocUrl("");
@@ -3068,7 +3079,7 @@ export default function SalesDealDrawer({
     }
   };
 
-  const handleCreateOneClickTask = async (kind) => {
+  const handleCreateOneClickTask = async (kind, opts = {}) => {
     if (!deal?.id) {
       toast.info(
         tr(
@@ -3085,11 +3096,19 @@ export default function SalesDealDrawer({
     ) {
       return;
     }
+    const isDeptBroadcast =
+      kind === "legal_nda" || kind === "legal_pks" || kind === "finance_invoice";
+    const cleanDeadline = String(opts?.deadline || "").trim().slice(0, 10);
+    if (isDeptBroadcast && !cleanDeadline) {
+      toast.error("Tentukan target deadline terlebih dahulu sebelum mengirim task.");
+      return;
+    }
     setCreatingTaskKind(kind);
     try {
       const extraPayload =
         kind === "legal_nda" || kind === "legal_pks"
           ? {
+              deadline: cleanDeadline,
               legal_followup_date: form.legal_followup_date,
               nda_status: form.nda_status,
               nda_draft_version: form.nda_draft_version,
@@ -3102,6 +3121,7 @@ export default function SalesDealDrawer({
             }
           : kind === "finance_invoice"
           ? {
+              deadline: cleanDeadline,
               invoice_number: form.invoice_number,
               invoice_amount: Number(form.invoice_amount || form.deal_value || 0),
               invoice_status: form.invoice_status,
@@ -3118,9 +3138,9 @@ export default function SalesDealDrawer({
       invalidateApiGetCache("/sales");
       clearCachedSalesOverview(me?.user_id);
 
-      const isDeptBroadcast =
-        kind === "legal_nda" || kind === "legal_pks" || kind === "finance_invoice";
       if (isDeptBroadcast) {
+        const tKey =
+          kind === "legal_nda" ? "nda" : kind === "legal_pks" ? "pks" : "invoice";
         setJustAssignedKinds((prev) => ({
           ...prev,
           [kind]: {
@@ -3129,6 +3149,22 @@ export default function SalesDealDrawer({
             invitedCount: Number(data?.invited_count || 0),
           },
         }));
+        if (cleanDeadline) {
+          setLocalDeadlines((prev) => ({
+            ...prev,
+            [tKey]: {
+              deadline: data?.deal?.[`${tKey}_deadline`] || cleanDeadline,
+              negotiation: data?.deal?.[`${tKey}_deadline_negotiation`] || {
+                status: "none",
+                original_deadline: cleanDeadline,
+                current_deadline: cleanDeadline,
+              },
+            },
+          }));
+        }
+        if (data?.deal) {
+          onSaved?.(data.deal);
+        }
       }
 
       const labelMap = {
@@ -3150,6 +3186,7 @@ export default function SalesDealDrawer({
           : "Sales Pipeline";
       const boardName = data?.board_name || defaultBoardName;
       const keyStr = data?.task?.key ? ` ${data.task.key}` : "";
+      const dlSuffix = cleanDeadline ? ` · Deadline ${formatShortDateId(cleanDeadline)}` : "";
 
       if (data?.already_assigned) {
         toast.info(
@@ -3162,18 +3199,8 @@ export default function SalesDealDrawer({
         const invitedCount = Number(data?.invited_count || 0);
         toast.success(
           invitedCount > 0
-            ? tr(
-                "sales_toast_task_broadcast_invited",
-                "{label}{key} berhasil di-assign ke {team} · {count} anggota menerima kartu konfirmasi"
-              )
-                .replace("{label}", labelMap[kind])
-                .replace("{key}", keyStr)
-                .replace("{team}", teamLabel)
-                .replace("{count}", String(invitedCount))
-            : tr("sales_toast_task_created_board", "{label}{key} berhasil dibuat di Board {board}")
-                .replace("{label}", labelMap[kind])
-                .replace("{key}", keyStr)
-                .replace("{board}", boardName)
+            ? `${labelMap[kind]}${keyStr} dikirim ke ${teamLabel}${dlSuffix} · ${invitedCount} anggota menerima kartu konfirmasi`
+            : `${labelMap[kind]}${keyStr} berhasil dibuat di Board ${boardName}${dlSuffix}`
         );
       } else {
         toast.success(
@@ -3329,6 +3356,208 @@ export default function SalesDealDrawer({
   }, [me?.role]);
   const canUploadLegalDoc = isWorkspaceAdmin || mySalesBucket === "legal";
   const canUploadFinanceDoc = isWorkspaceAdmin || mySalesBucket === "finance";
+  const canResolveDeadlineNego =
+    isWorkspaceAdmin ||
+    mySalesBucket === "sales" ||
+    Boolean(me?.user_id && String(me.user_id) === String(form.sales_owner_id || deal?.sales_owner_id || ""));
+
+  const customDocsList = useMemo(() => {
+    if (Array.isArray(localCustomDocs)) return localCustomDocs;
+    return Array.isArray(deal?.custom_documents) ? deal.custom_documents : [];
+  }, [localCustomDocs, deal?.custom_documents]);
+
+  const legalCustomDocs = useMemo(
+    () => customDocsList.filter((c) => c && c.team !== "finance"),
+    [customDocsList]
+  );
+  const financeCustomDocs = useMemo(
+    () => customDocsList.filter((c) => c && c.team === "finance"),
+    [customDocsList]
+  );
+
+  const resolveDocDisplayInfo = (target) => {
+    if (target === "nda") {
+      return {
+        isCustom: false,
+        customDoc: null,
+        docLabel: "NDA",
+        team: "legal",
+        teamLabel: tr("sales_team_legal", "Tim Legal"),
+        draftVersion: form.nda_draft_version || "v1.0",
+      };
+    }
+    if (target === "pks") {
+      return {
+        isCustom: false,
+        customDoc: null,
+        docLabel: "PKS",
+        team: "legal",
+        teamLabel: tr("sales_team_legal", "Tim Legal"),
+        draftVersion: form.pks_draft_version || "v1.0",
+      };
+    }
+    if (target === "invoice") {
+      return {
+        isCustom: false,
+        customDoc: null,
+        docLabel: "Invoice",
+        team: "finance",
+        teamLabel: tr("sales_team_finance", "Tim Finance"),
+        draftVersion: "",
+      };
+    }
+    const found = customDocsList.find((c) => c && c.id === target) || null;
+    const isFin = found?.team === "finance";
+    return {
+      isCustom: true,
+      customDoc: found,
+      docLabel: found?.title || "Dokumen Custom",
+      team: isFin ? "finance" : "legal",
+      teamLabel: isFin
+        ? tr("sales_team_finance", "Tim Finance")
+        : tr("sales_team_legal", "Tim Legal"),
+      draftVersion: found?.draft_version || "v1.0",
+    };
+  };
+
+  const syncDealDocStateFromServer = (updatedDeal) => {
+    if (!updatedDeal) return;
+    if (Array.isArray(updatedDeal.custom_documents)) {
+      setLocalCustomDocs(updatedDeal.custom_documents);
+    }
+    onSaved?.(updatedDeal);
+  };
+
+  const handleNegotiateDeadline = async (target, payload) => {
+    if (!deal?.id || !target || negotiatingDeadlineTarget) return false;
+    setNegotiatingDeadlineTarget(target);
+    try {
+      const { data } = await api.post(
+        `/sales/deals/${deal.id}/documents/${target}/deadline-negotiation`,
+        payload
+      );
+      invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/tasks");
+      clearCachedSalesOverview(me?.user_id);
+
+      const info = resolveDocDisplayInfo(target);
+      if (data?.deal) {
+        if (!info.isCustom) {
+          setLocalDeadlines((prev) => ({
+            ...prev,
+            [target]: {
+              deadline: data.deal[`${target}_deadline`] || data.deadline || "",
+              negotiation: data.deal[`${target}_deadline_negotiation`] || data.deadline_negotiation || null,
+            },
+          }));
+        }
+        syncDealDocStateFromServer(data.deal);
+      }
+      reloadTasks?.();
+
+      const action = String(payload?.action || "").toLowerCase();
+      if (action === "propose") {
+        toast.success(`Usulan nego deadline ${info.docLabel} dikirim ke PIC Sales.`);
+      } else if (action === "accept") {
+        toast.success(`Deadline baru ${info.docLabel} disetujui & disinkronkan ke Card Tugas.`);
+      } else {
+        toast.success(
+          payload?.counter_deadline
+            ? `Usulan deadline balik ${info.docLabel} berhasil diterapkan.`
+            : `Usulan nego deadline ${info.docLabel} ditolak.`
+        );
+      }
+      return true;
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail || err?.message || "Gagal memproses negosiasi deadline"
+      );
+      return false;
+    } finally {
+      setNegotiatingDeadlineTarget(null);
+    }
+  };
+
+  const handleCreateCustomDoc = async ({ team = "legal", title, deadline, note = "" }) => {
+    if (!deal?.id || creatingCustomTeam) return false;
+    setCreatingCustomTeam(team);
+    try {
+      const { data } = await api.post(`/sales/deals/${deal.id}/custom-documents`, {
+        team,
+        title,
+        deadline,
+        note,
+      });
+      invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/tasks");
+      clearCachedSalesOverview(me?.user_id);
+      if (data?.deal) {
+        syncDealDocStateFromServer(data.deal);
+      }
+      if (data?.task) {
+        onTaskCreated?.(data);
+      }
+      reloadTasks?.();
+      const teamLabel = team === "finance" ? "Tim Finance" : "Tim Legal";
+      const keyStr = data?.task?.key ? ` (${data.task.key})` : "";
+      toast.success(
+        `Request "${title}"${keyStr} berhasil dikirim ke ${teamLabel} · Deadline ${formatShortDateId(deadline)}`
+      );
+      return true;
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail || err?.message || "Gagal membuat request dokumen custom"
+      );
+      return false;
+    } finally {
+      setCreatingCustomTeam(null);
+    }
+  };
+
+  const handleUpdateCustomDoc = async (docId, patch) => {
+    if (!deal?.id || !docId) return false;
+    try {
+      const { data } = await api.patch(`/sales/deals/${deal.id}/custom-documents/${docId}`, patch);
+      invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/tasks");
+      clearCachedSalesOverview(me?.user_id);
+      if (data?.deal) {
+        syncDealDocStateFromServer(data.deal);
+      }
+      reloadTasks?.();
+      toast.success("Detail dokumen custom berhasil diperbarui.");
+      return true;
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail || err?.message || "Gagal memperbarui dokumen custom"
+      );
+      return false;
+    }
+  };
+
+  const handleDeleteCustomDoc = async (docId) => {
+    if (!deal?.id || !docId || deletingCustomDocId) return false;
+    setDeletingCustomDocId(docId);
+    try {
+      const { data } = await api.delete(`/sales/deals/${deal.id}/custom-documents/${docId}`);
+      invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/tasks");
+      clearCachedSalesOverview(me?.user_id);
+      if (data?.deal) {
+        syncDealDocStateFromServer(data.deal);
+      }
+      reloadTasks?.();
+      toast.success("Dokumen custom berhasil dihapus.");
+      return true;
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail || err?.message || "Gagal menghapus dokumen custom"
+      );
+      return false;
+    } finally {
+      setDeletingCustomDocId(null);
+    }
+  };
 
   const toggleSharePicker = async (target) => {
     if (sharePickerTarget === target) {
@@ -3362,20 +3591,23 @@ export default function SalesDealDrawer({
       invalidateApiGetCache("/tasks");
       clearCachedSalesOverview(me?.user_id);
 
-      const approvalKey = `${target}_approval`;
-      const versionsKey = `${target}_versions`;
-      const attKey = `${target}_attachments`;
+      const info = resolveDocDisplayInfo(target);
       if (data?.deal) {
-        setLocalDocOverrides((prev) => ({
-          ...prev,
-          [target]: {
-            ...(prev[target] || {}),
-            approval: data.deal[approvalKey] || prev[target]?.approval || null,
-            versions: Array.isArray(data.deal[versionsKey]) ? data.deal[versionsKey] : prev[target]?.versions,
-            attachments: Array.isArray(data.deal[attKey]) ? data.deal[attKey] : prev[target]?.attachments,
-          },
-        }));
-        onSaved?.(data.deal);
+        if (!info.isCustom) {
+          const approvalKey = `${target}_approval`;
+          const versionsKey = `${target}_versions`;
+          const attKey = `${target}_attachments`;
+          setLocalDocOverrides((prev) => ({
+            ...prev,
+            [target]: {
+              ...(prev[target] || {}),
+              approval: data.deal[approvalKey] || prev[target]?.approval || null,
+              versions: Array.isArray(data.deal[versionsKey]) ? data.deal[versionsKey] : prev[target]?.versions,
+              attachments: Array.isArray(data.deal[attKey]) ? data.deal[attKey] : prev[target]?.attachments,
+            },
+          }));
+        }
+        syncDealDocStateFromServer(data.deal);
       }
       if (data?.task?.id) {
         onTaskCreated?.(data.task);
@@ -3383,9 +3615,8 @@ export default function SalesDealDrawer({
       reloadTasks?.();
       setSharePickerTarget(null);
 
-      const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
       const destLabel = data?.conversation_name || (recipientUserId ? "Direct Message" : "Grup");
-      toast.success(`Kartu approval ${docLabel} berhasil dikirim ke ${destLabel}`);
+      toast.success(`Kartu approval ${info.docLabel} berhasil dikirim ke ${destLabel}`);
     } catch (err) {
       toast.error(
         err?.response?.data?.detail ||
@@ -3429,43 +3660,67 @@ export default function SalesDealDrawer({
       invalidateApiGetCache("/tasks");
       clearCachedSalesOverview(me?.user_id);
 
-      const logKey = `${target}_feedback_log`;
-      const versionsKey = `${target}_versions`;
-      const attKey = `${target}_attachments`;
-      const approvalKey = `${target}_approval`;
-      const draftKey = target === "nda" ? "nda_draft_version" : target === "pks" ? "pks_draft_version" : "";
-
+      const info = resolveDocDisplayInfo(target);
       if (data?.deal) {
-        const nextLog = Array.isArray(data.deal[logKey]) ? data.deal[logKey] : null;
-        if (nextLog) {
-          setLocalFeedbackLogs((prev) => ({ ...prev, [target]: nextLog }));
+        if (info.isCustom) {
+          const updatedCustom = (data.deal.custom_documents || []).find((c) => c && c.id === target);
+          if (updatedCustom) {
+            if (Array.isArray(updatedCustom.feedback_log)) {
+              setLocalFeedbackLogs((prev) => ({ ...prev, [target]: updatedCustom.feedback_log }));
+            }
+            setLocalDocOverrides((prev) => ({
+              ...prev,
+              [target]: {
+                approval: updatedCustom.approval || prev[target]?.approval || null,
+                versions: Array.isArray(updatedCustom.versions) ? updatedCustom.versions : null,
+                attachments: Array.isArray(updatedCustom.attachments) ? updatedCustom.attachments : null,
+                preview_url:
+                  updatedCustom.preview_link ||
+                  data.task?.link_url ||
+                  String(linkUrl || "").trim() ||
+                  prev[target]?.preview_url ||
+                  "",
+                draft_version: data.version?.version || updatedCustom.draft_version || "",
+              },
+            }));
+          }
+        } else {
+          const logKey = `${target}_feedback_log`;
+          const versionsKey = `${target}_versions`;
+          const attKey = `${target}_attachments`;
+          const approvalKey = `${target}_approval`;
+          const draftKey = target === "nda" ? "nda_draft_version" : target === "pks" ? "pks_draft_version" : "";
+
+          const nextLog = Array.isArray(data.deal[logKey]) ? data.deal[logKey] : null;
+          if (nextLog) {
+            setLocalFeedbackLogs((prev) => ({ ...prev, [target]: nextLog }));
+          }
+          setLocalDocOverrides((prev) => ({
+            ...prev,
+            [target]: {
+              approval: data.deal[approvalKey] || prev[target]?.approval || null,
+              versions: Array.isArray(data.deal[versionsKey]) ? data.deal[versionsKey] : null,
+              attachments: Array.isArray(data.deal[attKey]) ? data.deal[attKey] : null,
+              preview_url:
+                data.deal[`${target}_preview_link`] ||
+                data.task?.link_url ||
+                String(linkUrl || "").trim() ||
+                prev[target]?.preview_url ||
+                "",
+              draft_version: data.version?.version || "",
+            },
+          }));
+          if (draftKey && data.version?.version) {
+            setForm((prev) => ({ ...prev, [draftKey]: data.version.version }));
+            dirtyFieldsRef.current.delete(draftKey);
+          }
         }
-        setLocalDocOverrides((prev) => ({
-          ...prev,
-          [target]: {
-            approval: data.deal[approvalKey] || prev[target]?.approval || null,
-            versions: Array.isArray(data.deal[versionsKey]) ? data.deal[versionsKey] : null,
-            attachments: Array.isArray(data.deal[attKey]) ? data.deal[attKey] : null,
-            preview_url:
-              data.deal[`${target}_preview_link`] ||
-              data.task?.link_url ||
-              String(linkUrl || "").trim() ||
-              prev[target]?.preview_url ||
-              "",
-            draft_version: data.version?.version || "",
-          },
-        }));
-        if (draftKey && data.version?.version) {
-          setForm((prev) => ({ ...prev, [draftKey]: data.version.version }));
-          dirtyFieldsRef.current.delete(draftKey);
-        }
-        onSaved?.(data.deal);
+        syncDealDocStateFromServer(data.deal);
       }
       reloadTasks?.();
 
-      const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
       toast.success(
-        `${docLabel} ${data?.version?.version || ""} (${uploadedFiles.length} file) berhasil diunggah & disinkronkan`
+        `${info.docLabel} ${data?.version?.version || ""} (${uploadedFiles.length} file) berhasil diunggah & disinkronkan`
       );
       return true;
     } catch (err) {
@@ -3494,18 +3749,26 @@ export default function SalesDealDrawer({
       invalidateApiGetCache("/sales");
       clearCachedSalesOverview(me?.user_id);
 
-      const noteKey =
-        target === "nda" ? "nda_note" : target === "pks" ? "pks_note" : "invoice_note";
-      const logKey =
-        target === "nda"
-          ? "nda_feedback_log"
+      const info = resolveDocDisplayInfo(target);
+      const noteKey = !info.isCustom
+        ? target === "nda"
+          ? "nda_note"
           : target === "pks"
-          ? "pks_feedback_log"
-          : "invoice_feedback_log";
-      const approvalKey = `${target}_approval`;
+          ? "pks_note"
+          : "invoice_note"
+        : "";
 
       if (data?.deal) {
-        const nextLog = Array.isArray(data.deal[logKey]) ? data.deal[logKey] : null;
+        const updatedCustom = info.isCustom
+          ? (data.deal.custom_documents || []).find((c) => c && c.id === target)
+          : null;
+        const nextLog = info.isCustom
+          ? Array.isArray(updatedCustom?.feedback_log)
+            ? updatedCustom.feedback_log
+            : null
+          : Array.isArray(data.deal[`${target}_feedback_log`])
+          ? data.deal[`${target}_feedback_log`]
+          : null;
         setLocalFeedbackLogs((prev) => ({ ...prev, [target]: nextLog }));
         if (mode === "revision") {
           setLocalApprovedTargets((prev) => ({ ...prev, [target]: false }));
@@ -3515,20 +3778,28 @@ export default function SalesDealDrawer({
           [target]: {
             ...(prev[target] || {}),
             approval:
-              data.deal[approvalKey] ||
+              (info.isCustom ? updatedCustom?.approval : data.deal[`${target}_approval`]) ||
               (mode === "revision"
                 ? { slot1_approved: false, slot2_approved: false, count: 0, is_fully_approved: false }
                 : prev[target]?.approval || null),
           },
         }));
-        setForm((prev) => ({ ...prev, [noteKey]: clean }));
-        dirtyFieldsRef.current.delete(noteKey);
-        onSaved?.(data.deal);
+        if (noteKey) {
+          setForm((prev) => ({ ...prev, [noteKey]: clean }));
+          dirtyFieldsRef.current.delete(noteKey);
+        }
+        syncDealDocStateFromServer(data.deal);
       } else if (data?.entry) {
         setLocalFeedbackLogs((prev) => {
           const base =
             prev[target] ??
-            (Array.isArray(deal?.[logKey]) ? deal[logKey] : []);
+            (info.isCustom
+              ? Array.isArray(info.customDoc?.feedback_log)
+                ? info.customDoc.feedback_log
+                : []
+              : Array.isArray(deal?.[`${target}_feedback_log`])
+              ? deal[`${target}_feedback_log`]
+              : []);
           return { ...prev, [target]: [...base, data.entry] };
         });
         if (mode === "revision") {
@@ -3541,22 +3812,19 @@ export default function SalesDealDrawer({
             },
           }));
         }
-        setForm((prev) => ({ ...prev, [noteKey]: clean }));
-        dirtyFieldsRef.current.delete(noteKey);
+        if (noteKey) {
+          setForm((prev) => ({ ...prev, [noteKey]: clean }));
+          dirtyFieldsRef.current.delete(noteKey);
+        }
       }
       reloadTasks?.();
 
-      const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-      const teamLabel =
-        data?.team_label ||
-        (target === "invoice"
-          ? tr("sales_team_finance", "Tim Finance")
-          : tr("sales_team_legal", "Tim Legal"));
+      const teamLabel = data?.team_label || info.teamLabel;
       if (mode === "comment") {
         if (data?.task_commented && data?.task_key) {
-          toast.success(`Komentar ${docLabel} terkirim & sinkron ke komentar ${data.task_key}`);
+          toast.success(`Komentar ${info.docLabel} terkirim & sinkron ke komentar ${data.task_key}`);
         } else {
-          toast.success(`Komentar ${docLabel} terkirim ke thread dokumen`);
+          toast.success(`Komentar ${info.docLabel} terkirim ke thread dokumen`);
         }
       } else if (data?.task_commented && data?.task_key) {
         toast.success(
@@ -3564,7 +3832,7 @@ export default function SalesDealDrawer({
             "sales_drawer_toast_feedback_commented",
             "Catatan revisi {doc} terkirim ke komentar {taskKey} & notifikasi {team}"
           )
-            .replace("{doc}", docLabel)
+            .replace("{doc}", info.docLabel)
             .replace("{taskKey}", data.task_key)
             .replace("{team}", teamLabel)
         );
@@ -3574,7 +3842,7 @@ export default function SalesDealDrawer({
             "sales_drawer_toast_feedback_saved",
             "Catatan revisi {doc} tersimpan & notifikasi dikirim ke {team}"
           )
-            .replace("{doc}", docLabel)
+            .replace("{doc}", info.docLabel)
             .replace("{team}", teamLabel)
         );
       }
@@ -3603,17 +3871,23 @@ export default function SalesDealDrawer({
       invalidateApiGetCache("/sales");
       clearCachedSalesOverview(me?.user_id);
 
-      const noteKey =
-        target === "nda" ? "nda_note" : target === "pks" ? "pks_note" : "invoice_note";
-      const logKey =
-        target === "nda"
-          ? "nda_feedback_log"
+      const info = resolveDocDisplayInfo(target);
+      const noteKey = !info.isCustom
+        ? target === "nda"
+          ? "nda_note"
           : target === "pks"
-          ? "pks_feedback_log"
-          : "invoice_feedback_log";
-      const approvalKey = `${target}_approval`;
+          ? "pks_note"
+          : "invoice_note"
+        : "";
+      const updatedCustom =
+        info.isCustom && data?.deal
+          ? (data.deal.custom_documents || []).find((c) => c && c.id === target)
+          : null;
 
-      const nextApproval = data?.approval || data?.deal?.[approvalKey] || null;
+      const nextApproval =
+        data?.approval ||
+        (info.isCustom ? updatedCustom?.approval : data?.deal?.[`${target}_approval`]) ||
+        null;
       const fullyApproved = Boolean(nextApproval?.is_fully_approved);
       setLocalApprovedTargets((prev) => ({ ...prev, [target]: fullyApproved }));
       if (nextApproval) {
@@ -3626,40 +3900,53 @@ export default function SalesDealDrawer({
         }));
       }
       if (data?.deal) {
-        const nextLog = Array.isArray(data.deal[logKey]) ? data.deal[logKey] : null;
+        const nextLog = info.isCustom
+          ? Array.isArray(updatedCustom?.feedback_log)
+            ? updatedCustom.feedback_log
+            : null
+          : Array.isArray(data.deal[`${target}_feedback_log`])
+          ? data.deal[`${target}_feedback_log`]
+          : null;
         if (nextLog) {
           setLocalFeedbackLogs((prev) => ({ ...prev, [target]: nextLog }));
         }
-        if (clean) {
+        if (clean && noteKey) {
           setForm((prev) => ({ ...prev, [noteKey]: clean }));
           dirtyFieldsRef.current.delete(noteKey);
         }
-        onSaved?.(data.deal);
+        if (!info.isCustom && info.team === "legal" && data.deal[`${target}_status`]) {
+          setForm((prev) => ({ ...prev, [`${target}_status`]: data.deal[`${target}_status`] }));
+          dirtyFieldsRef.current.delete(`${target}_status`);
+        }
+        syncDealDocStateFromServer(data.deal);
       }
       reloadTasks?.();
 
-      const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-      const teamLabel =
-        data?.team_label ||
-        (target === "invoice"
-          ? tr("sales_team_finance", "Tim Finance")
-          : tr("sales_team_legal", "Tim Legal"));
-      if (fullyApproved && data?.task_completed && data?.task_key) {
+      const teamLabel = data?.team_label || info.teamLabel;
+      if (fullyApproved && data?.task_moved_to_signing && data?.task_key) {
+        toast.success(
+          `${info.docLabel} di-approve 2/2! Status ${data.task_key} otomatis masuk Signing — pindahkan ke Done di Menu Tugas setelah tanda tangan selesai.`
+        );
+      } else if (fullyApproved && data?.task_completed && data?.task_key) {
         toast.success(
           tr(
             "sales_drawer_toast_approve_done",
             "{doc} di-approve 2/2 & card {taskKey} di {team} otomatis pindah ke Done"
           )
-            .replace("{doc}", docLabel)
+            .replace("{doc}", info.docLabel)
             .replace("{taskKey}", data.task_key)
             .replace("{team}", teamLabel)
         );
       } else if (fullyApproved) {
-        toast.success(`${docLabel} telah di-approve lengkap (2/2)! Tombol kirim ke klien kini aktif.`);
+        toast.success(
+          info.team === "legal"
+            ? `${info.docLabel} di-approve lengkap (2/2) & masuk tahap Signing! Tombol kirim ke klien kini aktif.`
+            : `${info.docLabel} telah di-approve lengkap (2/2)! Tombol kirim ke klien kini aktif.`
+        );
       } else {
         const missing = nextApproval?.slot1_approved ? nextApproval?.slot2_label : nextApproval?.slot1_label;
         toast.success(
-          `Approval ${docLabel} tercatat (1/2). Menunggu persetujuan ${missing || "pihak kedua"}.`
+          `Approval ${info.docLabel} tercatat (1/2). Menunggu persetujuan ${missing || "pihak kedua"}.`
         );
       }
       return true;
@@ -3712,15 +3999,33 @@ export default function SalesDealDrawer({
   };
 
   const handleSendDocumentToClient = async (docType, channel) => {
+    const info = resolveDocDisplayInfo(docType);
     const approvalView = docApprovalViews?.[docType];
     if (!approvalView?.is_fully_approved) {
-      const docName = docType === "nda" ? "NDA" : docType === "pks" ? "PKS" : "Invoice";
       toast.error(
-        `Dokumen ${docName} belum disetujui penuh 2/2 (${approvalView?.missing_roles_label || "Manager & PIC Sales"})`
+        `Dokumen ${info.docLabel} belum disetujui penuh 2/2 (${approvalView?.missing_roles_label || "Manager & PIC Sales"})`
       );
       return;
     }
     const channelLabel = channel === "whatsapp" ? "WhatsApp" : "Email";
+    if (info.isCustom) {
+      if (!isCreate && deal?.id && info.customDoc?.id) {
+        try {
+          const patch = info.team === "finance" ? { status: "sent" } : { position: "client" };
+          const { data } = await api.patch(
+            `/sales/deals/${deal.id}/custom-documents/${info.customDoc.id}`,
+            patch
+          );
+          invalidateApiGetCache("/sales");
+          clearCachedSalesOverview(me?.user_id);
+          if (data?.deal) syncDealDocStateFromServer(data.deal);
+        } catch {
+          // non-blocking
+        }
+      }
+      return;
+    }
+
     if (docType === "nda" || docType === "pks") {
       const posField = docType === "nda" ? "nda_position" : "pks_position";
       const docName = docType === "nda" ? "NDA" : "PKS";
@@ -3812,11 +4117,11 @@ export default function SalesDealDrawer({
     localEmailThread !== undefined ? localEmailThread : deal?.email_thread || null;
 
   const openGmailModal = (docType, resolvedUrl = "") => {
+    const info = resolveDocDisplayInfo(docType);
     const approvalView = docApprovalViews?.[docType];
     if (!approvalView?.is_fully_approved) {
-      const docName = docType === "nda" ? "NDA" : docType === "pks" ? "PKS" : "Invoice";
       toast.error(
-        `Dokumen ${docName} belum disetujui penuh 2/2 (${approvalView?.missing_roles_label || "Manager & PIC Sales"})`
+        `Dokumen ${info.docLabel} belum disetujui penuh 2/2 (${approvalView?.missing_roles_label || "Manager & PIC Sales"})`
       );
       return;
     }
@@ -3825,7 +4130,7 @@ export default function SalesDealDrawer({
   };
 
   const handleGmailSentSuccess = (docType, result = {}) => {
-    const docName = docType === "nda" ? "NDA" : docType === "pks" ? "PKS" : "Invoice";
+    const info = resolveDocDisplayInfo(docType);
     if (result?.deal) {
       if (result.deal.email_thread !== undefined) {
         setLocalEmailThread(result.deal.email_thread || null);
@@ -3854,7 +4159,7 @@ export default function SalesDealDrawer({
       }
       invalidateApiGetCache("/sales");
       clearCachedSalesOverview(me?.user_id);
-      onSaved?.(result.deal);
+      syncDealDocStateFromServer(result.deal);
     }
 
     const attCount = Number(result?.attached_count || 0);
@@ -3862,7 +4167,7 @@ export default function SalesDealDrawer({
       ? "berhasil dibalas di thread email awal"
       : "berhasil dikirim via Gmail";
     const attMsg = attCount > 0 ? ` (+${attCount} lampiran)` : "";
-    toast.success(`${docName} ${modeMsg}${attMsg}.`);
+    toast.success(`${info.docLabel} ${modeMsg}${attMsg}.`);
   };
 
   const mergedDealForCopy = useMemo(
@@ -4141,6 +4446,100 @@ export default function SalesDealDrawer({
       serverReviewApproved: deal?.invoice_review_approved,
     });
 
+    const customById = {};
+    for (const cdoc of customDocsList) {
+      if (!cdoc || !cdoc.id) continue;
+      let liveTask = cdoc.task_id
+        ? taskArr.find((item) => item && item.id === cdoc.task_id)
+        : null;
+      if (!liveTask && deal?.id) {
+        liveTask =
+          taskArr.find(
+            (item) =>
+              item &&
+              item.sales_deal_id === deal.id &&
+              item.sales_custom_doc_id === cdoc.id
+          ) || null;
+      }
+      const taskId = liveTask?.id || cdoc.task_id || null;
+      const taskKey = liveTask?.key || liveTask?.number_str || cdoc.task_key || (taskId ? "Task" : null);
+      const docOverride = localDocOverrides?.[cdoc.id] || null;
+      const previewUrl = String(
+        docOverride?.preview_url ||
+          (liveTask ? liveTask.link_url || "" : "") ||
+          cdoc.preview_link ||
+          ""
+      ).trim();
+
+      const serverAttachments = Array.isArray(cdoc.attachments) ? cdoc.attachments : [];
+      const overrideAttachments = Array.isArray(docOverride?.attachments)
+        ? docOverride.attachments
+        : [];
+      const taskAttachments = Array.isArray(liveTask?.attachments) ? liveTask.attachments : [];
+      const seenAtt = new Set();
+      const mergedAttachments = [];
+      for (const att of [...overrideAttachments, ...serverAttachments, ...taskAttachments]) {
+        if (!att) continue;
+        const sig = String(att.id || att.url || att.name || "");
+        if (!sig || seenAtt.has(sig)) continue;
+        seenAtt.add(sig);
+        mergedAttachments.push(att);
+      }
+
+      const rawVersions = Array.isArray(docOverride?.versions)
+        ? docOverride.versions
+        : Array.isArray(cdoc.versions)
+        ? cdoc.versions
+        : [];
+      const maxVerNum = rawVersions.reduce((acc, v) => {
+        const m = String(v?.version || "").match(/v?(\d+)/i);
+        return m ? Math.max(acc, Number(m[1])) : acc;
+      }, 0);
+      const nextVersionLabel = `v${maxVerNum + 1}.0`;
+      const assigned = Boolean(liveTask || cdoc.assigned || taskId);
+      const taskStatus = liveTask ? liveTask.status : cdoc.task_status || null;
+      const isDone = taskStatus === "done";
+
+      let acceptedPics = Array.isArray(cdoc.accepted_pics) ? cdoc.accepted_pics : [];
+      let pendingCount = Number(cdoc.pending_count || 0);
+      if (liveTask) {
+        const liveIds = Array.from(
+          new Set(
+            [
+              ...(Array.isArray(liveTask.assignee_ids) ? liveTask.assignee_ids : []),
+              ...(liveTask.assignee_id ? [liveTask.assignee_id] : []),
+            ]
+              .map((id) => String(id || "").trim())
+              .filter(Boolean)
+          )
+        );
+        acceptedPics = liveIds
+          .map((uid) => userLookup.get(uid) || cdoc.accepted_pics?.find((p) => p.user_id === uid))
+          .filter(Boolean);
+        const pendingIds = new Set(
+          (Array.isArray(liveTask.pending_assignees) ? liveTask.pending_assignees : [])
+            .filter((p) => p && p.status === "pending" && p.user_id && !liveIds.includes(String(p.user_id)))
+            .map((p) => String(p.user_id))
+        );
+        pendingCount = pendingIds.size;
+      }
+
+      customById[cdoc.id] = {
+        previewUrl,
+        attachments: mergedAttachments,
+        versions: rawVersions,
+        nextVersionLabel,
+        liveTask,
+        taskId,
+        taskKey,
+        assigned,
+        acceptedPics,
+        pendingCount,
+        taskStatus,
+        isDone,
+      };
+    }
+
     const legalAcceptedMap = new Map();
     for (const p of [...nda.acceptedPics, ...pks.acceptedPics]) {
       if (p?.user_id && !legalAcceptedMap.has(p.user_id)) legalAcceptedMap.set(p.user_id, p);
@@ -4162,17 +4561,18 @@ export default function SalesDealDrawer({
       nda,
       pks,
       invoice,
+      customById,
       legal: {
         assigned: legalAssigned,
         acceptedPics: legalAcceptedPics,
         pendingCount: legalPendingCount,
       },
     };
-  }, [deal, ctxTasks, ctxUsers, directory, justAssignedKinds, localDocOverrides]);
+  }, [deal, ctxTasks, ctxUsers, directory, justAssignedKinds, localDocOverrides, customDocsList]);
 
   const docApprovalViews = useMemo(() => {
     const salesOwnerId = form.sales_owner_id || deal?.sales_owner_id || "";
-    return {
+    const views = {
       nda: computeSalesDocApprovalView("nda", {
         deal,
         liveTask: syncedTaskPreviews.nda.liveTask,
@@ -4180,6 +4580,7 @@ export default function SalesDealDrawer({
         orgUnits,
         salesOwnerId,
         overrideApproval: localDocOverrides.nda?.approval || null,
+        team: "legal",
       }),
       pks: computeSalesDocApprovalView("pks", {
         deal,
@@ -4188,6 +4589,7 @@ export default function SalesDealDrawer({
         orgUnits,
         salesOwnerId,
         overrideApproval: localDocOverrides.pks?.approval || null,
+        team: "legal",
       }),
       invoice: computeSalesDocApprovalView("invoice", {
         deal,
@@ -4196,9 +4598,24 @@ export default function SalesDealDrawer({
         orgUnits,
         salesOwnerId,
         overrideApproval: localDocOverrides.invoice?.approval || null,
+        team: "finance",
       }),
     };
-  }, [deal, syncedTaskPreviews, me, orgUnits, form.sales_owner_id, localDocOverrides]);
+    for (const cdoc of customDocsList) {
+      if (!cdoc?.id) continue;
+      views[cdoc.id] = computeSalesDocApprovalView(cdoc.id, {
+        deal,
+        liveTask: syncedTaskPreviews.customById?.[cdoc.id]?.liveTask || null,
+        me,
+        orgUnits,
+        salesOwnerId,
+        overrideApproval: localDocOverrides[cdoc.id]?.approval || null,
+        team: cdoc.team === "finance" ? "finance" : "legal",
+        docObj: cdoc,
+      });
+    }
+    return views;
+  }, [deal, syncedTaskPreviews, me, orgUnits, form.sales_owner_id, localDocOverrides, customDocsList]);
 
   const followUpTarget = useMemo(
     () =>
@@ -5371,8 +5788,29 @@ export default function SalesDealDrawer({
             <div className="space-y-4">
               <UnifiedDocumentCard
                 target="nda"
+                team="legal"
                 docLabel="NDA"
                 teamLabel={tr("sales_team_legal", "Tim Legal")}
+                deadline={
+                  localDeadlines.nda?.deadline ||
+                  deal?.nda_deadline ||
+                  syncedTaskPreviews.nda.liveTask?.deadline ||
+                  ""
+                }
+                deadlineNegotiation={
+                  localDeadlines.nda?.negotiation || deal?.nda_deadline_negotiation || null
+                }
+                canProposeDeadlineNego={
+                  isWorkspaceAdmin ||
+                  mySalesBucket === "legal" ||
+                  Boolean(
+                    me?.user_id &&
+                      syncedTaskPreviews.nda.acceptedPics.some((p) => p?.user_id === me.user_id)
+                  )
+                }
+                canResolveDeadlineNego={canResolveDeadlineNego}
+                negotiatingDeadline={negotiatingDeadlineTarget === "nda"}
+                onNegotiateDeadline={(payload) => handleNegotiateDeadline("nda", payload)}
                 form={form}
                 setField={setField}
                 approval={docApprovalViews.nda}
@@ -5390,7 +5828,7 @@ export default function SalesDealDrawer({
                 meetingParticipantCandidates={meetingParticipantCandidates}
                 me={me}
                 onShareApproval={(payload) => handleShareApprovalToTarget("nda", payload)}
-                onCreateTask={() => handleCreateOneClickTask("legal_nda")}
+                onCreateTask={(deadline) => handleCreateOneClickTask("legal_nda", { deadline })}
                 creatingTask={creatingTaskKind === "legal_nda"}
                 feedbackLog={localFeedbackLogs.nda ?? (Array.isArray(deal?.nda_feedback_log) ? deal.nda_feedback_log : [])}
                 legacyNote={deal?.nda_note || form.nda_note}
@@ -5407,8 +5845,29 @@ export default function SalesDealDrawer({
 
               <UnifiedDocumentCard
                 target="pks"
+                team="legal"
                 docLabel="PKS"
                 teamLabel={tr("sales_team_legal", "Tim Legal")}
+                deadline={
+                  localDeadlines.pks?.deadline ||
+                  deal?.pks_deadline ||
+                  syncedTaskPreviews.pks.liveTask?.deadline ||
+                  ""
+                }
+                deadlineNegotiation={
+                  localDeadlines.pks?.negotiation || deal?.pks_deadline_negotiation || null
+                }
+                canProposeDeadlineNego={
+                  isWorkspaceAdmin ||
+                  mySalesBucket === "legal" ||
+                  Boolean(
+                    me?.user_id &&
+                      syncedTaskPreviews.pks.acceptedPics.some((p) => p?.user_id === me.user_id)
+                  )
+                }
+                canResolveDeadlineNego={canResolveDeadlineNego}
+                negotiatingDeadline={negotiatingDeadlineTarget === "pks"}
+                onNegotiateDeadline={(payload) => handleNegotiateDeadline("pks", payload)}
                 form={form}
                 setField={setField}
                 approval={docApprovalViews.pks}
@@ -5426,7 +5885,7 @@ export default function SalesDealDrawer({
                 meetingParticipantCandidates={meetingParticipantCandidates}
                 me={me}
                 onShareApproval={(payload) => handleShareApprovalToTarget("pks", payload)}
-                onCreateTask={() => handleCreateOneClickTask("legal_pks")}
+                onCreateTask={(deadline) => handleCreateOneClickTask("legal_pks", { deadline })}
                 creatingTask={creatingTaskKind === "legal_pks"}
                 feedbackLog={localFeedbackLogs.pks ?? (Array.isArray(deal?.pks_feedback_log) ? deal.pks_feedback_log : [])}
                 legacyNote={deal?.pks_note || form.pks_note}
@@ -5439,6 +5898,89 @@ export default function SalesDealDrawer({
                 localizedStatuses={localizedLegalStatuses}
                 localizedPositions={localizedLegalPositions}
                 deal={deal}
+              />
+
+              {legalCustomDocs.map((cdoc) => {
+                const cPreview = syncedTaskPreviews.customById?.[cdoc.id] || {
+                  previewUrl: cdoc.preview_link || "",
+                  attachments: Array.isArray(cdoc.attachments) ? cdoc.attachments : [],
+                  versions: Array.isArray(cdoc.versions) ? cdoc.versions : [],
+                  assigned: Boolean(cdoc.assigned || cdoc.task_id),
+                  acceptedPics: Array.isArray(cdoc.accepted_pics) ? cdoc.accepted_pics : [],
+                  pendingCount: Number(cdoc.pending_count || 0),
+                  taskId: cdoc.task_id || null,
+                  taskKey: cdoc.task_key || null,
+                  taskStatus: cdoc.task_status || null,
+                };
+                return (
+                  <UnifiedDocumentCard
+                    key={cdoc.id}
+                    target={cdoc.id}
+                    team="legal"
+                    isCustom
+                    customDoc={cdoc}
+                    docLabel={cdoc.title || "Dokumen Legal"}
+                    teamLabel={tr("sales_team_legal", "Tim Legal")}
+                    deadline={cdoc.deadline || cPreview.liveTask?.deadline || ""}
+                    deadlineNegotiation={cdoc.deadline_negotiation || null}
+                    canProposeDeadlineNego={
+                      isWorkspaceAdmin ||
+                      mySalesBucket === "legal" ||
+                      Boolean(
+                        me?.user_id &&
+                          cPreview.acceptedPics.some((p) => p?.user_id === me.user_id)
+                      )
+                    }
+                    canResolveDeadlineNego={canResolveDeadlineNego}
+                    negotiatingDeadline={negotiatingDeadlineTarget === cdoc.id}
+                    onNegotiateDeadline={(payload) => handleNegotiateDeadline(cdoc.id, payload)}
+                    onUpdateCustomDoc={(patch) => handleUpdateCustomDoc(cdoc.id, patch)}
+                    onDeleteCustomDoc={() => handleDeleteCustomDoc(cdoc.id)}
+                    deletingCustomDoc={deletingCustomDocId === cdoc.id}
+                    form={form}
+                    setField={setField}
+                    approval={docApprovalViews[cdoc.id]}
+                    preview={cPreview}
+                    linkedThread={activeEmailThread}
+                    canUpload={canUploadLegalDoc}
+                    uploading={uploadingTarget === cdoc.id}
+                    onUploadVersion={(payload) => handleUploadDocVersion(cdoc.id, payload)}
+                    onSendDocument={(channel) => handleSendDocumentToClient(cdoc.id, channel)}
+                    onOpenGmailModal={(resolvedUrl) => openGmailModal(cdoc.id, resolvedUrl)}
+                    onShare={() => toggleSharePicker(cdoc.id)}
+                    sharePickerOpen={sharePickerTarget === cdoc.id}
+                    shareGroups={shareGroups || []}
+                    shareLoading={shareLoading}
+                    meetingParticipantCandidates={meetingParticipantCandidates}
+                    me={me}
+                    onShareApproval={(payload) => handleShareApprovalToTarget(cdoc.id, payload)}
+                    feedbackLog={
+                      localFeedbackLogs[cdoc.id] ??
+                      (Array.isArray(cdoc.feedback_log) ? cdoc.feedback_log : [])
+                    }
+                    legacyNote={cdoc.notes || ""}
+                    onSendFeedback={(text, mode) => handleSendReviewFeedback(cdoc.id, text, mode)}
+                    onApproveReview={(text, mode) =>
+                      mode === "revision"
+                        ? handleSendReviewFeedback(cdoc.id, text, "revision")
+                        : handleApproveReview(cdoc.id, text)
+                    }
+                    sendingFeedback={sendingFeedbackTarget === cdoc.id}
+                    approving={approvingTarget === cdoc.id}
+                    onCloseDrawer={onClose}
+                    isCreate={isCreate}
+                    localizedStatuses={localizedLegalStatuses}
+                    localizedPositions={localizedLegalPositions}
+                    deal={deal}
+                  />
+                );
+              })}
+
+              <CustomDocumentRequestCard
+                team="legal"
+                isCreate={isCreate}
+                creating={creatingCustomTeam === "legal"}
+                onCreateCustomDoc={handleCreateCustomDoc}
               />
 
               {/* PIC Legal & Target Follow-Up */}
@@ -5471,8 +6013,29 @@ export default function SalesDealDrawer({
             <div className="space-y-4">
               <UnifiedDocumentCard
                 target="invoice"
+                team="finance"
                 docLabel="Invoice"
                 teamLabel={tr("sales_team_finance", "Tim Finance")}
+                deadline={
+                  localDeadlines.invoice?.deadline ||
+                  deal?.invoice_deadline ||
+                  syncedTaskPreviews.invoice.liveTask?.deadline ||
+                  ""
+                }
+                deadlineNegotiation={
+                  localDeadlines.invoice?.negotiation || deal?.invoice_deadline_negotiation || null
+                }
+                canProposeDeadlineNego={
+                  isWorkspaceAdmin ||
+                  mySalesBucket === "finance" ||
+                  Boolean(
+                    me?.user_id &&
+                      syncedTaskPreviews.invoice.acceptedPics.some((p) => p?.user_id === me.user_id)
+                  )
+                }
+                canResolveDeadlineNego={canResolveDeadlineNego}
+                negotiatingDeadline={negotiatingDeadlineTarget === "invoice"}
+                onNegotiateDeadline={(payload) => handleNegotiateDeadline("invoice", payload)}
                 form={form}
                 setField={setField}
                 approval={docApprovalViews.invoice}
@@ -5490,7 +6053,7 @@ export default function SalesDealDrawer({
                 meetingParticipantCandidates={meetingParticipantCandidates}
                 me={me}
                 onShareApproval={(payload) => handleShareApprovalToTarget("invoice", payload)}
-                onCreateTask={() => handleCreateOneClickTask("finance_invoice")}
+                onCreateTask={(deadline) => handleCreateOneClickTask("finance_invoice", { deadline })}
                 creatingTask={creatingTaskKind === "finance_invoice"}
                 feedbackLog={localFeedbackLogs.invoice ?? (Array.isArray(deal?.invoice_feedback_log) ? deal.invoice_feedback_log : [])}
                 legacyNote={deal?.invoice_note || form.invoice_note}
@@ -5583,6 +6146,88 @@ export default function SalesDealDrawer({
                     )}
                   </div>
                 }
+              />
+
+              {financeCustomDocs.map((cdoc) => {
+                const cPreview = syncedTaskPreviews.customById?.[cdoc.id] || {
+                  previewUrl: cdoc.preview_link || "",
+                  attachments: Array.isArray(cdoc.attachments) ? cdoc.attachments : [],
+                  versions: Array.isArray(cdoc.versions) ? cdoc.versions : [],
+                  assigned: Boolean(cdoc.assigned || cdoc.task_id),
+                  acceptedPics: Array.isArray(cdoc.accepted_pics) ? cdoc.accepted_pics : [],
+                  pendingCount: Number(cdoc.pending_count || 0),
+                  taskId: cdoc.task_id || null,
+                  taskKey: cdoc.task_key || null,
+                  taskStatus: cdoc.task_status || null,
+                };
+                return (
+                  <UnifiedDocumentCard
+                    key={cdoc.id}
+                    target={cdoc.id}
+                    team="finance"
+                    isCustom
+                    customDoc={cdoc}
+                    docLabel={cdoc.title || "Dokumen Finance"}
+                    teamLabel={tr("sales_team_finance", "Tim Finance")}
+                    deadline={cdoc.deadline || cPreview.liveTask?.deadline || ""}
+                    deadlineNegotiation={cdoc.deadline_negotiation || null}
+                    canProposeDeadlineNego={
+                      isWorkspaceAdmin ||
+                      mySalesBucket === "finance" ||
+                      Boolean(
+                        me?.user_id &&
+                          cPreview.acceptedPics.some((p) => p?.user_id === me.user_id)
+                      )
+                    }
+                    canResolveDeadlineNego={canResolveDeadlineNego}
+                    negotiatingDeadline={negotiatingDeadlineTarget === cdoc.id}
+                    onNegotiateDeadline={(payload) => handleNegotiateDeadline(cdoc.id, payload)}
+                    onUpdateCustomDoc={(patch) => handleUpdateCustomDoc(cdoc.id, patch)}
+                    onDeleteCustomDoc={() => handleDeleteCustomDoc(cdoc.id)}
+                    deletingCustomDoc={deletingCustomDocId === cdoc.id}
+                    form={form}
+                    setField={setField}
+                    approval={docApprovalViews[cdoc.id]}
+                    preview={cPreview}
+                    linkedThread={activeEmailThread}
+                    canUpload={canUploadFinanceDoc}
+                    uploading={uploadingTarget === cdoc.id}
+                    onUploadVersion={(payload) => handleUploadDocVersion(cdoc.id, payload)}
+                    onSendDocument={(channel) => handleSendDocumentToClient(cdoc.id, channel)}
+                    onOpenGmailModal={(resolvedUrl) => openGmailModal(cdoc.id, resolvedUrl)}
+                    onShare={() => toggleSharePicker(cdoc.id)}
+                    sharePickerOpen={sharePickerTarget === cdoc.id}
+                    shareGroups={shareGroups || []}
+                    shareLoading={shareLoading}
+                    meetingParticipantCandidates={meetingParticipantCandidates}
+                    me={me}
+                    onShareApproval={(payload) => handleShareApprovalToTarget(cdoc.id, payload)}
+                    feedbackLog={
+                      localFeedbackLogs[cdoc.id] ??
+                      (Array.isArray(cdoc.feedback_log) ? cdoc.feedback_log : [])
+                    }
+                    legacyNote={cdoc.notes || ""}
+                    onSendFeedback={(text, mode) => handleSendReviewFeedback(cdoc.id, text, mode)}
+                    onApproveReview={(text, mode) =>
+                      mode === "revision"
+                        ? handleSendReviewFeedback(cdoc.id, text, "revision")
+                        : handleApproveReview(cdoc.id, text)
+                    }
+                    sendingFeedback={sendingFeedbackTarget === cdoc.id}
+                    approving={approvingTarget === cdoc.id}
+                    onCloseDrawer={onClose}
+                    isCreate={isCreate}
+                    localizedStatuses={localizedInvoiceStatuses}
+                    deal={deal}
+                  />
+                );
+              })}
+
+              <CustomDocumentRequestCard
+                team="finance"
+                isCreate={isCreate}
+                creating={creatingCustomTeam === "finance"}
+                onCreateCustomDoc={handleCreateCustomDoc}
               />
             </div>
           )}
@@ -6338,44 +6983,43 @@ export default function SalesDealDrawer({
       </DialogContent>
     </Dialog>
 
-    <SalesGmailSendModal
-      open={Boolean(gmailModalTarget)}
-      target={gmailModalTarget}
-      deal={deal}
-      form={form}
-      linkedThread={activeEmailThread}
-      attachments={
-        gmailModalTarget ? syncedTaskPreviews[gmailModalTarget]?.attachments || [] : []
-      }
-      docUrl={gmailModalDocUrl}
-      mailDocUrl={
-        gmailModalTarget
-          ? buildSalesDocumentMailtoUrl(form, {
-              docLabel:
-                gmailModalTarget === "nda"
-                  ? "NDA"
-                  : gmailModalTarget === "pks"
-                  ? "PKS"
-                  : "Invoice",
-              draftVersion:
-                gmailModalTarget === "nda"
-                  ? form.nda_draft_version
-                  : gmailModalTarget === "pks"
-                  ? form.pks_draft_version
-                  : "",
-              docUrl: gmailModalDocUrl,
-              senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
-              t: tr,
-            })
-          : ""
-      }
-      senderName={me?.name || tr("sales_default_sender", "Tim ASLI RI")}
-      onClose={() => setGmailModalTarget(null)}
-      onSent={(result) => handleGmailSentSuccess(gmailModalTarget, result)}
-      onMailtoFallback={() =>
-        gmailModalTarget && handleSendDocumentToClient(gmailModalTarget, "email")
-      }
-    />
+    {(() => {
+      const gmailDocInfo = gmailModalTarget ? resolveDocDisplayInfo(gmailModalTarget) : null;
+      const gmailAttachments = gmailModalTarget
+        ? gmailDocInfo?.isCustom
+          ? syncedTaskPreviews.customById?.[gmailModalTarget]?.attachments || []
+          : syncedTaskPreviews[gmailModalTarget]?.attachments || []
+        : [];
+      return (
+        <SalesGmailSendModal
+          open={Boolean(gmailModalTarget)}
+          target={gmailModalTarget}
+          customDoc={gmailDocInfo?.customDoc || null}
+          deal={deal}
+          form={form}
+          linkedThread={activeEmailThread}
+          attachments={gmailAttachments}
+          docUrl={gmailModalDocUrl}
+          mailDocUrl={
+            gmailModalTarget
+              ? buildSalesDocumentMailtoUrl(form, {
+                  docLabel: gmailDocInfo?.docLabel || "Dokumen",
+                  draftVersion: gmailDocInfo?.draftVersion || "",
+                  docUrl: gmailModalDocUrl,
+                  senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+                  t: tr,
+                })
+              : ""
+          }
+          senderName={me?.name || tr("sales_default_sender", "Tim ASLI RI")}
+          onClose={() => setGmailModalTarget(null)}
+          onSent={(result) => handleGmailSentSuccess(gmailModalTarget, result)}
+          onMailtoFallback={() =>
+            gmailModalTarget && handleSendDocumentToClient(gmailModalTarget, "email")
+          }
+        />
+      );
+    })()}
     </>
   );
 }

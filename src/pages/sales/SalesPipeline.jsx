@@ -684,6 +684,24 @@ export default function SalesPipeline() {
 
   const handleOneClickCreateTask = async (dealId, kind, e) => {
     e?.stopPropagation?.();
+    if (kind === "legal_nda" || kind === "legal_pks" || kind === "finance_invoice") {
+      const targetTab = kind === "finance_invoice" ? "invoice" : "legal";
+      const dealObj = (overview?.deals || []).find((d) => d && d.id === dealId) || null;
+      const alreadyAssigned =
+        (kind === "legal_nda" && Boolean(dealObj?.nda_assigned || dealObj?.nda_task_id)) ||
+        (kind === "legal_pks" && Boolean(dealObj?.pks_assigned || dealObj?.pks_task_id)) ||
+        (kind === "finance_invoice" && Boolean(dealObj?.invoice_assigned || dealObj?.invoice_task_id));
+      setSelectedDealInitialTab(targetTab);
+      setSelectedDealId(dealId);
+      if (!alreadyAssigned) {
+        toast.info(
+          kind === "finance_invoice"
+            ? "Tentukan target deadline Invoice terlebih dahulu sebelum mengirim task ke Tim Finance."
+            : "Tentukan target deadline dokumen terlebih dahulu sebelum mengirim task ke Tim Legal."
+        );
+      }
+      return;
+    }
     setCreatingTaskForDealId(`${dealId}:${kind}`);
     try {
       const { data } = await api.post(`/sales/deals/${dealId}/create-task`, { kind });

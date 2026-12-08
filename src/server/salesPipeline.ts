@@ -683,6 +683,17 @@ export function findLinkedDealForTask(db: Record<string, any>, task: any): any |
     db.sales_deals.find((d: any) => {
       if (!d || isSalesDealTrashed(d)) return false;
       if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
+      if (
+        Array.isArray(d.custom_documents) &&
+        d.custom_documents.some(
+          (cd: any) =>
+            cd &&
+            (cd.task_id === task.id ||
+              (task.sales_custom_doc_id && cd.id === task.sales_custom_doc_id))
+        )
+      ) {
+        return true;
+      }
       const lt = d.linked_tasks;
       if (!lt || typeof lt !== "object") return false;
       return (
@@ -697,8 +708,16 @@ export function findLinkedDealForTask(db: Record<string, any>, task: any): any |
   );
 }
 
-export function resolveDocTargetForTask(deal: any, task: any): "nda" | "pks" | "invoice" | null {
+export function resolveDocTargetForTask(deal: any, task: any): string | null {
   if (!task) return null;
+  const customDocId = String(task.sales_custom_doc_id || "").trim();
+  if (customDocId) {
+    return customDocId;
+  }
+  if (Array.isArray(deal?.custom_documents)) {
+    const matchedCustom = deal.custom_documents.find((cd: any) => cd && cd.task_id === task.id);
+    if (matchedCustom?.id) return String(matchedCustom.id);
+  }
   const kind = String(task.sales_task_kind || "").trim().toLowerCase();
   if (kind === "legal_nda") return "nda";
   if (kind === "legal_pks") return "pks";
@@ -713,27 +732,200 @@ export function resolveDocTargetForTask(deal: any, task: any): "nda" | "pks" | "
   return null;
 }
 
-function getSalesDocObject(deal: any, target: "nda" | "pks" | "invoice", createIfMissing = false): any {
+function getSalesDocObject(deal: any, target: string, createIfMissing = false): any {
   if (!deal) return null;
-  if (target === "invoice") {
+  const t = String(target || "").trim();
+  if (t === "invoice") {
     if (createIfMissing && (!deal.invoice_tracker || typeof deal.invoice_tracker !== "object")) {
       deal.invoice_tracker = {};
     }
     return deal.invoice_tracker || null;
   }
-  if (createIfMissing && (!deal.legal_tracker || typeof deal.legal_tracker !== "object")) {
-    deal.legal_tracker = {};
+  if (t === "nda" || t === "pks") {
+    if (createIfMissing && (!deal.legal_tracker || typeof deal.legal_tracker !== "object")) {
+      deal.legal_tracker = {};
+    }
+    if (createIfMissing && (!deal.legal_tracker[t] || typeof deal.legal_tracker[t] !== "object")) {
+      deal.legal_tracker[t] = {};
+    }
+    return deal.legal_tracker?.[t] || null;
   }
-  if (createIfMissing && (!deal.legal_tracker[target] || typeof deal.legal_tracker[target] !== "object")) {
-    deal.legal_tracker[target] = {};
+  if (!Array.isArray(deal.custom_documents)) {
+    if (createIfMissing) deal.custom_documents = [];
+    else return null;
   }
-  return deal.legal_tracker?.[target] || null;
+  return deal.custom_documents.find((cd: any) => cd && cd.id === t) || null;
+}
+
+export function resolveSalesDocTargetMeta(
+  deal: any,
+  rawTarget: string,
+  createIfMissing = false
+): {
+  target: string;
+  isCustom: boolean;
+  team: "legal" | "finance";
+  label: string;
+  teamLabel: string;
+  canonicalKind: "legal_nda" | "legal_pks" | "finance" | "legal_custom" | "finance_custom";
+  boardKind: "legal_nda" | "legal_pks" | "finance";
+  docObj: any;
+  customDoc: any | null;
+} | null {
+  if (!deal) return null;
+  const raw = String(rawTarget || "").trim();
+  const lower = raw.toLowerCase();
+  if (lower === "nda") {
+    return {
+      target: "nda",
+      isCustom: false,
+      team: "legal",
+      label: "NDA",
+      teamLabel: "Tim Legal",
+      canonicalKind: "legal_nda",
+      boardKind: "legal_nda",
+      docObj: getSalesDocObject(deal, "nda", createIfMissing),
+      customDoc: null,
+    };
+  }
+  if (lower === "pks") {
+    return {
+      target: "pks",
+      isCustom: false,
+      team: "legal",
+      label: "PKS",
+      teamLabel: "Tim Legal",
+      canonicalKind: "legal_pks",
+      boardKind: "legal_pks",
+      docObj: getSalesDocObject(deal, "pks", createIfMissing),
+      customDoc: null,
+    };
+  }
+  if (lower === "invoice") {
+    return {
+      target: "invoice",
+      isCustom: false,
+      team: "finance",
+      label: "Invoice",
+      teamLabel: "Tim Finance",
+      canonicalKind: "finance",
+      boardKind: "finance",
+      docObj: getSalesDocObject(deal, "invoice", createIfMissing),
+      customDoc: null,
+    };
+  }
+  const customDocs = Array.isArray(deal.custom_documents) ? deal.custom_documents : [];
+  const customDoc = customDocs.find((cd: any) => cd && String(cd.id) === raw);
+  if (!customDoc) return null;
+  const team: "legal" | "finance" = customDoc.team === "finance" ? "finance" : "legal";
+  return {
+    target: String(customDoc.id),
+    isCustom: true,
+    team,
+    label: String(customDoc.title || (team === "finance" ? "Dokumen Finance" : "Dokumen Legal")).trim(),
+    teamLabel: team === "finance" ? "Tim Finance" : "Tim Legal",
+    canonicalKind: team === "finance" ? "finance_custom" : "legal_custom",
+    boardKind: team === "finance" ? "finance" : "legal_pks",
+    docObj: customDoc,
+    customDoc,
+  };
+}
+
+function findLinkedTaskForSalesDoc(
+  db: Record<string, any>,
+  deal: any,
+  target: string,
+  includeArchived = false
+): any | null {
+  const meta = resolveSalesDocTargetMeta(deal, target, false);
+  if (!meta) return null;
+  const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
+  const matchesArchive = (t: any) => (includeArchived ? true : !t.archived);
+
+  if (meta.isCustom) {
+    const cTaskId = meta.customDoc?.task_id;
+    return (
+      (cTaskId && allTasks.find((t: any) => t && t.id === cTaskId && matchesArchive(t) && !isTaskSalesTrashed(t))) ||
+      allTasks.find(
+        (t: any) =>
+          t &&
+          t.sales_deal_id === deal.id &&
+          t.sales_custom_doc_id === meta.target &&
+          matchesArchive(t) &&
+          !isTaskSalesTrashed(t)
+      ) ||
+      null
+    );
+  }
+
+  const lt = deal?.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
+  const idField = `${meta.canonicalKind}_task_id`;
+  const primaryTaskId = lt[idField];
+  let found =
+    (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && matchesArchive(t) && !isTaskSalesTrashed(t))) ||
+    allTasks.find(
+      (t: any) =>
+        t &&
+        t.sales_deal_id === deal.id &&
+        t.sales_task_kind === meta.canonicalKind &&
+        matchesArchive(t) &&
+        !isTaskSalesTrashed(t)
+    ) ||
+    null;
+
+  if (!found && (meta.target === "nda" || meta.target === "pks") && lt.legal_task_id) {
+    const legacyTask = allTasks.find(
+      (t: any) => t && t.id === lt.legal_task_id && matchesArchive(t) && !isTaskSalesTrashed(t)
+    );
+    if (legacyTask) {
+      const matchesDoc =
+        meta.target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
+      if (matchesDoc) found = legacyTask;
+    }
+  }
+  return found;
+}
+
+function normalizeDeadlineNegotiation(raw: any, fallbackDeadline = "") {
+  if (!raw || typeof raw !== "object") {
+    return {
+      status: "none" as const,
+      original_deadline: fallbackDeadline || "",
+      proposed_deadline: "",
+      reason: "",
+      proposed_by: null as string | null,
+      proposed_by_name: "",
+      proposed_at: null as string | null,
+      resolved_by: null as string | null,
+      resolved_by_name: "",
+      resolved_at: null as string | null,
+      counter_note: "",
+      history: [] as any[],
+    };
+  }
+  const st = ["none", "proposed", "accepted", "rejected"].includes(String(raw.status || ""))
+    ? (String(raw.status) as "none" | "proposed" | "accepted" | "rejected")
+    : ("none" as const);
+  return {
+    status: st,
+    original_deadline: String(raw.original_deadline || fallbackDeadline || ""),
+    proposed_deadline: String(raw.proposed_deadline || ""),
+    reason: String(raw.reason || ""),
+    proposed_by: raw.proposed_by ? String(raw.proposed_by) : null,
+    proposed_by_name: String(raw.proposed_by_name || ""),
+    proposed_at: raw.proposed_at ? String(raw.proposed_at) : null,
+    resolved_by: raw.resolved_by ? String(raw.resolved_by) : null,
+    resolved_by_name: String(raw.resolved_by_name || ""),
+    resolved_at: raw.resolved_at ? String(raw.resolved_at) : null,
+    counter_note: String(raw.counter_note || ""),
+    history: Array.isArray(raw.history) ? raw.history : [],
+  };
 }
 
 export function getEligibleApprovalRolesForSalesDoc(
   user: any,
   deal: any,
-  target: "nda" | "pks" | "invoice",
+  target: string,
   linkedTask?: any,
   db?: Record<string, any>
 ): { canDeptManager: boolean; canSalesPic: boolean } {
@@ -747,7 +939,8 @@ export function getEligibleApprovalRolesForSalesDoc(
   const deptLower = String(user.department || user.division || "").trim().toLowerCase();
   const isMgr = isManagerOrLeadUser(user, db);
 
-  const requiredDept = target === "invoice" ? "finance" : "legal";
+  const meta = resolveSalesDocTargetMeta(deal, target, false);
+  const requiredDept = meta ? meta.team : target === "invoice" ? "finance" : "legal";
   const isUnitHeadOfRequired =
     Boolean(db && Array.isArray(db.org_units)) &&
     db!.org_units.some(
@@ -773,15 +966,17 @@ export function getEligibleApprovalRolesForSalesDoc(
 
 export function evaluateSalesDocApproval(
   deal: any,
-  target: "nda" | "pks" | "invoice",
+  target: string,
   linkedTask?: any,
   db?: Record<string, any>
 ) {
   const users = Array.isArray(db?.users) ? db!.users : [];
   const findUser = (uid?: string | null) =>
     uid ? users.find((u: any) => u && u.user_id === uid) || null : null;
-  const docObj = getSalesDocObject(deal, target, false) || {};
-  const slot1Label = target === "invoice" ? "Manager Finance" : "Manager Legal";
+  const meta = resolveSalesDocTargetMeta(deal, target, false);
+  const docObj = meta?.docObj || getSalesDocObject(deal, target, false) || {};
+  const isFinanceTarget = meta ? meta.team === "finance" : target === "invoice";
+  const slot1Label = isFinanceTarget ? "Manager Finance" : "Manager Legal";
   const slot2Label = "PIC Sales";
 
   const storedSlots = docObj.approval_slots && typeof docObj.approval_slots === "object"
@@ -875,7 +1070,7 @@ export function recordSalesDocApproval(
     slimEmbeddedTaskSnapshot?: (t: any, msgContext?: any) => any;
   },
   deal: any,
-  target: "nda" | "pks" | "invoice",
+  target: string,
   linkedTask: any | null,
   actorUser: any,
   optionalNote = ""
@@ -886,6 +1081,7 @@ export function recordSalesDocApproval(
   approval: any;
   task: any | null;
   taskMovedToDone: boolean;
+  taskMovedToSigning: boolean;
   commentObj: any | null;
   feedbackEntry: any | null;
   notifiedIds: string[];
@@ -896,20 +1092,35 @@ export function recordSalesDocApproval(
   const actorId = String(actorUser?.user_id || "").trim();
   const actorName = actorUser?.name || "Tim";
   const actorAvatar = actorUser?.avatar || actorUser?.picture || "";
-  const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-  const teamLabel = target === "invoice" ? "Tim Finance" : "Tim Legal";
-  const canonicalKind: SalesTaskKind =
-    target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
+  const meta = resolveSalesDocTargetMeta(deal, target, true);
+  if (!meta || !meta.docObj) {
+    return {
+      ok: false,
+      statusCode: 404,
+      error: "Dokumen tidak ditemukan pada deal ini.",
+      approval: null,
+      task: linkedTask,
+      taskMovedToDone: false,
+      taskMovedToSigning: false,
+      commentObj: null,
+      feedbackEntry: null,
+      notifiedIds: [],
+    };
+  }
+  const docLabel = meta.label;
+  const isLegalDoc = meta.team === "legal";
+  const canonicalKind = meta.canonicalKind;
+  const boardKind = meta.boardKind;
   const companyName = deal?.company_name || "Klien";
 
-  const docObj = getSalesDocObject(deal, target, true);
-  const currentEval = evaluateSalesDocApproval(deal, target, linkedTask, db);
-  const elig = getEligibleApprovalRolesForSalesDoc(actorUser, deal, target, linkedTask, db);
+  const docObj = meta.docObj;
+  const currentEval = evaluateSalesDocApproval(deal, meta.target, linkedTask, db);
+  const elig = getEligibleApprovalRolesForSalesDoc(actorUser, deal, meta.target, linkedTask, db);
 
   if (!elig.canDeptManager && !elig.canSalesPic) {
     const reqRoleMsg =
-      target === "invoice"
-        ? "Approval Invoice hanya dapat diberikan oleh Manager Tim Finance atau PIC Sales (Requestor)."
+      meta.team === "finance"
+        ? `Approval ${docLabel} hanya dapat diberikan oleh Manager Tim Finance atau PIC Sales (Requestor).`
         : `Approval ${docLabel} hanya dapat diberikan oleh Manager Tim Legal atau PIC Sales (Requestor).`;
     return {
       ok: false,
@@ -918,6 +1129,7 @@ export function recordSalesDocApproval(
       approval: currentEval,
       task: linkedTask,
       taskMovedToDone: false,
+      taskMovedToSigning: false,
       commentObj: null,
       feedbackEntry: null,
       notifiedIds: [],
@@ -940,6 +1152,7 @@ export function recordSalesDocApproval(
       approval: currentEval,
       task: linkedTask,
       taskMovedToDone: false,
+      taskMovedToSigning: false,
       commentObj: null,
       feedbackEntry: null,
       notifiedIds: [],
@@ -956,8 +1169,8 @@ export function recordSalesDocApproval(
   } else if (elig.canDeptManager && elig.canSalesPic) {
     // Dual-eligible (e.g. Super Admin or dual manager/requestor): prefer department slot if user belongs to Legal/Finance, else open slot
     const preferDept =
-      (target === "invoice" && actorBucket === "finance") ||
-      (target !== "invoice" && actorBucket === "legal");
+      (meta.team === "finance" && actorBucket === "finance") ||
+      (meta.team === "legal" && actorBucket === "legal");
     if (preferDept) {
       targetSlot = !currentEval.slot1_approved ? "dept_manager" : !currentEval.slot2_approved ? "sales_pic" : null;
     } else {
@@ -980,6 +1193,7 @@ export function recordSalesDocApproval(
       approval: currentEval,
       task: linkedTask,
       taskMovedToDone: false,
+      taskMovedToSigning: false,
       commentObj: null,
       feedbackEntry: null,
       notifiedIds: [],
@@ -1016,13 +1230,14 @@ export function recordSalesDocApproval(
         .map(String)
     )
   );
-  const nextEval = evaluateSalesDocApproval(deal, target, linkedTask, db);
+  const nextEval = evaluateSalesDocApproval(deal, meta.target, linkedTask, db);
   const reachedFullApproval = nextEval.is_fully_approved;
   const slotRoleLabel = targetSlot === "dept_manager" ? nextEval.slot1_label : nextEval.slot2_label;
 
   const taskKey = linkedTask ? linkedTask.key || linkedTask.number_str || "Task" : null;
   let commentObj: any = null;
   let taskMovedToDone = false;
+  let taskMovedToSigning = false;
 
   if (linkedTask) {
     const targetBoard =
@@ -1039,27 +1254,45 @@ export function recordSalesDocApproval(
     linkedTask.approval = syncedApprovals;
 
     if (reachedFullApproval) {
-      const doneKey = resolveBoardStatusKey(db, targetBoard, "done");
-      const wasAlreadyDone = linkedTask.status === doneKey || linkedTask.status === "done";
-      linkedTask.status = doneKey;
-      linkedTask.progress = 100;
-      linkedTask.completed_at = linkedTask.completed_at || nowIso;
-      linkedTask.completed_by = linkedTask.completed_by || actorId;
-      linkedTask.sales_review_approved = true;
-      linkedTask.deadline_compliance = linkedTask.deadline
-        ? new Date(linkedTask.completed_at) > new Date(linkedTask.deadline)
-          ? "Overdue"
-          : "On time"
-        : "On time";
-      if (Array.isArray(linkedTask.checkpoints) && linkedTask.checkpoints.length > 0) {
-        linkedTask.checkpoints = linkedTask.checkpoints.map((cp: any) =>
-          cp && !cp.done ? { ...cp, done: true, done_at: cp.done_at || nowIso, done_by: actorId } : cp
-        );
+      if (isLegalDoc) {
+        // Legal docs (NDA, PKS, Custom Legal): 2/2 Approval moves task to Signing, NOT Done.
+        // Legal team moves Signing -> Done in Menu Tugas once signature is completed.
+        const signingKey = resolveBoardStatusKey(db, targetBoard, "signing");
+        if (linkedTask.status !== "done") {
+          linkedTask.status = signingKey;
+          linkedTask.progress = 85;
+          linkedTask.completed_at = null;
+          linkedTask.completed_by = null;
+          linkedTask.sales_review_approved = true;
+          linkedTask.deadline_compliance =
+            linkedTask.deadline && new Date() > new Date(linkedTask.deadline) ? "Overdue" : "In Progress";
+          taskMovedToSigning = true;
+        } else {
+          linkedTask.sales_review_approved = true;
+        }
+      } else {
+        const doneKey = resolveBoardStatusKey(db, targetBoard, "done");
+        const wasAlreadyDone = linkedTask.status === doneKey || linkedTask.status === "done";
+        linkedTask.status = doneKey;
+        linkedTask.progress = 100;
+        linkedTask.completed_at = linkedTask.completed_at || nowIso;
+        linkedTask.completed_by = linkedTask.completed_by || actorId;
+        linkedTask.sales_review_approved = true;
+        linkedTask.deadline_compliance = linkedTask.deadline
+          ? new Date(linkedTask.completed_at) > new Date(linkedTask.deadline)
+            ? "Overdue"
+            : "On time"
+          : "On time";
+        if (Array.isArray(linkedTask.checkpoints) && linkedTask.checkpoints.length > 0) {
+          linkedTask.checkpoints = linkedTask.checkpoints.map((cp: any) =>
+            cp && !cp.done ? { ...cp, done: true, done_at: cp.done_at || nowIso, done_by: actorId } : cp
+          );
+        }
+        taskMovedToDone = !wasAlreadyDone || linkedTask.status === doneKey;
       }
-      taskMovedToDone = !wasAlreadyDone || linkedTask.status === doneKey;
     } else {
       const reviewKey = resolveBoardStatusKey(db, targetBoard, "in_review");
-      if (linkedTask.status !== "done") {
+      if (linkedTask.status !== "done" && linkedTask.status !== "signing") {
         linkedTask.status = reviewKey;
         linkedTask.progress = Math.max(Number(linkedTask.progress) || 0, 50);
         linkedTask.sales_review_approved = false;
@@ -1069,7 +1302,9 @@ export function recordSalesDocApproval(
     if (!Array.isArray(linkedTask.comments)) linkedTask.comments = [];
     const remainingLabel = !nextEval.slot1_approved ? nextEval.slot1_label : !nextEval.slot2_approved ? nextEval.slot2_label : "";
     const commentBody = reachedFullApproval
-      ? `[Approved 2/2 ${docLabel} · ${companyName}]\n${actorName} (${slotRoleLabel}) menyetujui ${docLabel}. Seluruh approval lengkap — dokumen siap dikirim ke klien & card tugas selesai (Done).${optionalNote ? `\n${optionalNote}` : ""}`
+      ? isLegalDoc
+        ? `[Approved 2/2 ${docLabel} · ${companyName}]\n${actorName} (${slotRoleLabel}) menyetujui ${docLabel}. Seluruh approval lengkap — status otomatis masuk Signing & dokumen siap dikirim untuk tanda tangan. Pindahkan ke Done di Menu Tugas setelah tanda tangan selesai.${optionalNote ? `\n${optionalNote}` : ""}`
+        : `[Approved 2/2 ${docLabel} · ${companyName}]\n${actorName} (${slotRoleLabel}) menyetujui ${docLabel}. Seluruh approval lengkap — dokumen siap dikirim ke klien & card tugas selesai (Done).${optionalNote ? `\n${optionalNote}` : ""}`
       : `[Approved 1/2 ${docLabel} · ${companyName}]\n${actorName} (${slotRoleLabel}) menyetujui ${docLabel}. Menunggu approval dari ${remainingLabel}.${optionalNote ? `\n${optionalNote}` : ""}`;
     commentObj = {
       id: `cmt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
@@ -1079,7 +1314,7 @@ export function recordSalesDocApproval(
       mention_ids: [],
       source: "sales_review_approve",
       sales_deal_id: deal.id,
-      sales_feedback_target: target,
+      sales_feedback_target: meta.target,
       sales_feedback_mode: "approve",
       created_at: nowIso,
     };
@@ -1089,16 +1324,25 @@ export function recordSalesDocApproval(
     if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
     const statusLabelNow = getBoardStatusLabel(db, targetBoard, linkedTask.status);
     const boardNameNow = targetBoard?.name || targetBoard?.department || linkedTask.department || "Board";
-    deal.linked_tasks[`${canonicalKind}_task_id`] = linkedTask.id;
-    deal.linked_tasks[`${canonicalKind}_task_key`] = taskKey;
-    deal.linked_tasks[`${canonicalKind}_task_status`] = linkedTask.status;
-    deal.linked_tasks[`${canonicalKind}_task_status_label`] = statusLabelNow;
-    deal.linked_tasks[`${canonicalKind}_task_board_id`] = linkedTask.board_id || null;
-    deal.linked_tasks[`${canonicalKind}_task_board_name`] = boardNameNow;
-    deal.linked_tasks[`${canonicalKind}_task_done`] = reachedFullApproval;
-    if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
-      deal.linked_tasks.legal_task_status = linkedTask.status;
-      deal.linked_tasks.legal_task_done = reachedFullApproval;
+    const taskIsDoneNow = linkedTask.status === "done";
+    if (!meta.isCustom) {
+      deal.linked_tasks[`${canonicalKind}_task_id`] = linkedTask.id;
+      deal.linked_tasks[`${canonicalKind}_task_key`] = taskKey;
+      deal.linked_tasks[`${canonicalKind}_task_status`] = linkedTask.status;
+      deal.linked_tasks[`${canonicalKind}_task_status_label`] = statusLabelNow;
+      deal.linked_tasks[`${canonicalKind}_task_board_id`] = linkedTask.board_id || null;
+      deal.linked_tasks[`${canonicalKind}_task_board_name`] = boardNameNow;
+      deal.linked_tasks[`${canonicalKind}_task_done`] = taskIsDoneNow;
+      if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
+        deal.linked_tasks.legal_task_status = linkedTask.status;
+        deal.linked_tasks.legal_task_done = taskIsDoneNow;
+      }
+    } else {
+      docObj.task_id = linkedTask.id;
+      docObj.task_key = taskKey;
+      docObj.task_status = linkedTask.status;
+      docObj.task_status_label = statusLabelNow;
+      docObj.task_done = taskIsDoneNow;
     }
     if (!deal.linked_tasks.board_statuses || typeof deal.linked_tasks.board_statuses !== "object") {
       deal.linked_tasks.board_statuses = {};
@@ -1112,12 +1356,14 @@ export function recordSalesDocApproval(
       board_id: linkedTask.board_id || null,
       board_name: boardNameNow,
       department: targetBoard?.department || linkedTask.department || "",
-      is_done: linkedTask.status === "done",
+      is_done: taskIsDoneNow,
       updated_at: nowIso,
     };
 
     const taskActText = reachedFullApproval
-      ? `memberikan approval 2/2 (${slotRoleLabel}) untuk ${docLabel} — status tugas otomatis Done`
+      ? isLegalDoc
+        ? `memberikan approval 2/2 (${slotRoleLabel}) untuk ${docLabel} — status tugas otomatis masuk Signing`
+        : `memberikan approval 2/2 (${slotRoleLabel}) untuk ${docLabel} — status tugas otomatis Done`
       : `memberikan approval 1/2 (${slotRoleLabel}) untuk ${docLabel}`;
     const taskAct = {
       id: `act_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
@@ -1165,6 +1411,13 @@ export function recordSalesDocApproval(
     docObj.review_approved_at = nowIso;
     docObj.review_approved_by = actorId;
     docObj.review_approved_by_name = actorName;
+    if (isLegalDoc) {
+      const nextLegalStatus = linkedTask?.status === "done" ? "signed" : "signing";
+      docObj.status = nextLegalStatus;
+      docObj.started_at = docObj.started_at || today;
+      if (meta.target === "nda") deal.nda_status = nextLegalStatus;
+      else if (meta.target === "pks") deal.pks_status = nextLegalStatus;
+    }
   }
   docObj.updated_at = today;
 
@@ -1176,12 +1429,14 @@ export function recordSalesDocApproval(
   const fbText = optionalNote
     ? `[Approved ${nextEval.count}/2 · ${slotRoleLabel}] ${optionalNote}`
     : reachedFullApproval
-    ? `Approval lengkap 2/2 (${slotRoleLabel}). Tombol Kirim ke Klien aktif.`
+    ? isLegalDoc
+      ? `Approval lengkap 2/2 (${slotRoleLabel}). Masuk tahap Signing & siap dikirim ke klien — pindahkan ke Done di Menu Tugas setelah TTD selesai.`
+      : `Approval lengkap 2/2 (${slotRoleLabel}). Tombol Kirim ke Klien aktif.`
     : `Approved 1/2 (${slotRoleLabel}). Menunggu approval ${remainingAfter}.`;
 
   const feedbackEntry = {
     id: `sfb_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
-    target,
+    target: meta.target,
     mode: "approve",
     text: fbText,
     author_id: actorId,
@@ -1197,9 +1452,9 @@ export function recordSalesDocApproval(
   docObj.feedback_log.push(feedbackEntry);
   if (optionalNote) {
     docObj.notes = optionalNote;
-    if (target === "nda") deal.nda_note = optionalNote;
-    else if (target === "pks") deal.pks_note = optionalNote;
-    else deal.invoice_note = optionalNote;
+    if (meta.target === "nda") deal.nda_note = optionalNote;
+    else if (meta.target === "pks") deal.pks_note = optionalNote;
+    else if (meta.target === "invoice") deal.invoice_note = optionalNote;
   }
 
   if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
@@ -1207,7 +1462,9 @@ export function recordSalesDocApproval(
     id: `act_sap_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
     type: "review_approve",
     text: reachedFullApproval
-      ? `${actorName} (${slotRoleLabel}) melengkapi approval 2/2 ${docLabel}${taskKey ? ` (${taskKey} → Done)` : ""}. Dokumen siap dikirim ke klien.`
+      ? isLegalDoc
+        ? `${actorName} (${slotRoleLabel}) melengkapi approval 2/2 ${docLabel}${taskKey ? ` (${taskKey} → Signing)` : ""}. Dokumen siap dikirim & ditandatangani klien.`
+        : `${actorName} (${slotRoleLabel}) melengkapi approval 2/2 ${docLabel}${taskKey ? ` (${taskKey} → Done)` : ""}. Dokumen siap dikirim ke klien.`
       : `${actorName} (${slotRoleLabel}) menyetujui ${docLabel} (1/2). Menunggu approval ${remainingAfter}.`,
     task_id: linkedTask?.id || undefined,
     task_key: taskKey || undefined,
@@ -1233,16 +1490,20 @@ export function recordSalesDocApproval(
   }
   if (docObj.pic_user_id) recipientSet.add(String(docObj.pic_user_id));
   if (docObj.pic_finance_id) recipientSet.add(String(docObj.pic_finance_id));
-  for (const uid of getActiveDepartmentMemberIds(db, canonicalKind)) {
+  for (const uid of getActiveDepartmentMemberIds(db, boardKind)) {
     if (uid) recipientSet.add(String(uid));
   }
   recipientSet.delete(actorId);
 
   const notifTitle = reachedFullApproval
-    ? `${docLabel} Approved (2/2) — ${companyName}`
+    ? isLegalDoc
+      ? `${docLabel} Approved (2/2 · Signing) — ${companyName}`
+      : `${docLabel} Approved (2/2) — ${companyName}`
     : `${docLabel} Approved 1/2 (${slotRoleLabel}) — ${companyName}`;
   const notifBody = reachedFullApproval
-    ? `${actorName} (${slotRoleLabel}) melengkapi approval 2/2 ${docLabel} ${companyName}. Dokumen siap dikirim ke klien.`
+    ? isLegalDoc
+      ? `${actorName} (${slotRoleLabel}) melengkapi approval 2/2 ${docLabel} ${companyName}. Status masuk Signing — pindahkan ke Done di Menu Tugas setelah TTD selesai.`
+      : `${actorName} (${slotRoleLabel}) melengkapi approval 2/2 ${docLabel} ${companyName}. Dokumen siap dikirim ke klien.`
     : `${actorName} (${slotRoleLabel}) menyetujui ${docLabel} ${companyName}. Menunggu approval ${remainingAfter}.`;
   const notifiedIds = Array.from(recipientSet).filter(Boolean);
   if (typeof createNotification === "function") {
@@ -1275,6 +1536,7 @@ export function recordSalesDocApproval(
     approval: nextEval,
     task: linkedTask,
     taskMovedToDone,
+    taskMovedToSigning,
     commentObj,
     feedbackEntry,
     notifiedIds,
@@ -1284,7 +1546,7 @@ export function recordSalesDocApproval(
 export function recordSalesDocRevisionOrReset(
   db: Record<string, any>,
   deal: any,
-  target: "nda" | "pks" | "invoice",
+  target: string,
   linkedTask: any | null,
   actorUser: any,
   note = "",
@@ -1292,19 +1554,21 @@ export function recordSalesDocRevisionOrReset(
 ) {
   const nowIso = new Date().toISOString();
   const today = todayIso();
-  const docObj = getSalesDocObject(deal, target, true);
+  const meta = resolveSalesDocTargetMeta(deal, target, true);
+  const docObj = meta?.docObj || getSalesDocObject(deal, target, true);
+  if (!docObj) return;
   docObj.approval_slots = { dept_manager: null, sales_pic: null };
   docObj.review_approved = false;
   docObj.updated_at = today;
 
   const cleanNote = String(note || "").trim();
-  const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+  const docLabel = meta?.label || (target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice");
   const taskKey = linkedTask ? linkedTask.key || linkedTask.number_str || "Task" : null;
   if (cleanNote) {
     if (!Array.isArray(docObj.feedback_log)) docObj.feedback_log = [];
     docObj.feedback_log.push({
       id: `sfb_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
-      target,
+      target: meta?.target || target,
       mode: "revision",
       text: cleanNote,
       author_id: actorUser?.user_id || "",
@@ -1317,7 +1581,7 @@ export function recordSalesDocRevisionOrReset(
     docObj.notes = cleanNote;
     if (target === "nda") deal.nda_note = cleanNote;
     else if (target === "pks") deal.pks_note = cleanNote;
-    else deal.invoice_note = cleanNote;
+    else if (target === "invoice") deal.invoice_note = cleanNote;
   }
 
   if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
@@ -1413,7 +1677,8 @@ export function syncSalesDealOnChatApprovalReply(
 
   const nowIso = msg.created_at || new Date().toISOString();
   const taskKey = task.key || task.number_str || "Task";
-  const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+  const metaChat = resolveSalesDocTargetMeta(linkedDeal, target, false);
+  const docLabel = metaChat?.label || (target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice");
   const actorId = actorUser?.user_id || msg.sender_id || "";
   const actorName = actorUser?.name || "Anggota Tim";
   const actorAvatar = actorUser?.avatar || actorUser?.picture || "";
@@ -3134,20 +3399,7 @@ export function syncSalesDealOnTaskStatusChange(
   broadcast?: (payload: any) => void
 ) {
   if (!task || isTaskSalesTrashed(task) || !Array.isArray(db.sales_deals)) return null;
-  const linkedDeal = db.sales_deals.find((d: any) => {
-    if (!d || isSalesDealTrashed(d)) return false;
-    if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
-    const lt = d.linked_tasks;
-    if (!lt || typeof lt !== "object") return false;
-    return (
-      lt.next_action_task_id === task.id ||
-      lt.legal_nda_task_id === task.id ||
-      lt.legal_pks_task_id === task.id ||
-      lt.legal_task_id === task.id ||
-      lt.finance_task_id === task.id ||
-      lt.escalation_task_id === task.id
-    );
-  });
+  const linkedDeal = findLinkedDealForTask(db, task);
   if (!linkedDeal) return null;
 
   const nowIso = new Date().toISOString();
@@ -3192,46 +3444,79 @@ export function syncSalesDealOnTaskStatusChange(
     updated_at: nowIso,
   };
 
-  // Sync Legal board statuses (including Signing) directly into legal_tracker.nda / pks
+  // Sync Legal & Custom Document board statuses (including Signing -> Done) directly into tracker
   const resolvedTarget = resolveDocTargetForTask(linkedDeal, task);
-  const isLegalBoardTask =
-    resolvedTarget === "nda" ||
-    resolvedTarget === "pks" ||
-    boardDept.toLowerCase() === "legal";
+  const targetMeta = resolvedTarget ? resolveSalesDocTargetMeta(linkedDeal, resolvedTarget, true) : null;
   let legalSyncedMsg = "";
-  if (isLegalBoardTask) {
-    const docTarget: "nda" | "pks" =
-      resolvedTarget === "pks" ||
-      task.sales_doc_type === "pks" ||
-      /\bpks\b/i.test(String(task.title || ""))
-        ? "pks"
-        : "nda";
-    const docObj = getSalesDocObject(linkedDeal, docTarget, true);
-    const prevDocStatus = String(docObj.status || "not_started");
-    let nextDocStatus = prevDocStatus;
-    if (effectiveDone || statusKey === "done") {
-      nextDocStatus = "signed";
-    } else if (statusKey === "signing") {
-      nextDocStatus = "signing";
-    } else if (statusKey === "in_review") {
-      nextDocStatus =
-        prevDocStatus === "waiting_client" || prevDocStatus === "sent_to_client"
-          ? prevDocStatus
-          : "review";
-    } else if (statusKey === "in_progress") {
-      nextDocStatus = prevDocStatus === "negotiation" ? "negotiation" : "drafting";
-    } else if (statusKey === "todo") {
-      nextDocStatus = "not_started";
-    }
-    if (nextDocStatus !== prevDocStatus) {
-      docObj.status = nextDocStatus;
-      docObj.updated_at = today;
-      if (nextDocStatus !== "not_started" && (!docObj.started_at || prevDocStatus === "not_started")) {
-        docObj.started_at = today;
+
+  if (targetMeta?.isCustom && targetMeta.customDoc) {
+    const cdoc = targetMeta.customDoc;
+    cdoc.task_id = task.id;
+    cdoc.task_key = taskKey;
+    cdoc.task_status = statusKey;
+    cdoc.task_status_label = statusLabel;
+    cdoc.task_done = effectiveDone;
+    if (targetMeta.team === "legal") {
+      const prevDocStatus = String(cdoc.status || "not_started");
+      let nextDocStatus = prevDocStatus;
+      if (effectiveDone || statusKey === "done") nextDocStatus = "signed";
+      else if (statusKey === "signing") nextDocStatus = "signing";
+      else if (statusKey === "in_review") {
+        nextDocStatus =
+          prevDocStatus === "waiting_client" || prevDocStatus === "sent_to_client" ? prevDocStatus : "review";
+      } else if (statusKey === "in_progress") {
+        nextDocStatus = prevDocStatus === "negotiation" ? "negotiation" : "drafting";
+      } else if (statusKey === "todo") {
+        nextDocStatus = "not_started";
       }
-      if (docTarget === "nda") linkedDeal.nda_status = nextDocStatus;
-      else linkedDeal.pks_status = nextDocStatus;
-      legalSyncedMsg = ` Status ${docTarget.toUpperCase()} di Sales Pipeline otomatis diperbarui menjadi ${LEGAL_STATUS_LABEL_MAP[nextDocStatus] || nextDocStatus}.`;
+      if (nextDocStatus !== prevDocStatus) {
+        cdoc.status = nextDocStatus;
+        cdoc.updated_at = today;
+        if (nextDocStatus !== "not_started" && (!cdoc.started_at || prevDocStatus === "not_started")) {
+          cdoc.started_at = today;
+        }
+        legalSyncedMsg = ` Status ${cdoc.title} di Sales Pipeline otomatis diperbarui menjadi ${LEGAL_STATUS_LABEL_MAP[nextDocStatus] || nextDocStatus}.`;
+      }
+    }
+  } else {
+    const isLegalBoardTask =
+      resolvedTarget === "nda" ||
+      resolvedTarget === "pks" ||
+      boardDept.toLowerCase() === "legal";
+    if (isLegalBoardTask) {
+      const docTarget: "nda" | "pks" =
+        resolvedTarget === "pks" ||
+        task.sales_doc_type === "pks" ||
+        /\bpks\b/i.test(String(task.title || ""))
+          ? "pks"
+          : "nda";
+      const docObj = getSalesDocObject(linkedDeal, docTarget, true);
+      const prevDocStatus = String(docObj.status || "not_started");
+      let nextDocStatus = prevDocStatus;
+      if (effectiveDone || statusKey === "done") {
+        nextDocStatus = "signed";
+      } else if (statusKey === "signing") {
+        nextDocStatus = "signing";
+      } else if (statusKey === "in_review") {
+        nextDocStatus =
+          prevDocStatus === "waiting_client" || prevDocStatus === "sent_to_client"
+            ? prevDocStatus
+            : "review";
+      } else if (statusKey === "in_progress") {
+        nextDocStatus = prevDocStatus === "negotiation" ? "negotiation" : "drafting";
+      } else if (statusKey === "todo") {
+        nextDocStatus = "not_started";
+      }
+      if (nextDocStatus !== prevDocStatus) {
+        docObj.status = nextDocStatus;
+        docObj.updated_at = today;
+        if (nextDocStatus !== "not_started" && (!docObj.started_at || prevDocStatus === "not_started")) {
+          docObj.started_at = today;
+        }
+        if (docTarget === "nda") linkedDeal.nda_status = nextDocStatus;
+        else linkedDeal.pks_status = nextDocStatus;
+        legalSyncedMsg = ` Status ${docTarget.toUpperCase()} di Sales Pipeline otomatis diperbarui menjadi ${LEGAL_STATUS_LABEL_MAP[nextDocStatus] || nextDocStatus}.`;
+      }
     }
   }
 
@@ -3286,20 +3571,7 @@ export function syncSalesDealOnTaskLinkChange(
   broadcast?: (payload: any) => void
 ) {
   if (!task || isTaskSalesTrashed(task) || !Array.isArray(db.sales_deals)) return null;
-  const linkedDeal = db.sales_deals.find((d: any) => {
-    if (!d || isSalesDealTrashed(d)) return false;
-    if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
-    const lt = d.linked_tasks;
-    if (!lt || typeof lt !== "object") return false;
-    return (
-      lt.next_action_task_id === task.id ||
-      lt.legal_nda_task_id === task.id ||
-      lt.legal_pks_task_id === task.id ||
-      lt.legal_task_id === task.id ||
-      lt.finance_task_id === task.id ||
-      lt.escalation_task_id === task.id
-    );
-  });
+  const linkedDeal = findLinkedDealForTask(db, task);
   if (!linkedDeal) return null;
 
   const nextLink = String(task.link_url || "").trim();
@@ -3379,6 +3651,23 @@ export function syncSalesDealOnTaskLinkChange(
     syncedTargets.push("Invoice");
   }
 
+  const customLinkTarget = resolveDocTargetForTask(linkedDeal, task);
+  const customLinkMeta = customLinkTarget ? resolveSalesDocTargetMeta(linkedDeal, customLinkTarget, false) : null;
+  if (customLinkMeta?.isCustom && customLinkMeta.customDoc) {
+    customLinkMeta.customDoc.preview_url = nextLink;
+    customLinkMeta.customDoc.preview_updated_at = nowIso;
+    if (nextLink && customLinkMeta.team === "legal") {
+      const curSt = String(customLinkMeta.customDoc.status || "not_started");
+      if (!curSt || curSt === "not_started" || curSt === "drafting") {
+        customLinkMeta.customDoc.status = "review";
+        customLinkMeta.customDoc.updated_at = today;
+        customLinkMeta.customDoc.started_at = customLinkMeta.customDoc.started_at || today;
+        autoMovedToReview.push(customLinkMeta.label);
+      }
+    }
+    syncedTargets.push(customLinkMeta.label);
+  }
+
   linkedDeal.updated_at = nowIso;
   if (syncedTargets.length > 0) {
     if (!Array.isArray(linkedDeal.activity_logs)) {
@@ -3417,20 +3706,7 @@ export function syncSalesDealOnTaskAssignmentChange(
   broadcast?: (payload: any) => void
 ) {
   if (!task || isTaskSalesTrashed(task) || !Array.isArray(db.sales_deals)) return null;
-  const linkedDeal = db.sales_deals.find((d: any) => {
-    if (!d || isSalesDealTrashed(d)) return false;
-    if (task.sales_deal_id && d.id === task.sales_deal_id) return true;
-    const lt = d.linked_tasks;
-    if (!lt || typeof lt !== "object") return false;
-    return (
-      lt.next_action_task_id === task.id ||
-      lt.legal_nda_task_id === task.id ||
-      lt.legal_pks_task_id === task.id ||
-      lt.legal_task_id === task.id ||
-      lt.finance_task_id === task.id ||
-      lt.escalation_task_id === task.id
-    );
-  });
+  const linkedDeal = findLinkedDealForTask(db, task);
   if (!linkedDeal) return null;
 
   const nowIso = new Date().toISOString();
@@ -3482,6 +3758,19 @@ export function syncSalesDealOnTaskAssignmentChange(
     linkedDeal.invoice_tracker.pic_finance_ids = activeAssigneeIds;
     linkedDeal.invoice_tracker.pic_finance_id = activeAssigneeIds[0] || "";
     targets.push("Invoice");
+  }
+
+  const customAssignTarget = resolveDocTargetForTask(linkedDeal, task);
+  const customAssignMeta = customAssignTarget ? resolveSalesDocTargetMeta(linkedDeal, customAssignTarget, false) : null;
+  if (customAssignMeta?.isCustom && customAssignMeta.customDoc) {
+    if (customAssignMeta.team === "finance") {
+      customAssignMeta.customDoc.pic_finance_ids = activeAssigneeIds;
+      customAssignMeta.customDoc.pic_finance_id = activeAssigneeIds[0] || "";
+    } else {
+      customAssignMeta.customDoc.pic_user_ids = activeAssigneeIds;
+      customAssignMeta.customDoc.pic_user_id = activeAssigneeIds[0] || "";
+    }
+    targets.push(customAssignMeta.label);
   }
 
   linkedDeal.updated_at = nowIso;
@@ -4797,7 +5086,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   };
 
   const nowIsoFallback = new Date().toISOString();
-  const buildDocFeedbackLog = (docObjArg: any, taskObj: any, targetKey: "nda" | "pks" | "invoice") => {
+  const buildDocFeedbackLog = (docObjArg: any, taskObj: any, targetKey: string) => {
     const baseLog = Array.isArray(docObjArg?.feedback_log) ? [...docObjArg.feedback_log] : [];
     const seenCommentIds = new Set(
       baseLog.map((x: any) => x?.comment_id).filter(Boolean).map(String)
@@ -4951,6 +5240,11 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     nda_task_board_name: ndaTask
       ? boards.find((b: any) => b && b.id === ndaTask.board_id)?.name || ndaTask.department || "Legal"
       : null,
+    nda_deadline: ndaObj.deadline || ndaTask?.deadline || "",
+    nda_deadline_negotiation: normalizeDeadlineNegotiation(
+      ndaObj.deadline_negotiation,
+      ndaObj.deadline || ndaTask?.deadline || ""
+    ),
     nda_review_approved: ndaApproval.is_fully_approved,
     pks_status: pksStatus,
     pks_status_label: LEGAL_STATUS_LABEL_MAP[pksStatus] || pksStatus,
@@ -4975,6 +5269,11 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     pks_task_board_name: pksTask
       ? boards.find((b: any) => b && b.id === pksTask.board_id)?.name || pksTask.department || "Legal"
       : null,
+    pks_deadline: pksObj.deadline || pksTask?.deadline || "",
+    pks_deadline_negotiation: normalizeDeadlineNegotiation(
+      pksObj.deadline_negotiation,
+      pksObj.deadline || pksTask?.deadline || ""
+    ),
     pks_review_approved: pksApproval.is_fully_approved,
     // Flat invoice fields for frontend convenience
     invoice_number: invObj.invoice_number ?? deal.invoice_number ?? "",
@@ -4998,7 +5297,59 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     invoice_task_id: financeTask?.id || rawLinked.finance_task_id || null,
     invoice_task_key: financeTask ? financeTask.key || financeTask.number_str || "Task" : rawLinked.finance_task_key || null,
     invoice_task_status: financeTask?.status || null,
+    invoice_task_status_label: financeTask
+      ? getBoardStatusLabel(db, boards.find((b: any) => b && b.id === financeTask.board_id), financeTask.status)
+      : null,
+    invoice_task_board_name: financeTask
+      ? boards.find((b: any) => b && b.id === financeTask.board_id)?.name || financeTask.department || "Finance"
+      : null,
+    invoice_deadline: invObj.deadline || financeTask?.deadline || "",
+    invoice_deadline_negotiation: normalizeDeadlineNegotiation(
+      invObj.deadline_negotiation,
+      invObj.deadline || financeTask?.deadline || ""
+    ),
     invoice_review_approved: invoiceApproval.is_fully_approved,
+    // Custom Legal & Finance document requests (full feature parity with NDA/PKS/Invoice)
+    custom_documents: (Array.isArray(deal.custom_documents) ? deal.custom_documents : []).map((cd: any) => {
+      const cTask = findLinkedTaskForSalesDoc(db, deal, cd.id, true);
+      const cPicMeta = extractTaskPicMeta(cTask);
+      const cApproval = evaluateSalesDocApproval(deal, cd.id, cTask, db);
+      const cVersions = Array.isArray(cd.versions) ? cd.versions : [];
+      const cAttachments = buildDocAttachments(cd, cTask);
+      const cFeedback = buildDocFeedbackLog(cd, cTask, cd.id);
+      const cBoard = cTask ? boards.find((b: any) => b && b.id === cTask.board_id) : null;
+      const cTeam: "legal" | "finance" = cd.team === "finance" ? "finance" : "legal";
+      const cStatus = String(cd.status || (cTeam === "finance" ? "not_sent" : "not_started"));
+      const cDeadline = cd.deadline || cTask?.deadline || "";
+      return {
+        ...cd,
+        team: cTeam,
+        status: cStatus,
+        status_label:
+          cTeam === "finance"
+            ? INVOICE_STATUS_LABEL_MAP[cStatus] || cStatus
+            : LEGAL_STATUS_LABEL_MAP[cStatus] || cStatus,
+        draft_version: cVersions[0]?.version || cd.draft_version || "v1.0",
+        position: cd.position || "internal",
+        notes: cd.notes || "",
+        preview_link: cTask ? String(cTask.link_url || "").trim() : String(cd.preview_url || "").trim(),
+        attachments: cAttachments,
+        versions: cVersions,
+        approval: cApproval,
+        feedback_log: cFeedback,
+        assigned: cPicMeta.assigned,
+        accepted_pics: cPicMeta.acceptedPics,
+        pending_count: cPicMeta.pendingCount,
+        task_id: cTask?.id || cd.task_id || null,
+        task_key: cTask ? cTask.key || cTask.number_str || "Task" : cd.task_key || null,
+        task_status: cTask?.status || cd.task_status || null,
+        task_status_label: cTask ? getBoardStatusLabel(db, cBoard, cTask.status) : cd.task_status_label || null,
+        task_board_name: cTask ? cBoard?.name || cTask.department || (cTeam === "finance" ? "Finance" : "Legal") : null,
+        deadline: cDeadline,
+        deadline_negotiation: normalizeDeadlineNegotiation(cd.deadline_negotiation, cDeadline),
+        review_approved: cApproval.is_fully_approved,
+      };
+    }),
     // Flat client lifecycle fields
     contract_start_date: contractStartDate || "",
     contract_end_date: contractEndDate || "",
@@ -8863,6 +9214,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
           deal: decorateSalesDeal(deal, db),
         });
       }
+
+      // Mandatory deadline before Sales can dispatch a Legal or Finance task
+      const rawDeadlineVal = String(body.deadline || "").trim().slice(0, 10);
+      if (!rawDeadlineVal || !ISO_DATE_RE.test(rawDeadlineVal)) {
+        const teamName = canonicalKind === "finance" ? "Tim Finance" : "Tim Legal";
+        return res.status(400).json({
+          detail: `Tentukan target deadline terlebih dahulu sebelum mengirim task ke ${teamName}.`,
+        });
+      }
     }
 
     const allowedPriorities = new Set(["urgent", "high", "medium", "low"]);
@@ -8910,6 +9270,27 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       leaveUnassignedForBroadcast: isTeamBroadcastKind,
     });
 
+    if (isTeamBroadcastKind && result.task?.deadline) {
+      const targetKey =
+        canonicalKind === "legal_nda" ? "nda" : canonicalKind === "legal_pks" ? "pks" : "invoice";
+      const docObj = getSalesDocObject(deal, targetKey, true);
+      if (docObj) {
+        docObj.deadline = result.task.deadline;
+        docObj.deadline_requested_by = reqUser.user_id;
+        docObj.deadline_requested_at = new Date().toISOString();
+        docObj.deadline_negotiation = normalizeDeadlineNegotiation(
+          {
+            status: "none",
+            original_deadline: result.task.deadline,
+            proposed_deadline: "",
+            reason: "",
+            history: [],
+          },
+          result.task.deadline
+        );
+      }
+    }
+
     let invitedCount = 0;
     let invitedNames: string[] = [];
     let escalationRecipients: Array<{ user_id: string; name: string; conversation_id: string | null }> = [];
@@ -8942,13 +9323,16 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         canonicalKind === "legal_nda" ? "NDA" : canonicalKind === "legal_pks" ? "PKS" : "Invoice";
       const teamLabel = canonicalKind === "finance" ? "Tim Finance" : "Tim Legal";
       const taskKey = result.task?.key || result.task?.number_str || "Task";
+      const deadlineLabel = result.task?.deadline
+        ? ` · Deadline: ${formatShortDateNatural(result.task.deadline)}`
+        : "";
       deal.activity_logs.unshift({
         id: `act_tbcast_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
         type: "task_team_broadcast",
         text:
           invitedCount > 0
-            ? `${reqUser.name || "Tim Sales"} mengirim penugasan ${docLabel} (${taskKey}) ke ${teamLabel} (${invitedCount} anggota menerima kartu konfirmasi).`
-            : `${reqUser.name || "Tim Sales"} membuat tugas ${docLabel} (${taskKey}) di Board ${teamLabel}.`,
+            ? `${reqUser.name || "Tim Sales"} mengirim penugasan ${docLabel} (${taskKey}${deadlineLabel}) ke ${teamLabel} (${invitedCount} anggota menerima kartu konfirmasi).`
+            : `${reqUser.name || "Tim Sales"} membuat tugas ${docLabel} (${taskKey}${deadlineLabel}) di Board ${teamLabel}.`,
         task_id: result.task?.id,
         task_key: taskKey,
         actor_id: reqUser.user_id,
@@ -9004,11 +9388,12 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const rawTarget = String(body.target || "").trim().toLowerCase();
-    if (rawTarget !== "nda" && rawTarget !== "pks" && rawTarget !== "invoice") {
-      return res.status(400).json({ detail: "Target catatan harus berupa nda, pks, atau invoice." });
+    const rawTarget = String(body.target || "").trim();
+    const targetMeta = resolveSalesDocTargetMeta(deal, rawTarget, true);
+    if (!targetMeta || !targetMeta.docObj) {
+      return res.status(400).json({ detail: "Target dokumen tidak ditemukan (gunakan nda, pks, invoice, atau ID dokumen custom)." });
     }
-    const target = rawTarget as "nda" | "pks" | "invoice";
+    const target = targetMeta.target;
     const modeRaw = String(body.mode || "revision").trim().toLowerCase();
     const mode: "comment" | "revision" = modeRaw === "comment" ? "comment" : "revision";
     const cleanText = String(body.text || "").trim();
@@ -9018,10 +9403,10 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const nowIso = new Date().toISOString();
     const today = todayIso();
-    const canonicalKind: SalesTaskKind =
-      target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
-    const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-    const teamLabel = target === "invoice" ? "Tim Finance" : "Tim Legal";
+    const canonicalKind = targetMeta.canonicalKind;
+    const boardKind = targetMeta.boardKind;
+    const docLabel = targetMeta.label;
+    const teamLabel = targetMeta.teamLabel;
     const actorName = reqUser.name || "Tim";
     const actorAvatar = reqUser.avatar || reqUser.picture || "";
     const companyName = deal.company_name || "Klien";
@@ -9042,32 +9427,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         ? "Tim Sales"
         : reqUser.department || reqUser.job_title || "Tim";
 
-    if (!deal.legal_tracker || typeof deal.legal_tracker !== "object") deal.legal_tracker = {};
-    if (!deal.legal_tracker.nda || typeof deal.legal_tracker.nda !== "object") deal.legal_tracker.nda = {};
-    if (!deal.legal_tracker.pks || typeof deal.legal_tracker.pks !== "object") deal.legal_tracker.pks = {};
-    if (!deal.invoice_tracker || typeof deal.invoice_tracker !== "object") deal.invoice_tracker = {};
-
     // Locate linked Legal / Finance task card
-    const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
-    const idField = `${canonicalKind}_task_id`;
-    const primaryTaskId = lt[idField];
-    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
-
-    let targetTask =
-      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived && !isTaskSalesTrashed(t))) ||
-      allTasks.find(
-        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived && !isTaskSalesTrashed(t)
-      ) ||
-      null;
-
-    // Fallback to legacy shared legal_task_id if matching doc type
-    if (!targetTask && (target === "nda" || target === "pks") && lt.legal_task_id) {
-      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived && !isTaskSalesTrashed(t));
-      if (legacyTask) {
-        const matchesDoc = target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
-        if (matchesDoc) targetTask = legacyTask;
-      }
-    }
+    const targetTask = findLinkedTaskForSalesDoc(db, deal, target, false);
 
     const taskKey = targetTask ? targetTask.key || targetTask.number_str || "Task" : null;
     let commentObj: any = null;
@@ -9117,12 +9478,18 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
             targetTask.deadline_compliance =
               targetTask.deadline && new Date() > new Date(targetTask.deadline) ? "Overdue" : "In Progress";
             if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
-            deal.linked_tasks[`${canonicalKind}_task_status`] = reopenKey;
-            deal.linked_tasks[`${canonicalKind}_task_status_label`] = getBoardStatusLabel(db, targetBoard, reopenKey);
-            deal.linked_tasks[`${canonicalKind}_task_done`] = false;
-            if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
-              deal.linked_tasks.legal_task_status = reopenKey;
-              deal.linked_tasks.legal_task_done = false;
+            if (!targetMeta.isCustom) {
+              deal.linked_tasks[`${canonicalKind}_task_status`] = reopenKey;
+              deal.linked_tasks[`${canonicalKind}_task_status_label`] = getBoardStatusLabel(db, targetBoard, reopenKey);
+              deal.linked_tasks[`${canonicalKind}_task_done`] = false;
+              if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
+                deal.linked_tasks.legal_task_status = reopenKey;
+                deal.linked_tasks.legal_task_done = false;
+              }
+            } else {
+              targetMeta.docObj.task_status = reopenKey;
+              targetMeta.docObj.task_status_label = getBoardStatusLabel(db, targetBoard, reopenKey);
+              targetMeta.docObj.task_done = false;
             }
             reopenedFromDone = true;
           }
@@ -9179,7 +9546,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       comment_id: commentObj?.id || null,
     };
 
-    const docObj = getSalesDocObject(deal, target, true);
+    const docObj = targetMeta.docObj;
     if (!Array.isArray(docObj.feedback_log)) docObj.feedback_log = [];
     docObj.feedback_log.push(feedbackEntry);
     docObj.notes = cleanText;
@@ -9190,13 +9557,12 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         docObj.approval_slots = { dept_manager: null, sales_pic: null };
       }
     }
+    docObj.updated_at = today;
     if (target === "nda") {
-      docObj.updated_at = today;
       deal.nda_note = cleanText;
     } else if (target === "pks") {
-      docObj.updated_at = today;
       deal.pks_note = cleanText;
-    } else {
+    } else if (target === "invoice") {
       deal.invoice_note = cleanText;
     }
 
@@ -9235,14 +9601,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         }
       }
     }
-    if (target === "invoice") {
+    if (targetMeta.team === "finance") {
+      if (docObj?.pic_finance_id) recipientSet.add(String(docObj.pic_finance_id));
       if (deal.invoice_tracker?.pic_finance_id) recipientSet.add(String(deal.invoice_tracker.pic_finance_id));
       if (deal.finance_pic_id) recipientSet.add(String(deal.finance_pic_id));
     } else {
       if (docObj?.pic_user_id) recipientSet.add(String(docObj.pic_user_id));
       if (deal.legal_pic_id) recipientSet.add(String(deal.legal_pic_id));
     }
-    for (const uid of getActiveDepartmentMemberIds(db, canonicalKind)) {
+    for (const uid of getActiveDepartmentMemberIds(db, boardKind)) {
       if (uid) recipientSet.add(String(uid));
     }
     recipientSet.delete(String(reqUser.user_id));
@@ -9292,7 +9659,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
   });
 
-  // POST /api/sales/deals/:id/review-approve — Role-gated 2-party approval (Manager Legal/Finance + PIC Sales) for NDA, PKS, or Invoice
+  // POST /api/sales/deals/:id/review-approve — Role-gated 2-party approval (Manager Legal/Finance + PIC Sales) for NDA, PKS, Invoice, or Custom Docs
   app.post("/api/sales/deals/:id/review-approve", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
@@ -9303,37 +9670,17 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const rawTarget = String(body.target || "").trim().toLowerCase();
-    if (rawTarget !== "nda" && rawTarget !== "pks" && rawTarget !== "invoice") {
-      return res.status(400).json({ detail: "Target approval harus berupa nda, pks, atau invoice." });
+    const rawTarget = String(body.target || "").trim();
+    const targetMeta = resolveSalesDocTargetMeta(deal, rawTarget, true);
+    if (!targetMeta || !targetMeta.docObj) {
+      return res.status(400).json({ detail: "Target approval tidak ditemukan." });
     }
-    const target = rawTarget as "nda" | "pks" | "invoice";
+    const target = targetMeta.target;
     const optionalNote = String(body.text || "").trim();
-
-    const canonicalKind: SalesTaskKind =
-      target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
-    const teamLabel = target === "invoice" ? "Tim Finance" : "Tim Legal";
+    const teamLabel = targetMeta.teamLabel;
 
     if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
-    const lt = deal.linked_tasks;
-    const idField = `${canonicalKind}_task_id`;
-    const primaryTaskId = lt[idField];
-    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
-
-    let targetTask =
-      (primaryTaskId && allTasks.find((t: any) => t && t.id === primaryTaskId && !t.archived && !isTaskSalesTrashed(t))) ||
-      allTasks.find(
-        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived && !isTaskSalesTrashed(t)
-      ) ||
-      null;
-
-    if (!targetTask && (target === "nda" || target === "pks") && lt.legal_task_id) {
-      const legacyTask = allTasks.find((t: any) => t && t.id === lt.legal_task_id && !t.archived && !isTaskSalesTrashed(t));
-      if (legacyTask) {
-        const matchesDoc = target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
-        if (matchesDoc) targetTask = legacyTask;
-      }
-    }
+    const targetTask = findLinkedTaskForSalesDoc(db, deal, target, false);
 
     const result = recordSalesDocApproval(
       {
@@ -9366,6 +9713,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       deal: decorateSalesDeal(deal, db),
       task: result.task || null,
       task_completed: result.taskMovedToDone,
+      task_moved_to_signing: result.taskMovedToSigning,
       task_id: result.task?.id || null,
       task_key: result.task ? result.task.key || result.task.number_str || "Task" : null,
       team_label: teamLabel,
@@ -9383,11 +9731,12 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
-    const rawTarget = String(req.params.target || "").trim().toLowerCase();
-    if (rawTarget !== "nda" && rawTarget !== "pks" && rawTarget !== "invoice") {
-      return res.status(400).json({ detail: "Target dokumen harus berupa nda, pks, atau invoice." });
+    const rawTarget = String(req.params.target || "").trim();
+    const targetMeta = resolveSalesDocTargetMeta(deal, rawTarget, true);
+    if (!targetMeta || !targetMeta.docObj) {
+      return res.status(400).json({ detail: "Target dokumen tidak ditemukan." });
     }
-    const target = rawTarget as "nda" | "pks" | "invoice";
+    const target = targetMeta.target;
 
     const userRole = String(reqUser.role || "").trim().toLowerCase();
     const isAdmin = userRole === "super_admin" || userRole === "workspace_admin";
@@ -9396,14 +9745,14 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       isAdmin ||
       userBucket === "sales" ||
       deal.sales_owner_id === reqUser.user_id ||
-      (target === "invoice" ? userBucket === "finance" : userBucket === "legal");
+      (targetMeta.team === "finance" ? userBucket === "finance" : userBucket === "legal");
 
     if (!isAuthorizedUploader) {
       return res.status(403).json({
         detail:
-          target === "invoice"
-            ? "Upload file & versi Invoice langsung di Sales Pipeline khusus untuk Tim Sales, Finance, atau Admin."
-            : "Upload file & versi NDA/PKS langsung di Sales Pipeline khusus untuk Tim Sales, Legal, atau Admin.",
+          targetMeta.team === "finance"
+            ? `Upload file & versi ${targetMeta.label} langsung di Sales Pipeline khusus untuk Tim Sales, Finance, atau Admin.`
+            : `Upload file & versi ${targetMeta.label} langsung di Sales Pipeline khusus untuk Tim Sales, Legal, atau Admin.`,
       });
     }
 
@@ -9436,25 +9785,16 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const nowIso = new Date().toISOString();
     const today = todayIso();
-    const canonicalKind: SalesTaskKind =
-      target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
-    const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+    const canonicalKind = targetMeta.canonicalKind;
+    const docLabel = targetMeta.label;
     const companyName = deal.company_name || "Klien";
     const actorName = reqUser.name || "Tim";
 
     // Ensure linked task card exists so uploads always connect 2-way to Legal/Finance task card
-    const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
-    const existingTaskId = lt[`${canonicalKind}_task_id`];
-    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
-    let targetTask =
-      (existingTaskId && allTasks.find((t: any) => t && t.id === existingTaskId && !t.archived && !isTaskSalesTrashed(t))) ||
-      allTasks.find(
-        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived && !isTaskSalesTrashed(t)
-      ) ||
-      null;
+    let targetTask = findLinkedTaskForSalesDoc(db, deal, target, false);
 
-    if (!targetTask) {
-      const createdRes = upsertSalesDealTask(deps, deal, canonicalKind, {
+    if (!targetTask && !targetMeta.isCustom) {
+      const createdRes = upsertSalesDealTask(deps, deal, targetMeta.boardKind, {
         actorId: reqUser.user_id,
         docType: target === "pks" ? "pks" : target === "nda" ? "nda" : undefined,
         assigneeIds: [reqUser.user_id],
@@ -9464,7 +9804,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     }
 
     const taskKey = targetTask ? targetTask.key || targetTask.number_str || "Task" : null;
-    const docObj = getSalesDocObject(deal, target, true);
+    const docObj = targetMeta.docObj;
     if (!Array.isArray(docObj.versions)) docObj.versions = [];
 
     const maxMajor = docObj.versions.reduce((max: number, v: any) => {
@@ -9501,14 +9841,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       docObj.preview_url = cleanLink;
       docObj.preview_updated_at = nowIso;
     }
-    if (target === "nda") {
-      deal.nda_draft_version = nextVersion;
-      if (!docObj.status || docObj.status === "not_started" || docObj.status === "drafting") {
-        docObj.status = "review";
-        docObj.started_at = docObj.started_at || today;
-      }
-    } else if (target === "pks") {
-      deal.pks_draft_version = nextVersion;
+    if (targetMeta.team === "legal") {
+      if (target === "nda") deal.nda_draft_version = nextVersion;
+      else if (target === "pks") deal.pks_draft_version = nextVersion;
       if (!docObj.status || docObj.status === "not_started" || docObj.status === "drafting") {
         docObj.status = "review";
         docObj.started_at = docObj.started_at || today;
@@ -9533,10 +9868,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         targetTask.status = nextRevKey;
         targetTask.progress = Math.max(Number(targetTask.progress) || 0, 50);
         if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
-        deal.linked_tasks[`${canonicalKind}_task_status`] = nextRevKey;
-        deal.linked_tasks[`${canonicalKind}_task_status_label`] = getBoardStatusLabel(db, targetBoard, nextRevKey);
-        if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
-          deal.linked_tasks.legal_task_status = nextRevKey;
+        if (!targetMeta.isCustom) {
+          deal.linked_tasks[`${canonicalKind}_task_status`] = nextRevKey;
+          deal.linked_tasks[`${canonicalKind}_task_status_label`] = getBoardStatusLabel(db, targetBoard, nextRevKey);
+          if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
+            deal.linked_tasks.legal_task_status = nextRevKey;
+          }
+        } else {
+          docObj.task_status = nextRevKey;
+          docObj.task_status_label = getBoardStatusLabel(db, targetBoard, nextRevKey);
         }
       }
 
@@ -9609,7 +9949,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         ? "PIC Sales"
         : userBucket === "sales"
         ? "Tim Sales"
-        : reqUser.department || reqUser.job_title || (target === "invoice" ? "Tim Finance" : "Tim Legal");
+        : reqUser.department || reqUser.job_title || targetMeta.teamLabel;
 
     if (!Array.isArray(docObj.feedback_log)) docObj.feedback_log = [];
     docObj.feedback_log.push({
@@ -9681,7 +10021,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
   });
 
-  // POST /api/sales/deals/:id/documents/:target/share-approval — Send approval card for NDA/PKS/Invoice to a selectable Group or DM
+  // POST /api/sales/deals/:id/documents/:target/share-approval — Send approval card for NDA/PKS/Invoice/Custom Docs to a selectable Group or DM
   app.post("/api/sales/deals/:id/documents/:target/share-approval", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
@@ -9691,11 +10031,12 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
-    const rawTarget = String(req.params.target || "").trim().toLowerCase();
-    if (rawTarget !== "nda" && rawTarget !== "pks" && rawTarget !== "invoice") {
-      return res.status(400).json({ detail: "Target dokumen harus berupa nda, pks, atau invoice." });
+    const rawTarget = String(req.params.target || "").trim();
+    const targetMeta = resolveSalesDocTargetMeta(deal, rawTarget, true);
+    if (!targetMeta || !targetMeta.docObj) {
+      return res.status(400).json({ detail: "Target dokumen tidak ditemukan." });
     }
-    const target = rawTarget as "nda" | "pks" | "invoice";
+    const target = targetMeta.target;
     const body = req.body && typeof req.body === "object" ? req.body : {};
     const conversationId = typeof body.conversation_id === "string" ? body.conversation_id.trim() : "";
     const recipientUserId = typeof body.recipient_user_id === "string" ? body.recipient_user_id.trim() : "";
@@ -9707,33 +10048,24 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       return res.status(500).json({ detail: "Layanan kirim approval grup belum tersedia." });
     }
 
-    const canonicalKind: SalesTaskKind =
-      target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
-    const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
+    const docLabel = targetMeta.label;
+    let targetTask = findLinkedTaskForSalesDoc(db, deal, target, false);
 
-    // Ensure linked task exists before sharing approval card
-    const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
-    const existingTaskId = lt[`${canonicalKind}_task_id`];
-    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
-    let targetTask =
-      (existingTaskId && allTasks.find((t: any) => t && t.id === existingTaskId && !t.archived && !isTaskSalesTrashed(t))) ||
-      allTasks.find(
-        (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived && !isTaskSalesTrashed(t)
-      ) ||
-      null;
-
-    if (!targetTask) {
-      const createdRes = upsertSalesDealTask(deps, deal, canonicalKind, {
+    if (!targetTask && !targetMeta.isCustom) {
+      const createdRes = upsertSalesDealTask(deps, deal, targetMeta.boardKind, {
         actorId: reqUser.user_id,
         docType: target === "pks" ? "pks" : target === "nda" ? "nda" : undefined,
         preserveExistingAssignees: true,
       });
       targetTask = createdRes.task;
     }
+    if (!targetTask) {
+      return res.status(400).json({ detail: `Task untuk ${docLabel} belum ditemukan.` });
+    }
 
     // Preserve sales slot metadata and latest document attachments/link on task before sharing
     const curEval = evaluateSalesDocApproval(deal, target, targetTask, db);
-    const docObj = getSalesDocObject(deal, target, true);
+    const docObj = targetMeta.docObj;
     if (!targetTask.link_url && docObj.preview_url) {
       targetTask.link_url = docObj.preview_url;
     }
@@ -9742,7 +10074,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       Array.isArray(docObj.versions) && docObj.versions.length > 0 && Array.isArray(docObj.versions[0]?.files)
         ? docObj.versions[0].files
         : [];
-    const legacyDealFiles = Array.isArray(deal[`${target}_attachments`]) ? deal[`${target}_attachments`] : [];
+    const legacyDealFiles = !targetMeta.isCustom && Array.isArray(deal[`${target}_attachments`]) ? deal[`${target}_attachments`] : [];
     const seedFiles = latestVerFiles.length > 0 ? latestVerFiles : legacyDealFiles.slice(-1);
     for (const f of seedFiles) {
       if (f && (f.id || f.url) && !targetTask.attachments.some((ex: any) => (f.id && ex.id === f.id) || (f.url && ex.url === f.url))) {
@@ -9769,7 +10101,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const latestVersionLabel =
       (Array.isArray(docObj.versions) && docObj.versions.length > 0 && docObj.versions[0]?.version) ||
       seedFiles[0]?.sales_version ||
-      (target === "nda" ? deal.nda_version : target === "pks" ? deal.pks_version : "") ||
+      docObj.draft_version ||
       "";
     const shareRes = deps.shareTaskToConversation(targetTask, reqUser, {
       conversation_id: conversationId || undefined,
@@ -9784,7 +10116,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const nowIso = new Date().toISOString();
     const today = todayIso();
 
-    if (target === "nda" || target === "pks") {
+    if (targetMeta.team === "legal") {
       if (!docObj.status || docObj.status === "not_started" || docObj.status === "drafting") {
         docObj.status = "review";
         docObj.started_at = docObj.started_at || today;
@@ -9978,26 +10310,14 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
-    const rawTarget = String(req.params.target || "").trim().toLowerCase();
-    if (rawTarget !== "nda" && rawTarget !== "pks" && rawTarget !== "invoice") {
-      return res.status(400).json({ detail: "Target dokumen harus berupa nda, pks, atau invoice." });
+    const rawTarget = String(req.params.target || "").trim();
+    const targetMeta = resolveSalesDocTargetMeta(deal, rawTarget, true);
+    if (!targetMeta || !targetMeta.docObj) {
+      return res.status(400).json({ detail: "Target dokumen tidak ditemukan." });
     }
-    const target = rawTarget as "nda" | "pks" | "invoice";
-    const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-
-    const canonicalKind: SalesTaskKind =
-      target === "nda" ? "legal_nda" : target === "pks" ? "legal_pks" : "finance";
-    const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
-    const existingTaskId = lt[`${canonicalKind}_task_id`];
-    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
-    const linkedTask =
-      (existingTaskId &&
-        allTasks.find((t: any) => t && t.id === existingTaskId && !t.archived && !isTaskSalesTrashed(t))) ||
-      allTasks.find(
-        (t: any) =>
-          t && t.sales_deal_id === deal.id && t.sales_task_kind === canonicalKind && !t.archived && !isTaskSalesTrashed(t)
-      ) ||
-      null;
+    const target = targetMeta.target;
+    const docLabel = targetMeta.label;
+    const linkedTask = findLinkedTaskForSalesDoc(db, deal, target, false);
     const approvalEval = evaluateSalesDocApproval(deal, target, linkedTask, db);
     if (!approvalEval.is_fully_approved) {
       return res.status(403).json({
@@ -10073,11 +10393,14 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     ).replace(/\n/g, "<br/>")}</div>`;
 
     // Resolve uploaded document files if requested
-    const docObj = getSalesDocObject(deal, target, true);
+    const docObj = targetMeta.docObj;
+    const versionFiles = Array.isArray(docObj.versions)
+      ? docObj.versions.flatMap((v: any) => (Array.isArray(v?.files) ? v.files : []))
+      : [];
     const dealAtts = Array.isArray(docObj.attachments) ? docObj.attachments : [];
     const taskAtts = Array.isArray(linkedTask?.attachments) ? linkedTask.attachments : [];
     const allAttsMap = new Map<string, any>();
-    for (const a of [...dealAtts, ...taskAtts]) {
+    for (const a of [...versionFiles, ...dealAtts, ...taskAtts]) {
       if (!a) continue;
       const key = String(a.id || a.url || a.name || "");
       if (key && !allAttsMap.has(key)) allAttsMap.set(key, a);
@@ -10169,7 +10492,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         });
       }
 
-      if (target === "nda" || target === "pks") {
+      if (targetMeta.team === "legal") {
         docObj.position = "client";
         docObj.updated_at = today;
         if (!docObj.status || docObj.status === "not_started" || docObj.status === "drafting" || docObj.status === "review") {
@@ -10178,28 +10501,23 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         if (target === "nda") {
           deal.nda_position = "client";
           deal.nda_status = docObj.status;
-        } else {
+        } else if (target === "pks") {
           deal.pks_position = "client";
           deal.pks_status = docObj.status;
         }
-      } else if (target === "invoice") {
+      } else if (targetMeta.team === "finance") {
         if (!docObj.status || docObj.status === "not_sent") {
           docObj.status = "sent";
-          deal.invoice_status = "sent";
+          if (target === "invoice") deal.invoice_status = "sent";
         }
         if (!docObj.sent_date) {
           docObj.sent_date = today;
-          deal.invoice_sent_date = today;
+          if (target === "invoice") deal.invoice_sent_date = today;
         }
         docObj.updated_at = today;
       }
 
-      const draftVer =
-        target === "nda"
-          ? docObj.draft_version || deal.nda_draft_version
-          : target === "pks"
-          ? docObj.draft_version || deal.pks_draft_version
-          : "";
+      const draftVer = docObj.draft_version || "";
       const attNote = emailAttachments.length > 0 ? ` + ${emailAttachments.length} lampiran file` : "";
       const threadNote = threadId ? " (Balas Thread Gmail)" : " (Email Baru Gmail)";
 
@@ -10229,6 +10547,587 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     } catch (err: any) {
       res.status(502).json({ detail: err?.message || "Gagal menghubungi Gmail API." });
     }
+  });
+
+  // POST /api/sales/deals/:id/documents/:target/deadline-negotiation — Propose, Accept, or Reject deadline negotiation between Legal/Finance & Sales
+  app.post("/api/sales/deals/:id/documents/:target/deadline-negotiation", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+
+    const targetMeta = resolveSalesDocTargetMeta(deal, String(req.params.target || "").trim(), true);
+    if (!targetMeta || !targetMeta.docObj) {
+      return res.status(404).json({ detail: "Dokumen tidak ditemukan." });
+    }
+    const docObj = targetMeta.docObj;
+    const linkedTask = findLinkedTaskForSalesDoc(db, deal, targetMeta.target, false);
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const action = String(body.action || "").trim().toLowerCase();
+    if (!["propose", "accept", "reject"].includes(action)) {
+      return res.status(400).json({ detail: "Aksi negosiasi deadline harus berupa propose, accept, atau reject." });
+    }
+
+    const nowIso = new Date().toISOString();
+    const actorId = String(reqUser.user_id || "");
+    const actorName = reqUser.name || "Tim";
+    const actorAvatar = reqUser.avatar || reqUser.picture || "";
+    const actorRole = String(reqUser.role || "").toLowerCase();
+    const isAdmin = actorRole === "super_admin" || actorRole === "workspace_admin";
+    const actorBucket = resolveSalesTeamBucket(reqUser);
+    const isTeamMember = actorBucket === targetMeta.team || isAdmin;
+    const isTaskAssignee = Boolean(
+      linkedTask &&
+        ((Array.isArray(linkedTask.assignee_ids) && linkedTask.assignee_ids.includes(actorId)) ||
+          linkedTask.assignee_id === actorId)
+    );
+    const isSalesSide =
+      isAdmin ||
+      actorBucket === "sales" ||
+      actorId === String(deal.sales_owner_id || "") ||
+      actorId === String(deal.created_by || "");
+
+    const curDeadline = String(docObj.deadline || linkedTask?.deadline || "").slice(0, 10);
+    const prevNego = normalizeDeadlineNegotiation(docObj.deadline_negotiation, curDeadline);
+    const history = Array.isArray(prevNego.history) ? [...prevNego.history] : [];
+    const docLabel = targetMeta.label;
+    const companyName = deal.company_name || "Klien";
+    const taskKey = linkedTask ? linkedTask.key || linkedTask.number_str || "Task" : null;
+
+    let feedbackText = "";
+    let notifTitle = "";
+    let notifBody = "";
+    const recipientSet = new Set<string>();
+
+    if (action === "propose") {
+      if (!isTeamMember && !isTaskAssignee) {
+        return res.status(403).json({
+          detail: `Usulan negosiasi deadline ${docLabel} hanya dapat diajukan oleh ${targetMeta.teamLabel} atau Admin.`,
+        });
+      }
+      const proposedDate = String(body.proposed_deadline || "").trim().slice(0, 10);
+      const reason = String(body.reason || "").trim().slice(0, 500);
+      if (!proposedDate || !ISO_DATE_RE.test(proposedDate)) {
+        return res.status(400).json({ detail: "Pilih tanggal usulan deadline baru terlebih dahulu." });
+      }
+      if (!reason) {
+        return res.status(400).json({ detail: "Tulis alasan negosiasi deadline agar tim Sales mudah mempertimbangkan." });
+      }
+      history.push({
+        id: `dneg_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        action: "propose",
+        from_deadline: curDeadline,
+        to_deadline: proposedDate,
+        note: reason,
+        actor_id: actorId,
+        actor_name: actorName,
+        created_at: nowIso,
+      });
+      docObj.deadline_negotiation = {
+        status: "proposed",
+        original_deadline: curDeadline || proposedDate,
+        proposed_deadline: proposedDate,
+        reason,
+        proposed_by: actorId,
+        proposed_by_name: actorName,
+        proposed_at: nowIso,
+        resolved_by: null,
+        resolved_by_name: "",
+        resolved_at: null,
+        counter_note: "",
+        history,
+      };
+      feedbackText = `[Nego Deadline] Mengusulkan perubahan deadline ${docLabel} dari ${formatShortDateNatural(curDeadline)} ke ${formatShortDateNatural(proposedDate)}. Alasan: ${reason}`;
+      notifTitle = `Usulan Nego Deadline ${docLabel} — ${companyName}`;
+      notifBody = `${actorName} (${targetMeta.teamLabel}) mengusulkan deadline baru ${formatShortDateNatural(proposedDate)} untuk ${docLabel} ${companyName}. Alasan: "${reason.slice(0, 120)}"`;
+      if (deal.sales_owner_id) recipientSet.add(String(deal.sales_owner_id));
+      if (deal.created_by) recipientSet.add(String(deal.created_by));
+      if (Array.isArray(linkedTask?.requestor_ids)) {
+        linkedTask.requestor_ids.forEach((uid: any) => uid && recipientSet.add(String(uid)));
+      }
+    } else if (action === "accept") {
+      if (!isSalesSide) {
+        return res.status(403).json({
+          detail: "Persetujuan negosiasi deadline hanya dapat dilakukan oleh Tim Sales atau Admin.",
+        });
+      }
+      if (prevNego.status !== "proposed" || !prevNego.proposed_deadline || !ISO_DATE_RE.test(prevNego.proposed_deadline)) {
+        return res.status(400).json({ detail: "Tidak ada usulan negosiasi deadline aktif untuk disetujui." });
+      }
+      const agreedDeadline = prevNego.proposed_deadline;
+      const note = String(body.note || "").trim().slice(0, 400);
+      docObj.deadline = agreedDeadline;
+      if (linkedTask) {
+        linkedTask.deadline = agreedDeadline;
+        linkedTask.deadline_compliance =
+          linkedTask.status === "done"
+            ? linkedTask.completed_at && new Date(linkedTask.completed_at) > new Date(agreedDeadline)
+              ? "Overdue"
+              : "On time"
+            : new Date() > new Date(agreedDeadline)
+            ? "Overdue"
+            : "In Progress";
+        linkedTask.updated_at = nowIso;
+      }
+      history.push({
+        id: `dneg_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        action: "accept",
+        from_deadline: curDeadline,
+        to_deadline: agreedDeadline,
+        note,
+        actor_id: actorId,
+        actor_name: actorName,
+        created_at: nowIso,
+      });
+      docObj.deadline_negotiation = {
+        ...prevNego,
+        status: "accepted",
+        resolved_by: actorId,
+        resolved_by_name: actorName,
+        resolved_at: nowIso,
+        counter_note: note,
+        history,
+      };
+      feedbackText = `[Deadline Disepakati] ${actorName} menyetujui usulan deadline baru ${docLabel}: ${formatShortDateNatural(agreedDeadline)}${note ? `. Catatan: ${note}` : ""}`;
+      notifTitle = `Deadline ${docLabel} Disepakati — ${companyName}`;
+      notifBody = `${actorName} menyetujui deadline baru ${formatShortDateNatural(agreedDeadline)} untuk ${docLabel} ${companyName}.`;
+      if (prevNego.proposed_by) recipientSet.add(String(prevNego.proposed_by));
+      for (const uid of getActiveDepartmentMemberIds(db, targetMeta.boardKind)) {
+        if (uid) recipientSet.add(String(uid));
+      }
+    } else if (action === "reject") {
+      if (!isSalesSide) {
+        return res.status(403).json({
+          detail: "Keputusan negosiasi deadline hanya dapat dilakukan oleh Tim Sales atau Admin.",
+        });
+      }
+      if (prevNego.status !== "proposed") {
+        return res.status(400).json({ detail: "Tidak ada usulan negosiasi deadline aktif untuk ditolak." });
+      }
+      const counterDeadlineRaw = String(body.counter_deadline || "").trim().slice(0, 10);
+      const hasCounter = Boolean(counterDeadlineRaw && ISO_DATE_RE.test(counterDeadlineRaw));
+      const note = String(body.note || "").trim().slice(0, 400);
+      const finalDeadline = hasCounter ? counterDeadlineRaw : prevNego.original_deadline || curDeadline;
+      if (hasCounter) {
+        docObj.deadline = finalDeadline;
+        if (linkedTask) {
+          linkedTask.deadline = finalDeadline;
+          linkedTask.deadline_compliance =
+            linkedTask.status === "done"
+              ? linkedTask.completed_at && new Date(linkedTask.completed_at) > new Date(finalDeadline)
+                ? "Overdue"
+                : "On time"
+              : new Date() > new Date(finalDeadline)
+              ? "Overdue"
+              : "In Progress";
+          linkedTask.updated_at = nowIso;
+        }
+      }
+      history.push({
+        id: `dneg_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        action: "reject",
+        from_deadline: prevNego.proposed_deadline,
+        to_deadline: finalDeadline,
+        note,
+        actor_id: actorId,
+        actor_name: actorName,
+        created_at: nowIso,
+      });
+      docObj.deadline_negotiation = {
+        ...prevNego,
+        status: "rejected",
+        resolved_by: actorId,
+        resolved_by_name: actorName,
+        resolved_at: nowIso,
+        counter_note: note,
+        history,
+      };
+      feedbackText = hasCounter
+        ? `[Nego Deadline · Usul Balik] ${actorName} menetapkan deadline alternatif ${docLabel}: ${formatShortDateNatural(finalDeadline)}${note ? `. Catatan: ${note}` : ""}`
+        : `[Nego Deadline Ditolak] ${actorName} mempertahankan deadline ${docLabel}: ${formatShortDateNatural(finalDeadline)}${note ? `. Alasan: ${note}` : ""}`;
+      notifTitle = `Respon Nego Deadline ${docLabel} — ${companyName}`;
+      notifBody = feedbackText;
+      if (prevNego.proposed_by) recipientSet.add(String(prevNego.proposed_by));
+      for (const uid of getActiveDepartmentMemberIds(db, targetMeta.boardKind)) {
+        if (uid) recipientSet.add(String(uid));
+      }
+    }
+
+    let commentObj: any = null;
+    if (linkedTask) {
+      if (!Array.isArray(linkedTask.comments)) linkedTask.comments = [];
+      commentObj = {
+        id: `cmt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        user_id: actorId,
+        author_id: actorId,
+        text: feedbackText,
+        mention_ids: [],
+        source: "sales_review_feedback",
+        sales_deal_id: deal.id,
+        sales_feedback_target: targetMeta.target,
+        sales_feedback_mode: "deadline_nego",
+        created_at: nowIso,
+      };
+      linkedTask.comments.push(commentObj);
+      linkedTask.updated_at = nowIso;
+      if (Array.isArray(db.messages)) {
+        db.messages.forEach((m: any) => {
+          if (m && m.task_id === linkedTask.id && (m.type === "approval_card" || m.type === "task")) {
+            m.task = deps.slimEmbeddedTaskSnapshot ? deps.slimEmbeddedTaskSnapshot(linkedTask, m) : { ...linkedTask };
+            broadcast({ type: "message:update", data: m });
+          }
+        });
+      }
+      broadcast({ type: "tasks:changed", task: linkedTask });
+    }
+
+    if (!Array.isArray(docObj.feedback_log)) docObj.feedback_log = [];
+    docObj.feedback_log.push({
+      id: `sfb_dn_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      target: targetMeta.target,
+      mode: "comment",
+      text: feedbackText,
+      author_id: actorId,
+      author_name: actorName,
+      author_avatar: actorAvatar,
+      created_at: nowIso,
+      task_id: linkedTask?.id || null,
+      task_key: taskKey,
+      comment_id: commentObj?.id || null,
+    });
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_dneg_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "deadline_negotiation",
+      text: feedbackText,
+      task_id: linkedTask?.id || undefined,
+      task_key: taskKey || undefined,
+      actor_id: actorId,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+    deal.updated_at = nowIso;
+
+    recipientSet.delete(actorId);
+    for (const uid of Array.from(recipientSet)) {
+      const recUser = (Array.isArray(db.users) ? db.users : []).find((u: any) => u && u.user_id === uid);
+      deps.createNotification({
+        user_id: uid,
+        title: notifTitle,
+        body: notifBody,
+        type: "sales_deadline_negotiation",
+        category: canAccessSalesPipelineServer(recUser) ? "sales" : "tasks",
+        actor_id: actorId,
+        task_id: linkedTask?.id || undefined,
+        deal_id: deal.id,
+        company_name: companyName,
+        link: canAccessSalesPipelineServer(recUser) ? `/sales?deal=${deal.id}` : linkedTask ? `/tasks?task=${linkedTask.id}` : "/tasks",
+        sender: sanitizeUser(reqUser),
+      });
+    }
+
+    saveDbToFile(true);
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+
+    res.json({
+      success: true,
+      deadline: docObj.deadline || linkedTask?.deadline || "",
+      deadline_negotiation: docObj.deadline_negotiation,
+      task: linkedTask || null,
+      deal: decorateSalesDeal(deal, db),
+    });
+  });
+
+  // POST /api/sales/deals/:id/custom-documents — Request a custom Legal or Finance document (with mandatory deadline & linked Task Card)
+  app.post("/api/sales/deals/:id/custom-documents", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const teamRaw = String(body.team || "legal").trim().toLowerCase();
+    const team: "legal" | "finance" = teamRaw === "finance" ? "finance" : "legal";
+    const title = String(body.title || "").trim().slice(0, 120);
+    if (title.length < 2) {
+      return res.status(400).json({ detail: "Masukkan nama dokumen yang ingin direquest (minimal 2 karakter)." });
+    }
+    const deadlineRaw = String(body.deadline || "").trim().slice(0, 10);
+    if (!deadlineRaw || !ISO_DATE_RE.test(deadlineRaw)) {
+      return res.status(400).json({
+        detail: `Tentukan target deadline terlebih dahulu sebelum mengirim request ke ${team === "finance" ? "Tim Finance" : "Tim Legal"}.`,
+      });
+    }
+    const note = typeof body.note === "string" ? body.note.trim().slice(0, 1200) : "";
+    const allowedPriorities = new Set(["urgent", "high", "medium", "low"]);
+    const safePriority = allowedPriorities.has(String(body.priority || "").toLowerCase())
+      ? String(body.priority).toLowerCase()
+      : "high";
+
+    const nowIso = new Date().toISOString();
+    const today = todayIso();
+    const customId = `cdoc_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
+    const boardKind: "legal_pks" | "finance" = team === "finance" ? "finance" : "legal_pks";
+    const canonicalKind = team === "finance" ? "finance_custom" : "legal_custom";
+    const teamLabel = team === "finance" ? "Tim Finance" : "Tim Legal";
+    const board = ensureDepartmentBoard(db, boardKind, reqUser.user_id || deal.sales_owner_id || "user_admin1");
+    const { number, key } = nextTaskKeyAndNumber(db);
+    const requestorId = deal.sales_owner_id || reqUser.user_id || "user_admin1";
+    const companyEsc = escapeHtml(deal.company_name || "Klien");
+    const titleEsc = escapeHtml(title);
+    const clientPicEsc = escapeHtml(deal.client_pic_name || "-");
+    const noteEsc = note ? escapeHtml(note) : "";
+    const descHtml = [
+      `<p><strong>Permintaan Dokumen ${team === "finance" ? "Finance" : "Legal"} Custom: ${titleEsc} — ${companyEsc}</strong></p>`,
+      `<p>Perusahaan Klien: <strong>${companyEsc}</strong> · PIC Klien: <strong>${clientPicEsc}</strong></p>`,
+      `<p>Target Deadline: <strong>${escapeHtml(formatShortDateNatural(deadlineRaw))}</strong> · PIC Sales: <strong>${escapeHtml(reqUser.name || "Tim Sales")}</strong></p>`,
+      noteEsc ? `<p><strong>Instruksi / Catatan Request:</strong> ${noteEsc}</p>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+
+    const ts = Date.now();
+    const checkpoints =
+      team === "finance"
+        ? [
+            { id: `cp_1_${ts}`, title: `Siapkan & verifikasi dokumen ${title} untuk ${deal.company_name}`, done: false },
+            { id: `cp_2_${ts}`, title: `Approval 2/2 (Manager Finance & PIC Sales) lalu kirim ke klien`, done: false },
+          ]
+        : [
+            { id: `cp_1_${ts}`, title: `Susun / review draf ${title} untuk ${deal.company_name}`, done: false },
+            { id: `cp_2_${ts}`, title: `Approval 2/2 (Manager Legal & PIC Sales) untuk masuk tahap Signing`, done: false },
+            { id: `cp_3_${ts}`, title: `Finalisasi tanda tangan ${title} lalu pindahkan ke Done`, done: false },
+          ];
+
+    const newTask: any = {
+      id: `task_sales_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      number,
+      key,
+      number_str: key,
+      board_id: board.id,
+      title: `Request ${title} — ${deal.company_name}`,
+      description: descHtml,
+      status: resolveBoardStatusKey(db, board, "todo"),
+      priority: safePriority,
+      deadline: deadlineRaw,
+      assignee_ids: [],
+      assignee_id: null,
+      requestor_id: requestorId,
+      requestor_ids: [requestorId],
+      creator_id: reqUser.user_id || requestorId,
+      department: board.department || (team === "finance" ? "Finance" : "Legal"),
+      label_ids: [],
+      checkpoints,
+      progress: 0,
+      completed_at: null,
+      completed_by: null,
+      deadline_compliance: new Date() > new Date(deadlineRaw) ? "Overdue" : "In Progress",
+      sales_deal_id: deal.id,
+      sales_task_kind: canonicalKind,
+      sales_custom_doc_id: customId,
+      sales_doc_label: title,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    if (!Array.isArray(db.tasks)) db.tasks = [];
+    db.tasks.unshift(newTask);
+
+    const statusLabelNow = getBoardStatusLabel(db, board, newTask.status);
+    const boardNameNow = board?.name || board?.department || (team === "finance" ? "Finance" : "Legal");
+
+    const newCustomDoc: any = {
+      id: customId,
+      team,
+      title,
+      status: team === "finance" ? "not_sent" : "not_started",
+      draft_version: "v1.0",
+      position: "internal",
+      notes: note,
+      deadline: deadlineRaw,
+      deadline_requested_by: reqUser.user_id,
+      deadline_requested_at: nowIso,
+      deadline_negotiation: normalizeDeadlineNegotiation(
+        {
+          status: "none",
+          original_deadline: deadlineRaw,
+          proposed_deadline: "",
+          reason: "",
+          history: [],
+        },
+        deadlineRaw
+      ),
+      preview_url: "",
+      versions: [],
+      feedback_log: [],
+      approval_slots: { dept_manager: null, sales_pic: null },
+      review_approved: false,
+      task_id: newTask.id,
+      task_key: newTask.key,
+      task_status: newTask.status,
+      task_status_label: statusLabelNow,
+      task_done: false,
+      created_by: reqUser.user_id,
+      created_by_name: reqUser.name || "Tim Sales",
+      created_at: nowIso,
+      updated_at: today,
+    };
+    if (!Array.isArray(deal.custom_documents)) deal.custom_documents = [];
+    deal.custom_documents.push(newCustomDoc);
+
+    if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
+    if (!deal.linked_tasks.board_statuses || typeof deal.linked_tasks.board_statuses !== "object") {
+      deal.linked_tasks.board_statuses = {};
+    }
+    deal.linked_tasks.board_statuses[newTask.id] = {
+      task_id: newTask.id,
+      key: newTask.key,
+      title: newTask.title,
+      status: newTask.status,
+      status_label: statusLabelNow,
+      board_id: board.id,
+      board_name: boardNameNow,
+      department: board.department || "",
+      is_done: false,
+      updated_at: nowIso,
+    };
+
+    // Broadcast invites to Legal / Finance team members
+    const deptMemberIds = getActiveDepartmentMemberIds(db, boardKind);
+    const sentInvites: Array<{ user_id: string; name: string }> = [];
+    if (typeof deps.sendTaskAssignmentInvites === "function" && deptMemberIds.length > 0) {
+      const otherIds = deptMemberIds.filter((uid) => uid !== reqUser.user_id);
+      if (otherIds.length > 0) {
+        sentInvites.push(...deps.sendTaskAssignmentInvites(newTask, otherIds, reqUser));
+      }
+      if (deptMemberIds.includes(reqUser.user_id)) {
+        const botActor = (db.users || []).find((u: any) => u && u.user_id === CIRCLE_BOT_ID) || {
+          user_id: CIRCLE_BOT_ID,
+          name: db.workspace?.assistant_name || "Asli",
+          role: "assistant",
+        };
+        sentInvites.push(...deps.sendTaskAssignmentInvites(newTask, [reqUser.user_id], botActor));
+      }
+    }
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_cdoc_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "custom_doc_requested",
+      text: `${reqUser.name || "Tim Sales"} mengirim request dokumen ${title} (${newTask.key} · Deadline: ${formatShortDateNatural(deadlineRaw)}) ke ${teamLabel}${sentInvites.length > 0 ? ` (${sentInvites.length} anggota menerima kartu konfirmasi)` : ""}.`,
+      task_id: newTask.id,
+      task_key: newTask.key,
+      actor_id: reqUser.user_id,
+      actor_name: reqUser.name || "Tim Sales",
+      created_at: nowIso,
+    });
+    deal.updated_at = nowIso;
+
+    saveDbToFile(true);
+    broadcast({ type: "tasks:changed", task: newTask });
+    broadcast({ type: "boards:changed" });
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+
+    res.status(201).json({
+      success: true,
+      custom_document: newCustomDoc,
+      task: newTask,
+      invited_count: sentInvites.length,
+      invited_names: sentInvites.map((x) => x.name),
+      board_name: boardNameNow,
+      deal: decorateSalesDeal(deal, db),
+    });
+  });
+
+  // PATCH /api/sales/deals/:id/custom-documents/:docId — Update custom Legal/Finance document metadata (status, version, position, notes, title)
+  app.patch("/api/sales/deals/:id/custom-documents/:docId", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+
+    const cdoc = (Array.isArray(deal.custom_documents) ? deal.custom_documents : []).find(
+      (c: any) => c && c.id === req.params.docId
+    );
+    if (!cdoc) return res.status(404).json({ detail: "Dokumen custom tidak ditemukan." });
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    if (typeof body.title === "string" && body.title.trim().length >= 2) {
+      cdoc.title = body.title.trim().slice(0, 120);
+      const linkedTask = findLinkedTaskForSalesDoc(db, deal, cdoc.id, false);
+      if (linkedTask) {
+        linkedTask.title = `Request ${cdoc.title} — ${deal.company_name}`;
+        linkedTask.sales_doc_label = cdoc.title;
+        linkedTask.updated_at = new Date().toISOString();
+        broadcast({ type: "tasks:changed", task: linkedTask });
+      }
+    }
+    if (typeof body.status === "string" && body.status.trim()) {
+      cdoc.status = body.status.trim();
+    }
+    if (typeof body.draft_version === "string" && body.draft_version.trim()) {
+      cdoc.draft_version = body.draft_version.trim().slice(0, 40);
+    }
+    if (typeof body.position === "string" && body.position.trim()) {
+      cdoc.position = body.position.trim();
+    }
+    if (typeof body.notes === "string") {
+      cdoc.notes = body.notes.trim().slice(0, 2000);
+    }
+    cdoc.updated_at = todayIso();
+    deal.updated_at = new Date().toISOString();
+
+    saveDbToFile(true);
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+    res.json({ success: true, custom_document: cdoc, deal: decorateSalesDeal(deal, db) });
+  });
+
+  // DELETE /api/sales/deals/:id/custom-documents/:docId — Remove a custom Legal/Finance document request
+  app.delete("/api/sales/deals/:id/custom-documents/:docId", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+    if (!Array.isArray(deal.custom_documents)) deal.custom_documents = [];
+
+    const idx = deal.custom_documents.findIndex((c: any) => c && c.id === req.params.docId);
+    if (idx === -1) return res.status(404).json({ detail: "Dokumen custom tidak ditemukan." });
+
+    const [removed] = deal.custom_documents.splice(idx, 1);
+    const linkedTask = removed?.task_id
+      ? (Array.isArray(db.tasks) ? db.tasks : []).find((t: any) => t && t.id === removed.task_id)
+      : null;
+    if (linkedTask) {
+      linkedTask.archived = true;
+      linkedTask.updated_at = new Date().toISOString();
+      broadcast({ type: "tasks:changed", task: linkedTask });
+      broadcast({ type: "boards:changed" });
+    }
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_cdel_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "custom_doc_deleted",
+      text: `${reqUser.name || "Tim"} menghapus request dokumen custom "${removed?.title || "Dokumen"}".`,
+      actor_id: reqUser.user_id,
+      actor_name: reqUser.name || "Tim",
+      created_at: new Date().toISOString(),
+    });
+    deal.updated_at = new Date().toISOString();
+
+    saveDbToFile(true);
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+    res.json({ success: true, deal: decorateSalesDeal(deal, db) });
   });
 
   // PATCH /api/sales/settings — Update customizable reminder days & stage aging SLA

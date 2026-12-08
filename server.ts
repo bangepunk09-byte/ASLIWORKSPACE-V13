@@ -1693,14 +1693,18 @@ async function startServer() {
       );
       if (linkedDeal) {
         const kind = String(taskObj.sales_task_kind || "").toLowerCase();
+        const customDocId = String(taskObj.sales_custom_doc_id || "").trim();
         const docTarget =
           kind === "legal_nda" ? "nda" : kind === "legal_pks" ? "pks" : kind === "finance" ? "invoice" : "";
-        const docNode =
-          docTarget === "invoice"
-            ? linkedDeal.invoice_tracker
-            : docTarget
-            ? linkedDeal.legal_tracker?.[docTarget]
-            : null;
+        const docNode = customDocId
+          ? (Array.isArray(linkedDeal.custom_documents) ? linkedDeal.custom_documents : []).find(
+              (cd: any) => cd && (cd.id === customDocId || cd.task_id === taskObj.id)
+            ) || null
+          : docTarget === "invoice"
+          ? linkedDeal.invoice_tracker
+          : docTarget
+          ? linkedDeal.legal_tracker?.[docTarget]
+          : null;
         const versions = Array.isArray(docNode?.versions) ? docNode.versions : [];
         if (versions.length > 0) {
           let eligible = versions;
@@ -6016,7 +6020,8 @@ async function startServer() {
     const salesKind = String(task.sales_task_kind || "").trim().toLowerCase();
     const isSalesSlotApproval =
       Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
-      ["legal_nda", "legal_pks", "legal", "finance"].includes(salesKind);
+      ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(salesKind);
+    const isLegalSigningKind = ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKind);
     const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
     const hasBothSalesSlots = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
     const hasFullApproval = isSalesSlotApproval
@@ -6030,29 +6035,45 @@ async function startServer() {
         : (task.approvals?.status || task.approval?.status || "pending");
 
     if (hasFullApproval) {
-      if (task.status !== "done") {
-        task.status = "done";
-        changed = true;
-      }
-      if (Number(task.progress) !== 100) {
-        task.progress = 100;
-        changed = true;
-      }
-      const compAt = task.completed_at || task.updated_at || new Date().toISOString();
-      if (task.completed_at !== compAt) {
-        task.completed_at = compAt;
-        changed = true;
-      }
-      if (!task.completed_by) {
-        task.completed_by = mergedApproved[mergedApproved.length - 1];
-        changed = true;
-      }
-      const nextComp = task.deadline
-        ? (new Date(compAt).getTime() > new Date(task.deadline).getTime() ? "Overdue" : "On time")
-        : "On time";
-      if (task.deadline_compliance !== nextComp) {
-        task.deadline_compliance = nextComp;
-        changed = true;
+      if (isLegalSigningKind) {
+        // Legal docs (NDA, PKS, Custom Legal): 2/2 Approval moves task to Signing, NOT Done.
+        // Legal moves Signing -> Done in Menu Tugas only after signatures are completed.
+        if (task.status !== "done" && task.status !== "signing") {
+          task.status = "signing";
+          changed = true;
+        }
+        if (task.status === "signing" && Number(task.progress) < 85) {
+          task.progress = 85;
+          changed = true;
+        } else if (task.status === "done" && Number(task.progress) !== 100) {
+          task.progress = 100;
+          changed = true;
+        }
+      } else {
+        if (task.status !== "done") {
+          task.status = "done";
+          changed = true;
+        }
+        if (Number(task.progress) !== 100) {
+          task.progress = 100;
+          changed = true;
+        }
+        const compAt = task.completed_at || task.updated_at || new Date().toISOString();
+        if (task.completed_at !== compAt) {
+          task.completed_at = compAt;
+          changed = true;
+        }
+        if (!task.completed_by) {
+          task.completed_by = mergedApproved[mergedApproved.length - 1];
+          changed = true;
+        }
+        const nextComp = task.deadline
+          ? (new Date(compAt).getTime() > new Date(task.deadline).getTime() ? "Overdue" : "On time")
+          : "On time";
+        if (task.deadline_compliance !== nextComp) {
+          task.deadline_compliance = nextComp;
+          changed = true;
+        }
       }
     }
 
@@ -6073,10 +6094,11 @@ async function startServer() {
     }
 
     if (hasFullApproval && tid) {
+      const expectedCardStatus = isLegalSigningKind ? task.status : "done";
       (db.messages || []).forEach((m: any) => {
         if (m && m.task_id === tid && m.type === "approval_card") {
           const cardCount = Array.isArray(m.approvals?.approved_by) ? m.approvals.approved_by.length : 0;
-          if (m.task?.status !== "done" || cardCount < mergedApproved.length) {
+          if (m.task?.status !== expectedCardStatus || cardCount < mergedApproved.length) {
             m.task = slimEmbeddedTaskSnapshot(task, m);
             m.approvals = { ...task.approvals };
             changed = true;
@@ -10589,7 +10611,7 @@ async function startServer() {
       .trim()
       .slice(0, 200);
     const nowIso = new Date().toISOString();
-    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "finance"].includes(
+    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(
       String(task.sales_task_kind || "").trim().toLowerCase()
     );
     const sentInvites: Array<{ user_id: string; name: string; invite_id: string; conversation_id: string; message_id: string }> = [];
@@ -12838,7 +12860,7 @@ async function startServer() {
     const inviteId = typeof req.body?.invite_id === "string" ? req.body.invite_id.trim() : "";
     const note = typeof req.body?.note === "string" ? req.body.note.trim().slice(0, 300) : "";
 
-    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "finance"].includes(
+    const isExclusiveTeamTask = ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(
       String(t.sales_task_kind || "").trim().toLowerCase()
     );
 
@@ -20532,20 +20554,29 @@ async function startServer() {
     enforceTaskSaklekDone(task);
     const prevStatusBeforeShare = task.status;
     const existingApproved = getTaskApprovedList(task);
+    const salesKindLower = String(task.sales_task_kind || "").trim().toLowerCase();
     const isSalesSlotTask =
       Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
-      ["legal_nda", "legal_pks", "legal", "finance"].includes(String(task.sales_task_kind || "").trim().toLowerCase());
+      ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(salesKindLower);
+    const isLegalSigningTask = ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKindLower);
     const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
     const hasFullSalesApproval = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
     const isFullyDone = isSalesSlotTask ? (hasFullSalesApproval && existingApproved.length >= 2) : existingApproved.length >= 2;
 
     if (isFullyDone) {
-      task.status = "done";
-      task.progress = 100;
-      task.completed_at = task.completed_at || new Date().toISOString();
-      task.deadline_compliance = task.deadline
-        ? (new Date(task.completed_at) > new Date(task.deadline) ? "Overdue" : "On time")
-        : "On time";
+      if (isLegalSigningTask) {
+        if (task.status !== "done") {
+          task.status = "signing";
+          task.progress = Math.max(Number(task.progress) || 0, 85);
+        }
+      } else {
+        task.status = "done";
+        task.progress = 100;
+        task.completed_at = task.completed_at || new Date().toISOString();
+        task.deadline_compliance = task.deadline
+          ? (new Date(task.completed_at) > new Date(task.deadline) ? "Overdue" : "On time")
+          : "On time";
+      }
     } else {
       task.status = "in_review";
       task.deadline_compliance = task.deadline && new Date() > new Date(task.deadline) ? "Overdue" : "In Progress";
@@ -20628,6 +20659,8 @@ async function startServer() {
       action:
         task.status === "done"
           ? `mengirimkan preview tugas yang sudah Done (2/2 Approved) ke ${targetIsDm ? "chat personal" : "grup"}`
+          : task.status === "signing"
+          ? `mengirimkan preview tugas yang sudah masuk Signing (2/2 Approved) ke ${targetIsDm ? "chat personal" : "grup"}`
           : `mengirimkan preview tugas ke ${targetIsDm ? "chat personal" : "grup"} untuk review & approval (status: In Review)`,
       task_id: task.id,
       task_title: task.title,

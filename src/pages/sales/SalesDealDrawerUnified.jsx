@@ -27,6 +27,10 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
+  Calendar,
+  Trash2,
+  ArrowRightLeft,
+  FilePlus2,
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -40,6 +44,7 @@ import {
   DialogDescription,
 } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
+import { DatePicker } from "../../components/ui/date-picker";
 import { Avatar } from "../../components/common";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { normalizeExplicitLinkInput, normalizeSafeHttpUrl } from "../../lib/smartLinks";
@@ -54,6 +59,7 @@ import {
   buildSalesDocumentCopy,
   buildSalesDocumentWhatsAppUrl,
   buildSalesDocumentMailtoUrl,
+  formatShortDateId,
 } from "../../lib/salesUtils";
 import { ReviewFeedbackComposer, formatFeedbackTimestamp } from "./ReviewFeedbackComposer";
 
@@ -88,7 +94,8 @@ const inpCls =
 const selCls = "w-full text-xs font-semibold";
 const areaCls =
   "w-full rounded-xl border border-border bg-surface p-3 text-xs text-ink outline-none transition focus:border-brand";
-const dateCls = "w-full";
+const dateCls =
+  "h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink";
 
 function resolveAbsoluteDocHref(att) {
   if (!att) return "";
@@ -188,11 +195,27 @@ function evaluateSalesDocApproval(deal, target, linkedTask, db) {
   };
 }
 
-function DocApprovalStatusPanel({ approval, docLabel, onApprove, onRevisionRequest, approving = false, canApprove = true, blockReason = "" }) {
+function DocApprovalStatusPanel({
+  approval,
+  docLabel,
+  isLegalDoc = false,
+  taskStatus = null,
+  onApprove,
+  onRevisionRequest,
+  approving = false,
+  canApprove = true,
+  blockReason = "",
+}) {
   const [showRevisionInput, setShowRevisionInput] = useState(false);
   const [revisionNote, setRevisionNote] = useState("");
   if (!approval) return null;
   const pct = approval.is_fully_approved ? 100 : approval.count === 1 ? 50 : 0;
+  const isLegalDone = isLegalDoc && taskStatus === "done";
+  const approvedLabel = isLegalDoc
+    ? isLegalDone
+      ? "2/2 Approved · Signed & Done"
+      : "2/2 Approved · Tahap Signing"
+    : "2/2 Approved · Siap Kirim";
 
   return (
     <div className="border-t border-border/70 pt-3.5 space-y-2.5">
@@ -209,13 +232,15 @@ function DocApprovalStatusPanel({ approval, docLabel, onApprove, onRevisionReque
           <span
             className={`text-[11px] font-semibold tabular-nums ${
               approval.is_fully_approved
-                ? "text-emerald-600 dark:text-emerald-400"
+                ? isLegalDoc && !isLegalDone
+                  ? "text-indigo-600 dark:text-indigo-400"
+                  : "text-emerald-600 dark:text-emerald-400"
                 : approval.count === 1
                 ? "text-amber-600 dark:text-amber-400"
                 : "text-sub"
             }`}
           >
-            · {approval.is_fully_approved ? "2/2 Approved · Siap Kirim" : `${approval.count}/2 Approved`}
+            · {approval.is_fully_approved ? approvedLabel : `${approval.count}/2 Approved`}
           </span>
         </div>
 
@@ -247,7 +272,11 @@ function DocApprovalStatusPanel({ approval, docLabel, onApprove, onRevisionReque
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface2">
         <div
           className={`h-full transition-all duration-300 ${
-            approval.is_fully_approved ? "bg-emerald-500" : "bg-amber-500"
+            approval.is_fully_approved
+              ? isLegalDoc && !isLegalDone
+                ? "bg-indigo-500"
+                : "bg-emerald-500"
+              : "bg-amber-500"
           }`}
           style={{ width: `${pct}%` }}
         />
@@ -288,6 +317,12 @@ function DocApprovalStatusPanel({ approval, docLabel, onApprove, onRevisionReque
         ))}
       </div>
 
+      {approval.is_fully_approved && isLegalDoc && !isLegalDone && (
+        <p className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+          Otomatis masuk status Signing. Setelah tanda tangan selesai, pindahkan kartu ke Done di Menu Tugas.
+        </p>
+      )}
+
       {showRevisionInput && (
         <div className="flex items-center gap-2 pt-1">
           <input
@@ -322,6 +357,7 @@ function DocApprovalStatusPanel({ approval, docLabel, onApprove, onRevisionReque
 function DocShareApprovalPicker({
   open,
   target,
+  team = "legal",
   docLabel,
   groups = [],
   loadingGroups = false,
@@ -342,9 +378,11 @@ function DocShareApprovalPicker({
     }
   }, [open, target]);
 
-  const officialCollabGroupId =
-    target === "invoice" ? "group_private_salesxfinance" : "group_private_salesxlegal";
-  const officialCollabName = target === "invoice" ? "salesxfinance" : "salesxlegal";
+  const isFinanceDoc = team === "finance" || target === "invoice";
+  const officialCollabGroupId = isFinanceDoc
+    ? "group_private_salesxfinance"
+    : "group_private_salesxlegal";
+  const officialCollabName = isFinanceDoc ? "salesxfinance" : "salesxlegal";
 
   const sortedFilteredGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1289,6 +1327,18 @@ export function UnifiedDocumentCard({
   target,
   docLabel,
   teamLabel,
+  team = "legal",
+  isCustom = false,
+  customDoc = null,
+  onUpdateCustomDoc = null,
+  onDeleteCustomDoc = null,
+  deletingCustomDoc = false,
+  deadline = "",
+  deadlineNegotiation = null,
+  canProposeDeadlineNego = false,
+  canResolveDeadlineNego = false,
+  negotiatingDeadline = false,
+  onNegotiateDeadline = null,
   form,
   setField,
   approval,
@@ -1325,19 +1375,69 @@ export function UnifiedDocumentCard({
   const [isEditMetaOpen, setIsEditMetaOpen] = useState(false);
   const [showVersions, setShowVersions] = useState(false);
   const [isCommentsOpen, setIsCommentsOpen] = useState(false);
+  const [savingCustomMeta, setSavingCustomMeta] = useState(false);
+  const [confirmDeleteCustom, setConfirmDeleteCustom] = useState(false);
+
+  const isFinanceDoc = team === "finance" || target === "invoice";
+  const isLegalDoc = !isFinanceDoc;
+
+  const [draftDeadline, setDraftDeadline] = useState(deadline || "");
+  const [showNegoForm, setShowNegoForm] = useState(false);
+  const [negoDate, setNegoDate] = useState("");
+  const [negoReason, setNegoReason] = useState("");
+  const [showCounterForm, setShowCounterForm] = useState(false);
+  const [counterDate, setCounterDate] = useState("");
+  const [counterNote, setCounterNote] = useState("");
+
+  const [customTitleDraft, setCustomTitleDraft] = useState(customDoc?.title || docLabel || "");
+  const [customStatusDraft, setCustomStatusDraft] = useState(
+    customDoc?.status || (isFinanceDoc ? "not_sent" : "not_started")
+  );
+  const [customVersionDraft, setCustomVersionDraft] = useState(customDoc?.draft_version || "v1.0");
+  const [customPositionDraft, setCustomPositionDraft] = useState(customDoc?.position || "us");
+
+  useEffect(() => {
+    setDraftDeadline(deadline || "");
+  }, [deadline]);
+
+  useEffect(() => {
+    if (!isCustom || !customDoc) return;
+    setCustomTitleDraft(customDoc.title || docLabel || "");
+    setCustomStatusDraft(customDoc.status || (isFinanceDoc ? "not_sent" : "not_started"));
+    setCustomVersionDraft(customDoc.draft_version || "v1.0");
+    setCustomPositionDraft(customDoc.position || "us");
+  }, [
+    isCustom,
+    customDoc?.title,
+    customDoc?.status,
+    customDoc?.draft_version,
+    customDoc?.position,
+    docLabel,
+    isFinanceDoc,
+  ]);
 
   const fileInputRef = useRef(null);
   const [pendingFiles, setPendingFiles] = useState([]);
   const [linkDraft, setLinkDraft] = useState("");
   const [noteDraft, setNoteDraft] = useState("");
 
-  const statusKey = target === "invoice" ? "invoice_status" : `${target}_status`;
-  const versionKey = target === "invoice" ? "" : `${target}_draft_version`;
-  const positionKey = target === "invoice" ? "" : `${target}_position`;
+  const statusKey = isCustom ? "" : target === "invoice" ? "invoice_status" : `${target}_status`;
+  const versionKey = isCustom ? "" : target === "invoice" ? "" : `${target}_draft_version`;
+  const positionKey = isCustom ? "" : target === "invoice" ? "" : `${target}_position`;
 
-  const currentStatusVal = form[statusKey] || "not_started";
-  const currentVersionVal = versionKey ? form[versionKey] || "v1.0" : "v1.0";
-  const currentPositionVal = positionKey ? form[positionKey] || "internal" : "internal";
+  const currentStatusVal = isCustom
+    ? customDoc?.status || (isFinanceDoc ? "not_sent" : "not_started")
+    : form[statusKey] || "not_started";
+  const currentVersionVal = isCustom
+    ? customDoc?.draft_version || "v1.0"
+    : versionKey
+    ? form[versionKey] || "v1.0"
+    : "v1.0";
+  const currentPositionVal = isCustom
+    ? customDoc?.position || "us"
+    : positionKey
+    ? form[positionKey] || "internal"
+    : "internal";
 
   const statusObj = localizedStatuses.find((s) => s.key === currentStatusVal);
   const positionObj = localizedPositions.find((p) => p.key === currentPositionVal);
@@ -1348,6 +1448,20 @@ export function UnifiedDocumentCard({
   const hasDocContent = Boolean(safeUrl || attList.length > 0 || versionList.length > 0);
   const isFullyApproved = Boolean(approval?.is_fully_approved);
   const canSendToClient = Boolean(hasDocContent && isFullyApproved);
+
+  const activeDeadline = String(
+    deadline ||
+      deadlineNegotiation?.current_deadline ||
+      preview?.liveTask?.deadline ||
+      ""
+  )
+    .trim()
+    .slice(0, 10);
+  const negoStatus = String(deadlineNegotiation?.status || "none").toLowerCase();
+  const hasPendingNego = negoStatus === "proposed" && Boolean(deadlineNegotiation?.proposed_deadline);
+  const taskStatus = preview?.taskStatus || preview?.liveTask?.status || null;
+  const acceptedPics = Array.isArray(preview?.acceptedPics) ? preview.acceptedPics : [];
+  const pendingPicCount = Number(preview?.pendingCount || 0);
 
   const salesOwnerUser = useMemo(() => {
     const ownerId = deal?.sales_owner_id || form?.sales_owner_id;
@@ -1360,9 +1474,12 @@ export function UnifiedDocumentCard({
       name: salesOwnerUser?.name || deal?.sales_owner_name || tr("sales_team_sales", "PIC Sales"),
       avatar: salesOwnerUser?.avatar || "",
       roleLabel: "PIC Sales",
-      createdAt: deal?.[`${target}_updated_at`] || deal?.updated_at || "",
+      createdAt:
+        (isCustom ? customDoc?.updated_at : deal?.[`${target}_updated_at`]) ||
+        deal?.updated_at ||
+        "",
     }),
-    [salesOwnerUser, deal, target, tr]
+    [salesOwnerUser, deal, target, tr, isCustom, customDoc?.updated_at]
   );
 
   const lockHint = !hasDocContent
@@ -1395,6 +1512,65 @@ export function UnifiedDocumentCard({
     }
   };
 
+  const handleSaveCustomMeta = async () => {
+    if (!isCustom || !onUpdateCustomDoc || savingCustomMeta) return;
+    const cleanTitle = String(customTitleDraft || "").trim();
+    if (!cleanTitle) {
+      toast.error("Nama dokumen tidak boleh kosong.");
+      return;
+    }
+    setSavingCustomMeta(true);
+    try {
+      const ok = await onUpdateCustomDoc({
+        title: cleanTitle,
+        status: customStatusDraft,
+        draft_version: customVersionDraft,
+        ...(isLegalDoc ? { position: customPositionDraft } : {}),
+      });
+      if (ok) setIsEditMetaOpen(false);
+    } finally {
+      setSavingCustomMeta(false);
+    }
+  };
+
+  const handleProposeDeadline = async () => {
+    if (!onNegotiateDeadline || negotiatingDeadline) return;
+    if (!negoDate) {
+      toast.error("Pilih tanggal usulan deadline baru terlebih dahulu.");
+      return;
+    }
+    const ok = await onNegotiateDeadline({
+      action: "propose",
+      proposed_deadline: negoDate,
+      reason: negoReason.trim(),
+    });
+    if (ok) {
+      setShowNegoForm(false);
+      setNegoDate("");
+      setNegoReason("");
+    }
+  };
+
+  const handleAcceptNegotiation = async () => {
+    if (!onNegotiateDeadline || negotiatingDeadline) return;
+    await onNegotiateDeadline({ action: "accept" });
+    setShowCounterForm(false);
+  };
+
+  const handleRejectNegotiation = async () => {
+    if (!onNegotiateDeadline || negotiatingDeadline) return;
+    const ok = await onNegotiateDeadline({
+      action: "reject",
+      counter_deadline: counterDate || "",
+      note: counterNote.trim(),
+    });
+    if (ok) {
+      setShowCounterForm(false);
+      setCounterDate("");
+      setCounterNote("");
+    }
+  };
+
   const waUrl = buildSalesDocumentWhatsAppUrl(form, {
     docLabel,
     draftVersion: currentVersionVal,
@@ -1403,13 +1579,31 @@ export function UnifiedDocumentCard({
     t: tr,
   });
 
-  const mailUrl = buildSalesDocumentMailtoUrl(form, {
-    docLabel,
-    draftVersion: currentVersionVal,
-    docUrl: safeUrl || (attList[0] ? resolveAbsoluteDocHref(attList[0]) : ""),
-    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
-    t: tr,
-  });
+  const taskStatusBadge = (() => {
+    if (!preview.assigned) return null;
+    if (taskStatus === "done") {
+      return (
+        <span className="inline-flex h-7 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          <span>Done</span>
+        </span>
+      );
+    }
+    if (taskStatus === "signing") {
+      return (
+        <span className="inline-flex h-7 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-700">
+          <CheckCircle2 className="h-3.5 w-3.5" />
+          <span>Signing</span>
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex h-7 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700">
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        <span>Assigned</span>
+      </span>
+    );
+  })();
 
   return (
     <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5 space-y-4">
@@ -1417,11 +1611,16 @@ export function UnifiedDocumentCard({
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
           <h3 className="text-sm font-extrabold text-ink">{docLabel}</h3>
+          {isCustom && (
+            <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+              Custom
+            </span>
+          )}
           <span className="text-sub">·</span>
           <span className="text-xs font-semibold text-ink">
             {statusObj?.label || currentStatusVal}
           </span>
-          {versionKey && (
+          {(versionKey || isCustom) && (
             <>
               <span className="text-sub">·</span>
               <span className="text-xs font-bold text-indigo-600 dark:text-indigo-400 tabular-nums">
@@ -1429,7 +1628,7 @@ export function UnifiedDocumentCard({
               </span>
             </>
           )}
-          {positionKey && (
+          {(positionKey || (isCustom && isLegalDoc)) && (
             <>
               <span className="text-sub">·</span>
               <span className="text-xs font-medium text-sub">
@@ -1446,7 +1645,7 @@ export function UnifiedDocumentCard({
             className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-bold text-sub transition hover:border-brand hover:text-ink cursor-pointer"
           >
             <Edit3 className="h-3 w-3" />
-            <span>{isEditMetaOpen ? "Selesai" : "Ubah"}</span>
+            <span>{isEditMetaOpen ? "Tutup" : "Ubah"}</span>
           </button>
 
           {!isCreate && (
@@ -1461,61 +1660,428 @@ export function UnifiedDocumentCard({
             </button>
           )}
 
-          {!isCreate && (
-            preview.assigned ? (
-              <span className="inline-flex h-7 items-center gap-1 px-2 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Assigned</span>
-              </span>
-            ) : (
-              <button
-                type="button"
-                disabled={creatingTask}
-                onClick={onCreateTask}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-purple-200 bg-purple-50 px-2.5 text-[11px] font-bold text-purple-700 transition hover:bg-purple-100 cursor-pointer"
-              >
-                <ListTodo className="h-3 w-3" />
-                <span>Buat Task {docLabel}</span>
-              </button>
-            )
-          )}
+          {!isCreate && taskStatusBadge}
         </div>
       </div>
 
       {/* Inline Meta Editor (Collapsible, Flat) */}
       {isEditMetaOpen && (
-        <div className="border-t border-border/70 pt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-semibold text-sub">Status {docLabel}</label>
-            <AppSelect
-              value={currentStatusVal}
-              onValueChange={(v) => setField(statusKey, v)}
-              className={selCls}
-              options={localizedStatuses.map((opt) => ({ value: opt.key, label: opt.label }))}
-            />
-          </div>
-          {versionKey && (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-sub">Versi Draf</label>
-              <input
-                type="text"
-                value={currentVersionVal}
-                onChange={(e) => setField(versionKey, e.target.value)}
-                placeholder="v1.0 / v2.0"
-                className={inpCls}
-              />
+        <div className="border-t border-border/70 pt-3 space-y-3">
+          {isCustom ? (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-sub">Nama Dokumen</label>
+                  <input
+                    type="text"
+                    value={customTitleDraft}
+                    onChange={(e) => setCustomTitleDraft(e.target.value)}
+                    placeholder="Nama dokumen custom..."
+                    className={inpCls}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-sub">Status Dokumen</label>
+                  <AppSelect
+                    value={customStatusDraft}
+                    onValueChange={setCustomStatusDraft}
+                    className={selCls}
+                    options={localizedStatuses.map((opt) => ({ value: opt.key, label: opt.label }))}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-sub">Versi Draf</label>
+                  <input
+                    type="text"
+                    value={customVersionDraft}
+                    onChange={(e) => setCustomVersionDraft(e.target.value)}
+                    placeholder="v1.0 / v2.0"
+                    className={inpCls}
+                  />
+                </div>
+                {isLegalDoc && localizedPositions.length > 0 && (
+                  <div className="sm:col-span-2">
+                    <label className="mb-1 block text-xs font-semibold text-sub">Posisi Dokumen</label>
+                    <AppSelect
+                      value={customPositionDraft}
+                      onValueChange={setCustomPositionDraft}
+                      className={selCls}
+                      options={localizedPositions.map((opt) => ({ value: opt.key, label: opt.label }))}
+                    />
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {onDeleteCustomDoc ? (
+                  confirmDeleteCustom ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-rose-700">Hapus dokumen ini?</span>
+                      <button
+                        type="button"
+                        disabled={deletingCustomDoc}
+                        onClick={() => onDeleteCustomDoc?.()}
+                        className="inline-flex h-7 items-center rounded-lg bg-rose-600 px-2.5 text-[11px] font-bold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                      >
+                        {deletingCustomDoc ? "Menghapus..." : "Ya, Hapus"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCustom(false)}
+                        className="inline-flex h-7 items-center rounded-lg border border-border bg-surface px-2 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteCustom(true)}
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Hapus Dokumen</span>
+                    </button>
+                  )
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  disabled={savingCustomMeta}
+                  onClick={handleSaveCustomMeta}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white shadow-2xs transition hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{savingCustomMeta ? "Menyimpan..." : "Simpan Perubahan"}</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">Status {docLabel}</label>
+                <AppSelect
+                  value={currentStatusVal}
+                  onValueChange={(v) => setField(statusKey, v)}
+                  className={selCls}
+                  options={localizedStatuses.map((opt) => ({ value: opt.key, label: opt.label }))}
+                />
+              </div>
+              {versionKey && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-sub">Versi Draf</label>
+                  <input
+                    type="text"
+                    value={currentVersionVal}
+                    onChange={(e) => setField(versionKey, e.target.value)}
+                    placeholder="v1.0 / v2.0"
+                    className={inpCls}
+                  />
+                </div>
+              )}
+              {positionKey && (
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-sub">Posisi Dokumen</label>
+                  <AppSelect
+                    value={currentPositionVal}
+                    onValueChange={(v) => setField(positionKey, v)}
+                    className={selCls}
+                    options={localizedPositions.map((opt) => ({ value: opt.key, label: opt.label }))}
+                  />
+                </div>
+              )}
             </div>
           )}
-          {positionKey && (
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-sub">Posisi Dokumen</label>
-              <AppSelect
-                value={currentPositionVal}
-                onValueChange={(v) => setField(positionKey, v)}
-                className={selCls}
-                options={localizedPositions.map((opt) => ({ value: opt.key, label: opt.label }))}
-              />
+        </div>
+      )}
+
+      {/* Uniform Deadline Dispatch & Negotiation Strip (Matching AutoAssignedPicField + DatePicker Design) */}
+      {!isCreate && (
+        <div className="rounded-2xl border border-border bg-surface2/30 p-3.5 space-y-3">
+          {!preview.assigned ? (
+            <div className="space-y-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-sub">
+                    Target Deadline {docLabel} <span className="text-rose-500">*</span>
+                  </label>
+                  <DatePicker
+                    value={draftDeadline}
+                    onChange={(v) => setDraftDeadline(v)}
+                    placeholder="Pilih target deadline..."
+                    className={dateCls}
+                  />
+                </div>
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-sub">
+                    Kirim Tugas ke {teamLabel}
+                  </label>
+                  <button
+                    type="button"
+                    disabled={creatingTask || !draftDeadline}
+                    onClick={() => onCreateTask?.(draftDeadline)}
+                    title={
+                      !draftDeadline
+                        ? `Pilih target deadline ${docLabel} terlebih dahulu`
+                        : `Kirim task ${docLabel} ke ${teamLabel}`
+                    }
+                    className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white shadow-2xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                  >
+                    <ListTodo className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      {creatingTask ? "Mengirim..." : `Kirim Task ${docLabel}`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              {!draftDeadline && (
+                <p className="text-[11px] text-sub">
+                  Tentukan target deadline terlebih dahulu sebelum mengirim task ke {teamLabel}.
+                </p>
+              )}
             </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {/* Left Column: PIC Field (Identical Uniform Style) */}
+                <div>
+                  <label className="mb-1.5 block text-xs font-semibold text-sub">
+                    PIC {teamLabel}
+                  </label>
+                  {acceptedPics.length > 0 ? (
+                    <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5">
+                      {acceptedPics.map((pic) => (
+                        <span
+                          key={pic.user_id || pic.name}
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700"
+                        >
+                          <CheckCircle2 className="h-3 w-3 shrink-0" />
+                          <span>{pic.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="flex h-9 items-center gap-2 overflow-hidden rounded-xl border border-dashed border-amber-300/80 bg-amber-50/40 px-3 text-xs font-medium text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+                      <Clock className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">
+                        {pendingPicCount > 0
+                          ? `Menunggu ${teamLabel} (${pendingPicCount} diundang)`
+                          : `Menunggu konfirmasi ${teamLabel}`}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Right Column: Target Deadline + Nego Action (Identical Uniform Pill Style) */}
+                <div>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-sub">
+                      Target Deadline {docLabel}
+                    </label>
+                    {canProposeDeadlineNego && taskStatus !== "done" && (
+                      <button
+                        type="button"
+                        disabled={negotiatingDeadline}
+                        onClick={() => {
+                          setNegoDate(deadlineNegotiation?.proposed_deadline || activeDeadline || "");
+                          setShowNegoForm((v) => !v);
+                        }}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-brand hover:underline cursor-pointer disabled:opacity-50"
+                      >
+                        <ArrowRightLeft className="h-3 w-3" />
+                        <span>{showNegoForm ? "Tutup Nego" : "Nego Deadline"}</span>
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex min-h-9 items-center justify-between gap-2 rounded-xl border border-border bg-surface px-3 py-1.5">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-rose-500" />
+                      <span className="truncate text-xs font-semibold text-ink tabular-nums">
+                        {activeDeadline ? formatShortDateId(activeDeadline) : "Belum diatur"}
+                      </span>
+                    </div>
+                    {hasPendingNego ? (
+                      <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                        Nego Diajukan
+                      </span>
+                    ) : negoStatus === "accepted" ? (
+                      <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        Disepakati
+                      </span>
+                    ) : negoStatus === "rejected" ? (
+                      <span className="shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                        Nego Ditolak
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              {/* Legal/Finance Propose Deadline Negotiation Form */}
+              {showNegoForm && canProposeDeadlineNego && (
+                <div className="rounded-xl border border-brand/25 bg-surface p-3 space-y-2.5">
+                  <p className="text-xs font-bold text-ink">
+                    Ajukan Negosiasi Deadline ke PIC Sales
+                  </p>
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-sub">
+                        Usulan Tanggal Baru <span className="text-rose-500">*</span>
+                      </label>
+                      <DatePicker
+                        value={negoDate}
+                        onChange={setNegoDate}
+                        placeholder="Pilih usulan deadline..."
+                        className={dateCls}
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-[11px] font-semibold text-sub">
+                        Alasan Negosiasi
+                      </label>
+                      <input
+                        type="text"
+                        value={negoReason}
+                        onChange={(e) => setNegoReason(e.target.value)}
+                        placeholder="Contoh: Butuh review pasal SLA tambahan..."
+                        className={inpCls}
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={negotiatingDeadline}
+                      onClick={() => setShowNegoForm(false)}
+                      className="inline-flex h-8 items-center rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+                    >
+                      Batal
+                    </button>
+                    <button
+                      type="button"
+                      disabled={negotiatingDeadline || !negoDate}
+                      onClick={handleProposeDeadline}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white shadow-2xs transition hover:opacity-95 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Send className="h-3 w-3" />
+                      <span>{negotiatingDeadline ? "Mengirim..." : "Ajukan Nego"}</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Active Pending Negotiation Banner (For Sales to Accept / Reject / Counter) */}
+              {hasPendingNego && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50/75 dark:border-amber-800/60 dark:bg-amber-950/25 p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
+                        {deadlineNegotiation.proposed_by_name || teamLabel} mengajukan perubahan deadline
+                      </p>
+                      <p className="text-xs font-semibold text-amber-800 dark:text-amber-300 tabular-nums">
+                        {activeDeadline ? formatShortDateId(activeDeadline) : "-"} →{" "}
+                        <span className="underline">
+                          {formatShortDateId(deadlineNegotiation.proposed_deadline)}
+                        </span>
+                      </p>
+                      {deadlineNegotiation.reason && (
+                        <p className="text-[11px] text-amber-800/90 dark:text-amber-300/90">
+                          Alasan: {deadlineNegotiation.reason}
+                        </p>
+                      )}
+                    </div>
+
+                    {canResolveDeadlineNego ? (
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={negotiatingDeadline}
+                          onClick={handleAcceptNegotiation}
+                          className="inline-flex h-8 items-center gap-1 rounded-xl bg-emerald-600 px-3 text-[11px] font-bold text-white shadow-2xs transition hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>Setujui Deadline Baru</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={negotiatingDeadline}
+                          onClick={() => setShowCounterForm((v) => !v)}
+                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300 bg-surface px-3 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>Tolak / Usul Balik</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-amber-700">
+                        Menunggu persetujuan PIC Sales
+                      </span>
+                    )}
+                  </div>
+
+                  {showCounterForm && canResolveDeadlineNego && (
+                    <div className="border-t border-amber-200/80 pt-2.5 space-y-2">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-amber-900">
+                            Usul Tanggal Balik (Opsional)
+                          </label>
+                          <DatePicker
+                            value={counterDate}
+                            onChange={setCounterDate}
+                            placeholder="Kosongkan jika tetap tanggal awal"
+                            className={dateCls}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-[11px] font-semibold text-amber-900">
+                            Catatan PIC Sales
+                          </label>
+                          <input
+                            type="text"
+                            value={counterNote}
+                            onChange={(e) => setCounterNote(e.target.value)}
+                            placeholder="Contoh: Klien minta selesai sebelum Jumat..."
+                            className={inpCls}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setShowCounterForm(false)}
+                          className="inline-flex h-7 items-center rounded-lg border border-amber-300 bg-surface px-2.5 text-[11px] font-semibold text-amber-900 cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                        <button
+                          type="button"
+                          disabled={negotiatingDeadline}
+                          onClick={handleRejectNegotiation}
+                          className="inline-flex h-7 items-center rounded-lg bg-amber-600 px-3 text-[11px] font-bold text-white hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          {counterDate ? "Kirim Usul Balik" : "Tolak Nego"}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Compact Outcome Line when Resolved */}
+              {!hasPendingNego &&
+                (negoStatus === "accepted" || negoStatus === "rejected") &&
+                deadlineNegotiation?.resolved_by_name && (
+                  <p className="text-[11px] text-sub">
+                    {negoStatus === "accepted"
+                      ? `Deadline baru disetujui oleh ${deadlineNegotiation.resolved_by_name}`
+                      : `Usulan deadline ditolak oleh ${deadlineNegotiation.resolved_by_name}`}
+                    {deadlineNegotiation.resolution_note
+                      ? ` — "${deadlineNegotiation.resolution_note}"`
+                      : ""}
+                  </p>
+                )}
+            </>
           )}
         </div>
       )}
@@ -1527,6 +2093,7 @@ export function UnifiedDocumentCard({
         <DocShareApprovalPicker
           open
           target={target}
+          team={team}
           docLabel={docLabel}
           groups={shareGroups || []}
           loadingGroups={shareLoading}
@@ -1543,6 +2110,8 @@ export function UnifiedDocumentCard({
         <DocApprovalStatusPanel
           approval={approval}
           docLabel={docLabel}
+          isLegalDoc={isLegalDoc}
+          taskStatus={taskStatus}
           approving={approving}
           canApprove={approval?.can_current_user_approve}
           blockReason={approval?.block_reason}
@@ -1916,6 +2485,157 @@ export function UnifiedDocumentCard({
             />
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+const CUSTOM_DOC_PRESETS = {
+  legal: ["Addendum PKS", "MoU", "Surat Kuasa", "DPA", "Berita Acara"],
+  finance: ["Faktur Pajak", "Proforma Invoice", "Kwitansi", "Rekap Billing", "Debit / Credit Note"],
+};
+
+export function CustomDocumentRequestCard({
+  team = "legal",
+  isCreate = false,
+  creating = false,
+  onCreateCustomDoc,
+}) {
+  const isFinance = team === "finance";
+  const teamLabel = isFinance ? "Tim Finance" : "Tim Legal";
+  const presets = isFinance ? CUSTOM_DOC_PRESETS.finance : CUSTOM_DOC_PRESETS.legal;
+
+  const [expanded, setExpanded] = useState(false);
+  const [title, setTitle] = useState("");
+  const [deadline, setDeadline] = useState("");
+  const [note, setNote] = useState("");
+
+  const handleSubmit = async () => {
+    const cleanTitle = title.trim();
+    if (!cleanTitle || !deadline || creating || isCreate) return;
+    const ok = await onCreateCustomDoc?.({
+      team,
+      title: cleanTitle,
+      deadline,
+      note: note.trim(),
+    });
+    if (ok) {
+      setTitle("");
+      setDeadline("");
+      setNote("");
+      setExpanded(false);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-dashed border-border bg-surface2/25 p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-border bg-surface text-brand">
+            <FilePlus2 className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-ink">
+              {isFinance ? "Request Dokumen Finance Lainnya" : "Request Dokumen Legal Lainnya"}
+            </p>
+            <p className="text-[11px] text-sub">
+              {isFinance
+                ? "Faktur Pajak, Proforma Invoice, Kwitansi, atau dokumen custom lainnya"
+                : "Addendum PKS, MoU, Surat Kuasa, DPA, atau dokumen custom lainnya"}
+            </p>
+          </div>
+        </div>
+
+        {!isCreate && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-xl border border-border bg-surface px-3 text-xs font-bold text-ink transition hover:border-brand hover:text-brand cursor-pointer"
+          >
+            <span>{expanded ? "Tutup Form" : "Request Dokumen"}</span>
+            {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+          </button>
+        )}
+      </div>
+
+      {isCreate ? (
+        <p className="text-[11px] text-sub">
+          Simpan deal terlebih dahulu untuk mengirim request dokumen custom ke {teamLabel}.
+        </p>
+      ) : (
+        expanded && (
+          <div className="border-t border-border/70 pt-3 space-y-3">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {presets.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setTitle(preset)}
+                  className={`inline-flex h-7 items-center rounded-full border px-2.5 text-[11px] font-semibold transition cursor-pointer ${
+                    title === preset
+                      ? "border-brand bg-brand/10 text-brand"
+                      : "border-border bg-surface text-sub hover:border-brand/50 hover:text-ink"
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-sub">
+                  Nama Dokumen <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={isFinance ? "Contoh: Faktur Pajak Termin 1" : "Contoh: Addendum PKS Q2"}
+                  className={inpCls}
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-sub">
+                  Target Deadline <span className="text-rose-500">*</span>
+                </label>
+                <DatePicker
+                  value={deadline}
+                  onChange={setDeadline}
+                  placeholder="Pilih target deadline..."
+                  className={dateCls}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="mb-1.5 block text-xs font-semibold text-sub">
+                  Catatan / Instruksi (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={`Tuliskan detail kebutuhan dokumen untuk ${teamLabel}...`}
+                  className={inpCls}
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <p className="text-[11px] text-sub">
+                Otomatis membuat Card Tugas di Board {isFinance ? "Finance" : "Legal"} dengan approval 2 pihak &amp; nego deadline.
+              </p>
+              <button
+                type="button"
+                disabled={creating || !title.trim() || !deadline}
+                onClick={handleSubmit}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-2xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{creating ? "Mengirim..." : `Kirim Request ke ${teamLabel}`}</span>
+              </button>
+            </div>
+          </div>
+        )
       )}
     </div>
   );
