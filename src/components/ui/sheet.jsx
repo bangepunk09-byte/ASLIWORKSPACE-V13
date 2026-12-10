@@ -17,8 +17,8 @@ const SheetOverlay = React.forwardRef(({ className, instant = false, ...props },
   <SheetPrimitive.Overlay
     className={cn(
       instant
-        ? "fixed inset-0 z-50 bg-black/55 overscroll-none touch-none data-[state=open]:!animate-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-75"
-        : "sheet-overlay-smooth fixed inset-0 z-50 bg-black/45 backdrop-blur-[1px] overscroll-none touch-none",
+        ? "fixed inset-0 z-50 bg-black/50 overscroll-none touch-none data-[state=open]:!animate-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:duration-75"
+        : "sheet-overlay-smooth fixed inset-0 z-50 bg-black/40 overscroll-none touch-none",
       className
     )}
     {...props}

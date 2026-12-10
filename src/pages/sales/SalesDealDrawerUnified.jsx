@@ -1359,6 +1359,8 @@ export function UnifiedDocumentCard({
   onShareApproval,
   onCreateTask,
   creatingTask,
+  onWithdrawPic = null,
+  withdrawingPic = false,
   feedbackLog = [],
   legacyNote = "",
   onSendFeedback,
@@ -1380,6 +1382,7 @@ export function UnifiedDocumentCard({
   const [savingCustomMeta, setSavingCustomMeta] = useState(false);
   const [confirmDeleteCustom, setConfirmDeleteCustom] = useState(false);
   const [confirmRemoveFileKey, setConfirmRemoveFileKey] = useState(null);
+  const [confirmWithdrawPic, setConfirmWithdrawPic] = useState(false);
 
   const isFinanceDoc = team === "finance" || target === "invoice";
   const isLegalDoc = !isFinanceDoc;
@@ -1839,9 +1842,29 @@ export function UnifiedDocumentCard({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 {/* Left Column: PIC Field (Identical Uniform Style) */}
                 <div>
-                  <label className="mb-1.5 block text-xs font-semibold text-sub">
-                    PIC {teamLabel}
-                  </label>
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-sub">
+                      PIC {teamLabel}
+                    </label>
+                    {Boolean(
+                      onWithdrawPic &&
+                        preview?.taskId &&
+                        taskStatus !== "done" &&
+                        me?.user_id &&
+                        acceptedPics.some((p) => p?.user_id === me.user_id)
+                    ) && (
+                      <button
+                        type="button"
+                        disabled={withdrawingPic}
+                        onClick={() => setConfirmWithdrawPic((v) => !v)}
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+                        title={`Tarik diri dari tugas ${docLabel} agar bisa diambil rekan ${teamLabel} lain`}
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        <span>{confirmWithdrawPic ? "Batal" : "Tarik Diri"}</span>
+                      </button>
+                    )}
+                  </div>
                   {acceptedPics.length > 0 ? (
                     <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 py-1.5">
                       {acceptedPics.map((pic) => (
@@ -1862,6 +1885,34 @@ export function UnifiedDocumentCard({
                           ? `Menunggu ${teamLabel} (${pendingPicCount} diundang)`
                           : `Menunggu konfirmasi ${teamLabel}`}
                       </span>
+                    </div>
+                  )}
+                  {confirmWithdrawPic && (
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-200/80 bg-rose-50/70 px-3 py-2 dark:border-rose-900/60 dark:bg-rose-950/30">
+                      <span className="text-[11px] font-medium text-rose-800 dark:text-rose-200">
+                        Tarik diri? Tugas dibuka lagi untuk {teamLabel}.
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={withdrawingPic}
+                          onClick={async () => {
+                            const ok = await onWithdrawPic?.(preview.taskId);
+                            if (ok) setConfirmWithdrawPic(false);
+                          }}
+                          className="inline-flex h-6 items-center rounded-full bg-rose-600 px-2.5 text-[11px] font-bold text-white transition hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                        >
+                          {withdrawingPic ? "Memproses..." : "Ya, Tarik Diri"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={withdrawingPic}
+                          onClick={() => setConfirmWithdrawPic(false)}
+                          className="inline-flex h-6 items-center rounded-full border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:text-ink cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>

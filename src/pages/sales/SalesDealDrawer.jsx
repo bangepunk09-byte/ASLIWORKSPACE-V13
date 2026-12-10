@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   Building2,
   Briefcase,
@@ -2082,6 +2082,8 @@ function AutoAssignedPicField({
 
 export default function SalesDealDrawer({
   open,
+  loading = false,
+  loadingTitle = "",
   deal,
   initialTab = "utama",
   directory = [],
@@ -2096,7 +2098,7 @@ export default function SalesDealDrawer({
 }) {
   const { t: tr, tasks: ctxTasks = [], users: ctxUsers = [], orgUnits = [], reloadTasks } = useApp();
   const navigate = useNavigate();
-  const isCreate = !deal?.id;
+  const isCreate = !loading && !deal?.id;
   const [activeTab, setActiveTab] = useState(initialTab || "utama");
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
@@ -2121,6 +2123,7 @@ export default function SalesDealDrawer({
   const [sharingTarget, setSharingTarget] = useState(null);
   const [uploadingTarget, setUploadingTarget] = useState(null);
   const [removingDocFileKey, setRemovingDocFileKey] = useState(null);
+  const [withdrawingPicTarget, setWithdrawingPicTarget] = useState(null);
   const [localDocOverrides, setLocalDocOverrides] = useState({ nda: null, pks: null, invoice: null });
   const [localDeadlines, setLocalDeadlines] = useState({});
   const [localCustomDocs, setLocalCustomDocs] = useState(null);
@@ -2378,7 +2381,7 @@ export default function SalesDealDrawer({
     },
   });
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!open) {
       activeSessionRef.current = "__closed__";
       dirtyFieldsRef.current.clear();
@@ -2386,6 +2389,7 @@ export default function SalesDealDrawer({
       setSharePickerTarget(null);
       return;
     }
+    if (loading && !deal?.id) return;
 
     const sessionKey = deal?.id ? String(deal.id) : "__create__";
     const isNewSession = activeSessionRef.current !== sessionKey;
@@ -2487,7 +2491,7 @@ export default function SalesDealDrawer({
       }
       return changed ? next : prev;
     });
-  }, [open, deal, me, salesTeam, legalTeam, financeTeam, allHumans]);
+  }, [open, loading, deal, me, salesTeam, legalTeam, financeTeam, allHumans]);
 
   useEffect(() => {
     if (!open || !deal?.id) return;
@@ -3810,6 +3814,40 @@ export default function SalesDealDrawer({
     }
   };
 
+  const handleWithdrawPic = async (target, taskId, docLabel, teamLabel) => {
+    if (!taskId) return false;
+    setWithdrawingPicTarget(target);
+    try {
+      await api.post(`/tasks/${taskId}/assignment-response`, { decision: "unaccept" });
+      invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/tasks");
+      clearCachedSalesOverview(me?.user_id);
+      await reloadTasks?.({ silent: true });
+      if (deal?.id) {
+        try {
+          const { data } = await api.get(`/sales/deals/${encodeURIComponent(deal.id)}`);
+          if (data?.deal) {
+            syncDealDocStateFromServer(data.deal);
+            onSaved?.(data.deal);
+          }
+        } catch {}
+      }
+      toast.success(
+        `Anda telah menarik diri dari tugas ${docLabel || "dokumen"}. Penawaran dibuka kembali ke ${teamLabel || "tim"}.`
+      );
+      return true;
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          "Gagal menarik diri dari penugasan dokumen"
+      );
+      return false;
+    } finally {
+      setWithdrawingPicTarget((cur) => (cur === target ? null : cur));
+    }
+  };
+
   const handleSendReviewFeedback = async (target, text, mode = "revision") => {
     if (!deal?.id) return false;
     const clean = String(text || "").trim();
@@ -4824,6 +4862,24 @@ export default function SalesDealDrawer({
         }}
         className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-[770px]"
       >
+        {loading && !deal?.id ? (
+          <>
+            <SheetHeader className="shrink-0 space-y-1 border-b border-border bg-surface2/35 px-4 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-5 text-left">
+              <SheetTitle className="truncate text-[18px] font-extrabold leading-snug tracking-tight text-ink">
+                {loadingTitle || tr("sales_drawer_loading_title", "Memuat Detail Deal...")}
+              </SheetTitle>
+              <SheetDescription className="text-[13px] text-sub">
+                {tr("sales_drawer_loading_desc", "Menyiapkan informasi pipeline, dokumen & progres...")}
+              </SheetDescription>
+            </SheetHeader>
+            <div className="flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-6 animate-pulse">
+              <div className="h-10 w-full rounded-xl bg-surface2" />
+              <div className="h-32 w-full rounded-2xl bg-surface2" />
+              <div className="h-44 w-full rounded-2xl bg-surface2" />
+            </div>
+          </>
+        ) : (
+        <>
         {/* Balanced Header */}
         <SheetHeader className="shrink-0 space-y-0 border-b border-border bg-surface2/35 px-4 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-5 text-left">
           <div className="flex flex-col gap-4">
@@ -5907,6 +5963,8 @@ export default function SalesDealDrawer({
                 onShareApproval={(payload) => handleShareApprovalToTarget("nda", payload)}
                 onCreateTask={(deadline) => handleCreateOneClickTask("legal_nda", { deadline })}
                 creatingTask={creatingTaskKind === "legal_nda"}
+                onWithdrawPic={(taskId) => handleWithdrawPic("nda", taskId, "NDA", tr("sales_team_legal", "Tim Legal"))}
+                withdrawingPic={withdrawingPicTarget === "nda"}
                 feedbackLog={localFeedbackLogs.nda ?? (Array.isArray(deal?.nda_feedback_log) ? deal.nda_feedback_log : [])}
                 legacyNote={deal?.nda_note || form.nda_note}
                 onSendFeedback={(text, mode) => handleSendReviewFeedback("nda", text, mode)}
@@ -5966,6 +6024,8 @@ export default function SalesDealDrawer({
                 onShareApproval={(payload) => handleShareApprovalToTarget("pks", payload)}
                 onCreateTask={(deadline) => handleCreateOneClickTask("legal_pks", { deadline })}
                 creatingTask={creatingTaskKind === "legal_pks"}
+                onWithdrawPic={(taskId) => handleWithdrawPic("pks", taskId, "PKS", tr("sales_team_legal", "Tim Legal"))}
+                withdrawingPic={withdrawingPicTarget === "pks"}
                 feedbackLog={localFeedbackLogs.pks ?? (Array.isArray(deal?.pks_feedback_log) ? deal.pks_feedback_log : [])}
                 legacyNote={deal?.pks_note || form.pks_note}
                 onSendFeedback={(text, mode) => handleSendReviewFeedback("pks", text, mode)}
@@ -6035,6 +6095,15 @@ export default function SalesDealDrawer({
                     meetingParticipantCandidates={meetingParticipantCandidates}
                     me={me}
                     onShareApproval={(payload) => handleShareApprovalToTarget(cdoc.id, payload)}
+                    onWithdrawPic={(taskId) =>
+                      handleWithdrawPic(
+                        cdoc.id,
+                        taskId,
+                        cdoc.title || "Dokumen Legal",
+                        tr("sales_team_legal", "Tim Legal")
+                      )
+                    }
+                    withdrawingPic={withdrawingPicTarget === cdoc.id}
                     feedbackLog={
                       localFeedbackLogs[cdoc.id] ??
                       (Array.isArray(cdoc.feedback_log) ? cdoc.feedback_log : [])
@@ -6063,30 +6132,6 @@ export default function SalesDealDrawer({
                 creating={creatingCustomTeam === "legal"}
                 onCreateCustomDoc={handleCreateCustomDoc}
               />
-
-              {/* PIC Legal & Target Follow-Up */}
-              <div className="rounded-2xl border border-border bg-surface2/30 p-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <AutoAssignedPicField
-                    label={tr("sales_drawer_lbl_pic_legal_internal", "PIC Tim Legal Internal")}
-                    teamLabel={tr("sales_team_legal", "Tim Legal")}
-                    assigned={syncedTaskPreviews.legal.assigned}
-                    acceptedPics={syncedTaskPreviews.legal.acceptedPics}
-                    pendingCount={syncedTaskPreviews.legal.pendingCount}
-                    isCreate={isCreate}
-                  />
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-sub">
-                      {tr("sales_drawer_lbl_legal_followup_date", "Jadwal Follow-Up Dokumen Legal")}
-                    </label>
-                    <DatePicker
-                      value={form.legal_followup_date}
-                      onChange={(v) => setField("legal_followup_date", v)}
-                      className={dateCls}
-                    />
-                  </div>
-                </div>
-              </div>
             </div>
           )}
 
@@ -6138,6 +6183,10 @@ export default function SalesDealDrawer({
                 onShareApproval={(payload) => handleShareApprovalToTarget("invoice", payload)}
                 onCreateTask={(deadline) => handleCreateOneClickTask("finance_invoice", { deadline })}
                 creatingTask={creatingTaskKind === "finance_invoice"}
+                onWithdrawPic={(taskId) =>
+                  handleWithdrawPic("invoice", taskId, "Invoice", tr("sales_team_finance", "Tim Finance"))
+                }
+                withdrawingPic={withdrawingPicTarget === "invoice"}
                 feedbackLog={localFeedbackLogs.invoice ?? (Array.isArray(deal?.invoice_feedback_log) ? deal.invoice_feedback_log : [])}
                 legacyNote={deal?.invoice_note || form.invoice_note}
                 onSendFeedback={(text, mode) => handleSendReviewFeedback("invoice", text, mode)}
@@ -6287,6 +6336,15 @@ export default function SalesDealDrawer({
                     meetingParticipantCandidates={meetingParticipantCandidates}
                     me={me}
                     onShareApproval={(payload) => handleShareApprovalToTarget(cdoc.id, payload)}
+                    onWithdrawPic={(taskId) =>
+                      handleWithdrawPic(
+                        cdoc.id,
+                        taskId,
+                        cdoc.title || "Dokumen Finance",
+                        tr("sales_team_finance", "Tim Finance")
+                      )
+                    }
+                    withdrawingPic={withdrawingPicTarget === cdoc.id}
                     feedbackLog={
                       localFeedbackLogs[cdoc.id] ??
                       (Array.isArray(cdoc.feedback_log) ? cdoc.feedback_log : [])
@@ -6662,6 +6720,8 @@ export default function SalesDealDrawer({
             </div>
           </div>
         </form>
+        </>
+        )}
       </SheetContent>
     </Sheet>
 

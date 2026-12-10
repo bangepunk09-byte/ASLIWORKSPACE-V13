@@ -596,41 +596,43 @@ html[data-shape="sharp"] .rounded-md {
 }
 
 .sheet-overlay-smooth[data-state="open"] {
-  animation: sheet-overlay-fade-in 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: sheet-overlay-fade-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity;
 }
 
 .sheet-overlay-smooth[data-state="closed"] {
-  animation: sheet-overlay-fade-out 180ms cubic-bezier(0.32, 0, 0.67, 0) both;
+  animation: sheet-overlay-fade-out 160ms cubic-bezier(0.4, 0, 1, 1) both;
   will-change: opacity;
 }
 
 .sheet-content-right-smooth {
   will-change: transform;
+  contain: layout style paint;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
 
 .sheet-content-right-smooth[data-state="open"] {
-  animation: sheet-slide-in-right 280ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+  animation: sheet-slide-in-right 230ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
 }
 
 .sheet-content-right-smooth[data-state="closed"] {
-  animation: sheet-slide-out-right 200ms cubic-bezier(0.32, 0, 0.67, 0) both !important;
+  animation: sheet-slide-out-right 180ms cubic-bezier(0.4, 0, 1, 1) both !important;
 }
 
 .sheet-content-left-smooth {
   will-change: transform;
+  contain: layout style paint;
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
 
 .sheet-content-left-smooth[data-state="open"] {
-  animation: sheet-slide-in-left 280ms cubic-bezier(0.16, 1, 0.3, 1) both !important;
+  animation: sheet-slide-in-left 230ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
 }
 
 .sheet-content-left-smooth[data-state="closed"] {
-  animation: sheet-slide-out-left 200ms cubic-bezier(0.32, 0, 0.67, 0) both !important;
+  animation: sheet-slide-out-left 180ms cubic-bezier(0.4, 0, 1, 1) both !important;
 }
 
 .animate-task-reveal {

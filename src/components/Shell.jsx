@@ -805,7 +805,7 @@ export default function Shell() {
       import("../pages/sales/SalesDealDrawer")
         .then(() => setSalesDrawerReady(true))
         .catch(() => {});
-    }, 400);
+    }, 150);
     const previewTimer = setTimeout(() => {
       import("./DocumentPreviewModal").catch(() => {});
     }, 750);
@@ -1157,49 +1157,40 @@ export default function Shell() {
           />
         </Suspense>
       )}
-      {Boolean(globalSalesDeal?.loading && !globalSalesDeal?.deal) && (
-        <Sheet open onOpenChange={(nextOpen) => !nextOpen && setGlobalSalesDeal(null)}>
-          <SheetContent
-            side="right"
-            className="w-full sm:max-w-3xl bg-surface p-6 overflow-y-auto"
-          >
-            <SheetHeader className="text-left border-b border-border pb-4 mb-5">
-              <SheetTitle className="text-base font-extrabold text-ink">
-                {globalSalesDeal?.fallbackTask?.title || "Memuat Detail Deal..."}
-              </SheetTitle>
-            </SheetHeader>
-            <div className="space-y-4 animate-pulse">
-              <div className="h-9 w-2/3 rounded-xl bg-surface2" />
-              <div className="h-28 w-full rounded-2xl bg-surface2" />
-              <div className="h-40 w-full rounded-2xl bg-surface2" />
-            </div>
-          </SheetContent>
-        </Sheet>
-      )}
-      {Boolean(globalSalesDeal?.deal) && (salesDrawerReady || Boolean(globalSalesDeal?.deal)) && (
+      {(salesDrawerReady || Boolean(globalSalesDeal)) && (
         <Suspense
           fallback={
-            <Sheet open onOpenChange={(nextOpen) => !nextOpen && setGlobalSalesDeal(null)}>
-              <SheetContent
-                side="right"
-                className="w-full sm:max-w-3xl bg-surface p-6 overflow-y-auto"
-              >
-                <SheetHeader className="text-left border-b border-border pb-4 mb-5">
-                  <SheetTitle className="text-base font-extrabold text-ink">
-                    {globalSalesDeal?.deal?.company_name || "Memuat Detail Deal..."}
-                  </SheetTitle>
-                </SheetHeader>
-                <div className="space-y-4 animate-pulse">
-                  <div className="h-9 w-2/3 rounded-xl bg-surface2" />
-                  <div className="h-28 w-full rounded-2xl bg-surface2" />
-                  <div className="h-40 w-full rounded-2xl bg-surface2" />
-                </div>
-              </SheetContent>
-            </Sheet>
+            globalSalesDeal ? (
+              <Sheet open onOpenChange={(nextOpen) => !nextOpen && setGlobalSalesDeal(null)}>
+                <SheetContent
+                  side="right"
+                  className="flex w-full flex-col gap-0 overflow-hidden bg-surface p-0 sm:max-w-[770px]"
+                >
+                  <SheetHeader className="shrink-0 space-y-1 border-b border-border bg-surface2/35 px-4 pt-5 pb-4 sm:px-6 sm:pt-6 sm:pb-5 text-left">
+                    <SheetTitle className="text-base font-extrabold text-ink">
+                      {globalSalesDeal?.deal?.company_name ||
+                        globalSalesDeal?.fallbackTask?.title ||
+                        "Memuat Detail Deal..."}
+                    </SheetTitle>
+                  </SheetHeader>
+                  <div className="flex-1 space-y-4 p-6 animate-pulse">
+                    <div className="h-9 w-2/3 rounded-xl bg-surface2" />
+                    <div className="h-28 w-full rounded-2xl bg-surface2" />
+                    <div className="h-40 w-full rounded-2xl bg-surface2" />
+                  </div>
+                </SheetContent>
+              </Sheet>
+            ) : null
           }
         >
           <SalesDealDrawer
-            open={Boolean(globalSalesDeal?.deal)}
+            open={Boolean(globalSalesDeal)}
+            loading={Boolean(globalSalesDeal?.loading && !globalSalesDeal?.deal)}
+            loadingTitle={
+              globalSalesDeal?.fallbackTask?.title ||
+              globalSalesDeal?.deal?.company_name ||
+              ""
+            }
             deal={globalSalesDeal?.deal || null}
             initialTab={globalSalesDeal?.tab || "utama"}
             directory={globalSalesDeal?.directory || []}
@@ -1212,7 +1203,7 @@ export default function Shell() {
             onClose={() => setGlobalSalesDeal(null)}
             onSaved={(savedDeal) => {
               if (savedDeal?.id) {
-                setGlobalSalesDeal((prev) => (prev ? { ...prev, deal: savedDeal } : prev));
+                setGlobalSalesDeal((prev) => (prev ? { ...prev, deal: savedDeal, loading: false } : prev));
               }
               reloadTasks?.({ silent: true });
             }}
