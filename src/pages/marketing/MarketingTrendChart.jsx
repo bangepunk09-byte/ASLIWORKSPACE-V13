@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { BarChart3 } from "lucide-react";
 import { formatIdrCompact } from "./marketingUtils";
 
 function resampleArray(arr, count = 48) {
@@ -64,23 +65,48 @@ function buildMonotonePath(points) {
 }
 
 const SAMPLE_COUNT = 48;
-const W = 720;
-const H = 228;
-const PAD_L = 56;
-const PAD_R = 18;
-const PAD_T = 18;
-const PAD_B = 34;
+const H = 236;
+const PAD_L = 44;
+const PAD_R = 16;
+const PAD_T = 14;
+const PAD_B = 30;
 
 export default function MarketingTrendChart({ series = [], metricMode = "revenue_spend" }) {
   const [hoverIdx, setHoverIdx] = useState(null);
+  const containerRef = useRef(null);
+  const [chartW, setChartW] = useState(760);
+
+  // Measure real container width so the SVG fills 100% edge-to-edge without side letterboxing
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 120) {
+        setChartW(Math.max(320, Math.round(w)));
+      }
+    };
+    updateWidth();
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(updateWidth);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", updateWidth);
+    return () => window.removeEventListener("resize", updateWidth);
+  }, []);
 
   const normalized = useMemo(() => {
     const safe = Array.isArray(series) && series.length > 0 ? series : [];
     const primaryRaw = safe.map((p) => (metricMode === "leads" ? Number(p.leads || 0) : Number(p.revenue || 0)));
     const secondaryRaw = safe.map((p) => (metricMode === "leads" ? Number(p.clicks || 0) / 50 : Number(p.spend || 0)));
-    const maxVal = Math.max(1, ...primaryRaw, ...(metricMode === "revenue_spend" ? secondaryRaw : [0])) * 1.14;
+    const hasAnyValue =
+      safe.length > 0 &&
+      (primaryRaw.some((v) => v > 0) || (metricMode === "revenue_spend" && secondaryRaw.some((v) => v > 0)));
+    const maxVal = Math.max(1, ...primaryRaw, ...(metricMode === "revenue_spend" ? secondaryRaw : [0])) * 1.12;
     return {
       safe,
+      hasAnyValue,
       maxVal,
       primaryResampled: resampleArray(primaryRaw.map((v) => v / maxVal), SAMPLE_COUNT),
       secondaryResampled: resampleArray(secondaryRaw.map((v) => v / maxVal), SAMPLE_COUNT),
@@ -102,7 +128,7 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
     const toP = normalized.primaryResampled;
     const toS = normalized.secondaryResampled;
     const start = performance.now();
-    const duration = 360;
+    const duration = 320;
     let rafId = 0;
 
     const tick = (now) => {
@@ -128,7 +154,22 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
     setHoverIdx(null);
   }, [series, metricMode]);
 
-  const plotW = W - PAD_L - PAD_R;
+  if (!normalized.hasAnyValue) {
+    return (
+      <div
+        ref={containerRef}
+        className="flex h-[220px] sm:h-[236px] w-full flex-col items-center justify-center rounded-xl border border-dashed border-border bg-surface2/35 px-4 text-center"
+      >
+        <BarChart3 size={24} className="text-sub/70 mb-2" />
+        <p className="text-sm font-semibold text-ink">Belum ada data tren performa marketing</p>
+        <p className="mt-1 text-xs text-sub max-w-sm">
+          Tambahkan kampanye iklan di tab Paid Ads atau catat lead marketing baru untuk mulai memantau grafik tren.
+        </p>
+      </div>
+    );
+  }
+
+  const plotW = Math.max(120, chartW - PAD_L - PAD_R);
   const plotH = H - PAD_T - PAD_B;
   const baseY = PAD_T + plotH;
 
@@ -161,10 +202,12 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
   };
 
   return (
-    <div className="relative w-full select-none">
+    <div ref={containerRef} className="relative w-full select-none">
       <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-[220px] sm:h-[244px] overflow-visible"
+        viewBox={`0 0 ${chartW} ${H}`}
+        width="100%"
+        height={H}
+        className="block w-full overflow-visible"
         onMouseLeave={() => setHoverIdx(null)}
       >
         <defs>
@@ -180,7 +223,7 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
             <g key={t}>
               <line
                 x1={PAD_L}
-                x2={W - PAD_R}
+                x2={chartW - PAD_R}
                 y1={y}
                 y2={y}
                 stroke="currentColor"
@@ -192,7 +235,7 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
                 x={PAD_L - 8}
                 y={y + 3.5}
                 textAnchor="end"
-                className="fill-sub text-[10px] font-medium tabular-nums"
+                className="fill-sub text-[11px] font-medium tabular-nums"
               >
                 {formatYAxis(normalized.maxVal * t)}
               </text>
@@ -225,7 +268,9 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
         {normalized.safe.map((pt, idx) => {
           const x = nPoints > 1 ? PAD_L + (idx / (nPoints - 1)) * plotW : PAD_L + plotW / 2;
           const colW = nPoints > 1 ? plotW / nPoints : plotW;
-          const showLabel = nPoints <= 8 || idx % 2 === 0 || idx === nPoints - 1;
+          const maxLabels = chartW < 460 ? 5 : 8;
+          const showLabel = nPoints <= maxLabels || idx % 2 === 0 || idx === nPoints - 1;
+          const anchor = idx === 0 ? "start" : idx === nPoints - 1 ? "end" : "middle";
           const pVal = metricMode === "leads" ? Number(pt.leads || 0) : Number(pt.revenue || 0);
           const py = baseY - (pVal / normalized.maxVal) * plotH;
           const sy = baseY - (Number(pt.spend || 0) / normalized.maxVal) * plotH;
@@ -268,9 +313,9 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
               {showLabel && (
                 <text
                   x={x}
-                  y={H - 10}
-                  textAnchor="middle"
-                  className="fill-sub text-[10px] font-medium tabular-nums"
+                  y={H - 8}
+                  textAnchor={anchor}
+                  className="fill-sub text-[11px] font-medium tabular-nums"
                 >
                   {pt.label}
                 </text>
@@ -293,8 +338,8 @@ export default function MarketingTrendChart({ series = [], metricMode = "revenue
         <div
           className="pointer-events-none absolute top-2 z-20 rounded-xl border border-border bg-surface px-3 py-2 shadow-lg text-xs tabular-nums"
           style={{
-            left: activeX > W * 0.65 ? undefined : `${Math.min(72, Math.max(8, (activeX / W) * 100))}%`,
-            right: activeX > W * 0.65 ? `${Math.max(6, ((W - activeX) / W) * 100)}%` : undefined,
+            left: activeX > chartW * 0.65 ? undefined : `${Math.min(72, Math.max(6, (activeX / chartW) * 100))}%`,
+            right: activeX > chartW * 0.65 ? `${Math.max(4, ((chartW - activeX) / chartW) * 100)}%` : undefined,
           }}
         >
           <div className="font-bold text-ink mb-1">{activePoint.label}</div>

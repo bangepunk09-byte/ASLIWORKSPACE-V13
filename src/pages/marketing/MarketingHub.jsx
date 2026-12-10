@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BarChart3,
@@ -12,15 +12,23 @@ import {
   Target,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api } from "../../lib/api";
+import { api, invalidateApiGetCache } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
+import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
+import { ExpandWidthButton } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import MarketingOverviewTab from "./MarketingOverviewTab";
-import MarketingPaidAdsTab from "./MarketingPaidAdsTab";
-import MarketingSocialTab from "./MarketingSocialTab";
-import MarketingContentTab from "./MarketingContentTab";
-import MarketingGrowthOpsTab from "./MarketingGrowthOpsTab";
+import {
+  readCachedMarketingOverview,
+  writeCachedMarketingOverview,
+  clearCachedMarketingOverview,
+} from "../../lib/marketingCache";
 import { RANGE_OPTIONS, formatIdrCompact } from "./marketingUtils";
+
+const MarketingPaidAdsTab = lazy(() => import("./MarketingPaidAdsTab"));
+const MarketingSocialTab = lazy(() => import("./MarketingSocialTab"));
+const MarketingContentTab = lazy(() => import("./MarketingContentTab"));
+const MarketingGrowthOpsTab = lazy(() => import("./MarketingGrowthOpsTab"));
 
 const SECTION_TABS = [
   { id: "overview", label: "Ringkasan & Funnel", icon: BarChart3 },
@@ -31,16 +39,28 @@ const SECTION_TABS = [
   { id: "seo_ops", label: "SEO, UTM & Operasional", icon: Globe },
 ];
 
+function MarketingTabSkeleton() {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 animate-skeleton-fade">
+      {[1, 2, 3, 4].map((i) => (
+        <div key={i} className="h-32 rounded-2xl border border-border bg-surface animate-pulse" />
+      ))}
+    </div>
+  );
+}
+
 export default function MarketingHub() {
-  const { me, currentRoomSlug } = useApp();
+  const { me, ws, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const navigate = useNavigate();
-  const isSuperAdmin = me?.role === "super_admin";
+  const hasMarketingAccess = Boolean(canAccessMarketing);
+  const currentUserId = me?.user_id || null;
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_marketing_wide_layout");
 
   const [activeTab, setActiveTab] = useState("overview");
   const [range, setRange] = useState("4w");
   const [brand, setBrand] = useState("all");
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(() => readCachedMarketingOverview(currentUserId, "4w", "all"));
+  const [loading, setLoading] = useState(() => !readCachedMarketingOverview(currentUserId, "4w", "all"));
 
   // Asli Assistant Pulse modal
   const [showPulseModal, setShowPulseModal] = useState(false);
@@ -50,78 +70,130 @@ export default function MarketingHub() {
   const [sendingPulse, setSendingPulse] = useState(false);
 
   const loadData = useCallback(
-    async (silent = false) => {
-      if (!isSuperAdmin) {
+    async (silent = false, bypassCache = false) => {
+      if (!hasMarketingAccess) {
         setLoading(false);
         return;
       }
-      if (!silent) setLoading(true);
+      const cached = readCachedMarketingOverview(currentUserId, range, brand);
+      if (cached && !silent) {
+        setData(cached);
+        setLoading(false);
+      } else if (!silent && !cached) {
+        setLoading(true);
+      }
+      if (bypassCache) {
+        invalidateApiGetCache("/marketing");
+      }
       try {
         const res = await api.get("/marketing/overview", {
           params: { range, brand },
         });
-        setData(res.data);
-        if (res.data?.pulse_settings?.frequency) {
-          setPulseFreq(res.data.pulse_settings.frequency);
-        }
-        if (Array.isArray(res.data?.pulse_settings?.recipient_ids) && res.data.pulse_settings.recipient_ids.length > 0) {
-          setPulseRecipients(res.data.pulse_settings.recipient_ids);
-        } else if (me?.user_id && pulseRecipients.length === 0) {
-          setPulseRecipients([me.user_id]);
+        if (res.data) {
+          writeCachedMarketingOverview(res.data, currentUserId, range, brand);
+          setData(res.data);
+          if (res.data?.pulse_settings?.frequency) {
+            setPulseFreq(res.data.pulse_settings.frequency);
+          }
+          if (Array.isArray(res.data?.pulse_settings?.recipient_ids) && res.data.pulse_settings.recipient_ids.length > 0) {
+            setPulseRecipients(res.data.pulse_settings.recipient_ids);
+          } else if (me?.user_id && pulseRecipients.length === 0) {
+            setPulseRecipients([me.user_id]);
+          }
         }
       } catch (err) {
-        if (!silent && err?.response?.status !== 403) toast.error("Gagal memuat data Marketing Hub");
+        if (!silent && !cached && err?.response?.status !== 403) {
+          toast.error("Gagal memuat data Marketing Hub");
+        }
       } finally {
-        if (!silent) setLoading(false);
+        setLoading(false);
       }
     },
-    [range, brand, isSuperAdmin] // eslint-disable-line react-hooks/exhaustive-deps
+      [range, brand, hasMarketingAccess, currentUserId] // eslint-disable-line react-hooks/exhaustive-deps
   );
 
   useEffect(() => {
-    loadData(false);
-  }, [loadData]);
+    const cached = readCachedMarketingOverview(currentUserId, range, brand);
+    loadData(Boolean(cached), false);
+  }, [loadData, currentUserId, range, brand]);
+
+  // Idle-prewarm secondary tab chunks right after Marketing Hub opens so tab switching is 0ms
+  useEffect(() => {
+    if (!hasMarketingAccess) return undefined;
+    const timer = setTimeout(() => {
+      import("./MarketingPaidAdsTab").catch(() => {});
+      import("./MarketingSocialTab").catch(() => {});
+      import("./MarketingContentTab").catch(() => {});
+      import("./MarketingGrowthOpsTab").catch(() => {});
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [hasMarketingAccess]);
 
   // Listen to live workspace websocket updates
   useEffect(() => {
-    if (!isSuperAdmin) return;
+    if (!hasMarketingAccess) return;
     const onWs = (e) => {
       const t = e?.detail?.type;
       if (t === "marketing:changed" || t === "sales:changed" || t === "tasks:changed") {
-        loadData(true);
+        clearCachedMarketingOverview(currentUserId);
+        loadData(true, true);
       }
     };
     window.addEventListener("circle:ws", onWs);
     return () => window.removeEventListener("circle:ws", onWs);
-  }, [loadData, isSuperAdmin]);
+  }, [loadData, hasMarketingAccess, currentUserId]);
 
-  if (!isSuperAdmin) {
+  if (!hasMarketingAccess) {
     const dashPath = currentRoomSlug ? `/w/${currentRoomSlug}` : "/";
+    const prefix = currentRoomSlug ? `/w/${currentRoomSlug}` : "";
+    const moduleDisabled = ws?.marketing_enabled === false;
+    const isAdminUser = me?.role === "super_admin" || me?.role === "workspace_admin";
     return (
       <div className="flex min-h-[65vh] items-center justify-center p-6">
         <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-6 text-center shadow-sm">
           <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-brand/10 text-brand">
             <Megaphone size={20} />
           </div>
-          <h2 className="text-base font-bold text-ink">Akses Terbatas — Super Admin</h2>
+          <h2 className="text-base font-bold text-ink">
+            {moduleDisabled
+              ? "Modul Marketing Hub Sedang Dinonaktifkan"
+              : "Akses Khusus Marketing Hub"}
+          </h2>
           <p className="mt-1.5 text-sm text-sub">
-            Fitur Marketing Hub saat ini hanya dibuka sementara untuk Super Admin.
+            {moduleDisabled
+              ? "Modul Marketing Hub belum diaktifkan di workspace ini. Super Admin dapat mengaktifkannya kapan saja melalui Pengaturan Workspace."
+              : "Fitur Marketing Hub hanya dapat diakses oleh anggota tim yang telah diberikan izin di Pengaturan → Akses Fitur Khusus."}
           </p>
-          <button
-            type="button"
-            onClick={() => navigate(dashPath, { replace: true })}
-            className="btn-accent mt-5 h-9 rounded-full px-5 text-xs font-bold"
-          >
-            Kembali ke Dashboard
-          </button>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigate(dashPath, { replace: true })}
+              className="btn-accent h-9 rounded-full px-5 text-xs font-bold"
+            >
+              Kembali ke Dashboard
+            </button>
+            {isAdminUser && (
+              <button
+                type="button"
+                onClick={() => navigate(`${prefix}/settings?tab=features`)}
+                className="btn-ghost h-9 rounded-full border border-border px-4 text-xs font-bold text-ink"
+              >
+                Kelola Akses di Pengaturan
+              </button>
+            )}
+          </div>
         </div>
       </div>
     );
   }
 
-  const handleOpenSales = () => {
+  const handleOpenSales = (targetPipelineId) => {
     const prefix = currentRoomSlug ? `/w/${currentRoomSlug}` : "";
-    navigate(`${prefix}/sales`);
+    const qs =
+      targetPipelineId && targetPipelineId !== "default"
+        ? `?pipeline=${encodeURIComponent(targetPipelineId)}`
+        : "";
+    navigate(`${prefix}/sales${qs}`);
   };
 
   const togglePulseRecipient = (uid) => {
@@ -151,7 +223,7 @@ export default function MarketingHub() {
       toast.success(`Marketing Pulse terkirim via Asli Assistant ke ${res.data.sent_count} penerima`);
       setShowPulseModal(false);
       setPulseNote("");
-      loadData(true);
+      loadData(true, true);
     } catch {
       toast.error("Gagal mengirim Marketing Pulse");
     } finally {
@@ -171,7 +243,12 @@ export default function MarketingHub() {
   const users = data?.workspace_users || [];
 
   return (
-    <div className="mx-auto w-full max-w-[1440px] px-4 sm:px-6 py-5 sm:py-6 space-y-5">
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
+      data-testid="marketing-hub-page"
+    >
       {/* Unified Header Bar */}
       <header className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
         <div className="min-w-0">
@@ -203,6 +280,11 @@ export default function MarketingHub() {
             onValueChange={setRange}
             className="w-40 sm:w-44 h-9 text-xs"
             options={RANGE_OPTIONS}
+          />
+          <ExpandWidthButton
+            wideLayout={wideLayout}
+            onToggle={toggleWideLayout}
+            testid="marketing-expand-width-btn"
           />
           <button
             type="button"
@@ -260,44 +342,41 @@ export default function MarketingHub() {
 
       {/* Content Area */}
       {loading && !data ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-          {[1, 2, 3, 4].map((i) => (
-            <div key={i} className="h-32 rounded-2xl border border-border bg-surface animate-pulse" />
-          ))}
-        </div>
+        <MarketingTabSkeleton />
       ) : (
-        <>
+        <Suspense fallback={<MarketingTabSkeleton />}>
           {activeTab === "overview" && (
             <MarketingOverviewTab
               data={data}
-              onRefresh={() => loadData(true)}
+              salesPipelines={accessibleSalesPipelines}
+              onRefresh={() => loadData(true, true)}
               onOpenSales={handleOpenSales}
             />
           )}
           {activeTab === "paid_ads" && (
-            <MarketingPaidAdsTab data={data} onRefresh={() => loadData(true)} />
+            <MarketingPaidAdsTab data={data} onRefresh={() => loadData(true, true)} />
           )}
           {activeTab === "social" && (
-            <MarketingSocialTab data={data} onRefresh={() => loadData(true)} />
+            <MarketingSocialTab data={data} onRefresh={() => loadData(true, true)} />
           )}
           {activeTab === "content" && (
-            <MarketingContentTab data={data} onRefresh={() => loadData(true)} />
+            <MarketingContentTab data={data} onRefresh={() => loadData(true, true)} />
           )}
           {activeTab === "campaigns_kol" && (
             <MarketingGrowthOpsTab
               mode="campaigns_kol"
               data={data}
-              onRefresh={() => loadData(true)}
+              onRefresh={() => loadData(true, true)}
             />
           )}
           {activeTab === "seo_ops" && (
             <MarketingGrowthOpsTab
               mode="seo_ops"
               data={data}
-              onRefresh={() => loadData(true)}
+              onRefresh={() => loadData(true, true)}
             />
           )}
-        </>
+        </Suspense>
       )}
 
       {/* Asli Assistant Marketing Pulse Modal */}

@@ -311,7 +311,7 @@ export function ReviewFeedbackComposer({
                   type="button"
                   disabled={!draft.trim() || sending || approving}
                   onClick={() => handleSubmit("revision")}
-                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-300 dark:hover:bg-amber-900/60 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                   title="Kirim sebagai permintaan revisi (mereset approval ke pending)"
                 >
                   <RotateCcw className="h-3 w-3 shrink-0" />

@@ -1,14 +1,14 @@
 import { useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Users, Search, MessageCircle, MapPin, Briefcase, Mail } from "lucide-react";
+import { Users, MessageCircle, MapPin, Briefcase, Mail } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
 import { upsertConversationInCache } from "../lib/workspaceCaches";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
-import { Avatar, PageHeader, Empty, ExpandWidthButton, getAvailabilityStatusMeta, VerifiedBadge } from "../components/common";
+import { Avatar, PageHeader, Empty, ExpandWidthButton, SearchBar, getAvailabilityStatusMeta, VerifiedBadge } from "../components/common";
 
-export default function Employees() {
+export function EmployeesPanel({ embedded = false }) {
   const { me, users, online, t } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_employees_wide_layout");
   const [q, setQ] = useState("");
@@ -61,25 +61,22 @@ export default function Employees() {
     }
   };
   const chip = (on) =>
-    `h-9 sm:h-10 whitespace-nowrap rounded-full px-3.5 sm:px-4 text-xs sm:text-sm font-semibold transition-colors ${
+    `h-9 sm:h-10 whitespace-nowrap rounded-full px-3.5 sm:px-4 text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
       on ? "bg-brand text-white shadow-xs" : "border bg-surface text-sub hover:text-ink"
     }`;
 
-  return (
-    <div
-      ref={containerRef}
-      data-wide={wideLayout ? "true" : "false"}
-      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
-      data-testid="employee-page"
-    >
-      <PageHeader
-        icon={Users}
-        title={t("employee_title", "Employee")}
-        subtitle={`${list.length}/${humanUsers.length} · ${t("employee_subtitle", "Daftar seluruh anggota tim aktif di workspace.")}`}
-        actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
-      />
+  const content = (
+    <>
+      {!embedded && (
+        <PageHeader
+          icon={Users}
+          title={t("employee_title", "Employee")}
+          subtitle={`${list.length}/${humanUsers.length} · ${t("employee_subtitle", "Daftar seluruh anggota tim aktif di workspace.")}`}
+          actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
+        />
+      )}
 
-      <div className="mb-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between" data-testid="division-tabs">
+      <div className="mb-5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between" data-testid="division-tabs">
         <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0 scroll-thin">
           <button onClick={() => setSel([])} className={chip(!sel.length)} data-testid="division-tab-all">
             {t("employee_all_btn", "Semua")}
@@ -92,22 +89,20 @@ export default function Employees() {
               data-testid={`division-tab-${d.replace(/\s/g, "-")}`}
             >
               {d}{" "}
-              <span className="opacity-70">
+              <span className="opacity-70 tabular-nums">
                 {humanUsers.filter((u) => (u.department || fallbackDeptLabel) === d).length}
               </span>
             </button>
           ))}
         </div>
-        <div className="flex h-10 w-full sm:w-64 shrink-0 items-center gap-2 rounded-full border bg-surface px-4">
-          <Search size={15} className="text-sub shrink-0" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder={t("employee_search_placeholder", "Cari nama atau jabatan…")}
-            className="flex-1 bg-transparent text-sm outline-none"
-            data-testid="employee-search-input"
-          />
-        </div>
+        <SearchBar
+          size="md"
+          value={q}
+          onChange={setQ}
+          placeholder={t("employee_search_placeholder", "Cari nama atau jabatan…")}
+          className="sm:w-64 shrink-0"
+          data-testid="employee-search-input"
+        />
       </div>
 
       {!list.length ? (
@@ -210,6 +205,25 @@ export default function Employees() {
           ))}
         </div>
       )}
+    </>
+  );
+
+  if (embedded) {
+    return <div data-testid="employee-page">{content}</div>;
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      data-wide={wideLayout ? "true" : "false"}
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      data-testid="employee-page"
+    >
+      {content}
     </div>
   );
+}
+
+export default function Employees() {
+  return <EmployeesPanel embedded={false} />;
 }

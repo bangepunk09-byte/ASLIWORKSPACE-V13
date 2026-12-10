@@ -18,7 +18,6 @@ import {
   Paperclip,
   FileText,
   Lock,
-  MessageSquare,
   Share2,
   Download,
   RotateCcw,
@@ -45,7 +44,7 @@ import {
 } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
-import { Avatar } from "../../components/common";
+import { Avatar, SearchBar } from "../../components/common";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { normalizeExplicitLinkInput, normalizeSafeHttpUrl } from "../../lib/smartLinks";
 import { isPreviewableDocument, openDocumentPreview } from "../../lib/docPreview";
@@ -223,9 +222,9 @@ function DocApprovalStatusPanel({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           {approval.is_fully_approved ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           ) : (
-            <Lock className="h-4 w-4 shrink-0 text-amber-600" />
+            <Lock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
           )}
           <span className="text-xs font-bold text-ink truncate">
             Approval 2 Pihak ({docLabel})
@@ -261,7 +260,7 @@ function DocApprovalStatusPanel({
               type="button"
               disabled={approving}
               onClick={() => setShowRevisionInput((v) => !v)}
-              className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 cursor-pointer"
+              className="inline-flex h-7 items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 dark:border-amber-700/70 dark:bg-amber-950/55 dark:text-amber-300 dark:hover:bg-amber-900/60 cursor-pointer"
             >
               <RotateCcw className="h-3 w-3 shrink-0" />
               <span>Revisi</span>
@@ -300,7 +299,7 @@ function DocApprovalStatusPanel({
         ].map((slot) => (
           <div key={slot.key} className="flex items-center gap-1.5 min-w-0">
             {slot.done ? (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             ) : (
               <Clock className="h-3.5 w-3.5 shrink-0 text-sub/70" />
             )}
@@ -457,16 +456,11 @@ function DocShareApprovalPicker({
         </button>
       </div>
 
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={tab === "group" ? "Cari nama group..." : "Cari nama rekan atau jabatan..."}
-          className="h-8 w-full rounded-lg border border-border bg-surface pl-8 pr-2.5 text-xs text-ink outline-none focus:border-brand"
-        />
-      </div>
+      <SearchBar
+        value={search}
+        onChange={setSearch}
+        placeholder={tab === "group" ? "Cari nama group..." : "Cari nama rekan atau jabatan..."}
+      />
 
       {tab === "group" ? (
         loadingGroups ? (
@@ -653,22 +647,19 @@ function GmailThreadPickerBox({
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                loadThreads(query, false);
-              }
-            }}
-            placeholder="Cari email klien, nama PT, atau subjek..."
-            className="h-8 w-full rounded-lg border border-border bg-surface2/40 pl-8 pr-2.5 text-xs text-ink outline-none focus:border-brand"
-          />
-        </div>
+        <SearchBar
+          value={query}
+          onChange={setQuery}
+          variant="subtle"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              loadThreads(query, false);
+            }
+          }}
+          placeholder="Cari email klien, nama PT, atau subjek..."
+          className="flex-1"
+        />
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -702,7 +693,7 @@ function GmailThreadPickerBox({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-medium text-rose-700">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300">
           {error}
         </div>
       )}
@@ -724,8 +715,8 @@ function GmailThreadPickerBox({
                 key={th.thread_id}
                 className={`rounded-xl border p-2.5 transition ${
                   isSelected
-                    ? "border-sky-400 bg-sky-50/70"
-                    : "border-border bg-surface2/30 hover:border-sky-300"
+                    ? "border-sky-400 bg-sky-50/70 dark:border-sky-700 dark:bg-sky-950/40"
+                    : "border-border bg-surface2/30 hover:border-sky-300 dark:hover:border-sky-700"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -734,7 +725,7 @@ function GmailThreadPickerBox({
                       <p className="truncate text-xs font-bold text-ink">
                         {th.subject || "(Tanpa Subjek)"}
                       </p>
-                      <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+                      <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
                         {th.message_count || 1} email
                       </span>
                     </div>
@@ -750,7 +741,7 @@ function GmailThreadPickerBox({
                     className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition cursor-pointer ${
                       isSelected
                         ? "bg-sky-600 text-white"
-                        : "border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"
+                        : "border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60"
                     }`}
                   >
                     {isSelected ? <Check className="h-3 w-3" /> : <Reply className="h-3 w-3" />}
@@ -817,7 +808,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
     <div className="sm:col-span-2 rounded-xl border border-border bg-surface px-3.5 py-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700 border border-sky-200">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700 border border-sky-200 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300">
             <Reply className="h-3.5 w-3.5" />
           </div>
           <div className="min-w-0">
@@ -837,7 +828,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
             type="button"
             disabled={saving}
             onClick={() => setPickerOpen((v) => !v)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60 disabled:opacity-50 cursor-pointer"
           >
             <Mail className="h-3.5 w-3.5 shrink-0" />
             <span>{linkedThread?.thread_id ? "Ganti Thread" : "Tautkan Thread Gmail"}</span>
@@ -848,7 +839,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
               disabled={saving}
               onClick={handleUnlink}
               title="Lepas tautan thread"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 dark:hover:border-rose-800/70 dark:hover:bg-rose-950/45 dark:hover:text-rose-300 disabled:opacity-50 cursor-pointer"
             >
               <Unlink className="h-3 w-3 shrink-0" />
               <span>Putus</span>
@@ -858,12 +849,12 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
       </div>
 
       {linkedThread?.thread_id && (
-        <div className="rounded-lg border border-sky-200/70 bg-sky-50/40 px-3 py-2 text-xs space-y-1">
+        <div className="rounded-lg border border-sky-200/70 bg-sky-50/40 dark:border-sky-800/60 dark:bg-sky-950/30 px-3 py-2 text-xs space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="font-bold text-ink truncate">
               {linkedThread.subject || "(Tanpa Subjek)"}
             </span>
-            <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+            <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
               {linkedThread.message_count || 1} email dalam thread
             </span>
           </div>
@@ -874,7 +865,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
             </p>
           )}
           {Array.isArray(linkedThread.messages) && linkedThread.messages.length > 0 ? (
-            <div className="space-y-0.5 border-t border-sky-200/60 pt-1">
+            <div className="space-y-0.5 border-t border-sky-200/60 dark:border-sky-800/60 pt-1">
               {linkedThread.messages.slice(-2).map((m, idx) => (
                 <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
                   <span className="font-semibold text-ink/80">
@@ -1064,7 +1055,7 @@ function SalesGmailSendModal({
       <DialogContent className="max-w-2xl overflow-hidden bg-[var(--c-surface)] p-0">
         <DialogHeader className="border-b border-border bg-surface2/40 px-5 py-4 text-left">
           <div className="flex items-center gap-2.5 pr-6">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300">
               {replyInThread && selectedThread?.thread_id ? (
                 <Reply className="h-4 w-4" />
               ) : (
@@ -1119,7 +1110,7 @@ function SalesGmailSendModal({
                   <button
                     type="button"
                     onClick={() => setShowThreadPicker((v) => !v)}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60 cursor-pointer"
                   >
                     <Search className="h-3 w-3" />
                     <span>{selectedThread?.thread_id ? "Ganti Thread" : "Cari & Pilih Thread"}</span>
@@ -1128,17 +1119,17 @@ function SalesGmailSendModal({
               </div>
 
               {replyInThread && selectedThread?.thread_id && (
-                <div className="rounded-lg border border-sky-200/80 bg-sky-50/50 px-3 py-2 text-xs space-y-1">
+                <div className="rounded-lg border border-sky-200/80 bg-sky-50/50 dark:border-sky-800/60 dark:bg-sky-950/30 px-3 py-2 text-xs space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="font-bold text-ink truncate">
                       Membalas thread: {selectedThread.subject || "(Tanpa Subjek)"}
                     </span>
-                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
                       {selectedThread.message_count || 1} email sebelumnya
                     </span>
                   </div>
                   {Array.isArray(selectedThread.messages) && selectedThread.messages.length > 0 && (
-                    <div className="space-y-1 border-t border-sky-200/60 pt-1">
+                    <div className="space-y-1 border-t border-sky-200/60 dark:border-sky-800/60 pt-1">
                       {selectedThread.messages.slice(-3).map((m, idx) => (
                         <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
                           <span className="font-semibold text-ink/85">
@@ -1153,7 +1144,7 @@ function SalesGmailSendModal({
               )}
 
               {replyInThread && !selectedThread?.thread_id && !showThreadPicker && (
-                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 dark:border-amber-800/70 dark:bg-amber-950/45 dark:text-amber-300 rounded-lg px-2.5 py-1.5">
                   Belum ada thread email awal yang dipilih. Klik{" "}
                   <button
                     type="button"
@@ -1246,18 +1237,18 @@ function SalesGmailSendModal({
                         onClick={() => toggleAttachment(aid)}
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
                           checked
-                            ? "border-sky-300 bg-sky-50 text-sky-800"
+                            ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-700/70 dark:bg-sky-950/55 dark:text-sky-200"
                             : "border-border bg-surface text-sub opacity-70"
                         }`}
                       >
                         <Paperclip className="h-3 w-3 shrink-0" />
                         <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
                         {att.sales_version && (
-                          <span className="rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700">
+                          <span className="rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
                             {att.sales_version}
                           </span>
                         )}
-                        {checked && <Check className="h-3 w-3 text-sky-600" />}
+                        {checked && <Check className="h-3 w-3 text-sky-600 dark:text-sky-400" />}
                       </button>
                     );
                   })}
@@ -1266,7 +1257,7 @@ function SalesGmailSendModal({
             )}
 
             {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300">
                 {error}
               </div>
             )}
@@ -1590,7 +1581,7 @@ export function UnifiedDocumentCard({
     if (!preview.assigned) return null;
     if (taskStatus === "done") {
       return (
-        <span className="inline-flex h-7 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700">
+        <span className="inline-flex h-7 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300">
           <CheckCircle2 className="h-3.5 w-3.5" />
           <span>Done</span>
         </span>
@@ -1598,14 +1589,14 @@ export function UnifiedDocumentCard({
     }
     if (taskStatus === "signing") {
       return (
-        <span className="inline-flex h-7 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-700">
+        <span className="inline-flex h-7 items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-[11px] font-bold text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/55 dark:text-indigo-300">
           <CheckCircle2 className="h-3.5 w-3.5" />
           <span>Signing</span>
         </span>
       );
     }
     return (
-      <span className="inline-flex h-7 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700">
+      <span className="inline-flex h-7 items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 text-[11px] font-bold text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300">
         <CheckCircle2 className="h-3.5 w-3.5" />
         <span>Assigned</span>
       </span>
@@ -1619,7 +1610,7 @@ export function UnifiedDocumentCard({
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 min-w-0">
           <h3 className="text-sm font-extrabold text-ink">{docLabel}</h3>
           {isCustom && (
-            <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700">
+            <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-700 dark:border-indigo-800/70 dark:bg-indigo-950/55 dark:text-indigo-300">
               Custom
             </span>
           )}
@@ -1722,7 +1713,7 @@ export function UnifiedDocumentCard({
                 {onDeleteCustomDoc ? (
                   confirmDeleteCustom ? (
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-rose-700">Hapus dokumen ini?</span>
+                      <span className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">Hapus dokumen ini?</span>
                       <button
                         type="button"
                         disabled={deletingCustomDoc}
@@ -1743,7 +1734,7 @@ export function UnifiedDocumentCard({
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteCustom(true)}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300 dark:hover:bg-rose-900/60 cursor-pointer"
                     >
                       <Trash2 className="h-3 w-3" />
                       <span>Hapus Dokumen</span>
@@ -1858,7 +1849,7 @@ export function UnifiedDocumentCard({
                         type="button"
                         disabled={withdrawingPic}
                         onClick={() => setConfirmWithdrawPic((v) => !v)}
-                        className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer disabled:opacity-50"
                         title={`Tarik diri dari tugas ${docLabel} agar bisa diambil rekan ${teamLabel} lain`}
                       >
                         <RotateCcw className="h-3 w-3" />
@@ -1871,7 +1862,7 @@ export function UnifiedDocumentCard({
                       {acceptedPics.map((pic) => (
                         <span
                           key={pic.user_id || pic.name}
-                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700"
+                          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300"
                         >
                           <CheckCircle2 className="h-3 w-3 shrink-0" />
                           <span>{pic.name}</span>
@@ -1947,15 +1938,15 @@ export function UnifiedDocumentCard({
                       </span>
                     </div>
                     {hasPendingNego ? (
-                      <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">
+                      <span className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/55 dark:text-amber-300">
                         Nego Diajukan
                       </span>
                     ) : negoStatus === "accepted" ? (
-                      <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                      <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300">
                         Disepakati
                       </span>
                     ) : negoStatus === "rejected" ? (
-                      <span className="shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                      <span className="shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300">
                         Nego Ditolak
                       </span>
                     ) : null}
@@ -2052,24 +2043,24 @@ export function UnifiedDocumentCard({
                           type="button"
                           disabled={negotiatingDeadline}
                           onClick={() => setShowCounterForm((v) => !v)}
-                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300 bg-surface px-3 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                          className="inline-flex h-8 items-center gap-1 rounded-xl border border-amber-300 bg-surface px-3 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100 dark:border-amber-700/70 dark:text-amber-300 dark:hover:bg-amber-950/55 disabled:opacity-50 cursor-pointer"
                         >
                           <RotateCcw className="h-3 w-3" />
                           <span>Tolak / Usul Balik</span>
                         </button>
                       </div>
                     ) : (
-                      <span className="text-[11px] font-semibold text-amber-700">
+                      <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                         Menunggu persetujuan PIC Sales
                       </span>
                     )}
                   </div>
 
                   {showCounterForm && canResolveDeadlineNego && (
-                    <div className="border-t border-amber-200/80 pt-2.5 space-y-2">
+                    <div className="border-t border-amber-200/80 dark:border-amber-800/60 pt-2.5 space-y-2">
                       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-amber-900">
+                          <label className="mb-1 block text-[11px] font-semibold text-amber-900 dark:text-amber-200">
                             Usul Tanggal Balik (Opsional)
                           </label>
                           <DatePicker
@@ -2080,7 +2071,7 @@ export function UnifiedDocumentCard({
                           />
                         </div>
                         <div>
-                          <label className="mb-1 block text-[11px] font-semibold text-amber-900">
+                          <label className="mb-1 block text-[11px] font-semibold text-amber-900 dark:text-amber-200">
                             Catatan PIC Sales
                           </label>
                           <input
@@ -2096,7 +2087,7 @@ export function UnifiedDocumentCard({
                         <button
                           type="button"
                           onClick={() => setShowCounterForm(false)}
-                          className="inline-flex h-7 items-center rounded-lg border border-amber-300 bg-surface px-2.5 text-[11px] font-semibold text-amber-900 cursor-pointer"
+                          className="inline-flex h-7 items-center rounded-lg border border-amber-300 bg-surface px-2.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-50 dark:border-amber-700/70 dark:text-amber-200 dark:hover:bg-amber-950/50 cursor-pointer"
                         >
                           Batal
                         </button>
@@ -2440,14 +2431,14 @@ export function UnifiedDocumentCard({
                 {pendingFiles.map((pf, idx) => (
                   <span
                     key={`${pf.name}-${pf.size}-${idx}`}
-                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:border-indigo-700/60 dark:bg-indigo-950/50 dark:text-indigo-200"
                   >
                     <FileText className="h-3 w-3 shrink-0" />
                     <span className="max-w-[160px] truncate">{pf.name}</span>
                     <button
                       type="button"
                       onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
-                      className="ml-0.5 text-indigo-500 hover:text-rose-600 cursor-pointer"
+                      className="ml-0.5 text-indigo-500 hover:text-rose-600 dark:text-indigo-300 dark:hover:text-rose-400 cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -2492,9 +2483,9 @@ export function UnifiedDocumentCard({
         <div className="border-t border-border/70 pt-3 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
             {!canSendToClient ? (
-              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
             ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             )}
             <span className="text-[11px] font-medium text-sub truncate">
               {canSendToClient ? `${docLabel} siap dikirim ke klien (Approval 2/2 lengkap)` : lockHint}
@@ -2508,7 +2499,7 @@ export function UnifiedDocumentCard({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={() => onSendDocument?.("whatsapp", safeUrl)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/45 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
               >
                 <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                 <span>Kirim WA</span>
@@ -2534,7 +2525,7 @@ export function UnifiedDocumentCard({
                     ? `Balas thread Gmail & lampirkan file ${docLabel}`
                     : `Kirim ${docLabel} via Email`
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-700/60 dark:bg-sky-950/45 dark:text-sky-300 dark:hover:bg-sky-950/70 cursor-pointer"
               >
                 {(linkedThread?.thread_id || preview.linkedThread?.thread_id) ? (
                   <Reply className="h-3.5 w-3.5 shrink-0" />
@@ -2563,7 +2554,7 @@ export function UnifiedDocumentCard({
         <div className="border-t border-border/70 pt-3.5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
-              <MessageSquare className="h-3.5 w-3.5 shrink-0 text-brand" />
+              <MessageCircle className="h-3.5 w-3.5 shrink-0 text-brand" />
               <span className="text-xs font-bold text-ink truncate">
                 Diskusi &amp; Review
               </span>

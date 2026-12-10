@@ -684,6 +684,31 @@ export function mergeTwoSnapshotsNonDestructive(primarySnap: any, secondarySnap:
         ? { ...(pRoot.sales_settings || {}), ...(sRoot.sales_settings || {}) }
         : { ...(sRoot.sales_settings || {}), ...(pRoot.sales_settings || {}) };
   }
+  if (sRoot.sales_pipeline_settings || pRoot.sales_pipeline_settings) {
+    const pPipeMap =
+      pRoot.sales_pipeline_settings && typeof pRoot.sales_pipeline_settings === "object"
+        ? pRoot.sales_pipeline_settings
+        : {};
+    const sPipeMap =
+      sRoot.sales_pipeline_settings && typeof sRoot.sales_pipeline_settings === "object"
+        ? sRoot.sales_pipeline_settings
+        : {};
+    const mergedPipeSettings: Record<string, any> = { ...pPipeMap };
+    for (const pid of new Set([...Object.keys(pPipeMap), ...Object.keys(sPipeMap)])) {
+      const pEntry = pPipeMap[pid];
+      const sEntry = sPipeMap[pid];
+      if (!pEntry) {
+        mergedPipeSettings[pid] = sEntry;
+      } else if (!sEntry) {
+        mergedPipeSettings[pid] = pEntry;
+      } else {
+        const pt = new Date(pEntry?.updated_at || 0).getTime() || 0;
+        const st = new Date(sEntry?.updated_at || 0).getTime() || 0;
+        mergedPipeSettings[pid] = st > pt ? { ...pEntry, ...sEntry } : { ...sEntry, ...pEntry };
+      }
+    }
+    pRoot.sales_pipeline_settings = mergedPipeSettings;
+  }
   pRoot.hr_candidates = mergeItemsById(
     pRoot.hr_candidates || [],
     sRoot.hr_candidates || []

@@ -59,7 +59,7 @@ export default defineConfig(() => {
           maximumFileSizeToCacheInBytes: 2 * 1024 * 1024,
           // Precache ONLY the lightweight static icons & app shell chunks; HTML navigation uses NetworkFirst so every new deploy renders latest UI immediately.
           globPatterns: ['manifest.webmanifest', 'favicon.ico', 'icon.svg', 'apple-touch-icon.png', 'pwa-*.png', 'assets/*.css', 'assets/index-*.js', 'assets/vendor-react-*.js', 'assets/rolldown-runtime-*.js'],
-          globIgnores: ['assets/aistudio/**', 'uploads/**', '**/vendor-pdf*', '**/html2canvas*', '**/vendor-charts*'],
+          globIgnores: ['assets/aistudio/**', 'uploads/**', '**/vendor-pdf*', '**/vendor-docs*', '**/vendor-firebase*', '**/html2canvas*', '**/vendor-charts*'],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
@@ -199,12 +199,6 @@ export default defineConfig(() => {
         '@radix-ui/react-switch',
         '@radix-ui/react-tabs',
         '@radix-ui/react-tooltip',
-        'jszip',
-        'mammoth',
-        'pdfjs-dist',
-        'xlsx',
-        'jspdf',
-        'jspdf-autotable',
       ],
     },
     resolve: {
@@ -223,6 +217,7 @@ export default defineConfig(() => {
           deps.filter(
             (dep) =>
               !dep.includes('vendor-pdf') &&
+              !dep.includes('vendor-docs') &&
               !dep.includes('vendor-charts') &&
               !dep.includes('vendor-firebase') &&
               !dep.includes('html2canvas')
@@ -248,6 +243,22 @@ export default defineConfig(() => {
             }
             if (id.includes('framer-motion') || id.includes('/node_modules/motion/')) {
               return 'vendor-motion';
+            }
+            if (id.includes('firebase') || id.includes('@firebase')) {
+              return 'vendor-firebase';
+            }
+            if (id.includes('recharts') || id.includes('d3-')) {
+              return 'vendor-charts';
+            }
+            if (
+              id.includes('jspdf') ||
+              id.includes('pdfjs-dist') ||
+              id.includes('html2canvas') ||
+              id.includes('xlsx') ||
+              id.includes('jszip') ||
+              id.includes('mammoth')
+            ) {
+              return 'vendor-docs';
             }
             if (id.includes('date-fns') || id.includes('dayjs') || id.includes('axios') || id.includes('dompurify')) {
               return 'vendor-utils';

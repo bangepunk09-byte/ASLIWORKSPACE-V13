@@ -4,7 +4,6 @@ import {
   UserCheck,
   Users,
   Briefcase,
-  Search,
   Plus,
   Download,
   FileSpreadsheet,
@@ -28,7 +27,7 @@ import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, fileUrl, invalidateApiGetCache } from "../../lib/api";
 import { openDocumentPreview } from "../../lib/docPreview";
-import { Avatar, ExpandWidthButton, PageHeader } from "../../components/common";
+import { Avatar, ExpandWidthButton, PageHeader, SearchBar } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../../components/ui/dialog";
@@ -707,7 +706,7 @@ export default function HRHub() {
           {moduleDisabled && me?.role === "super_admin" && (
             <button
               type="button"
-              onClick={() => navigate(withRoom("/settings?tab=access"))}
+              onClick={() => navigate(withRoom("/settings?tab=features"))}
               className="btn-ghost h-10 border px-5 text-xs font-bold"
             >
               {t("common_manage_modules_settings", "Kelola Modul di Pengaturan")}
@@ -1028,16 +1027,13 @@ export default function HRHub() {
         <div className="space-y-3">
           {/* Compact Filter Bar */}
           <div className="grid grid-cols-2 gap-2 lg:flex lg:flex-wrap lg:items-center">
-            <div className="relative col-span-2 lg:col-span-1 lg:flex-1 lg:min-w-[220px]">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
-              <input
-                value={empSearch}
-                onChange={(e) => setEmpSearch(e.target.value)}
-                placeholder={t("hr_emp_search_placeholder", "Cari nama, ID, email, jabatan, atau lokasi...")}
-                className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-xs text-ink outline-none focus:border-brand"
-                data-testid="hr-emp-search-input"
-              />
-            </div>
+            <SearchBar
+              value={empSearch}
+              onChange={setEmpSearch}
+              placeholder={t("hr_emp_search_placeholder", "Cari nama, ID, email, jabatan, atau lokasi...")}
+              className="col-span-2 lg:col-span-1 lg:flex-1 lg:min-w-[220px]"
+              data-testid="hr-emp-search-input"
+            />
             <AppSelect
               value={empDiv}
               onChange={(e) => setEmpDiv(e.target.value)}
@@ -1391,16 +1387,13 @@ export default function HRHub() {
 
           {/* Search & Division Filter */}
           <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2">
-            <div className="relative flex-1 sm:min-w-[220px]">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
-              <input
-                value={candSearch}
-                onChange={(e) => setCandSearch(e.target.value)}
-                placeholder={t("hr_cand_search_placeholder", "Cari nama kandidat, posisi, skill, atau email...")}
-                className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3 text-xs text-ink outline-none focus:border-brand"
-                data-testid="hr-cand-search-input"
-              />
-            </div>
+            <SearchBar
+              value={candSearch}
+              onChange={setCandSearch}
+              placeholder={t("hr_cand_search_placeholder", "Cari nama kandidat, posisi, skill, atau email...")}
+              className="flex-1 sm:min-w-[220px]"
+              data-testid="hr-cand-search-input"
+            />
             <AppSelect
               value={candDiv}
               onChange={(e) => setCandDiv(e.target.value)}

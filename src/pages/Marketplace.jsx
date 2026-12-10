@@ -3,7 +3,6 @@ import { useNavigate, useParams } from "react-router-dom";
 import {
   ShoppingBag,
   ShoppingCart,
-  Search,
   Plus,
   Heart,
   Star,
@@ -27,7 +26,7 @@ import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl } from "../lib/api";
 import { playSound } from "../lib/sound";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
-import { Avatar, PageHeader, ExpandWidthButton, renderFormattedCopy } from "../components/common";
+import { Avatar, PageHeader, ExpandWidthButton, SearchBar, renderFormattedCopy } from "../components/common";
 import {
   Select,
   SelectTrigger,
@@ -742,16 +741,14 @@ export default function Marketplace() {
 
           {/* Filter & Search Toolbar */}
           <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-            <div className="relative flex-1">
-              <Search size={16} className="absolute left-3.5 top-3 text-sub" />
-              <input
-                value={searchQ}
-                onChange={(e) => setSearchQ(e.target.value)}
-                placeholder={mc("search_placeholder", "Cari barang, makanan, preloved, atau nama rekan...")}
-                className="h-10 w-full rounded-xl border bg-surface pl-10 pr-3 text-sm outline-none focus:border-brand"
-                data-testid="marketplace-search-input"
-              />
-            </div>
+            <SearchBar
+              size="md"
+              value={searchQ}
+              onChange={setSearchQ}
+              placeholder={mc("search_placeholder", "Cari barang, makanan, preloved, atau nama rekan...")}
+              className="flex-1 rounded-xl"
+              data-testid="marketplace-search-input"
+            />
 
             <div className="flex items-center gap-2 shrink-0">
               <SlidersHorizontal size={15} className="text-sub hidden sm:block" />
@@ -849,7 +846,7 @@ export default function Marketplace() {
                                 e.stopPropagation();
                                 setDeletingItem(item);
                               }}
-                              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 dark:bg-slate-900/90 text-rose-600 shadow-xs hover:bg-rose-50 hover:scale-105 transition-all cursor-pointer"
+                              className="flex h-9 w-9 items-center justify-center rounded-full bg-white/90 dark:bg-slate-900/90 text-rose-600 dark:text-rose-400 shadow-xs hover:bg-rose-50 dark:hover:bg-rose-950/70 hover:scale-105 transition-all cursor-pointer"
                               aria-label={t("mkt_delete_product_btn", "Hapus produk")}
                               title={t("mkt_delete_product_btn", "Hapus produk")}
                               data-testid={`delete-card-btn-${item.id}`}
@@ -1166,7 +1163,7 @@ export default function Marketplace() {
                           <button
                             type="button"
                             onClick={() => handleOrderAction(ord.id, "reject_payment", t("mkt_seller_invalid_proof_note", "Bukti transfer belum valid"))}
-                            className="h-9 rounded-xl border px-3 text-xs font-bold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1 cursor-pointer"
+                            className="h-9 rounded-xl border px-3 text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 inline-flex items-center gap-1 cursor-pointer"
                           >
                             <XCircle size={14} /> {t("mkt_seller_reject_proof_btn", "Tolak Bukti")}
                           </button>
@@ -1280,7 +1277,7 @@ export default function Marketplace() {
                       <button
                         type="button"
                         onClick={() => setDeletingItem(item)}
-                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 cursor-pointer"
                         aria-label={t("mkt_delete_product_btn", "Hapus produk")}
                         title={t("mkt_delete_product_btn", "Hapus produk")}
                         data-testid={`seller-delete-btn-${item.id}`}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { X, MessageSquare, Send, Bell, ArrowRight, Clock, ShieldCheck, BadgeCheck } from "lucide-react";
+import { X, MessageCircle, Send, Bell, ArrowRight, Clock, ShieldCheck, BadgeCheck } from "lucide-react";
 import { toast } from "sonner";
 import { setTopQuickActionNotifActive } from "../lib/sonnerCompat";
 import { api, errMsg } from "../lib/api";
@@ -385,7 +385,7 @@ export default function TopNotificationPopup({ notif, onClose }) {
                   className="flex h-8 items-center gap-1.5 rounded-xl bg-surface2 px-3 text-xs font-semibold text-brand hover:bg-brand/10 transition-colors cursor-pointer"
                   data-testid="notif-quick-reply-toggle"
                 >
-                  <MessageSquare size={13} /> {tr("notif_popup_quick_reply", "Balas Chat Cepat")}
+                  <MessageCircle size={13} /> {tr("notif_popup_quick_reply", "Balas Chat Cepat")}
                 </button>
                 <button
                   onClick={() => {

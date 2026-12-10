@@ -888,7 +888,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                                 className="h-9 w-9 shrink-0 rounded-lg object-cover border"
                               />
                             ) : (
-                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-400">
                                 <FileText size={16} />
                               </span>
                             )}
@@ -901,7 +901,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                             <button
                               type="button"
                               onClick={() => removeReimbFile(f.id)}
-                              className="rounded-full p-0.5 text-sub hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer shrink-0"
+                              className="rounded-full p-0.5 text-sub hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 transition-colors cursor-pointer shrink-0"
                               title={tr("chat_appr_remove_attach", "Hapus lampiran")}
                             >
                               <X size={13} />
@@ -1000,7 +1000,7 @@ export default function CreateApprovalDialog({ open, onOpenChange, conv, onCreat
                         <button
                           type="button"
                           onClick={() => toggleApprover(uid)}
-                          className="rounded-full p-0.5 text-sub hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+                          className="rounded-full p-0.5 text-sub hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 transition-colors cursor-pointer"
                           title={tr("chat_appr_remove_approver_title", "Hapus dari daftar approver")}
                         >
                           <X size={12} />

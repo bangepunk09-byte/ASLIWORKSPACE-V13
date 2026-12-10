@@ -1157,7 +1157,7 @@ export default function Schedule() {
                 type="button"
                 onClick={handleConnectGoogleCalendar}
                 disabled={isLoggingIn}
-                className="gsi-material-button inline-flex h-10 w-full lg:w-auto shrink-0 items-center justify-center gap-2 rounded-full border bg-white px-4 text-sm font-semibold text-slate-800 shadow-xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                className="gsi-material-button inline-flex h-10 w-full lg:w-auto shrink-0 items-center justify-center gap-2 rounded-full border border-slate-200 dark:border-slate-600 bg-white px-4 text-sm font-semibold text-slate-800 shadow-xs hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
                 data-testid="connect-gcal-btn"
               >
                 <div className="gsi-material-button-state" />

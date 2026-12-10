@@ -1,28 +1,46 @@
 import { getActiveRoomSlug, roomStorageKey } from "./roomContext";
 
-export const SALES_OVERVIEW_CACHE_KEY = "asli_sales_overview_cache_v4";
-let SALES_OVERVIEW_SHARED_MEM = null;
+export const SALES_OVERVIEW_CACHE_KEY = "asli_sales_overview_cache_v5";
+const SALES_OVERVIEW_SHARED_MEM = new Map();
 
-function getSalesOverviewStorageKey(uid = null) {
-  const rid = getActiveRoomSlug();
-  const userScope = uid ? String(uid).trim() : "anon";
-  return roomStorageKey(`${SALES_OVERVIEW_CACHE_KEY}_${userScope}`, rid);
+function normalizePipelineKey(pipelineId = "default") {
+  const clean = String(pipelineId || "default").trim();
+  return clean || "default";
 }
 
-export function clearCachedSalesOverview(uid = null) {
-  SALES_OVERVIEW_SHARED_MEM = null;
+function getSalesOverviewStorageKey(uid = null, pipelineId = "default") {
+  const rid = getActiveRoomSlug();
+  const userScope = uid ? String(uid).trim() : "anon";
+  const pipeScope = normalizePipelineKey(pipelineId);
+  return roomStorageKey(`${SALES_OVERVIEW_CACHE_KEY}_${userScope}_${pipeScope}`, rid);
+}
+
+export function clearCachedSalesOverview(uid = null, pipelineId = null) {
+  const userScope = uid ? String(uid).trim() : null;
+  const pipeScope = pipelineId ? normalizePipelineKey(pipelineId) : null;
+  for (const key of Array.from(SALES_OVERVIEW_SHARED_MEM.keys())) {
+    const entry = SALES_OVERVIEW_SHARED_MEM.get(key);
+    if (!userScope || entry?.uid === userScope) {
+      if (!pipeScope || entry?.pipelineId === pipeScope) {
+        SALES_OVERVIEW_SHARED_MEM.delete(key);
+      }
+    }
+  }
   if (typeof localStorage === "undefined") return;
   try {
     localStorage.removeItem("asli_sales_overview_cache_v3");
-    if (uid) {
-      localStorage.removeItem(getSalesOverviewStorageKey(uid));
+    if (uid && pipeScope) {
+      localStorage.removeItem(getSalesOverviewStorageKey(uid, pipeScope));
       return;
     }
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
-      if (k && k.includes("asli_sales_overview_cache_")) {
-        keysToRemove.push(k);
+      if (!k) continue;
+      if (k.includes("asli_sales_overview_cache_")) {
+        if (!userScope || k.includes(`_${userScope}_`) || k.endsWith(`_${userScope}`)) {
+          keysToRemove.push(k);
+        }
       }
     }
     keysToRemove.forEach((k) => localStorage.removeItem(k));
@@ -31,23 +49,27 @@ export function clearCachedSalesOverview(uid = null) {
   }
 }
 
-export function readCachedSalesOverview(uid = null) {
+export function readCachedSalesOverview(uid = null, pipelineId = "default") {
   const rid = getActiveRoomSlug();
   const userScope = uid ? String(uid).trim() : "anon";
-  if (
-    SALES_OVERVIEW_SHARED_MEM &&
-    SALES_OVERVIEW_SHARED_MEM.room === rid &&
-    SALES_OVERVIEW_SHARED_MEM.uid === userScope
-  ) {
-    return SALES_OVERVIEW_SHARED_MEM.data;
+  const pipeScope = normalizePipelineKey(pipelineId);
+  const memKey = `${rid}::${userScope}::${pipeScope}`;
+  const mem = SALES_OVERVIEW_SHARED_MEM.get(memKey);
+  if (mem?.data) {
+    return mem.data;
   }
   try {
     localStorage.removeItem("asli_sales_overview_cache_v3");
-    const raw = localStorage.getItem(getSalesOverviewStorageKey(uid));
+    const raw = localStorage.getItem(getSalesOverviewStorageKey(uid, pipeScope));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && Array.isArray(parsed.deals)) {
-      SALES_OVERVIEW_SHARED_MEM = { room: rid, uid: userScope, data: parsed };
+      SALES_OVERVIEW_SHARED_MEM.set(memKey, {
+        room: rid,
+        uid: userScope,
+        pipelineId: pipeScope,
+        data: parsed,
+      });
       return parsed;
     }
   } catch {
@@ -56,19 +78,26 @@ export function readCachedSalesOverview(uid = null) {
   return null;
 }
 
-export function writeCachedSalesOverview(data, uid = null) {
+export function writeCachedSalesOverview(data, uid = null, pipelineId = null) {
   if (!data || !Array.isArray(data.deals)) return;
   const rid = getActiveRoomSlug();
   const userScope = uid ? String(uid).trim() : "anon";
-  SALES_OVERVIEW_SHARED_MEM = { room: rid, uid: userScope, data };
+  const pipeScope = normalizePipelineKey(pipelineId || data.active_pipeline_id || "default");
+  const memKey = `${rid}::${userScope}::${pipeScope}`;
+  SALES_OVERVIEW_SHARED_MEM.set(memKey, {
+    room: rid,
+    uid: userScope,
+    pipelineId: pipeScope,
+    data,
+  });
   try {
     localStorage.removeItem("asli_sales_overview_cache_v3");
-    localStorage.setItem(getSalesOverviewStorageKey(uid), JSON.stringify(data));
+    localStorage.setItem(getSalesOverviewStorageKey(uid, pipeScope), JSON.stringify(data));
   } catch {
     // ignore storage errors
   }
 }
 
-export function getInitialSalesOverview(uid = null) {
-  return readCachedSalesOverview(uid) || null;
+export function getInitialSalesOverview(uid = null, pipelineId = "default") {
+  return readCachedSalesOverview(uid, pipelineId) || null;
 }

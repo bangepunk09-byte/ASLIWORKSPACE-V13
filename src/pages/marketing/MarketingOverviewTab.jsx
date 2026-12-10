@@ -26,9 +26,12 @@ import {
   formatIdrCompact,
 } from "./marketingUtils";
 
-export default function MarketingOverviewTab({ data, onRefresh, onOpenSales }) {
+export default function MarketingOverviewTab({ data, salesPipelines = [], onRefresh, onOpenSales }) {
   const [chartMetric, setChartMetric] = useState("revenue_spend");
   const [leadQualityFilter, setLeadQualityFilter] = useState("all");
+  const [targetPipelineId, setTargetPipelineId] = useState(
+    () => (Array.isArray(salesPipelines) && salesPipelines[0]?.id) || "default"
+  );
   const [pushingLeadId, setPushingLeadId] = useState(null);
   const [showAddLead, setShowAddLead] = useState(false);
   const [leadForm, setLeadForm] = useState({
@@ -62,14 +65,27 @@ export default function MarketingOverviewTab({ data, onRefresh, onOpenSales }) {
     }
   };
 
+  const resolvedTargetPipelineId =
+    Array.isArray(salesPipelines) && salesPipelines.some((p) => p.id === targetPipelineId)
+      ? targetPipelineId
+      : salesPipelines?.[0]?.id || "default";
+
   const handlePushToSales = async (lead) => {
     setPushingLeadId(lead.id);
     try {
-      const res = await api.post(`/marketing/leads/${lead.id}/push-to-sales`, {});
+      const res = await api.post(`/marketing/leads/${lead.id}/push-to-sales`, {
+        pipeline_id: resolvedTargetPipelineId,
+      });
       if (res?.data?.already_pushed) {
         toast.info("Lead ini sudah terdaftar di Sales Pipeline");
       } else {
-        toast.success(`${lead.company_name} berhasil dikirim ke Sales Pipeline`);
+        const pipeName =
+          salesPipelines.find((p) => p.id === resolvedTargetPipelineId)?.name || "Sales Pipeline";
+        toast.success(
+          salesPipelines.length >= 2
+            ? `${lead.company_name} berhasil dikirim ke ${pipeName}`
+            : `${lead.company_name} berhasil dikirim ke Sales Pipeline`
+        );
       }
       onRefresh?.();
     } catch (err) {
@@ -206,7 +222,7 @@ export default function MarketingOverviewTab({ data, onRefresh, onOpenSales }) {
             <AppSelect
               value={chartMetric}
               onValueChange={setChartMetric}
-              className="w-48 h-9 text-xs"
+              className="w-52 h-9 text-xs shrink-0"
               options={[
                 { value: "revenue_spend", label: "Revenue vs Ad Spend" },
                 { value: "leads", label: "Pertumbuhan Leads" },
@@ -302,7 +318,8 @@ export default function MarketingOverviewTab({ data, onRefresh, onOpenSales }) {
 
           <div className="space-y-3">
             {funnel.map((step, idx) => {
-              const widthPct = Math.max(18, 100 - idx * 17);
+              const countNum = Number(step.count || 0);
+              const widthPct = countNum > 0 ? Math.max(14, 100 - idx * 17) : 0;
               return (
                 <div key={step.stage} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs">
@@ -374,6 +391,17 @@ export default function MarketingOverviewTab({ data, onRefresh, onOpenSales }) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {Array.isArray(salesPipelines) && salesPipelines.length >= 2 && (
+              <AppSelect
+                value={resolvedTargetPipelineId}
+                onValueChange={setTargetPipelineId}
+                className="w-44 h-9 text-xs"
+                options={salesPipelines.map((p) => ({
+                  value: p.id,
+                  label: `Tujuan: ${p.name}`,
+                }))}
+              />
+            )}
             <AppSelect
               value={leadQualityFilter}
               onValueChange={setLeadQualityFilter}
@@ -446,7 +474,7 @@ export default function MarketingOverviewTab({ data, onRefresh, onOpenSales }) {
                         {lead.linked_deal_id ? (
                           <button
                             type="button"
-                            onClick={onOpenSales}
+                            onClick={() => onOpenSales?.(lead.linked_deal_pipeline_id)}
                             className="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline whitespace-nowrap"
                           >
                             <CheckCircle2 size={13} />

@@ -115,7 +115,7 @@ export default function SmartLinkChip({
           type="button"
           onClick={commitRename}
           title={tr("common_smartlink_save_name", "Simpan nama")}
-          className="flex h-5 w-5 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+          className="flex h-5 w-5 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40 cursor-pointer"
         >
           <Check size={12} />
         </button>
@@ -182,7 +182,7 @@ export default function SmartLinkChip({
           }}
           title={tr("common_smartlink_remove_title", "Hapus link")}
           aria-label={tr("common_smartlink_remove_title", "Hapus link")}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-sub hover:bg-rose-50 hover:text-rose-600 transition-colors cursor-pointer"
+          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-sub hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-400 transition-colors cursor-pointer"
         >
           <X size={12} />
         </button>

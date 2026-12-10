@@ -5,9 +5,10 @@ const EXPAND_DURATION_MS = 240;
 
 export function readStoredWideLayout(storageKey) {
   try {
-    return localStorage.getItem(storageKey) === "1";
+    const v = localStorage.getItem(storageKey);
+    return v === null ? true : v === "1";
   } catch {
-    return false;
+    return true;
   }
 }
 

@@ -12,6 +12,7 @@ import { recordDeletedTaskIds } from "../../lib/persistentMirror";
 import { TaskCard } from "./Board";
 import { ItemPicker, ItemChip, getItemMeta, getItemTypesForDivision, itemStyle, getPendingAssigneeIdSet } from "./fields";
 import { getBoardAssigneeScope } from "./boardScope";
+import { resolveMode } from "../../lib/theme";
 
 const MONTH_OPTIONS = [
   ["01", "Januari"], ["02", "Februari"], ["03", "Maret"], ["04", "April"],
@@ -1125,6 +1126,7 @@ const ListView = memo(function ListView({
   archivedLoading = false
 }) {
   const { me, prefs, ws, statuses: wsStatuses, allStatuses, getStatusesForDivision, users, userMap, labels, labelMap, t } = useApp();
+  const isDarkMode = resolveMode(prefs?.theme?.mode) === "dark";
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const activeBoardForList = boards.find((b) => b.id === boardId);
   const statuses = Array.isArray(propStatuses) && propStatuses.length > 0
@@ -1644,13 +1646,22 @@ const ListView = memo(function ListView({
         {groups.map(([key, name, color, rows]) => {
           const lim = limit[key] || 200;
           const uniqueTaskIds = [...new Set(rows.map((r) => r.task.id))];
+          const headerBg =
+            isDarkMode && typeof color === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())
+              ? `${color.trim()}24`
+              : color;
           return (
             <section key={key} data-testid={`list-group-${key}`}>
               {name && (
-                <button type="button" onClick={() => setCollapsed({ ...collapsed, [key]: !collapsed[key] })} className="mb-2 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left cursor-pointer" style={{ background: color }}>
-                  {collapsed[key] ? <ChevronRight size={15} className="print:hidden" /> : <ChevronDown size={15} className="print:hidden" />}
+                <button
+                  type="button"
+                  onClick={() => setCollapsed({ ...collapsed, [key]: !collapsed[key] })}
+                  className="mb-2 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-[#20283B] dark:text-ink cursor-pointer"
+                  style={{ background: headerBg }}
+                >
+                  {collapsed[key] ? <ChevronRight size={15} className="print:hidden shrink-0" /> : <ChevronDown size={15} className="print:hidden shrink-0" />}
                   <span className="text-sm font-bold text-[#20283B] dark:text-ink">{name}</span>
-                  <span className="rounded-full bg-surface px-2 text-xs font-semibold">{rows.length}</span>
+                  <span className="rounded-full bg-surface px-2 text-xs font-semibold text-ink tabular-nums">{rows.length}</span>
                 </button>
               )}
               {!collapsed[key] && (

@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Search, Trash2, Users, Building2, FolderKanban } from "lucide-react";
+import { Trash2, Users, Building2, FolderKanban } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
-import { Avatar } from "../../components/common";
+import { Avatar, SearchBar } from "../../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 
@@ -214,16 +214,13 @@ export default function BoardDialog({ board, onClose, onSaved }) {
                 </div>
               )}
 
-              <div className="flex h-9 items-center gap-2 rounded-xl border bg-surface2 px-3">
-                <Search size={14} className="text-sub" />
-                <input
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  placeholder={t("board_search_member_ph", "Cari employee lintas divisi...")}
-                  className="flex-1 bg-transparent text-sm outline-none"
-                  data-testid="board-member-search"
-                />
-              </div>
+              <SearchBar
+                value={q}
+                onChange={setQ}
+                variant="subtle"
+                placeholder={t("board_search_member_ph", "Cari employee lintas divisi...")}
+                data-testid="board-member-search"
+              />
 
               <div className="mt-2 max-h-48 space-y-1 overflow-y-auto pr-1">
                 {list.map((u) => {

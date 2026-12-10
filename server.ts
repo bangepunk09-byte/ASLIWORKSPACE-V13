@@ -31,6 +31,7 @@ import {
   registerSalesPipelineRoutes,
   evaluateSalesPipelineReminders,
   canAccessSalesPipelineServer,
+  ensureSalesPipelines,
   buildSalesOverviewForUser,
   syncSalesDealOnTaskStatusChange,
   syncSalesDealOnTaskLinkChange,
@@ -51,7 +52,10 @@ import {
   evaluateSalesDailyTaskEveningSummaries,
   evaluateSalesDailyTaskWeeklyRecaps,
 } from './src/server/salesDailyTask.js';
-import { registerMarketingHubRoutes } from './src/server/marketingHub.js';
+import {
+  registerMarketingHubRoutes,
+  evaluateDailySocialAccountSync,
+} from './src/server/marketingHub.js';
 import {
   makeMeetingKey,
   extractCanonicalGcalId,
@@ -326,6 +330,14 @@ async function startServer() {
     const pub = saasRef.getPublicLoginBranding();
     for (const s of Object.keys(saasRef.roomsMeta)) {
       broadcastToRoom(s, { type: 'platform:branding', data: pub });
+    }
+  };
+
+  const broadcastPlatformCopywritingToRooms = (reset = false) => {
+    if (!saasRef) return;
+    const copyMap = saasRef.getPlatformCopywriting();
+    for (const s of Object.keys(saasRef.roomsMeta)) {
+      broadcastToRoom(s, { type: 'platform:copywriting', data: copyMap, reset });
     }
   };
 
@@ -647,7 +659,12 @@ async function startServer() {
       tagline: "Enterprise Collaboration & Management",
       logo_file_id: "default_workspace_logo",
       login_image_file_id: "default_login_bg",
-      theme: { primary: "#2F7DE1", mode: "light" },
+      theme: {
+        primary: "#2F7DE1",
+        mode: "light",
+        light: { chatBubbleMine: "#0B7F52", chatBubbleOther: "#FFFFFF" },
+        dark: { chatBubbleMine: "#0B7F52", chatBubbleOther: "#132E25" },
+      },
       task_statuses: ["todo", "in_progress", "in_review", "done"],
       division_task_statuses: {
         Legal: [
@@ -3951,7 +3968,7 @@ async function startServer() {
     if (user.role === "super_admin") return true;
     const taskBoard = t.board_id ? db.boards?.find((b: any) => b.id === t.board_id) : null;
     if (isProtectedSalesPipelineBoard(taskBoard)) {
-      return canAccessSalesPipelineServer(user);
+      return canAccessSalesPipelineServer(user, db);
     }
     if (user.role === "workspace_admin") return true;
 
@@ -4397,6 +4414,7 @@ async function startServer() {
     "company",
     "can_access_hr",
     "can_access_sales",
+    "can_access_marketing",
     "sales_team_role",
     "can_access_archives",
     "personal_setup_pending",
@@ -5245,6 +5263,7 @@ async function startServer() {
       "sales_daily_tasks",
       "sales_daily_weekly_recaps",
       "sales_settings",
+      "sales_pipeline_settings",
       "deleted_user_ids",
       "deleted_user_emails",
       "deleted_task_ids",
@@ -7577,6 +7596,7 @@ async function startServer() {
         is_demo: false,
         can_access_hr: false,
         can_access_sales: false,
+        can_access_marketing: false,
         avatar: defaultAvatar,
         picture: defaultAvatar
       };
@@ -7912,6 +7932,7 @@ async function startServer() {
           status: isAutoApproveEligible ? "active" : "pending",
           can_access_hr: isSuperAdminEmail,
           can_access_sales: isSuperAdminEmail,
+          can_access_marketing: isSuperAdminEmail,
           avatar: avatarUrl,
           picture: avatarUrl
         };
@@ -9706,6 +9727,7 @@ async function startServer() {
       "manager_id",
       "can_access_hr",
       "can_access_sales",
+      "can_access_marketing",
       "sales_team_role",
       "can_access_archives",
     ]);
@@ -9752,12 +9774,12 @@ async function startServer() {
     if (
       reqUser.role !== "super_admin" &&
       reqUser.role !== "workspace_admin" &&
-      ["can_access_hr", "can_access_sales", "sales_team_role", "can_access_archives"].some(
+      ["can_access_hr", "can_access_sales", "can_access_marketing", "sales_team_role", "can_access_archives"].some(
         (f) => safeBody[f] !== undefined
       )
     ) {
       return res.status(403).json({
-        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengatur akses fitur khusus (HR & Sales Pipeline).",
+        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengatur akses fitur khusus (HR, Sales Pipeline & Marketing Hub).",
       });
     }
     if (safeBody.status !== undefined && user.role === "super_admin" && reqUser.role !== "super_admin") {
@@ -9772,6 +9794,17 @@ async function startServer() {
     if (safeBody.division && !safeBody.department) safeBody.department = safeBody.division;
     const wasVerifiedBefore = computeProfileCompletion(user).isVerified;
     Object.assign(user, safeBody);
+    let salesPipelinesChanged = false;
+    if (safeBody.can_access_sales === false && Array.isArray(db.workspace?.sales_pipelines)) {
+      const targetUid = String(user.user_id);
+      for (const pipe of db.workspace.sales_pipelines) {
+        if (pipe && Array.isArray(pipe.member_ids) && pipe.member_ids.includes(targetUid)) {
+          pipe.member_ids = pipe.member_ids.filter((id: string) => id !== targetUid);
+          pipe.updated_at = new Date().toISOString();
+          salesPipelinesChanged = true;
+        }
+      }
+    }
     user.updated_at = new Date().toISOString();
     syncUserOrgAndDepartment(user, safeBody);
     try {
@@ -9799,6 +9832,10 @@ async function startServer() {
     broadcast({ type: "groups:changed" });
     broadcast({ type: "conversations:changed" });
     broadcast({ type: "hr:changed", user_id: user.user_id });
+    if (salesPipelinesChanged) {
+      broadcast({ type: "workspace:changed", workspace: db.workspace });
+      broadcast({ type: "sales:changed" });
+    }
     res.json(safeUpdatedAdminUser);
   });
 
@@ -10018,6 +10055,7 @@ async function startServer() {
       verified_at: _igVerAt,
       can_access_hr: _igHr,
       can_access_sales: _igSales,
+      can_access_marketing: _igMarketing,
       sales_team_role: _igSalesRole,
       can_access_archives: _igArch,
       can_approve: _igAppr,
@@ -13832,7 +13870,7 @@ async function startServer() {
         : (db.boards || []).find((b: any) => b && (b.project_id === p.id || (p.board_id && b.id === p.board_id)));
     const isSalesPrj = isProtectedSalesPipelineProject(p) || isProtectedSalesPipelineBoard(board);
     if (isSalesPrj) {
-      return canAccessSalesPipelineServer(user);
+      return canAccessSalesPipelineServer(user, db);
     }
     const uid = String(user.user_id);
     if (String(p.owner_id || "") === uid) return true;
@@ -14061,7 +14099,7 @@ async function startServer() {
     const userDept = String(user.department || "").trim().toLowerCase();
     const isSuper = user.role === "super_admin" || user.role === "workspace_admin";
     const isAdminOrMgr = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(user.role);
-    const hasSalesFeature = canAccessSalesPipelineServer(user);
+    const hasSalesFeature = canAccessSalesPipelineServer(user, db);
 
     const enriched = (db.boards || []).map((b: any) => {
       const boardDept = String(b.department || "").trim().toLowerCase();
@@ -18709,14 +18747,15 @@ async function startServer() {
 
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const rev = Number(db.revision || 0);
-    const etag = `W/"boot-${activeSlug}-${stage}-${uid}-${rev}"`;
+    const pRev = Number(saas.platformRevision || 1);
+    const etag = `W/"boot-${activeSlug}-${stage}-${uid}-${rev}-p${pRev}"`;
     res.setHeader("ETag", etag);
     res.setHeader("Cache-Control", "private, no-cache");
     if (req.headers["if-none-match"] === etag) {
       return res.status(304).end();
     }
 
-    const cacheKey = `${activeSlug}:${rev}:${stage}:${uid}:${reqUser.role || ""}:${reqUser.department || ""}`;
+    const cacheKey = `${activeSlug}:${rev}:p${pRev}:${stage}:${uid}:${reqUser.role || ""}:${reqUser.department || ""}`;
     const cachedJson = bootstrapResponseCache.get(cacheKey);
     if (cachedJson) {
       res.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -18811,7 +18850,8 @@ async function startServer() {
     const userDept = String(reqUser.department || "").trim().toLowerCase();
     const isSuper = reqUser.role === "super_admin" || reqUser.role === "workspace_admin";
     const isManagerOrAdmin = ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(reqUser.role);
-    const hasSalesFeature = canAccessSalesPipelineServer(reqUser);
+    ensureSalesPipelines(db);
+    const hasSalesFeature = canAccessSalesPipelineServer(reqUser, db);
     const enrichedBoards = (db.boards || []).map((b: any) => {
       const boardDept = String(b.department || "").trim().toLowerCase();
       const scopeInfo = getBoardAllowedMemberIds(b);
@@ -18892,6 +18932,7 @@ async function startServer() {
           maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
           ads: saas.getActiveAdsForRoom(activeSlug),
           login_branding: saas.getPublicLoginBranding(),
+          copywriting: saas.getPlatformCopywriting(),
         },
       };
     } else {
@@ -18992,6 +19033,7 @@ async function startServer() {
             maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
             ads: saas.getActiveAdsForRoom(activeSlug),
             login_branding: saas.getPublicLoginBranding(),
+            copywriting: saas.getPlatformCopywriting(),
           },
           ...adminPayload,
         };
@@ -23345,6 +23387,7 @@ async function startServer() {
   app.get("/api/workspace", (req, res) => {
     ensureWorkspaceCheckpointTemplates();
     ensureLegalDivisionStatuses(db.workspace);
+    ensureSalesPipelines(db);
     res.json(db.workspace);
   });
 
@@ -23358,6 +23401,7 @@ async function startServer() {
       req.body?.marketplace_config !== undefined ||
       req.body?.hr_enabled !== undefined ||
       req.body?.sales_enabled !== undefined ||
+      req.body?.marketing_enabled !== undefined ||
       req.body?.notification_sound_config !== undefined ||
       req.body?.sidebar_order !== undefined;
     if (touchesSuperAdminOnly && reqUser.role !== "super_admin") {
@@ -23400,38 +23444,36 @@ async function startServer() {
         detail: "Icon browser (favicon) bersifat global platform dan hanya dapat diatur oleh Superpower Admin di Platform Owner Console.",
       });
     }
-
-    const currentIdentityName = String(db.workspace?.brand_name || db.workspace?.name || "ASLI").trim();
-    const hasIdentityNameInput = req.body?.brand_name !== undefined || req.body?.name !== undefined;
-    const requestedIdentityName = hasIdentityNameInput
-      ? String(req.body?.brand_name ?? req.body?.name ?? "").trim().slice(0, 80)
-      : undefined;
-    if (hasIdentityNameInput && !requestedIdentityName) {
-      return res.status(400).json({ detail: "Nama workspace tidak boleh kosong." });
-    }
     if (
-      requestedIdentityName !== undefined &&
-      requestedIdentityName !== currentIdentityName &&
-      reqUser.role !== "super_admin"
+      req.body?.logo_file_id !== undefined ||
+      req.body?.login_image_file_id !== undefined ||
+      req.body?.brand_name !== undefined ||
+      req.body?.name !== undefined ||
+      req.body?.tagline !== undefined ||
+      req.body?.description !== undefined
     ) {
       return res.status(403).json({
-        detail: "Hanya Super Admin yang dapat mengubah nama identitas workspace.",
+        detail: "Pengaturan Identitas & Branding Workspace hanya dapat diubah oleh pengelola platform melalui Platform Owner Console.",
       });
     }
 
+    const currentIdentityName = String(db.workspace?.brand_name || db.workspace?.name || "ASLI").trim();
     const oldMarketplaceEnabled = db.workspace?.marketplace_enabled !== false;
     const oldHrEnabled = db.workspace?.hr_enabled !== false;
     const oldSalesEnabled = db.workspace?.sales_enabled !== false;
+    const oldMarketingEnabled = db.workspace?.marketing_enabled !== false;
     const oldDivisions = Array.isArray(db.workspace.divisions) ? [...db.workspace.divisions] : [];
     const nextPayload = { ...req.body };
     delete nextPayload.platform_handle;
     delete nextPayload.app_name;
     delete nextPayload.app_handle;
     delete nextPayload.favicon_file_id;
-    if (requestedIdentityName !== undefined) {
-      nextPayload.name = requestedIdentityName;
-      nextPayload.brand_name = requestedIdentityName;
-    }
+    delete nextPayload.logo_file_id;
+    delete nextPayload.login_image_file_id;
+    delete nextPayload.brand_name;
+    delete nextPayload.name;
+    delete nextPayload.tagline;
+    delete nextPayload.description;
     if (nextPayload.allowed_domains !== undefined) {
       const rawDomList = Array.isArray(nextPayload.allowed_domains)
         ? nextPayload.allowed_domains
@@ -23459,6 +23501,9 @@ async function startServer() {
     }
     if (nextPayload.sales_enabled !== undefined) {
       nextPayload.sales_enabled = Boolean(nextPayload.sales_enabled);
+    }
+    if (nextPayload.marketing_enabled !== undefined) {
+      nextPayload.marketing_enabled = Boolean(nextPayload.marketing_enabled);
     }
     if (nextPayload.onboarding_setup_completed !== undefined) {
       nextPayload.onboarding_setup_completed = Boolean(nextPayload.onboarding_setup_completed);
@@ -23540,6 +23585,18 @@ async function startServer() {
         action: nextPayload.sales_enabled
           ? "mengaktifkan modul Sales Pipeline"
           : "menonaktifkan modul Sales Pipeline",
+        created_at: new Date().toISOString(),
+      });
+    }
+    if (nextPayload.marketing_enabled !== undefined && nextPayload.marketing_enabled !== oldMarketingEnabled && reqUser) {
+      db.audit_logs = db.audit_logs || [];
+      db.audit_logs.unshift({
+        id: `log_mkt_hub_mod_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Super Admin",
+        action: nextPayload.marketing_enabled
+          ? "mengaktifkan modul Marketing Hub"
+          : "menonaktifkan modul Marketing Hub",
         created_at: new Date().toISOString(),
       });
     }
@@ -24221,6 +24278,39 @@ async function startServer() {
   setTimeout(runDailyMorningTaskBriefingSweep, 12000);
   setInterval(runDailyMorningTaskBriefingSweep, 30000);
 
+  // Automatic 24-hour public social media analytics sync across workspace rooms
+  const runMarketingDailySocialSyncSweep = async () => {
+    const slugs = Array.from(
+      new Set([DEFAULT_ROOM_SLUG, ...Object.keys(saas?.roomsMeta || {})])
+    );
+    for (const slug of slugs) {
+      try {
+        const roomDb = saas.getRoomDb(slug);
+        if (!roomDb) continue;
+        await roomAls.run({ slug, db: roomDb }, async () => {
+          const res = await evaluateDailySocialAccountSync({
+            db: roomDb,
+            saveDbToFile,
+            broadcast,
+          });
+          if (res.synced > 0) {
+            console.log(
+              `[Marketing Social Daily Sync] Room "${slug}": ${res.synced} akun diperbarui otomatis`
+            );
+          }
+        });
+      } catch (err) {
+        console.warn(`[Marketing Social Daily Sync] Gagal evaluasi room "${slug}":`, err);
+      }
+    }
+  };
+  setTimeout(() => {
+    void runMarketingDailySocialSyncSweep();
+  }, 45000);
+  setInterval(() => {
+    void runMarketingDailySocialSyncSweep();
+  }, 30 * 60 * 1000);
+
   app.get("/api/item-types", (req, res) => {
     const deptKey = String(req.query?.department || "").trim().toLowerCase();
     const byDiv = db.workspace.item_types_by_division && typeof db.workspace.item_types_by_division === "object"
@@ -24396,7 +24486,10 @@ async function startServer() {
       divisions: Array.isArray(db.workspace.divisions)
         ? db.workspace.divisions
         : (activeSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []),
-      custom_copywriting: db.workspace.custom_copywriting || {},
+      custom_copywriting: {
+        ...(db.workspace.custom_copywriting || {}),
+        ...saas.getPlatformCopywriting(),
+      },
       allowed_domains: getNormalizedAllowedDomains(),
       auto_join_domain: db.workspace?.auto_join_domain !== false,
       require_approval: db.workspace?.require_approval !== false,
@@ -26190,8 +26283,16 @@ async function startServer() {
       30 * 60 * 1000,
       cleanEmail
     );
+    const coldStartEmpty = Boolean(
+      serverBootedFreshSeed &&
+        isDatabaseInEmptySeedState() &&
+        Object.keys(saas.roomsMeta).length <= 1
+    );
 
     let enteredSession: Record<string, any> | null = null;
+    let onboardingPayload: Record<string, any> | null = null;
+    let entryBlocked: { status: string; detail: string; http_status: number } | null = null;
+
     if (auto_enter && rooms.length > 0) {
       const boundRoom = rooms[0];
       const requestedSlug = target_room_slug ? slugifyRoom(target_room_slug) : "";
@@ -26202,19 +26303,57 @@ async function startServer() {
           if (!Array.isArray(roomDb.users)) roomDb.users = [];
           const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
           const user = roomDb.users.find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
+          if (user && !wasExplicitlyDeleted && (user.status === "inactive" || user.status === "rejected")) {
+            entryBlocked = {
+              status: "inactive",
+              detail: "Akun Anda dinonaktifkan atau ditolak di workspace ini.",
+              http_status: 403,
+            };
+            return;
+          }
+          const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
+            ? roomDb.workspace.divisions
+            : (boundRoom.slug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
+          const invitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
+            (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+          );
+          const emailDomain = cleanEmail.split("@")[1] || "";
+          const isAsliDomain = boundRoom.slug === DEFAULT_ROOM_SLUG && emailDomain === "asliri.id";
+          const allowedDomains = Array.isArray(roomDb.workspace?.allowed_domains) ? roomDb.workspace.allowed_domains : [];
+          const canAutoJoinDomain =
+            isAsliDomain ||
+            (roomDb.workspace?.auto_join_domain !== false &&
+              Boolean(emailDomain) &&
+              allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === emailDomain));
+          const isRoomOwner =
+            !wasExplicitlyDeleted && String(meta.owner_email || "").toLowerCase().trim() === cleanEmail;
+          const isDefaultSuperAdmin =
+            boundRoom.slug === DEFAULT_ROOM_SLUG &&
+            ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
+
           const hasExistingProfileData = Boolean(
             user &&
               !wasExplicitlyDeleted &&
               String(user.name || "").trim() &&
-              String(user.department || "").trim() &&
+              (String(user.department || "").trim() || roomDivisions.length === 0 || isRoomOwner || user.role === "super_admin") &&
               user.onboarding_completed !== false &&
               user.status === "active"
           );
+          const isAutoApproveEligible = Boolean(
+            hasExistingProfileData || isAsliDomain || canAutoJoinDomain || invitation || isRoomOwner || isDefaultSuperAdmin
+          );
+
+          if (user && !wasExplicitlyDeleted && user.status === "pending" && !isAutoApproveEligible) {
+            entryBlocked = {
+              status: "pending",
+              detail: "Data diri Anda sudah dikirim dan sedang menunggu approval Super Admin room. Anda dapat masuk setelah disetujui.",
+              http_status: 403,
+            };
+            return;
+          }
+
           if (hasExistingProfileData && user) {
             let userMutated = false;
-            const isDefaultSuperAdmin =
-              boundRoom.slug === DEFAULT_ROOM_SLUG &&
-              ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
             if (isDefaultSuperAdmin && user.role !== "super_admin") {
               user.role = "super_admin";
               userMutated = true;
@@ -26247,6 +26386,37 @@ async function startServer() {
               workspace: roomDb.workspace,
               prefs: roomDb.prefs?.[user.user_id] || { theme_mode: "light" },
             };
+          } else {
+            const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
+            const sanitizeTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
+              ? ""
+              : existingTitle;
+            const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
+            const sanitizeName = existingName && existingName !== "Super Admin" ? existingName : "";
+            onboardingPayload = {
+              status: "needs_onboarding",
+              requires_profile_data: true,
+              was_removed: wasExplicitlyDeleted,
+              auto_approve_eligible: isAutoApproveEligible,
+              flow: "enter",
+              room: {
+                slug: boundRoom.slug,
+                name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
+                brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.brand_name || meta.name),
+                platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || meta.platform_handle),
+                divisions: roomDivisions,
+              },
+              google_profile: {
+                email: cleanEmail,
+                name: sanitizeName || cleanName,
+                picture: (wasExplicitlyDeleted ? cleanPic : user?.avatar || cleanPic) || "",
+                department: wasExplicitlyDeleted ? "" : (user?.department || ""),
+                job_title: sanitizeTitle,
+                phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
+                work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
+                bio: wasExplicitlyDeleted ? "" : (user?.bio || ""),
+              },
+            };
           }
         });
       }
@@ -26259,8 +26429,11 @@ async function startServer() {
       verified_oauth: Boolean(verifiedFirebase),
       rooms,
       is_platform_owner: isPlatformOwner,
+      cold_start_empty: coldStartEmpty,
       lookup_token: lookupToken,
       entered_session: enteredSession,
+      onboarding_payload: onboardingPayload,
+      entry_blocked: entryBlocked,
     });
   });
 
@@ -26581,6 +26754,7 @@ async function startServer() {
           status: isAutoApproveEligible ? "active" : "pending",
           can_access_hr: isRoomOwner || isDefaultSuperAdmin,
           can_access_sales: isRoomOwner || isDefaultSuperAdmin,
+          can_access_marketing: isRoomOwner || isDefaultSuperAdmin,
           avatar: resolvedPic,
           picture: resolvedPic,
         };
@@ -26944,6 +27118,7 @@ async function startServer() {
           status: isAutoApproveEligible ? "active" : "pending",
           can_access_hr: isRoomOwner || isDefaultSuperAdmin,
           can_access_sales: isRoomOwner || isDefaultSuperAdmin,
+          can_access_marketing: isRoomOwner || isDefaultSuperAdmin,
           avatar: resolvedPic,
           picture: resolvedPic,
         };
@@ -27743,6 +27918,72 @@ async function startServer() {
     res.json(details);
   });
 
+  app.post("/api/platform-owner/rooms/:slug/branding-upload", uploadSingleFile, async (req: any, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const cleanSlug = slugifyRoom(req.params.slug);
+    const meta = saas.roomsMeta[cleanSlug];
+    if (!meta) return res.status(404).json({ detail: "Room tidak ditemukan." });
+    if (!req.file || !req.file.buffer) {
+      return res.status(400).json({ detail: "Pilih file gambar (PNG, JPG, WebP, AVIF, atau GIF)." });
+    }
+    const slotRaw = String(req.query?.slot || req.body?.slot || "logo").toLowerCase();
+    const slot = slotRaw === "login_image" ? "login_image" : "logo";
+    const mime = String(req.file.mimetype || "").toLowerCase();
+    const ext = ALLOWED_BRANDING_IMAGE_MIME[mime];
+    if (!ext || mime.includes("icon")) {
+      return res.status(400).json({ detail: "Format tidak didukung. Gunakan PNG, JPG, WebP, AVIF, atau GIF." });
+    }
+    if (req.file.size > 5 * 1024 * 1024) {
+      return res.status(400).json({ detail: "Ukuran file branding maksimal 5 MB." });
+    }
+
+    const prefix = slot === "login_image" ? "brand_roomlogin" : "brand_roomlogo";
+    const fileId = `${prefix}_${Date.now()}_${crypto.randomBytes(5).toString("hex")}`;
+    const filename = `${fileId}${ext}`;
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    const diskPath = path.resolve(uploadsRoot, filename);
+    if (!diskPath.startsWith(uploadsRoot + path.sep)) {
+      return res.status(400).json({ detail: "Nama file tidak valid." });
+    }
+    if (!fs.existsSync(uploadsRoot)) {
+      fs.mkdirSync(uploadsRoot, { recursive: true });
+    }
+    putHotFileCache(fileId, req.file.buffer, mime, filename);
+    try {
+      await fs.promises.writeFile(diskPath, req.file.buffer);
+    } catch (e) {
+      console.warn("[RoomBranding] Failed to write uploaded room branding image to disk:", e);
+    }
+    void saveUploadedFileToPostgres({
+      id: fileId,
+      filename,
+      originalName: String(req.file.originalname || filename).slice(0, 140),
+      mimetype: mime,
+      sizeBytes: req.file.size,
+      buffer: req.file.buffer,
+    }).catch((e) => {
+      console.warn("[RoomBranding] Failed to persist room branding image to PostgreSQL:", e);
+    });
+
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: slot === "login_image" ? "UPLOAD_ROOM_LOGIN_IMAGE" : "UPLOAD_ROOM_LOGO",
+      category: "room",
+      target: `/w/${cleanSlug}`,
+      detail: `Mengunggah ${slot === "login_image" ? "gambar halaman login" : "logo workspace"} untuk /w/${cleanSlug} (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
+    });
+    saas.savePlatformState();
+
+    res.json({
+      id: fileId,
+      slot,
+      url: slot === "login_image" ? `/api/public/login-image/${fileId}` : `/api/public/logo/${fileId}`,
+      name: String(req.file.originalname || filename).slice(0, 140),
+      content_type: mime,
+    });
+  });
+
   app.patch("/api/platform-owner/rooms/:slug", (req, res) => {
     const owner = saas.verifyOwnerToken(req);
     if (!owner) return res.status(401).json({ detail: "Unauthorized" });
@@ -27755,6 +27996,13 @@ async function startServer() {
       plan_id,
       custom_domain,
       platform_handle,
+      brand_name,
+      name,
+      tagline,
+      description,
+      org_levels,
+      logo_file_id,
+      login_image_file_id,
       regenerate_invite,
       max_members_override,
       storage_mb_override,
@@ -27780,6 +28028,85 @@ async function startServer() {
       if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
       roomDb.workspace.platform_handle = validatedHandle.handle;
       changes.push(`platform_handle=${validatedHandle.handle}`);
+    }
+
+    if (brand_name !== undefined || name !== undefined) {
+      const nextBrandName = String(brand_name ?? name ?? "").trim().slice(0, 80);
+      if (!nextBrandName) {
+        return res.status(400).json({ detail: "Nama workspace tidak boleh kosong." });
+      }
+      meta.name = nextBrandName;
+      meta.brand_name = nextBrandName;
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      roomDb.workspace.name = nextBrandName;
+      roomDb.workspace.brand_name = nextBrandName;
+      syncWorkspaceIdentityRecord(
+        roomDb.workspace,
+        nextBrandName,
+        meta.platform_handle || roomDb.workspace.platform_handle || "@aslispace"
+      );
+      changes.push(`brand_name=${nextBrandName}`);
+    }
+
+    if (tagline !== undefined) {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      roomDb.workspace.tagline = String(tagline || "").trim().slice(0, 160);
+      changes.push("tagline");
+    }
+
+    if (description !== undefined) {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      roomDb.workspace.description = String(description || "").trim().slice(0, 500);
+      changes.push("description");
+    }
+
+    if (org_levels !== undefined) {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      const rawLevels = Array.isArray(org_levels)
+        ? org_levels
+        : String(org_levels || "").split(",");
+      roomDb.workspace.org_levels = Array.from(
+        new Set(
+          rawLevels
+            .map((lv: any) => String(lv || "").trim().slice(0, 40))
+            .filter(Boolean)
+        )
+      ).slice(0, 20);
+      changes.push("org_levels");
+    }
+
+    if (logo_file_id !== undefined) {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      if (logo_file_id === null || logo_file_id === "") {
+        roomDb.workspace.logo_file_id = null;
+        (meta as any).logo_file_id = null;
+        changes.push("logo_file_id=default");
+      } else {
+        const cleanLogoId = extractLocalFileId(logo_file_id) || String(logo_file_id || "").trim();
+        if (!/^[a-zA-Z0-9._-]{3,120}$/.test(cleanLogoId)) {
+          return res.status(400).json({ detail: "ID logo workspace tidak valid." });
+        }
+        roomDb.workspace.logo_file_id = cleanLogoId;
+        (meta as any).logo_file_id = cleanLogoId;
+        changes.push(`logo_file_id=${cleanLogoId}`);
+      }
+    }
+
+    if (login_image_file_id !== undefined) {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      if (login_image_file_id === null || login_image_file_id === "") {
+        roomDb.workspace.login_image_file_id = null;
+        (meta as any).login_image_file_id = null;
+        changes.push("login_image_file_id=default");
+      } else {
+        const cleanLoginImgId = extractLocalFileId(login_image_file_id) || String(login_image_file_id || "").trim();
+        if (!/^[a-zA-Z0-9._-]{3,120}$/.test(cleanLoginImgId)) {
+          return res.status(400).json({ detail: "ID gambar halaman login tidak valid." });
+        }
+        roomDb.workspace.login_image_file_id = cleanLoginImgId;
+        (meta as any).login_image_file_id = cleanLoginImgId;
+        changes.push(`login_image_file_id=${cleanLoginImgId}`);
+      }
     }
 
     if (status === "active" || status === "suspended") {
@@ -27819,6 +28146,10 @@ async function startServer() {
       if (typeof modules.sales_enabled === "boolean") {
         roomDb.workspace.sales_enabled = modules.sales_enabled;
         changes.push(`sales=${modules.sales_enabled}`);
+      }
+      if (typeof modules.marketing_enabled === "boolean") {
+        roomDb.workspace.marketing_enabled = modules.marketing_enabled;
+        changes.push(`marketing=${modules.marketing_enabled}`);
       }
       if (typeof modules.hr_enabled === "boolean") {
         roomDb.workspace.hr_enabled = modules.hr_enabled;
@@ -28652,6 +28983,148 @@ async function startServer() {
     broadcastPlatformBrandingToRooms();
 
     res.json({ login_branding: saas.loginBranding });
+  });
+
+  const MARKETPLACE_COPY_FIELDS = [
+    "banner_kicker",
+    "banner_title",
+    "banner_subtitle",
+    "banner_promo_prefix",
+    "banner_promo_code",
+    "banner_promo_text",
+    "cart_btn_label",
+    "sell_btn_label",
+    "tab_explore_label",
+    "tab_orders_label",
+    "tab_seller_label",
+    "tab_wishlist_label",
+    "search_placeholder",
+    "add_to_cart_label",
+    "sold_out_label",
+    "seller_kpi_products_label",
+    "seller_kpi_pending_label",
+    "seller_kpi_revenue_label",
+    "seller_incoming_title",
+    "seller_catalog_title",
+    "seller_add_product_btn",
+    "cart_drawer_title",
+    "cart_checkout_btn",
+    "empty_explore_title",
+    "empty_explore_subtitle",
+    "empty_wishlist_title",
+    "empty_orders_title",
+    "empty_orders_subtitle",
+    "empty_orders_cta",
+    "seller_incoming_empty",
+    "seller_catalog_empty_title",
+    "seller_catalog_empty_subtitle",
+    "cart_empty_title",
+    "cart_empty_subtitle",
+    "disabled_title",
+    "disabled_subtitle",
+  ];
+
+  const syncCopywritingAcrossAllRooms = (copyMap: Record<string, string>, isReset: boolean) => {
+    const slugs = Array.from(new Set([DEFAULT_ROOM_SLUG, ...Object.keys(saas.roomsMeta || {})]));
+    for (const slug of slugs) {
+      const rdb = saas.getRoomDb(slug);
+      if (!rdb || typeof rdb !== "object") continue;
+      if (!rdb.workspace || typeof rdb.workspace !== "object") rdb.workspace = {};
+      rdb.workspace.custom_copywriting = {};
+      if (rdb.prefs && typeof rdb.prefs === "object") {
+        for (const uid of Object.keys(rdb.prefs)) {
+          if (rdb.prefs[uid] && typeof rdb.prefs[uid] === "object" && rdb.prefs[uid].custom_copywriting) {
+            delete rdb.prefs[uid].custom_copywriting;
+          }
+        }
+      }
+      if (rdb.workspace.marketplace_config && typeof rdb.workspace.marketplace_config === "object") {
+        for (const field of MARKETPLACE_COPY_FIELDS) {
+          const mktKey = `mkt_${field}`;
+          if (isReset) {
+            delete rdb.workspace.marketplace_config[field];
+          } else if (typeof copyMap[mktKey] === "string" && copyMap[mktKey].trim()) {
+            rdb.workspace.marketplace_config[field] = copyMap[mktKey];
+          } else {
+            delete rdb.workspace.marketplace_config[field];
+          }
+        }
+      }
+      rdb.revision = Number(rdb.revision || 0) + 1;
+      rdb.last_mutated_at = new Date().toISOString();
+      if (slug === DEFAULT_ROOM_SLUG) {
+        saveDbToFile(true);
+      } else {
+        saas.scheduleSaveRoomDb(slug, true);
+      }
+    }
+  };
+
+  app.get("/api/platform-owner/copywriting", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const platformMap = saas.getPlatformCopywriting();
+    // Include any legacy room-level overrides if platform map has not yet been saved
+    const merged: Record<string, string> = {};
+    const defaultRoom = saas.getRoomDb(DEFAULT_ROOM_SLUG);
+    if (defaultRoom?.workspace?.custom_copywriting && typeof defaultRoom.workspace.custom_copywriting === "object") {
+      for (const [k, v] of Object.entries(defaultRoom.workspace.custom_copywriting)) {
+        if (typeof v === "string" && v.trim()) merged[k] = v;
+      }
+    }
+    Object.assign(merged, platformMap);
+    res.json({
+      copywriting: merged,
+      custom_count: Object.keys(merged).length,
+      updated_at: new Date().toISOString(),
+    });
+  });
+
+  app.put("/api/platform-owner/copywriting", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    const incoming = req.body?.copywriting;
+    if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) {
+      return res.status(400).json({ detail: "Format copywriting tidak valid." });
+    }
+    const cleaned = saas.setPlatformCopywriting(incoming);
+    syncCopywritingAcrossAllRooms(cleaned, Object.keys(cleaned).length === 0);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "UPDATE_PLATFORM_COPYWRITING",
+      category: "system",
+      target: "global_copywriting",
+      detail: `Memperbarui kustomisasi teks & copywriting global (${Object.keys(cleaned).length} key dikustomisasi).`,
+    });
+    saas.savePlatformState();
+    bootstrapResponseCache.clear();
+    broadcastPlatformCopywritingToRooms(Object.keys(cleaned).length === 0);
+    res.json({
+      copywriting: cleaned,
+      custom_count: Object.keys(cleaned).length,
+    });
+  });
+
+  app.post("/api/platform-owner/copywriting/reset", (req, res) => {
+    const owner = saas.verifyOwnerToken(req);
+    if (!owner) return res.status(401).json({ detail: "Unauthorized" });
+    saas.setPlatformCopywriting({});
+    syncCopywritingAcrossAllRooms({}, true);
+    saas.recordAudit({
+      actor_email: owner.email,
+      action: "RESET_PLATFORM_COPYWRITING",
+      category: "system",
+      target: "global_copywriting",
+      detail: "Mengembalikan seluruh teks & copywriting platform dan workspace ke default.",
+    });
+    saas.savePlatformState();
+    bootstrapResponseCache.clear();
+    broadcastPlatformCopywritingToRooms(true);
+    res.json({
+      copywriting: {},
+      custom_count: 0,
+      reset: true,
+    });
   });
 
   app.get("/api/platform-owner/audit-logs", (req, res) => {

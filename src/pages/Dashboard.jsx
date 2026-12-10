@@ -1650,7 +1650,7 @@ export default function Dashboard() {
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <Icon size={14} className="text-slate-500 shrink-0" />
+                          <Icon size={14} className="text-sub shrink-0" />
                           <p className="text-xs sm:text-sm font-bold text-ink truncate">{meta.title}</p>
                         </div>
                         <p className="text-[11px] text-sub truncate mt-0.5">{meta.desc}</p>

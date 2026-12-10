@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Network,
   ChevronRight,
@@ -9,7 +9,6 @@ import {
   Trash2,
   Download,
   Upload,
-  Search,
   GripVertical,
   Crown,
   ArrowUp,
@@ -27,11 +26,12 @@ import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, downloadFrom } from "../lib/api";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
-import { Avatar, PageHeader, GhostButton, ExpandWidthButton } from "../components/common";
+import { Avatar, PageHeader, GhostButton, ExpandWidthButton, SearchBar } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { AppSelect } from "../components/ui/select";
 import { DivisionImpactBreakdown } from "../components/DivisionDeleteDialog";
+import { EmployeesPanel } from "./Employees";
 
 import { INITIAL_UNITS, ORG_UNITS_CACHE_BOX, hydrateOrgUnitsCache } from "../lib/bootstrapCaches";
 import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../lib/roomContext";
@@ -927,7 +927,22 @@ export default function Org() {
     }
     return getOrgCacheForActiveRoom();
   });
-  const [view, setView] = useState("chart");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedView = searchParams.get("view");
+  const validViews = new Set(["chart", "grid", "table", "employee"]);
+  const [view, setView] = useState(() => (validViews.has(requestedView) ? requestedView : "chart"));
+  useEffect(() => {
+    if (requestedView && validViews.has(requestedView) && requestedView !== view) {
+      setView(requestedView);
+    }
+  }, [requestedView]); // eslint-disable-line react-hooks/exhaustive-deps
+  const handleChangeView = (nextView) => {
+    setView(nextView);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextView === "chart") nextParams.delete("view");
+    else nextParams.set("view", nextView);
+    setSearchParams(nextParams, { replace: true });
+  };
   const [q, setQ] = useState("");
   const [dlg, setDlg] = useState(null);
   const [delUnit, setDelUnit] = useState(null);
@@ -1248,11 +1263,12 @@ export default function Org() {
           {[
             ["chart", t("org_view_chart", "Bagan Organisasi")],
             ["grid", t("org_view_grid", "Kartu Divisi")],
-            ["table", t("org_view_table", "Tabel Manajemen & Penempatan")]
+            ["table", t("org_view_table", "Tabel Manajemen & Penempatan")],
+            ["employee", t("org_view_employee", "Employee")],
           ].map(([v, label]) => (
             <button
               key={v}
-              onClick={() => setView(v)}
+              onClick={() => handleChangeView(v)}
               className={`shrink-0 whitespace-nowrap rounded-xl sm:rounded-full px-3.5 sm:px-4 py-1.5 transition-colors cursor-pointer ${
                 view === v ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
               }`}
@@ -1263,17 +1279,15 @@ export default function Org() {
           ))}
         </div>
 
-        {view !== "table" && (
-          <div className="flex h-10 w-full lg:w-auto flex-1 min-w-0 lg:min-w-[200px] items-center gap-2 rounded-full border bg-surface px-4">
-            <Search size={15} className="text-sub shrink-0" />
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={t("org_search_ph", "Cari divisi, unit, atau nama personel...")}
-              className="flex-1 min-w-0 bg-transparent text-sm outline-none"
-              data-testid="org-search-input"
-            />
-          </div>
+        {view !== "table" && view !== "employee" && (
+          <SearchBar
+            size="md"
+            value={q}
+            onChange={setQ}
+            placeholder={t("org_search_ph", "Cari divisi, unit, atau nama personel...")}
+            className="lg:w-auto flex-1 lg:min-w-[200px]"
+            data-testid="org-search-input"
+          />
         )}
       </div>
 
@@ -1480,6 +1494,8 @@ export default function Org() {
           canMove={isManager}
         />
       )}
+
+      {view === "employee" && <EmployeesPanel embedded />}
 
       <UnitDialog
         state={dlg}

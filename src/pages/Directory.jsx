@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Users,
-  Search,
   MessageCircle,
   MapPin,
   Folder,
@@ -39,7 +38,7 @@ import { api, errMsg } from "../lib/api";
 import { useDraftPersistence } from "../hooks/useDraft";
 import { readDraft } from "../lib/draftStorage";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
-import { Avatar, AvatarStack, PageHeader, Empty, AccentButton, GhostButton, ExpandWidthButton } from "../components/common";
+import { Avatar, AvatarStack, PageHeader, Empty, AccentButton, GhostButton, ExpandWidthButton, SearchBar } from "../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import {
@@ -609,15 +608,12 @@ export function DriveShortcutDialog({
                   </div>
                 </div>
 
-                <div className="flex h-9 items-center gap-2 rounded-xl border bg-surface2/60 px-3">
-                  <Search size={14} className="text-sub" />
-                  <input
-                    value={memberSearch}
-                    onChange={(e) => setMemberSearch(e.target.value)}
-                    placeholder={tr("directory_member_search_ph", "Cari nama atau divisi member...")}
-                    className="flex-1 bg-transparent text-xs outline-none"
-                  />
-                </div>
+                <SearchBar
+                  value={memberSearch}
+                  onChange={setMemberSearch}
+                  variant="subtle"
+                  placeholder={tr("directory_member_search_ph", "Cari nama atau divisi member...")}
+                />
 
                 <div className="max-h-48 overflow-y-auto divide-y rounded-xl border bg-surface">
                   {filteredMembers.map((u) => {
@@ -804,15 +800,12 @@ export function DriveAccessDialog({ open, onOpenChange, shortcut, users = [], di
                 </div>
               </div>
 
-              <div className="flex h-9 items-center gap-2 rounded-xl border bg-surface2/60 px-3">
-                <Search size={14} className="text-sub" />
-                <input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={tr("directory_member_search_short_ph", "Cari member...")}
-                  className="flex-1 bg-transparent text-xs outline-none"
-                />
-              </div>
+              <SearchBar
+                value={search}
+                onChange={setSearch}
+                variant="subtle"
+                placeholder={tr("directory_member_search_short_ph", "Cari member...")}
+              />
 
               <div className="max-h-60 overflow-y-auto divide-y rounded-xl border bg-surface">
                 {filteredUsers.map((u) => {
@@ -982,18 +975,18 @@ export function GoogleDriveBrowserDialog({ open, onOpenChange, onSelectDriveFold
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-ink">{tr("directory_browser_pick_label", "Pilih Folder dari Google Drive:")}</span>
               <div className="flex items-center gap-1.5">
-                <input
+                <SearchBar
                   value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onChange={setSearchQuery}
                   onKeyDown={(e) => e.key === "Enter" && driveToken && fetchFolders(driveToken, searchQuery)}
                   placeholder={tr("directory_browser_search_ph", "Cari nama folder...")}
-                  className="h-8 rounded-xl border bg-surface px-3 text-xs outline-none"
+                  className="w-44 sm:w-52"
                 />
                 {driveToken && (
                   <button
                     type="button"
                     onClick={() => fetchFolders(driveToken, searchQuery)}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl border bg-surface text-sub hover:text-ink"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border bg-surface text-sub hover:text-ink cursor-pointer"
                     title="Refresh"
                   >
                     <RefreshCw size={13} />
@@ -1400,26 +1393,14 @@ export default function Directory() {
         </div>
 
         {/* 4. Cari Folder */}
-        <div className="flex h-10 min-w-0 flex-1 lg:w-auto lg:min-w-[200px] items-center gap-2 rounded-full border bg-surface px-3 sm:px-4">
-          <Search size={15} className="shrink-0 text-sub" />
-          <input
-            value={driveSearch}
-            onChange={(e) => setDriveSearch(e.target.value)}
-            placeholder={t("directory_search_ph", "Cari folder Google Drive…")}
-            className="w-full min-w-0 bg-transparent text-sm outline-none"
-            data-testid="drive-shortcut-search"
-          />
-          {driveSearch && (
-            <button
-              type="button"
-              onClick={() => setDriveSearch("")}
-              className="text-sub hover:text-ink shrink-0"
-              title="Bersihkan pencarian"
-            >
-              <X size={14} />
-            </button>
-          )}
-        </div>
+        <SearchBar
+          size="md"
+          value={driveSearch}
+          onChange={setDriveSearch}
+          placeholder={t("directory_search_ph", "Cari folder Google Drive…")}
+          className="flex-1 lg:w-auto lg:min-w-[200px]"
+          data-testid="drive-shortcut-search"
+        />
         </div>
       </div>
 

@@ -30,6 +30,7 @@ import { Switch } from "../components/ui/switch";
 import { syncWorkspaceMirror } from "../lib/persistentMirror";
 import SeasonalAmbientOverlay from "../components/SeasonalAmbientOverlay";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
+import { preloadWorkspaceEntryRoutes } from "../lib/routePreload";
 
 const ACCENT_PRESETS = [
   { id: "coral", name: "Coral Brand", accent: "#FF5364", hover: "#F04456", secondary: "#6C8CFF" },
@@ -141,15 +142,21 @@ export default function RoomSetupWizard() {
   const buildThemePayload = useMemo(() => {
     const cleanAccent = isHex(accentHex) ? accentHex : "#FF5364";
     const cleanHover = isHex(accentHoverHex) ? accentHoverHex : darkenHex(cleanAccent);
-    const modeTokens = {
-      accent: cleanAccent,
-      accentHover: cleanHover,
-    };
     return {
       button: shapeMode,
       radius: shapeRadius,
-      light: modeTokens,
-      dark: modeTokens,
+      light: {
+        accent: cleanAccent,
+        accentHover: cleanHover,
+        chatBubbleMine: "#0B7F52",
+        chatBubbleOther: "#FFFFFF",
+      },
+      dark: {
+        accent: cleanAccent,
+        accentHover: cleanHover,
+        chatBubbleMine: "#0B7F52",
+        chatBubbleOther: "#132E25",
+      },
     };
   }, [accentHex, accentHoverHex, shapeMode, shapeRadius]);
 
@@ -173,6 +180,10 @@ export default function RoomSetupWizard() {
   // Clean up preview draft if component unmounts prematurely
   useEffect(() => () => setThemeDraft(null), [setThemeDraft]);
 
+  useEffect(() => {
+    preloadWorkspaceEntryRoutes();
+  }, []);
+
   // Greeting screen redirect timer
   const redirectTimerRef = useRef(null);
   const quickLinkTimerRef = useRef(null);
@@ -180,10 +191,10 @@ export default function RoomSetupWizard() {
     if (step !== "greeting") return undefined;
     quickLinkTimerRef.current = setTimeout(() => {
       setShowGreetingQuickLink(true);
-    }, 850);
+    }, 250);
     redirectTimerRef.current = setTimeout(() => {
       navigate(dashboardUrl, { replace: true });
-    }, 2400);
+    }, 950);
     return () => {
       if (quickLinkTimerRef.current) clearTimeout(quickLinkTimerRef.current);
       if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);

@@ -13,7 +13,6 @@ import {
   X,
   Users,
   User,
-  Search,
   Pin,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -22,7 +21,7 @@ import { api, errMsg } from "../lib/api";
 import { getRecentBootstrapDashboard, isBootstrapInFlight } from "../lib/bootstrapCaches";
 import { roomStorageKey } from "../lib/roomContext";
 import { playSound } from "../lib/sound";
-import { Avatar } from "./common";
+import { Avatar, SearchBar } from "./common";
 import { useDraftPersistence, useDraftText } from "../hooks/useDraft";
 import {
   getLocalDeletedEntityIds,
@@ -1027,7 +1026,7 @@ export default function StickyNotesWidget({ densityStyles }) {
                             prev.map((row, i) => (i === idx ? { ...row, done: !row.done } : row))
                           )
                         }
-                        className={`mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded border cursor-pointer ${
+                        className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border cursor-pointer ${
                           it.done
                             ? "bg-emerald-500 border-emerald-500 text-white"
                             : "border-slate-400 bg-surface"
@@ -1183,15 +1182,12 @@ export default function StickyNotesWidget({ densityStyles }) {
                   </button>
                 </div>
 
-                <div className="relative">
-                  <Search size={13} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
-                  <input
-                    value={recipientSearch}
-                    onChange={(e) => setRecipientSearch(e.target.value)}
-                    placeholder={sendTargetType === "group" ? "Cari nama grup..." : "Cari nama rekan atau divisi..."}
-                    className="h-9 w-full rounded-xl border bg-surface2 pl-8 pr-3 text-xs outline-none focus:border-brand"
-                  />
-                </div>
+                <SearchBar
+                  value={recipientSearch}
+                  onChange={setRecipientSearch}
+                  variant="subtle"
+                  placeholder={sendTargetType === "group" ? "Cari nama grup..." : "Cari nama rekan atau divisi..."}
+                />
 
                 {sendTargetType === "group" ? (
                   filteredGroups.length === 0 ? (

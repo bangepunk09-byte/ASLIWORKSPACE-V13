@@ -71,23 +71,61 @@ export default function SalesDashboardOverview({
   onCreateOpenChange,
   onResetLayout,
 }) {
-  const { me, users, subscribe, reloadTasks, t } = useApp();
+  const { me, users, accessibleSalesPipelines = [], subscribe, reloadTasks, t } = useApp();
   const navigate = useNavigate();
 
   const currentUserId = me?.user_id || null;
+  const [selectedPipelineId, setSelectedPipelineId] = useState(
+    () => (Array.isArray(accessibleSalesPipelines) && accessibleSalesPipelines[0]?.id) || "default"
+  );
+  const pipelineList = useMemo(() => {
+    if (Array.isArray(accessibleSalesPipelines) && accessibleSalesPipelines.length > 0) {
+      return accessibleSalesPipelines;
+    }
+    return [{ id: "default", name: t("sales_page_title", "Sales Pipeline"), is_default: true }];
+  }, [accessibleSalesPipelines, t]);
+
+  const activePipelineId = useMemo(() => {
+    if (pipelineList.some((p) => p.id === selectedPipelineId)) return selectedPipelineId;
+    return pipelineList[0]?.id || "default";
+  }, [pipelineList, selectedPipelineId]);
+
+  const buildSalesUrl = useCallback(
+    (extraParams = {}) => {
+      const params = new URLSearchParams();
+      if (activePipelineId && activePipelineId !== "default") {
+        params.set("pipeline", activePipelineId);
+      }
+      Object.entries(extraParams).forEach(([k, v]) => {
+        if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+      });
+      const qs = params.toString();
+      return qs ? `/sales?${qs}` : "/sales";
+    },
+    [activePipelineId]
+  );
+
   const [overview, setOverview] = useState(() => {
     const recentBoot = getRecentBootstrapDashboard(currentUserId);
-    if (recentBoot?.sales_overview && Array.isArray(recentBoot.sales_overview.deals)) {
+    if (
+      recentBoot?.sales_overview &&
+      Array.isArray(recentBoot.sales_overview.deals) &&
+      (recentBoot.sales_overview.active_pipeline_id || "default") === activePipelineId
+    ) {
       return recentBoot.sales_overview;
     }
-    return getInitialSalesOverview(currentUserId);
+    return getInitialSalesOverview(currentUserId, activePipelineId);
   });
   const [loading, setLoading] = useState(() => {
     const recentBoot = getRecentBootstrapDashboard(currentUserId);
-    if (recentBoot?.sales_overview && Array.isArray(recentBoot.sales_overview.deals)) {
+    if (
+      recentBoot?.sales_overview &&
+      Array.isArray(recentBoot.sales_overview.deals) &&
+      (recentBoot.sales_overview.active_pipeline_id || "default") === activePipelineId
+    ) {
       return false;
     }
-    return !readCachedOverview(currentUserId);
+    return !readCachedOverview(currentUserId, activePipelineId);
   });
   const [selectedDealId, setSelectedDealId] = useState(null);
   const [openMoreStageKey, setOpenMoreStageKey] = useState(null);
@@ -140,40 +178,55 @@ export default function SalesDashboardOverview({
     };
   }, [openMoreStageKey]);
 
+  const latestPipeIdRef = useRef(activePipelineId);
+  latestPipeIdRef.current = activePipelineId;
+  const overviewSeqRef = useRef(0);
+
   const loadOverview = useCallback(async ({ silent = false, bypassCache = true } = {}) => {
-    const cached = readCachedOverview(currentUserId);
+    const targetPipeId = activePipelineId || "default";
+    const seq = ++overviewSeqRef.current;
+    const cached = readCachedOverview(currentUserId, targetPipeId);
     if (!silent && !cached) setLoading(true);
     if (bypassCache) invalidateApiGetCache("/sales");
     try {
-      const { data } = await api.get("/sales/overview");
+      const { data } = await api.get("/sales/overview", {
+        params: { pipeline_id: targetPipeId },
+      });
+      if (seq !== overviewSeqRef.current || latestPipeIdRef.current !== targetPipeId) return;
       if (data) {
-        writeCachedOverview(data, currentUserId);
+        const resolvedId = data.active_pipeline_id || targetPipeId;
+        writeCachedOverview(data, currentUserId, resolvedId);
         setOverview(data);
       }
     } catch (err) {
+      if (seq !== overviewSeqRef.current || latestPipeIdRef.current !== targetPipeId) return;
       setOverview((prev) => prev || { deals: [], metrics: {} });
       if (!silent) {
         toast.error(err?.response?.data?.detail || "Gagal memuat ringkasan Sales Pipeline");
       }
     } finally {
-      setLoading(false);
+      if (seq === overviewSeqRef.current) setLoading(false);
     }
-  }, [currentUserId]);
+  }, [currentUserId, activePipelineId]);
 
   useEffect(() => {
     const recentBoot = getRecentBootstrapDashboard(currentUserId);
-    if (recentBoot?.sales_overview && Array.isArray(recentBoot.sales_overview.deals)) {
+    if (
+      recentBoot?.sales_overview &&
+      Array.isArray(recentBoot.sales_overview.deals) &&
+      (recentBoot.sales_overview.active_pipeline_id || "default") === activePipelineId
+    ) {
       lastBootstrapSalesAtRef.current = recentBoot.at;
-      writeCachedOverview(recentBoot.sales_overview, currentUserId);
+      writeCachedOverview(recentBoot.sales_overview, currentUserId, activePipelineId);
       setOverview(recentBoot.sales_overview);
       setLoading(false);
       return undefined;
     }
-    const cached = readCachedOverview(currentUserId);
+    const cached = readCachedOverview(currentUserId, activePipelineId);
     if (cached) {
       setOverview((prev) => (prev === cached ? prev : cached));
       setLoading(false);
-    } else {
+    } else if (!overview) {
       setLoading(true);
     }
     if (Date.now() - lastBootstrapSalesAtRef.current < 4000 && cached) {
@@ -188,7 +241,11 @@ export default function SalesDashboardOverview({
     const timer = setTimeout(() => {
       if (Date.now() - lastBootstrapSalesAtRef.current < 4000) return;
       const latestBoot = getRecentBootstrapDashboard(currentUserId);
-      if (latestBoot?.sales_overview && Array.isArray(latestBoot.sales_overview.deals)) {
+      if (
+        latestBoot?.sales_overview &&
+        Array.isArray(latestBoot.sales_overview.deals) &&
+        (latestBoot.sales_overview.active_pipeline_id || "default") === activePipelineId
+      ) {
         lastBootstrapSalesAtRef.current = latestBoot.at;
         setOverview(latestBoot.sales_overview);
         setLoading(false);
@@ -197,28 +254,32 @@ export default function SalesDashboardOverview({
       loadOverview({ silent: Boolean(cached), bypassCache: true });
     }, delayMs);
     return () => clearTimeout(timer);
-  }, [currentUserId, loadOverview]);
+  }, [currentUserId, activePipelineId, loadOverview]);
 
   useEffect(() => {
     if (!subscribe) return;
     return subscribe((msg) => {
       if (msg?.type === "bootstrap:dashboard" && msg.sales_overview && Array.isArray(msg.sales_overview.deals)) {
-        lastBootstrapSalesAtRef.current = Date.now();
-        writeCachedOverview(msg.sales_overview, currentUserId);
-        setOverview(msg.sales_overview);
-        setLoading(false);
+        const bootPipeId = msg.sales_overview.active_pipeline_id || "default";
+        writeCachedOverview(msg.sales_overview, currentUserId, bootPipeId);
+        if (bootPipeId === activePipelineId) {
+          lastBootstrapSalesAtRef.current = Date.now();
+          setOverview(msg.sales_overview);
+          setLoading(false);
+        }
         return;
       }
       if (
         msg?.type === "sales:changed" ||
         msg?.type === "tasks:changed" ||
-        msg?.type === "users:changed"
+        msg?.type === "users:changed" ||
+        msg?.type === "workspace:changed"
       ) {
-        clearCachedSalesOverview(currentUserId);
+        clearCachedSalesOverview(currentUserId, activePipelineId);
         loadOverview({ silent: true, bypassCache: true });
       }
     });
-  }, [subscribe, loadOverview, currentUserId]);
+  }, [subscribe, loadOverview, currentUserId, activePipelineId]);
 
   const deals = useMemo(
     () => (Array.isArray(overview?.deals) ? overview.deals : []),
@@ -465,7 +526,7 @@ export default function SalesDashboardOverview({
   }, [layout]);
 
   const handleDealSaved = () => {
-    clearCachedSalesOverview(currentUserId);
+    clearCachedSalesOverview(currentUserId, activePipelineId);
     loadOverview({ silent: true, bypassCache: true });
     reloadTasks?.();
   };
@@ -507,7 +568,7 @@ export default function SalesDashboardOverview({
       >
         <button
           type="button"
-          onClick={() => navigate("/sales")}
+          onClick={() => navigate(buildSalesUrl())}
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
@@ -526,7 +587,7 @@ export default function SalesDashboardOverview({
 
         <button
           type="button"
-          onClick={() => navigate("/sales?quick=late_stage")}
+          onClick={() => navigate(buildSalesUrl({ quick: "late_stage" }))}
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
@@ -550,7 +611,7 @@ export default function SalesDashboardOverview({
 
         <button
           type="button"
-          onClick={() => navigate("/sales?quick=stalled")}
+          onClick={() => navigate(buildSalesUrl({ quick: "stalled" }))}
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
@@ -578,7 +639,7 @@ export default function SalesDashboardOverview({
 
         <button
           type="button"
-          onClick={() => navigate("/sales?quick=today_followup")}
+          onClick={() => navigate(buildSalesUrl({ quick: "today_followup" }))}
           className={`text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 ${padCard} transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0`}
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
@@ -624,7 +685,7 @@ export default function SalesDashboardOverview({
             </p>
           </div>
           <Link
-            to="/sales"
+            to={buildSalesUrl()}
             className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
           >
             {t("sales_dash_open_board", "Buka Papan")} <ChevronRight size={14} />
@@ -643,11 +704,11 @@ export default function SalesDashboardOverview({
                 key={st.key}
                 role="button"
                 tabIndex={0}
-                onClick={() => navigate(`/sales?stage=${st.key}`)}
+                onClick={() => navigate(buildSalesUrl({ stage: st.key }))}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    navigate(`/sales?stage=${st.key}`);
+                    navigate(buildSalesUrl({ stage: st.key }));
                   }
                 }}
                 className="group flex flex-col sm:flex-row sm:items-center justify-between gap-2 sm:gap-3 py-2.5 first:pt-1.5 last:pb-1.5 px-2 -mx-2 rounded-xl transition-colors hover:bg-slate-50/90 dark:hover:bg-slate-800/50 cursor-pointer text-left"
@@ -774,7 +835,7 @@ export default function SalesDashboardOverview({
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   setOpenMoreStageKey(null);
-                                  navigate(`/sales?stage=${st.key}`);
+                                  navigate(buildSalesUrl({ stage: st.key }));
                                 }}
                                 className="flex w-full items-center justify-center gap-1 border-t border-slate-100 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 px-3 py-2 text-[11px] font-bold text-brand hover:bg-brand/10 transition-colors cursor-pointer"
                               >
@@ -832,7 +893,7 @@ export default function SalesDashboardOverview({
               </p>
             </div>
             <Link
-              to="/sales?quick=stalled"
+              to={buildSalesUrl({ quick: "stalled" })}
               className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-rose-600 hover:underline whitespace-nowrap"
             >
               {t("sales_dash_all_short", "Semua")} <ChevronRight size={14} />
@@ -905,7 +966,7 @@ export default function SalesDashboardOverview({
           </p>
         </div>
         <Link
-          to="/sales?quick=today_followup"
+          to={buildSalesUrl({ quick: "today_followup" })}
           className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
         >
           {t("dash_view_all", "Lihat Semua")} <ChevronRight size={14} />
@@ -1024,7 +1085,7 @@ export default function SalesDashboardOverview({
             </h3>
           </div>
           <Link
-            to="/sales?tab=legal_invoice"
+            to={buildSalesUrl({ tab: "legal_invoice" })}
             className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-indigo-600 hover:underline whitespace-nowrap"
           >
             {t("sales_dash_manage", "Kelola")} <ChevronRight size={14} />
@@ -1088,7 +1149,7 @@ export default function SalesDashboardOverview({
             </h3>
           </div>
           <Link
-            to="/sales?tab=legal_invoice"
+            to={buildSalesUrl({ tab: "legal_invoice" })}
             className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-amber-600 hover:underline whitespace-nowrap"
           >
             {t("sales_dash_manage", "Kelola")} <ChevronRight size={14} />
@@ -1181,7 +1242,7 @@ export default function SalesDashboardOverview({
               {computed.picRows.map((row) => (
                 <tr
                   key={row.user_id}
-                  onClick={() => navigate(`/sales?owner=${row.user_id}`)}
+                  onClick={() => navigate(buildSalesUrl({ owner: row.user_id }))}
                   className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors cursor-pointer"
                 >
                   <td className="py-3.5 pl-3 pr-4">
@@ -1234,7 +1295,7 @@ export default function SalesDashboardOverview({
           </p>
         </div>
         <Link
-          to="/sales?tab=siklus_klien"
+          to={buildSalesUrl({ tab: "siklus_klien" })}
           className="inline-flex shrink-0 items-center gap-1 text-xs font-bold text-emerald-600 hover:underline whitespace-nowrap"
         >
           {t("sales_dash_lifecycle_all", "Semua Klien")} <ChevronRight size={14} />
@@ -1322,6 +1383,47 @@ export default function SalesDashboardOverview({
 
   return (
     <div className={`${sectionGap} animate-dashboard-section animate-dashboard-stagger`} data-testid="sales-dashboard-overview">
+      {pipelineList.length >= 2 && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2.5"
+          data-testid="sales-dashboard-pipeline-switcher"
+        >
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-sub">
+              {t("sales_submenu_label", "Sub-Menu Pipeline")}
+            </span>
+            {pipelineList.map((p) => {
+              const active = p.id === activePipelineId;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedPipelineId(p.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                    active
+                      ? "bg-brand text-white shadow-2xs"
+                      : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
+                  }`}
+                >
+                  <span className="truncate max-w-[190px]">{p.name}</span>
+                  {p.company_label && (
+                    <span className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[130px] ${active ? "text-white/80" : "text-sub"}`}>
+                      · {p.company_label}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <Link
+            to={buildSalesUrl()}
+            className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline whitespace-nowrap"
+          >
+            {t("sales_dash_open_board", "Buka Papan")} <ChevronRight size={14} />
+          </Link>
+        </div>
+      )}
+
       {visibleOrder.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-10 text-center bg-white/70 dark:bg-slate-900/60">
           <LayoutGrid size={28} className="mx-auto text-sub mb-2.5" />
@@ -1352,6 +1454,9 @@ export default function SalesDashboardOverview({
             open={Boolean(selectedDealId) || Boolean(createOpen)}
             deal={selectedDealId ? selectedDeal : null}
             directory={directory}
+            pipelineId={activePipelineId}
+            accessiblePipelines={pipelineList}
+            canManageSettings={Boolean(overview?.can_manage_settings || me?.role === "super_admin")}
             customBottlenecks={overview?.settings?.custom_bottlenecks || []}
             onCustomBottlenecksChanged={(nextCustom) => {
               setOverview((prev) =>

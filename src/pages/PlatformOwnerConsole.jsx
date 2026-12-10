@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { id as localeId } from "date-fns/locale";
@@ -28,7 +28,6 @@ import {
   RefreshCw,
   RotateCcw,
   ScrollText,
-  Search,
   Server,
   Shield,
   ShieldCheck,
@@ -36,6 +35,7 @@ import {
   Smartphone,
   Trash2,
   TrendingUp,
+  Type,
   Upload,
   UserCog,
   UserPlus,
@@ -66,10 +66,12 @@ import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 import { IdrCurrencyInput } from "../components/ui/idr-currency-input";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
-import { ExpandWidthButton } from "../components/common";
+import { ExpandWidthButton, SearchBar } from "../components/common";
 import { SidebarAdCard, resolveAdImageSrc } from "../components/SidebarAdPlacement";
 import { DEFAULT_BG, bgLayer } from "../lib/theme";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+
+const PlatformCopywritingPanel = lazy(() => import("./platform/PlatformCopywritingPanel"));
 
 const SIDEBAR_GROUPS = [
   {
@@ -78,6 +80,7 @@ const SIDEBAR_GROUPS = [
       { id: "rooms", key: "admin_owner_tab_rooms", label: "Overview & Rooms", icon: Layers },
       { id: "users", key: "admin_owner_tab_users", label: "Direktori Pengguna", icon: Users },
       { id: "branding", key: "admin_owner_tab_branding", label: "Branding Login & Icon", icon: Sliders },
+      { id: "copywriting", key: "admin_owner_tab_copywriting", label: "Copywriting & Teks", icon: Type },
       { id: "broadcast", key: "admin_owner_tab_broadcast", label: "Siaran & Maintenance", icon: Megaphone },
     ],
   },
@@ -324,13 +327,13 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
         </div>
         <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
           <p className="text-[11px] font-semibold text-sub">{tr("admin_owner_chart_peak_online", "Puncak Online")}</p>
-          <p className="mt-0.5 text-lg font-extrabold text-blue-600 font-sans tabular-nums">
+          <p className="mt-0.5 text-lg font-extrabold text-blue-600 dark:text-blue-400 font-sans tabular-nums">
             {peakOnline} {tr("admin_owner_unit_user", "user")}
           </p>
         </div>
         <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
           <p className="text-[11px] font-semibold text-sub">{tr("admin_owner_chart_errors", "Error (4xx/5xx)")}</p>
-          <p className="mt-0.5 text-lg font-extrabold text-amber-600 font-sans tabular-nums">
+          <p className="mt-0.5 text-lg font-extrabold text-amber-600 dark:text-amber-400 font-sans tabular-nums">
             {totalWindowErr}
           </p>
         </div>
@@ -465,17 +468,27 @@ export default function PlatformOwnerConsole() {
   const [inspectData, setInspectData] = useState(null);
   const [inspectDraft, setInspectDraft] = useState({
     platform_handle: "@aslispace",
+    brand_name: "",
+    tagline: "",
+    description: "",
+    org_levels: "",
+    logo_file_id: null,
+    login_image_file_id: null,
     max_members_override: "",
     storage_mb_override: "",
     expires_at: "",
     custom_domain: "",
     sales_enabled: true,
     hr_enabled: true,
+    marketing_enabled: true,
     marketplace_enabled: true,
     asli_assistant_enabled: true,
     maintenance_mode: false,
     maintenance_message: "",
   });
+  const [roomBrandingUploadingSlot, setRoomBrandingUploadingSlot] = useState("");
+  const roomLogoInputRef = useRef(null);
+  const roomLoginImgInputRef = useRef(null);
 
   useEffect(() => {
     if (!inspectSlug) return undefined;
@@ -876,12 +889,19 @@ export default function PlatformOwnerConsole() {
         const mods = res.data?.modules || {};
         setInspectDraft({
           platform_handle: m.platform_handle || "@aslispace",
+          brand_name: m.brand_name || m.name || "",
+          tagline: m.tagline || "",
+          description: m.description || "",
+          org_levels: Array.isArray(m.org_levels) ? m.org_levels.join(", ") : String(m.org_levels || ""),
+          logo_file_id: m.logo_file_id || null,
+          login_image_file_id: m.login_image_file_id || null,
           max_members_override: m.max_members_override ? String(m.max_members_override) : "",
           storage_mb_override: m.storage_mb_override ? String(m.storage_mb_override) : "",
           expires_at: m.expires_at ? String(m.expires_at).slice(0, 10) : "",
           custom_domain: m.custom_domain || "",
           sales_enabled: mods.sales_enabled !== false,
           hr_enabled: mods.hr_enabled !== false,
+          marketing_enabled: mods.marketing_enabled !== false,
           marketplace_enabled: mods.marketplace_enabled !== false,
           asli_assistant_enabled: mods.asli_assistant_enabled !== false,
           maintenance_mode: Boolean(m.maintenance_mode),
@@ -898,15 +918,67 @@ export default function PlatformOwnerConsole() {
     [ownerToken, ownerHeaders, handleUnauthorized]
   );
 
+  const handleUploadRoomBrandingAsset = async (slot, e) => {
+    const file = e.target.files?.[0];
+    if (e.target) e.target.value = "";
+    if (!file || !inspectSlug) return;
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error("Ukuran file maksimal 5 MB.");
+      return;
+    }
+    setRoomBrandingUploadingSlot(slot);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await api.post(
+        `/platform-owner/rooms/${encodeURIComponent(inspectSlug)}/branding-upload?slot=${encodeURIComponent(slot)}`,
+        fd,
+        { headers: { ...ownerHeaders(), "Content-Type": "multipart/form-data" } }
+      );
+      if (res.data?.id) {
+        setInspectDraft((prev) => ({
+          ...prev,
+          ...(slot === "login_image"
+            ? { login_image_file_id: res.data.id }
+            : { logo_file_id: res.data.id }),
+        }));
+        toast.success(
+          slot === "login_image"
+            ? "Gambar halaman login room berhasil diunggah. Klik Simpan Perubahan Room untuk menerapkan."
+            : "Foto profil / logo workspace room berhasil diunggah. Klik Simpan Perubahan Room untuk menerapkan."
+        );
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal mengunggah aset branding room."));
+    } finally {
+      setRoomBrandingUploadingSlot("");
+    }
+  };
+
   const handleSaveInspectSettings = async (e) => {
     e.preventDefault();
     if (!inspectSlug) return;
+    const cleanBrandName = inspectDraft.brand_name.trim();
+    if (!cleanBrandName) {
+      toast.error("Nama Workspace tidak boleh kosong.");
+      return;
+    }
     setBusyAction(`inspect_save_${inspectSlug}`);
     try {
       const payload = {
         ...(isSuperpowerAdmin
           ? { platform_handle: inspectDraft.platform_handle.trim() || "@aslispace" }
           : {}),
+        brand_name: cleanBrandName,
+        name: cleanBrandName,
+        tagline: inspectDraft.tagline.trim(),
+        description: inspectDraft.description.trim(),
+        org_levels: String(inspectDraft.org_levels || "")
+          .split(",")
+          .map((x) => x.trim())
+          .filter(Boolean),
+        logo_file_id: inspectDraft.logo_file_id || null,
+        login_image_file_id: inspectDraft.login_image_file_id || null,
         max_members_override: inspectDraft.max_members_override.trim()
           ? Number(inspectDraft.max_members_override)
           : null,
@@ -918,6 +990,7 @@ export default function PlatformOwnerConsole() {
         modules: {
           sales_enabled: Boolean(inspectDraft.sales_enabled),
           hr_enabled: Boolean(inspectDraft.hr_enabled),
+          marketing_enabled: Boolean(inspectDraft.marketing_enabled),
           marketplace_enabled: Boolean(inspectDraft.marketplace_enabled),
           asli_assistant_enabled: Boolean(inspectDraft.asli_assistant_enabled),
         },
@@ -928,10 +1001,19 @@ export default function PlatformOwnerConsole() {
         headers: ownerHeaders(),
       });
       if (res.data?.inspected) {
+        const nextMeta = res.data.inspected?.meta || {};
         setInspectData(res.data.inspected);
         setInspectDraft((prev) => ({
           ...prev,
-          platform_handle: res.data.inspected?.meta?.platform_handle || prev.platform_handle,
+          platform_handle: nextMeta.platform_handle || prev.platform_handle,
+          brand_name: nextMeta.brand_name || nextMeta.name || prev.brand_name,
+          tagline: nextMeta.tagline ?? prev.tagline,
+          description: nextMeta.description ?? prev.description,
+          org_levels: Array.isArray(nextMeta.org_levels)
+            ? nextMeta.org_levels.join(", ")
+            : prev.org_levels,
+          logo_file_id: nextMeta.logo_file_id ?? prev.logo_file_id,
+          login_image_file_id: nextMeta.login_image_file_id ?? prev.login_image_file_id,
         }));
       }
       toast.success(`Konfigurasi room "${inspectSlug}" berhasil disimpan!`);
@@ -1828,7 +1910,7 @@ export default function PlatformOwnerConsole() {
               type="button"
               onClick={handleOwnerLogout}
               data-testid="owner-logout-btn"
-              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-100 transition-colors duration-75 ease-out whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 transition-colors duration-75 ease-out whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut size={13} /> {tr("nav_logout", "Keluar")}
             </button>
@@ -1872,7 +1954,7 @@ export default function PlatformOwnerConsole() {
                   <p className="text-xs sm:text-sm font-semibold text-sub" data-testid="owner-hero-date">
                     {indoDate}
                     {globalMaintEnabled && (
-                      <span className="ml-2 font-bold text-amber-600">· Mode Maintenance Global Aktif</span>
+                      <span className="ml-2 font-bold text-amber-600 dark:text-amber-400">· Mode Maintenance Global Aktif</span>
                     )}
                   </p>
                   <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words">
@@ -1942,7 +2024,7 @@ export default function PlatformOwnerConsole() {
                   </div>
                   <p className="mt-3 text-2xl font-extrabold text-ink font-sans tabular-nums">{kpis.total_rooms}</p>
                   <p className="mt-1 text-xs text-sub font-sans tabular-nums">
-                    <span className="font-bold text-emerald-600">
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
                       {kpis.active_rooms} {tr("admin_owner_status_active_lower", "aktif")}
                     </span>{" "}
                     · {kpis.suspended_rooms} {tr("admin_owner_status_suspended_lower", "suspended")}
@@ -2037,17 +2119,13 @@ export default function PlatformOwnerConsole() {
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
-                        <div className="relative flex-1 sm:flex-initial sm:w-56">
-                          <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sub" />
-                          <input
-                            type="text"
-                            value={roomSearch}
-                            onChange={(e) => setRoomSearch(e.target.value)}
-                            placeholder="Cari nama, slug, owner..."
-                            data-testid="owner-rooms-search"
-                            className="h-9 w-full rounded-full border border-border bg-surface pl-9 pr-3.5 text-xs font-medium text-ink focus:border-brand"
-                          />
-                        </div>
+                        <SearchBar
+                          value={roomSearch}
+                          onChange={setRoomSearch}
+                          placeholder="Cari nama, slug, owner..."
+                          className="flex-1 sm:flex-initial sm:w-56 rounded-full px-3.5"
+                          data-testid="owner-rooms-search"
+                        />
 
                         <div className="inline-flex rounded-full border border-slate-200/80 dark:border-slate-800 bg-surface2/70 p-0.5">
                           {[
@@ -2186,8 +2264,8 @@ export default function PlatformOwnerConsole() {
                                   }
                                   className={`h-9 rounded-full border px-3 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                                     room.status === "active"
-                                      ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100"
-                                      : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                                      ? "border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/70"
+                                      : "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
                                   }`}
                                 >
                                   {room.status === "active"
@@ -2218,7 +2296,7 @@ export default function PlatformOwnerConsole() {
                                     <button
                                       type="button"
                                       onClick={() => setConfirmDeleteRoomSlug("")}
-                                      className="h-9 rounded-full border border-slate-200 bg-surface px-2.5 text-[11px] font-bold text-sub hover:text-ink cursor-pointer"
+                                      className="h-9 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-2.5 text-[11px] font-bold text-sub hover:text-ink cursor-pointer"
                                     >
                                       Batal
                                     </button>
@@ -2235,7 +2313,7 @@ export default function PlatformOwnerConsole() {
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteRoomSlug(room.slug)}
-                                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 transition-colors shrink-0 cursor-pointer"
+                                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 transition-colors shrink-0 cursor-pointer"
                                     title={tr("admin_owner_btn_delete_room_title", "Hapus Room Permanen")}
                                   >
                                     <Trash2 size={14} />
@@ -2276,17 +2354,13 @@ export default function PlatformOwnerConsole() {
                   </div>
 
                   <div className="grid gap-3 md:grid-cols-[1fr_240px_200px]">
-                    <div className="relative">
-                      <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sub" />
-                      <input
-                        type="text"
-                        value={userSearch}
-                        onChange={(e) => setUserSearch(e.target.value)}
-                        placeholder="Cari nama, email, divisi, atau slug room..."
-                        data-testid="owner-users-search-input"
-                        className="h-10 w-full rounded-full border border-border bg-surface pl-9 pr-4 text-xs font-medium text-ink focus:border-brand"
-                      />
-                    </div>
+                    <SearchBar
+                      size="md"
+                      value={userSearch}
+                      onChange={setUserSearch}
+                      placeholder="Cari nama, email, divisi, atau slug room..."
+                      data-testid="owner-users-search-input"
+                    />
                     <AppSelect
                       value={userRoomFilter}
                       onValueChange={setUserRoomFilter}
@@ -2366,7 +2440,7 @@ export default function PlatformOwnerConsole() {
                               disabled={busyAction === `kick_${u.room_slug}_${u.user_id}`}
                               onClick={() => handleForceLogoutUser(u.room_slug, u.user_id, u.name)}
                               data-testid={`owner-force-logout-${u.user_id}`}
-                              className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                              className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               <UserX size={12} /> Cabut Sesi
                             </button>
@@ -2382,10 +2456,10 @@ export default function PlatformOwnerConsole() {
               {activeTab === "branding" && (
                 <div className="space-y-6" data-testid="owner-branding-section">
                   {!isSuperpowerAdmin ? (
-                    <section className="rounded-3xl border border-rose-200 bg-rose-50/70 p-6 text-center space-y-2">
-                      <Lock size={20} className="mx-auto text-rose-600" />
-                      <h2 className="text-sm font-extrabold text-rose-900">Akses Khusus Superpower Admin</h2>
-                      <p className="text-xs text-rose-700">
+                    <section className="rounded-3xl border border-rose-200 bg-rose-50/70 dark:border-rose-800/60 dark:bg-rose-950/30 p-6 text-center space-y-2">
+                      <Lock size={20} className="mx-auto text-rose-600 dark:text-rose-400" />
+                      <h2 className="text-sm font-extrabold text-rose-900 dark:text-rose-100">Akses Khusus Superpower Admin</h2>
+                      <p className="text-xs text-rose-700 dark:text-rose-300">
                         Pengaturan logo halaman login, teks sambutan login, dan icon tab browser (favicon) global hanya dapat diatur oleh Superpower Admin.
                       </p>
                     </section>
@@ -2402,7 +2476,7 @@ export default function PlatformOwnerConsole() {
                                 <h2 className="text-base font-extrabold text-ink">
                                   Branding Halaman Login & Icon Browser Global
                                 </h2>
-                                <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-brand">
+                                <span className="rounded-full bg-rose-100 dark:bg-rose-950/60 px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-brand">
                                   Superpower Admin Only
                                 </span>
                               </div>
@@ -2487,7 +2561,7 @@ export default function PlatformOwnerConsole() {
                                     <p className="text-xs font-extrabold text-ink">
                                       2. Icon Browser / Favicon Global (Tab Browser)
                                     </p>
-                                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                                    <span className="rounded-full bg-amber-100 dark:bg-amber-950/50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
                                       Dikunci untuk Room Admin
                                     </span>
                                   </div>
@@ -2667,6 +2741,19 @@ export default function PlatformOwnerConsole() {
                 </div>
               )}
 
+              {/* TAB 2B: Copywriting & Teks Global */}
+              {activeTab === "copywriting" && (
+                <Suspense
+                  fallback={
+                    <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface p-8 text-center text-xs text-sub">
+                      Memuat editor Copywriting &amp; Teks...
+                    </div>
+                  }
+                >
+                  <PlatformCopywritingPanel ownerHeaders={ownerHeaders} />
+                </Suspense>
+              )}
+
               {/* TAB 3: Siaran Pengumuman & Mode Maintenance Global */}
               {activeTab === "broadcast" && (
                 <div className="space-y-6" data-testid="owner-broadcast-section">
@@ -2685,7 +2772,7 @@ export default function PlatformOwnerConsole() {
                         </div>
                       </div>
                       <label className="flex items-center gap-2.5 text-xs font-bold cursor-pointer">
-                        <span className={globalMaintEnabled ? "text-amber-600" : "text-sub"}>
+                        <span className={globalMaintEnabled ? "text-amber-600 dark:text-amber-400" : "text-sub"}>
                           {globalMaintEnabled ? "Maintenance Aktif" : "Operasional Normal"}
                         </span>
                         <Switch
@@ -2873,10 +2960,10 @@ export default function PlatformOwnerConsole() {
                                 <span
                                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                     ann.severity === "maintenance"
-                                      ? "bg-rose-100 text-rose-700"
+                                      ? "bg-rose-100 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300"
                                       : ann.severity === "warning"
-                                      ? "bg-amber-100 text-amber-800"
-                                      : "bg-blue-100 text-blue-700"
+                                      ? "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                                      : "bg-blue-100 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
                                   }`}
                                 >
                                   {ann.severity}
@@ -2884,8 +2971,8 @@ export default function PlatformOwnerConsole() {
                                 <span
                                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                     ann.is_active
-                                      ? "bg-emerald-100 text-emerald-700"
-                                      : "bg-slate-100 text-slate-600"
+                                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                                   }`}
                                 >
                                   {ann.is_active ? "Aktif" : "Nonaktif"}
@@ -2912,7 +2999,7 @@ export default function PlatformOwnerConsole() {
                                 type="button"
                                 disabled={busyAction === `ann_del_${ann.id}`}
                                 onClick={() => handleDeleteAnnouncement(ann.id)}
-                                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 cursor-pointer"
                                 title="Hapus pengumuman"
                               >
                                 <Trash2 size={13} />
@@ -2930,10 +3017,10 @@ export default function PlatformOwnerConsole() {
               {activeTab === "ads" && (
                 <div className="space-y-6" data-testid="owner-ads-section">
                   {!isSuperpowerAdmin ? (
-                    <section className="rounded-3xl border border-rose-200 bg-rose-50/70 p-6 text-center space-y-2">
-                      <Lock size={20} className="mx-auto text-rose-600" />
-                      <h2 className="text-sm font-extrabold text-rose-900">Akses Khusus Superpower Admin</h2>
-                      <p className="text-xs text-rose-700">
+                    <section className="rounded-3xl border border-rose-200 bg-rose-50/70 dark:border-rose-800/60 dark:bg-rose-950/30 p-6 text-center space-y-2">
+                      <Lock size={20} className="mx-auto text-rose-600 dark:text-rose-400" />
+                      <h2 className="text-sm font-extrabold text-rose-900 dark:text-rose-100">Akses Khusus Superpower Admin</h2>
+                      <p className="text-xs text-rose-700 dark:text-rose-300">
                         Pengaturan Placement Ads hanya dapat diakses oleh akun dengan peran Superpower Admin.
                       </p>
                     </section>
@@ -3288,7 +3375,7 @@ export default function PlatformOwnerConsole() {
                                       <span aria-hidden="true" className="text-sub">·</span>
                                       <span
                                         className={`font-bold ${
-                                          ad.is_active ? "text-emerald-600" : "text-sub"
+                                          ad.is_active ? "text-emerald-600 dark:text-emerald-400" : "text-sub"
                                         }`}
                                       >
                                         {ad.is_active ? "Aktif" : "Dijeda"}
@@ -3329,7 +3416,7 @@ export default function PlatformOwnerConsole() {
                                     type="button"
                                     disabled={busyAction === `ad_del_${ad.id}`}
                                     onClick={() => handleDeleteAdPlacement(ad.id)}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 cursor-pointer"
+                                    className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 cursor-pointer"
                                     title="Hapus placement ads"
                                   >
                                     <Trash2 size={13} />
@@ -3586,7 +3673,7 @@ export default function PlatformOwnerConsole() {
                             {tr("admin_owner_gw_sandbox_title", "Mode Sandbox Lokal")}
                           </span>
                           {gatewayDraft.mode === "sandbox" && (
-                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                            <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                               {tr("admin_owner_gw_active_badge", "Aktif Saat Ini")}
                             </span>
                           )}
@@ -3618,7 +3705,7 @@ export default function PlatformOwnerConsole() {
                             {tr("admin_owner_gw_live_title", "Mode Live Gateway (Production)")}
                           </span>
                           {gatewayDraft.mode === "live" && (
-                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                            <span className="rounded-full bg-emerald-100 dark:bg-emerald-950/50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                               {tr("admin_owner_gw_active_badge", "Aktif Saat Ini")}
                             </span>
                           )}
@@ -3678,7 +3765,7 @@ export default function PlatformOwnerConsole() {
 
                       <div className="space-y-2">
                         <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                          <Lock size={13} className="text-emerald-600" />
+                          <Lock size={13} className="text-emerald-600 dark:text-emerald-400" />
                           {tr("admin_owner_gw_env_title", "Status Kesiapan Environment Server")}
                         </p>
                         <div className="space-y-1.5 text-xs">
@@ -3689,8 +3776,8 @@ export default function PlatformOwnerConsole() {
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                                 data?.gateway?.env_ready?.midtrans
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-amber-100 text-amber-800"
+                                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                  : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
                               }`}
                             >
                               {data?.gateway?.env_ready?.midtrans
@@ -3705,8 +3792,8 @@ export default function PlatformOwnerConsole() {
                             <span
                               className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                                 data?.gateway?.env_ready?.xendit
-                                  ? "bg-emerald-100 text-emerald-700"
-                                  : "bg-amber-100 text-amber-800"
+                                  ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                  : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
                               }`}
                             >
                               {data?.gateway?.env_ready?.xendit
@@ -3744,7 +3831,7 @@ export default function PlatformOwnerConsole() {
                               }}
                               className="inline-flex h-7 items-center gap-1 rounded-lg border bg-surface2 px-2.5 text-[11px] font-bold text-ink hover:bg-surface whitespace-nowrap shrink-0 cursor-pointer"
                             >
-                              {copiedWebhook ? <Check size={12} className="text-emerald-600" /> : <Copy size={12} />}
+                              {copiedWebhook ? <Check size={12} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={12} />}
                               <span>{copiedWebhook ? tr("admin_owner_copied", "Disalin") : tr("admin_owner_copy_url", "Salin URL")}</span>
                             </button>
                           </div>
@@ -3772,7 +3859,7 @@ export default function PlatformOwnerConsole() {
                                 }))
                               }
                               className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold cursor-pointer ${
-                                active ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "bg-surface text-sub"
+                                active ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-700/60 dark:bg-emerald-950/45 dark:text-emerald-300" : "bg-surface text-sub"
                               }`}
                             >
                               {active && <CheckCircle2 size={12} />}
@@ -3808,8 +3895,8 @@ export default function PlatformOwnerConsole() {
                                 <span
                                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                     tx.status === "paid"
-                                      ? "bg-emerald-100 text-emerald-700"
-                                      : "bg-amber-100 text-amber-800"
+                                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                      : "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
                                   }`}
                                 >
                                   {tx.status === "paid"
@@ -3918,8 +4005,8 @@ export default function PlatformOwnerConsole() {
                             <span
                               className={
                                 sysHealth.postgres?.connected || sysHealth.postgres?.ok
-                                  ? "text-emerald-600"
-                                  : "text-amber-600"
+                                  ? "text-emerald-600 dark:text-emerald-400"
+                                  : "text-amber-600 dark:text-amber-400"
                               }
                             >
                               {sysHealth.postgres?.connected || sysHealth.postgres?.ok
@@ -4085,7 +4172,7 @@ export default function PlatformOwnerConsole() {
                                   <button
                                     type="button"
                                     onClick={() => setConfirmDeleteSnapId("")}
-                                    className="h-8 rounded-full border border-slate-200 bg-surface px-3 text-[11px] font-bold text-sub cursor-pointer"
+                                    className="h-8 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-[11px] font-bold text-sub cursor-pointer"
                                   >
                                     Batal
                                   </button>
@@ -4102,7 +4189,7 @@ export default function PlatformOwnerConsole() {
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteSnapId(snap.id)}
-                                  className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                                  className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 whitespace-nowrap shrink-0 cursor-pointer"
                                   title="Hapus snapshot cadangan"
                                 >
                                   <Trash2 size={12} /> Hapus
@@ -4137,7 +4224,7 @@ export default function PlatformOwnerConsole() {
                     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                       <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
                         <p className="text-[11px] font-semibold text-sub">Enkripsi Chat & Pesan</p>
-                        <p className="mt-1 text-sm font-extrabold text-emerald-600">AES-256-GCM Aktif</p>
+                        <p className="mt-1 text-sm font-extrabold text-emerald-600 dark:text-emerald-400">AES-256-GCM Aktif</p>
                         <p className="mt-0.5 text-[11px] text-sub">Terfuneling ketat per user</p>
                       </div>
                       <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4">
@@ -4224,16 +4311,12 @@ export default function PlatformOwnerConsole() {
                     </div>
 
                     <div className="grid gap-3 sm:grid-cols-[1fr_220px]">
-                      <div className="relative">
-                        <Search size={14} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sub" />
-                        <input
-                          type="text"
-                          value={auditSearch}
-                          onChange={(e) => setAuditSearch(e.target.value)}
-                          placeholder="Cari aktor, aksi, target, atau detail kejadian..."
-                          className="h-10 w-full rounded-full border border-border bg-surface pl-9 pr-4 text-xs font-medium text-ink focus:border-brand"
-                        />
-                      </div>
+                      <SearchBar
+                        size="md"
+                        value={auditSearch}
+                        onChange={setAuditSearch}
+                        placeholder="Cari aktor, aksi, target, atau detail kejadian..."
+                      />
                       <AppSelect
                         value={auditCatFilter}
                         onValueChange={setAuditCatFilter}
@@ -4304,7 +4387,7 @@ export default function PlatformOwnerConsole() {
                               <div className="flex items-center gap-2">
                                 <span
                                   className={`inline-flex items-center gap-1 text-[11px] font-bold ${
-                                    enabled ? "text-emerald-600" : "text-sub"
+                                    enabled ? "text-emerald-600 dark:text-emerald-400" : "text-sub"
                                   }`}
                                 >
                                   <CheckCircle2 size={12} />
@@ -4456,7 +4539,7 @@ export default function PlatformOwnerConsole() {
                         data-testid="owner-reset-confirm-box"
                       >
                         <div className="flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200">
-                          <AlertTriangle size={16} className="shrink-0 mt-0.5 text-rose-600" />
+                          <AlertTriangle size={16} className="shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
                           <div>
                             <p className="font-extrabold">
                               {confirmResetAction === "sessions" &&
@@ -4489,7 +4572,7 @@ export default function PlatformOwnerConsole() {
                           <button
                             type="button"
                             onClick={() => setConfirmResetAction(null)}
-                            className="h-9 rounded-full border border-slate-300 bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
+                            className="h-9 rounded-full border border-slate-300 dark:border-slate-700 bg-surface px-4 text-xs font-bold text-ink hover:bg-surface2 cursor-pointer"
                           >
                             {tr("common_cancel", "Batal")}
                           </button>
@@ -4512,7 +4595,7 @@ export default function PlatformOwnerConsole() {
                       <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
                         <div>
                           <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                            <Smartphone size={14} className="text-blue-600" />{" "}
+                            <Smartphone size={14} className="text-blue-600 dark:text-blue-400" />{" "}
                             {tr("admin_owner_reset_card_sessions_title", "Cabut Semua Sesi")}
                           </p>
                           <p className="mt-1 text-[11px] leading-relaxed text-sub">
@@ -4526,7 +4609,7 @@ export default function PlatformOwnerConsole() {
                           type="button"
                           onClick={() => setConfirmResetAction("sessions")}
                           data-testid="owner-trigger-revoke-sessions"
-                          className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                          className="h-9 w-full rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
                         >
                           {tr("admin_owner_reset_card_sessions_btn", "Logout Perangkat Lain")}
                         </button>
@@ -4535,7 +4618,7 @@ export default function PlatformOwnerConsole() {
                       <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
                         <div>
                           <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                            <Activity size={14} className="text-amber-600" />{" "}
+                            <Activity size={14} className="text-amber-600 dark:text-amber-400" />{" "}
                             {tr("admin_owner_reset_card_telemetry_title", "Reset Telemetri Trafik")}
                           </p>
                           <p className="mt-1 text-[11px] leading-relaxed text-sub">
@@ -4549,7 +4632,7 @@ export default function PlatformOwnerConsole() {
                           type="button"
                           onClick={() => setConfirmResetAction("telemetry")}
                           data-testid="owner-trigger-reset-telemetry"
-                          className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                          className="h-9 w-full rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
                         >
                           {tr("admin_owner_reset_card_telemetry_btn", "Reset Statistik Trafik")}
                         </button>
@@ -4558,7 +4641,7 @@ export default function PlatformOwnerConsole() {
                       <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/40 p-4 space-y-3">
                         <div>
                           <p className="text-xs font-extrabold text-ink flex items-center gap-1.5">
-                            <RotateCcw size={14} className="text-emerald-600" />{" "}
+                            <RotateCcw size={14} className="text-emerald-600 dark:text-emerald-400" />{" "}
                             {tr("admin_owner_reset_card_defaults_title", "Reset Pengaturan Awal")}
                           </p>
                           <p className="mt-1 text-[11px] leading-relaxed text-sub">
@@ -4572,7 +4655,7 @@ export default function PlatformOwnerConsole() {
                           type="button"
                           onClick={() => setConfirmResetAction("defaults")}
                           data-testid="owner-trigger-reset-defaults"
-                          className="h-9 w-full rounded-full border border-slate-200 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+                          className="h-9 w-full rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
                         >
                           {tr("admin_owner_reset_card_defaults_btn", "Pulihkan Default Konsol")}
                         </button>
@@ -4655,7 +4738,7 @@ export default function PlatformOwnerConsole() {
                                 disabled={busyAction === `rm_owner_${acc.email}`}
                                 onClick={() => handleRemoveOwnerAccount(acc.email)}
                                 data-testid={`owner-remove-btn-${acc.email}`}
-                                className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                                className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 whitespace-nowrap shrink-0 cursor-pointer"
                               >
                                 <Trash2 size={12} /> {tr("admin_owner_admins_revoke_btn", "Cabut Akses")}
                               </button>
@@ -4778,35 +4861,226 @@ export default function PlatformOwnerConsole() {
                     </div>
                   </div>
 
-                  {/* Quota Overrides, Expiry, Modules & Maintenance Form */}
-                  <form onSubmit={handleSaveInspectSettings} className="space-y-4 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4">
-                    <h3 className="text-xs font-extrabold text-ink">Kuota Khusus, Modul & Mode Pemeliharaan Room</h3>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <label className="block text-xs font-semibold text-sub sm:col-span-2">
-                        <span className="flex items-center justify-between gap-2">
-                          <span>Sub-identitas / Handle Platform Sidebar</span>
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-brand">
-                            {isSuperpowerAdmin ? "Superpower Admin" : "Terkunci"}
-                          </span>
+                  {/* Quota Overrides, Identity & Branding, Expiry, Modules & Maintenance Form */}
+                  <form onSubmit={handleSaveInspectSettings} className="space-y-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 p-4">
+                    {/* Identitas & Branding Workspace Room */}
+                    <div className="space-y-3" data-testid="owner-inspect-branding-section">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="text-xs font-extrabold text-ink">Identitas & Branding Workspace</h3>
+                        <span className="text-[10.5px] font-semibold text-brand">
+                          Eksklusif Platform Console
                         </span>
-                        <input
-                          type="text"
-                          value={inspectDraft.platform_handle}
-                          disabled={!isSuperpowerAdmin}
-                          onChange={(e) =>
-                            setInspectDraft((prev) => ({
-                              ...prev,
-                              platform_handle: e.target.value.replace(/\s+/g, ""),
-                            }))
+                      </div>
+
+                      {/* Foto Profil / Logo Workspace */}
+                      <div className="flex flex-wrap items-center gap-3.5 rounded-2xl border border-border bg-surface2/40 p-3.5">
+                        <img
+                          src={
+                            inspectDraft.logo_file_id && inspectDraft.logo_file_id !== "default_workspace_logo"
+                              ? `/api/public/logo/${encodeURIComponent(inspectDraft.logo_file_id)}`
+                              : DEFAULT_PLATFORM_FAVICON
                           }
-                          placeholder="@aslispace"
-                          data-testid="owner-inspect-platform-handle-input"
-                          className="mt-1 h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs font-bold text-ink disabled:opacity-60 disabled:cursor-not-allowed"
+                          alt="Logo Workspace"
+                          onError={(e) => {
+                            e.currentTarget.src = DEFAULT_PLATFORM_FAVICON;
+                          }}
+                          className="h-12 w-12 shrink-0 rounded-xl border border-border bg-surface object-cover"
                         />
-                        <span className="mt-1 block text-[11px] font-normal text-sub">
-                          Tampil tepat di bawah nama workspace pada sidebar ({inspectData.meta?.brand_name || inspectData.meta?.name}). Super Admin workspace tidak dapat mengubah kolom ini.
-                        </span>
-                      </label>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-ink">Foto Profil / Logo Workspace</p>
+                          <p className="text-[11px] text-sub">
+                            Tampil di header sidebar dan identitas room workspace ini.
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <input
+                              ref={roomLogoInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              onChange={(e) => handleUploadRoomBrandingAsset("logo", e)}
+                              className="hidden"
+                              data-testid="owner-inspect-logo-input"
+                            />
+                            <button
+                              type="button"
+                              disabled={roomBrandingUploadingSlot === "logo"}
+                              onClick={() => roomLogoInputRef.current?.click()}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3 text-[11px] font-semibold text-white hover:bg-brand-hover cursor-pointer"
+                            >
+                              <Upload size={12} />
+                              {roomBrandingUploadingSlot === "logo" ? "Mengunggah..." : "Ubah Foto Profil Workspace"}
+                            </button>
+                            {inspectDraft.logo_file_id && inspectDraft.logo_file_id !== "default_workspace_logo" && (
+                              <button
+                                type="button"
+                                onClick={() => setInspectDraft((prev) => ({ ...prev, logo_file_id: null }))}
+                                className="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400 cursor-pointer"
+                              >
+                                Hapus Logo Kustom
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Icon Website (Browser Tab) Global */}
+                      <div className="flex flex-wrap items-center gap-3.5 rounded-2xl border border-border bg-surface2/40 p-3.5">
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-border bg-surface p-2">
+                          <img
+                            src={globalFaviconUrl || DEFAULT_PLATFORM_FAVICON}
+                            alt="Global Favicon"
+                            onError={(e) => {
+                              e.currentTarget.src = DEFAULT_PLATFORM_FAVICON;
+                            }}
+                            className="h-8 w-8 rounded-md object-contain"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="text-xs font-bold text-ink">Icon Website (Browser Tab)</p>
+                            <span className="rounded-md bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                              Global Platform
+                            </span>
+                          </div>
+                          <p className="mt-0.5 text-[11px] text-sub">
+                            Icon tab browser bersifat global platform. Atur di menu Branding Login & Icon Browser.
+                          </p>
+                        </div>
+                        {isSuperpowerAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setInspectSlug("");
+                              setInspectData(null);
+                              setActiveTab("branding");
+                            }}
+                            className="inline-flex h-8 items-center gap-1 rounded-xl border border-border bg-surface px-3 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                          >
+                            <Sliders size={12} /> Atur Icon Browser
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Gambar Halaman Login */}
+                      <div className="flex flex-wrap items-center gap-3.5 rounded-2xl border border-border bg-surface2/40 p-3.5">
+                        <img
+                          src={
+                            inspectDraft.login_image_file_id && inspectDraft.login_image_file_id !== "default_login_bg"
+                              ? `/api/public/login-image/${encodeURIComponent(inspectDraft.login_image_file_id)}`
+                              : "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg"
+                          }
+                          alt="Gambar Halaman Login"
+                          onError={(e) => {
+                            e.currentTarget.src = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
+                          }}
+                          className="h-14 w-24 shrink-0 rounded-xl border border-border object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-ink">Gambar Halaman Login</p>
+                          <p className="text-[11px] text-sub">
+                            Background ilustrasi sisi kiri halaman masuk khusus untuk room ini.
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <input
+                              ref={roomLoginImgInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              onChange={(e) => handleUploadRoomBrandingAsset("login_image", e)}
+                              className="hidden"
+                              data-testid="owner-inspect-login-img-input"
+                            />
+                            <button
+                              type="button"
+                              disabled={roomBrandingUploadingSlot === "login_image"}
+                              onClick={() => roomLoginImgInputRef.current?.click()}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3 text-[11px] font-semibold text-white hover:bg-brand-hover cursor-pointer"
+                            >
+                              <Upload size={12} />
+                              {roomBrandingUploadingSlot === "login_image" ? "Mengunggah..." : "Ubah Gambar Login"}
+                            </button>
+                            {inspectDraft.login_image_file_id && inspectDraft.login_image_file_id !== "default_login_bg" && (
+                              <button
+                                type="button"
+                                onClick={() => setInspectDraft((prev) => ({ ...prev, login_image_file_id: null }))}
+                                className="text-[11px] font-semibold text-sub hover:text-ink hover:underline cursor-pointer"
+                              >
+                                Pakai Default
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="block text-xs font-semibold text-sub">
+                          <span>Nama Workspace *</span>
+                          <input
+                            type="text"
+                            required
+                            value={inspectDraft.brand_name}
+                            onChange={(e) => setInspectDraft((prev) => ({ ...prev, brand_name: e.target.value }))}
+                            placeholder="Contoh: ASLI GROUP"
+                            data-testid="owner-inspect-brand-name-input"
+                            className="mt-1 h-9 w-full rounded-xl border border-border bg-surface px-3.5 text-xs font-bold text-ink focus:border-brand"
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold text-sub">
+                          <span className="flex items-center justify-between gap-2">
+                            <span>Sub-identitas / Handle Sidebar</span>
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-brand">
+                              {isSuperpowerAdmin ? "Superpower Admin" : "Terkunci"}
+                            </span>
+                          </span>
+                          <input
+                            type="text"
+                            value={inspectDraft.platform_handle}
+                            disabled={!isSuperpowerAdmin}
+                            onChange={(e) =>
+                              setInspectDraft((prev) => ({
+                                ...prev,
+                                platform_handle: e.target.value.replace(/\s+/g, ""),
+                              }))
+                            }
+                            placeholder="@aslispace"
+                            data-testid="owner-inspect-platform-handle-input"
+                            className="mt-1 h-9 w-full rounded-xl border border-border bg-surface px-3.5 text-xs font-bold text-ink disabled:opacity-60 disabled:cursor-not-allowed"
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold text-sub">
+                          Tagline
+                          <input
+                            type="text"
+                            value={inspectDraft.tagline}
+                            onChange={(e) => setInspectDraft((prev) => ({ ...prev, tagline: e.target.value }))}
+                            placeholder="Enterprise Collaboration & Management"
+                            className="mt-1 h-9 w-full rounded-xl border border-border bg-surface px-3.5 text-xs text-ink focus:border-brand"
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold text-sub">
+                          Level Organisasi (pisahkan koma)
+                          <input
+                            type="text"
+                            value={inspectDraft.org_levels}
+                            onChange={(e) => setInspectDraft((prev) => ({ ...prev, org_levels: e.target.value }))}
+                            placeholder="Board, VP, Director, Manager, Lead, Member"
+                            className="mt-1 h-9 w-full rounded-xl border border-border bg-surface px-3.5 text-xs text-ink focus:border-brand"
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold text-sub sm:col-span-2">
+                          Deskripsi Workspace
+                          <input
+                            type="text"
+                            value={inspectDraft.description}
+                            onChange={(e) => setInspectDraft((prev) => ({ ...prev, description: e.target.value }))}
+                            placeholder="Deskripsi singkat workspace..."
+                            className="mt-1 h-9 w-full rounded-xl border border-border bg-surface px-3.5 text-xs text-ink focus:border-brand"
+                          />
+                        </label>
+                      </div>
+                    </div>
+
+                    <div className="border-t border-border/70 pt-4 space-y-3">
+                      <h3 className="text-xs font-extrabold text-ink">Kuota Khusus, Modul & Mode Pemeliharaan Room</h3>
+                      <div className="grid gap-3 sm:grid-cols-2">
                       <label className="block text-xs font-semibold text-sub">
                         Override Maks. Anggota (kosong = ikut paket)
                         <input
@@ -4862,6 +5136,7 @@ export default function PlatformOwnerConsole() {
                       {[
                         { key: "sales_enabled", label: "Modul Sales Pipeline" },
                         { key: "hr_enabled", label: "Modul HR & Karyawan" },
+                        { key: "marketing_enabled", label: "Modul Marketing Hub" },
                         { key: "marketplace_enabled", label: "Modul Marketplace Internal" },
                         { key: "asli_assistant_enabled", label: "Asli Assistant Bot" },
                       ].map((mod) => (
@@ -4897,6 +5172,7 @@ export default function PlatformOwnerConsole() {
                         placeholder="Pesan maintenance khusus room (opsional)"
                         className="h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs text-ink"
                       />
+                      </div>
                     </div>
 
                     <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
@@ -4940,7 +5216,7 @@ export default function PlatformOwnerConsole() {
                                 <span
                                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                     m.online
-                                      ? "bg-emerald-100 text-emerald-700"
+                                      ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
                                       : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
                                   }`}
                                 >
@@ -4955,7 +5231,7 @@ export default function PlatformOwnerConsole() {
                               type="button"
                               disabled={busyAction === `kick_${inspectSlug}_${m.user_id}`}
                               onClick={() => handleForceLogoutUser(inspectSlug, m.user_id, m.name)}
-                              className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 whitespace-nowrap shrink-0 cursor-pointer"
+                              className="inline-flex h-8 items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 text-[11px] font-bold text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 whitespace-nowrap shrink-0 cursor-pointer"
                             >
                               <UserX size={12} /> Cabut Sesi
                             </button>

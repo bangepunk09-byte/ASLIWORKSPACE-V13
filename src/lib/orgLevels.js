@@ -188,6 +188,18 @@ export function canAccessHrHub(user) {
   return user.can_access_hr === true;
 }
 
+export function getDefaultMarketingAccess(user) {
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return false;
+  return String(user.role || "").toLowerCase() === "super_admin";
+}
+
+export function canAccessMarketingHub(user) {
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return false;
+  const role = String(user.role || "").toLowerCase();
+  if (role === "super_admin") return true;
+  return user.can_access_marketing === true;
+}
+
 export function canViewAllArchiveDivisions(user) {
   if (!user || user.is_bot || user.role === "assistant") return false;
   const role = String(user.role || "").toLowerCase();
@@ -290,8 +302,63 @@ export function getUserSalesPersona(user) {
   return inferAssignedSalesPersona(user);
 }
 
-export function canAccessSalesPipeline(user) {
-  return getUserSalesPersona(user) !== "none";
+export function getWorkspaceSalesPipelines(ws) {
+  const raw = Array.isArray(ws?.sales_pipelines) ? ws.sales_pipelines : [];
+  const list = [];
+  const seen = new Set();
+  raw.forEach((p, idx) => {
+    if (!p || typeof p !== "object") return;
+    const id = String(p.id || "").trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const isDefault = id === "default" || (Boolean(p.is_default) && !list.some((x) => x.is_default));
+    list.push({
+      id: isDefault ? "default" : id,
+      name: String(p.name || (isDefault ? "Sales Pipeline" : "Pipeline Baru")).trim() || "Sales Pipeline",
+      company_label: String(p.company_label || "").trim(),
+      is_default: isDefault,
+      restrict_members: p.restrict_members !== undefined ? Boolean(p.restrict_members) : !isDefault,
+      member_ids: Array.isArray(p.member_ids) ? p.member_ids.map(String) : [],
+      order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx,
+    });
+  });
+  if (!list.some((p) => p.is_default || p.id === "default")) {
+    list.unshift({
+      id: "default",
+      name: "Sales Pipeline",
+      company_label: "",
+      is_default: true,
+      restrict_members: false,
+      member_ids: [],
+      order: 0,
+    });
+  }
+  return list.sort((a, b) => {
+    if (a.is_default !== b.is_default) return a.is_default ? -1 : 1;
+    return (a.order ?? 0) - (b.order ?? 0);
+  });
+}
+
+export function getAccessibleSalesPipelines(ws, user) {
+  if (!user?.user_id || user.is_bot || user.role === "assistant" || user.status === "deleted") {
+    return [];
+  }
+  const all = getWorkspaceSalesPipelines(ws);
+  const role = String(user.role || "").toLowerCase();
+  if (role === "super_admin") return all;
+  if (user.can_access_sales !== true) return [];
+  const uid = String(user.user_id);
+  return all.filter((p) => {
+    const members = Array.isArray(p.member_ids) ? p.member_ids : [];
+    if (members.includes(uid)) return true;
+    return !p.restrict_members;
+  });
+}
+
+export function canAccessSalesPipeline(user, ws = null) {
+  if (getUserSalesPersona(user) === "none") return false;
+  if (!ws) return true;
+  return getAccessibleSalesPipelines(ws, user).length > 0;
 }
 
 export function getUserSalesTeamBucket(user) {

@@ -31,6 +31,7 @@ import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { Avatar, PageHeader, ExpandWidthButton, rel, ImageLightbox, VerifiedBadge, buildMentionMatcher } from "../components/common";
 import { playSound } from "../lib/sound";
 import { triggerReactionEffect } from "../lib/reactionBurst";
+import SharedReactionBadges from "../components/ReactionBadges";
 import PollCard from "./chat/PollCard";
 import CreatePollDialog from "./chat/CreatePollDialog";
 import SmartLinkChip from "../components/SmartLinkChip";
@@ -931,26 +932,14 @@ function ReactionBadges({ p, onChange }) {
     });
   };
 
-  const list = Object.entries(p.reactions || {}).filter(([, ids]) => ids.length);
-  if (!list.length) return null;
-
   return (
-    <div className="flex flex-wrap items-center gap-1">
-      {list.map(([e, ids]) => (
-        <button
-          key={e}
-          type="button"
-          onClick={(evt) => react(e, evt)}
-          className={`flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-colors ${
-            me?.user_id && ids.includes(me.user_id) ? "border-[var(--c-accent)] tint-accent" : "text-sub hover:bg-surface2/60"
-          }`}
-          data-testid={`post-reaction-${p.id}-${e}`}
-        >
-          <span>{e}</span>
-          <span>{ids.length}</span>
-        </button>
-      ))}
-    </div>
+    <SharedReactionBadges
+      reactions={p.reactions}
+      onToggle={react}
+      size="md"
+      align="start"
+      getTestId={(e) => `post-reaction-${p.id}-${e}`}
+    />
   );
 }
 

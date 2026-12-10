@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { Search, ShieldCheck, X } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
-import { Avatar } from "../../components/common";
+import { Avatar, SearchBar } from "../../components/common";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../../components/ui/dialog";
 import { useDraftPersistence, mergeRestoredForm } from "../../hooks/useDraft";
 
@@ -17,7 +17,7 @@ export function MemberPicker({ open, onOpenChange, exclude = [], onPick, title, 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="bg-surface rounded-3xl max-w-md">
         <DialogHeader><DialogTitle>{resolvedTitle}</DialogTitle></DialogHeader>
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("groups_member_picker_search_ph", "Cari rekan kerja…")} className="h-10 rounded-xl border bg-surface2 px-3 text-sm outline-none" />
+        <SearchBar value={q} onChange={setQ} placeholder={tr("groups_member_picker_search_ph", "Cari rekan kerja…")} variant="subtle" />
         <div className="max-h-72 overflow-y-auto">
           {users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant" && !exclude.includes(u.user_id) && `${u.name || ""} ${u.department || ""} ${u.job_title || ""}`.toLowerCase().includes(q.toLowerCase())).map((u) => (
             <label key={u.user_id} className="flex items-center gap-3 rounded-xl p-2 hover:bg-surface2"><input type="checkbox" checked={sel.includes(u.user_id)} onChange={() => setSel(sel.includes(u.user_id) ? sel.filter((x) => x !== u.user_id) : [...sel, u.user_id])} className="h-4 w-4 accent-[var(--c-accent)]" data-testid={`pick-member-${u.user_id}`} /><Avatar user={u} size={28} showStatus={false} /><div className="min-w-0"><div className="truncate text-sm">{u.name}</div>{(u.department || u.job_title) && <div className="truncate text-[11px] text-sub">{[u.department, u.job_title].filter(Boolean).join(" · ")}</div>}</div></label>
@@ -250,27 +250,13 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
                 {f.member_ids.length} dipilih
               </span>
             </div>
-            <div className="relative">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
-              <input
-                type="text"
-                value={memberQuery}
-                onChange={(e) => setMemberQuery(e.target.value)}
-                placeholder="Cari nama, divisi, atau jabatan..."
-                className="h-9 w-full rounded-xl border bg-surface2 pl-8 pr-8 text-xs text-ink placeholder:text-sub outline-none focus:border-[var(--c-accent)]"
-                data-testid="group-member-search-input"
-              />
-              {memberQuery && (
-                <button
-                  type="button"
-                  onClick={() => setMemberQuery("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
-                  aria-label="Hapus pencarian anggota"
-                >
-                  <X size={13} />
-                </button>
-              )}
-            </div>
+            <SearchBar
+              value={memberQuery}
+              onChange={setMemberQuery}
+              variant="subtle"
+              placeholder="Cari nama, divisi, atau jabatan..."
+              data-testid="group-member-search-input"
+            />
             <div className="max-h-40 overflow-y-auto rounded-xl border p-1">
               {filteredInitialMembers.length > 0 ? filteredInitialMembers.map((u) => (
                 <label key={u.user_id} className="flex items-center gap-2.5 rounded-lg p-1.5 text-sm hover:bg-surface2 cursor-pointer">
@@ -298,27 +284,13 @@ export function GroupDialog({ open, onOpenChange, group, onSaved }) {
               <span className="rounded-full bg-brand/10 px-2 py-0.5 text-[10px] font-bold text-brand">{tr("groups_dialog_creator_auto", "Pembuat = Admin Otomatis")}</span>
             </div>
             {eligibleDeputies.length > 0 && (
-              <div className="relative">
-                <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sub" />
-                <input
-                  type="text"
-                  value={deputyQuery}
-                  onChange={(e) => setDeputyQuery(e.target.value)}
-                  placeholder="Cari Co-Admin (nama atau divisi)..."
-                  className="h-9 w-full rounded-xl border bg-surface2 pl-8 pr-8 text-xs text-ink placeholder:text-sub outline-none focus:border-[var(--c-accent)]"
-                  data-testid="group-deputy-search-input"
-                />
-                {deputyQuery && (
-                  <button
-                    type="button"
-                    onClick={() => setDeputyQuery("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
-                    aria-label="Hapus pencarian co-admin"
-                  >
-                    <X size={13} />
-                  </button>
-                )}
-              </div>
+              <SearchBar
+                value={deputyQuery}
+                onChange={setDeputyQuery}
+                variant="subtle"
+                placeholder="Cari Co-Admin (nama atau divisi)..."
+                data-testid="group-deputy-search-input"
+              />
             )}
             <div className="max-h-36 overflow-y-auto rounded-xl border p-1.5 space-y-1">
               {filteredDeputies.length > 0 ? filteredDeputies.map((u) => (

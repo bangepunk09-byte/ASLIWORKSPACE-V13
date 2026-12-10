@@ -596,13 +596,13 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
                               type="button"
                               onClick={(e) => handleToggleStageDone(t, st, e)}
                               title={st.done ? tr("timeline_reopen_stage_title", "Buka kembali tahap ini") : tr("timeline_done_stage_title", "Tandai tahap selesai & lanjut ke PIC berikutnya")}
-                              className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer ${
+                              className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-full border transition-colors cursor-pointer ${
                                 st.done
                                   ? "border-emerald-500 bg-emerald-500 text-white"
                                   : st.isBottleneck
-                                  ? "border-rose-400 bg-surface text-rose-500 hover:bg-rose-50"
+                                  ? "border-rose-400 bg-surface text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
                                   : st.isActive
-                                  ? "border-sky-500 bg-surface hover:bg-emerald-50"
+                                  ? "border-sky-500 bg-surface hover:bg-emerald-50 dark:hover:bg-emerald-950/40"
                                   : "border-slate-300 bg-surface hover:border-emerald-500 dark:border-slate-600"
                               }`}
                               data-testid={`timeline-cp-check-${st.id}`}

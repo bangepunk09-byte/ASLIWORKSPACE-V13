@@ -71,12 +71,11 @@ function lazyWithRetry(loader, key = "route") {
   });
 }
 
-const Shell = lazyWithRetry(() => import("./components/Shell"), "shell");
+const Shell = lazyWithRetry(routeLoaders["__shell__"], "shell");
 const Dashboard = lazyWithRetry(routeLoaders["/"], "dashboard");
 const Beranda = lazyWithRetry(routeLoaders["/beranda"], "beranda");
 const Messages = lazyWithRetry(routeLoaders["/messages"], "messages");
 const Login = lazyWithRetry(routeLoaders["/login"], "login");
-const Employees = lazyWithRetry(routeLoaders["/employee"], "employee");
 const Tasks = lazyWithRetry(routeLoaders["/tasks"], "tasks");
 const Projects = lazyWithRetry(routeLoaders["/projects"], "projects");
 const EmployeeArchives = lazyWithRetry(routeLoaders["/archives"], "archives");
@@ -281,11 +280,11 @@ const workspaceChildRoutes = (
     <Route path="messages/:cid" element={<LazyPage><Messages /></LazyPage>} />
     <Route path="groups" element={<LazyPage><Groups /></LazyPage>} />
     <Route path="directory" element={<LazyPage><Directory /></LazyPage>} />
-    <Route path="employee" element={<LazyPage><Employees /></LazyPage>} />
+    <Route path="employee" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="hr" element={<LazyPage><HRHub /></LazyPage>} />
     <Route path="sales" element={<LazyPage><SalesPipeline /></LazyPage>} />
     <Route path="marketing" element={<LazyPage><MarketingHub /></LazyPage>} />
-    <Route path="people" element={<LazyPage><Employees /></LazyPage>} />
+    <Route path="people" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="people/:uid" element={<LazyPage><Profile /></LazyPage>} />
     <Route path="org" element={<LazyPage><Org /></LazyPage>} />
     <Route path="tasks" element={<LazyPage><Tasks /></LazyPage>} />

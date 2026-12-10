@@ -1107,6 +1107,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       created_by_hr: reqUser.user_id,
       can_access_hr: assignedRole === "super_admin",
       can_access_sales: assignedRole === "super_admin",
+      can_access_marketing: assignedRole === "super_admin",
     };
 
     const comp = computeProfileCompletion(newUser);
@@ -1718,6 +1719,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       converted_from_candidate_id: cand.id,
       can_access_hr: false,
       can_access_sales: false,
+      can_access_marketing: false,
     };
 
     const comp = computeProfileCompletion(newUser);

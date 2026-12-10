@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { MessageSquare, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil, ImagePlus, Loader2, Download, Eye } from "lucide-react";
+import { MessageCircle, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil, ImagePlus, Loader2, Download, Eye } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile, extractAttachmentFileId, resolveAttachmentSafeUrl, downloadAttachment } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
@@ -2332,7 +2332,7 @@ export default function Checkpoints({ t, ro, patch, reload, members, emptyMessag
                   title={tr("cp_discuss_title", "Komentar & kendala checkpoint")}
                   data-testid={`checkpoint-discuss-${c.id}`}
                 >
-                  <MessageSquare size={11} />
+                  <MessageCircle size={11} />
                   {cm.length}
                   {issues > 0 && (
                     <span className="flex items-center gap-0.5 text-rose-500 font-bold">

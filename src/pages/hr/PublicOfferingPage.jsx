@@ -4,7 +4,7 @@ import axios from "axios";
 import {
   CheckCircle2,
   XCircle,
-  MessageSquare,
+  MessageCircle,
   Calendar,
   Briefcase,
   Building2,
@@ -21,7 +21,7 @@ import {
   formatRupiah,
   formatShortDateId,
 } from "../../lib/hrUtils";
-import { getTranslation } from "../../lib/i18n";
+import { getTranslation } from "../../lib/i18nCore";
 import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
 
 function pctDiff(target, base) {
@@ -293,7 +293,7 @@ export default function PublicOfferingPage() {
                 className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   periodMode === "monthly"
                     ? "bg-rose-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
                 {tr("hr_offering_period_monthly", "Bulanan")}
@@ -304,7 +304,7 @@ export default function PublicOfferingPage() {
                 className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer whitespace-nowrap ${
                   periodMode === "annual"
                     ? "bg-rose-600 text-white"
-                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900"
+                    : "text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
                 {tr("hr_pub_offer_period_annual_thr", "Tahunan + THR (13x)")}
@@ -526,19 +526,19 @@ export default function PublicOfferingPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] tabular-nums">
                   <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2">
-                    <span className="block text-slate-500">{tr("hr_pub_offer_vs_our_offer", "vs Penawaran Kami")}</span>
+                    <span className="block text-slate-500 dark:text-slate-400">{tr("hr_pub_offer_vs_our_offer", "vs Penawaran Kami")}</span>
                     <strong className="text-slate-900 dark:text-white">
                       {fmtSignedRp(simAmount - offeredTotal)} ({fmtSignedPct(pctDiff(simAmount, offeredTotal))})
                     </strong>
                   </div>
                   <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2">
-                    <span className="block text-slate-500">{tr("hr_offering_vs_prev_salary", "vs Gaji Sebelumnya")}</span>
+                    <span className="block text-slate-500 dark:text-slate-400">{tr("hr_offering_vs_prev_salary", "vs Gaji Sebelumnya")}</span>
                     <strong className="text-slate-900 dark:text-white">
                       {fmtSignedRp(simAmount - prevSalary)} ({fmtSignedPct(pctDiff(simAmount, prevSalary))})
                     </strong>
                   </div>
                   <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3 py-2">
-                    <span className="block text-slate-500">{tr("hr_offering_msg_annual_est", "Estimasi Tahunan (13x)")}</span>
+                    <span className="block text-slate-500 dark:text-slate-400">{tr("hr_offering_msg_annual_est", "Estimasi Tahunan (13x)")}</span>
                     <strong className="text-rose-600 dark:text-rose-400">
                       {formatRupiah(simAmount * 13)}
                     </strong>
@@ -573,7 +573,7 @@ export default function PublicOfferingPage() {
                   }`}
                   data-testid="public-offer-negotiate-btn"
                 >
-                  <MessageSquare size={15} />
+                  <MessageCircle size={15} />
                   <span>{tr("hr_pub_offer_btn_negotiate", "Ajukan Negosiasi")}</span>
                 </button>
                 <button

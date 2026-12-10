@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo } from "react";
-import { Users, UserPlus, Trash2, Shield, Check, X, Search, Sparkles, Kanban, MessageSquare, Plus } from "lucide-react";
+import { Users, UserPlus, Trash2, Shield, Check, X, Search, Sparkles, Kanban, MessageCircle, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
@@ -242,7 +242,7 @@ export default function BoardMembersModal({ board, boards = [], onSwitchBoard, o
                         : "bg-surface2 text-sub"
                     }`}
                   >
-                    <MessageSquare size={14} />
+                    <MessageCircle size={14} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
@@ -325,7 +325,7 @@ export default function BoardMembersModal({ board, boards = [], onSwitchBoard, o
                     <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
                       {u.in_group_chat ? (
                         <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 px-2 py-0.5 text-[10px] font-bold">
-                          <MessageSquare size={10} />
+                          <MessageCircle size={10} />
                           <span>Board + Group Chat</span>
                         </span>
                       ) : (

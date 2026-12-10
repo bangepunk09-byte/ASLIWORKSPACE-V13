@@ -1416,6 +1416,12 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
         setInitialHydrateCompleted(true);
         return false;
       }
+      const hasServerLists =
+        Array.isArray(status?.user_emails) || Array.isArray(status?.task_ids);
+      if (!status?.booted_fresh_seed && !hasServerLists) {
+        setInitialHydrateCompleted(true);
+        return false;
+      }
       const deletedIdsList = Array.isArray(status?.deleted_user_ids)
         ? status.deleted_user_ids
         : [];
@@ -1713,7 +1719,10 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
         try {
           const fbMod = await loadFirestoreBackup();
           if (fbMod.firebaseAuth.currentUser?.emailVerified) {
-            cloudSync = await fbMod.loadLiveSyncFromFirestore();
+            cloudSync = await Promise.race([
+              fbMod.loadLiveSyncFromFirestore(),
+              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+            ]);
           }
         } catch {}
       }

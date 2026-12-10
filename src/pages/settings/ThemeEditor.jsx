@@ -38,13 +38,19 @@ export default function ThemeEditor({ scope }) {
   };
 
   const applyChatPreset = (preset) => {
-    const otherColor = mode === "dark" ? preset.otherDark : preset.otherLight;
-    const curModeObj = {
-      ...(draft[mode] || {}),
-      chatBubbleMine: preset.mine,
-      chatBubbleOther: otherColor,
-    };
-    update({ ...draft, [mode]: curModeObj });
+    update({
+      ...draft,
+      light: {
+        ...(draft.light || {}),
+        chatBubbleMine: preset.mine,
+        chatBubbleOther: preset.otherLight,
+      },
+      dark: {
+        ...(draft.dark || {}),
+        chatBubbleMine: preset.mine,
+        chatBubbleOther: preset.otherDark,
+      },
+    });
   };
 
   const warnings = [["text", "surface"], ["text", "bg"], ["muted", "surface"]].filter(
@@ -141,7 +147,12 @@ export default function ThemeEditor({ scope }) {
                       style={{ backgroundColor: otherCol }}
                     />
                   </span>
-                  <span className="truncate flex-1">{preset.name}</span>
+                  <span className="truncate flex-1">
+                    {preset.name}
+                    {preset.isDefault && (
+                      <span className="ml-1 text-[10px] font-medium text-sub">(Default)</span>
+                    )}
+                  </span>
                   {isSelected && <Check size={13} className="text-brand shrink-0" />}
                 </button>
               );

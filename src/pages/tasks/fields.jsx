@@ -3,7 +3,7 @@ import { Plus, X, FileText, Check, ChevronDown, Palette, Trash2, Clock, Download
 import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile, extractAttachmentFileId, resolveAttachmentSafeUrl, downloadAttachment } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
-import { LabelChip, PRIORITY, Avatar, ImageLightbox } from "../../components/common";
+import { LabelChip, PRIORITY, Avatar, ImageLightbox, SearchBar } from "../../components/common";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem, AppSelect } from "../../components/ui/select";
 import { formatDocSize, getDocBadgeMeta, isImageFile, isPreviewableDocument, openDocumentPreview } from "../../lib/docPreview";
@@ -232,11 +232,11 @@ export function MultiUserSelect({
             </button>
           </div>
           {safeList.length > 4 && (
-            <input
+            <SearchBar
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={setSearch}
+              variant="subtle"
               placeholder={tr("task_field_search_member_ph", "Cari nama atau divisi...")}
-              className="h-8 w-full rounded-xl border bg-surface2 px-2.5 text-xs outline-none focus:border-brand"
             />
           )}
           <div className="max-h-52 overflow-y-auto space-y-0.5 pr-1">

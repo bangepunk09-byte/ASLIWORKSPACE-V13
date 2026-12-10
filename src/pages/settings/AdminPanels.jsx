@@ -2,9 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Trash2, Plus, ArrowUp, ArrowDown, Upload, KeyRound, Eye, EyeOff, RefreshCw, Copy, Check, Pencil, ShieldCheck, Zap, Webhook, CheckCircle2, RotateCcw, Building2, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { api, errMsg, uploadFile, fileUrl } from "../../lib/api";
-import { DEFAULT_COPYWRITING, LOGIN_COPYWRITING_SECTIONS, cleanCopywritingMap } from "../../lib/i18n";
-import { Avatar, LabelChip, ROLE_OPTIONS, rel, Logo, Spinner, renderFormattedCopy, RichCopyField } from "../../components/common";
+import { api, errMsg, invalidateApiGetCache, uploadFile, fileUrl } from "../../lib/api";
+import { Avatar, LabelChip, ROLE_OPTIONS, rel, SearchBar, Spinner, renderFormattedCopy, RichCopyField } from "../../components/common";
 import { humanizeLogAction, resolveActorName } from "../../lib/logHumanizer";
 import { Switch } from "../../components/ui/switch";
 import { AppSelect, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "../../components/ui/select";
@@ -12,6 +11,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { ItemChip, DEFAULT_ITEM_TYPES, isDarkHex } from "../tasks/fields";
 import { PasswordStrengthMeter } from "../../components/PasswordStrengthMeter";
 import { DivisionDeleteDialog } from "../../components/DivisionDeleteDialog";
+import SalesPipelineManagerModal from "../sales/SalesPipelineManagerModal";
+import { clearCachedSalesOverview } from "../../lib/salesCache";
 import {
   getCachedMarketplaceStats,
   setCachedMarketplaceStats,
@@ -30,8 +31,10 @@ import {
   inferUserOrgLevel,
   canAccessHrHub,
   canAccessSalesPipeline,
+  canAccessMarketingHub,
   getUserSalesPersona,
   getUserSalesTeamBucket,
+  getWorkspaceSalesPipelines,
 } from "../../lib/orgLevels";
 import {
   normalizeTaskStatusList,
@@ -380,8 +383,6 @@ export function PeopleAccess() {
   const [accessRequests, setAccessRequests] = useState(() => ACCESS_REQ_CACHE || []);
   const [loading, setLoading] = useState(false);
   const [reqFilter, setReqFilter] = useState("pending");
-  const [featureAccessFilter, setFeatureAccessFilter] = useState("all");
-  const [featureAccessSearch, setFeatureAccessSearch] = useState("");
   const [inv, setInv] = useState({ email: "", role: "employee" });
   const formatDomains = (raw) => {
     if (Array.isArray(raw) && raw.length > 0) return raw.join(", ");
@@ -953,292 +954,6 @@ export function PeopleAccess() {
         <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? tr("admin_invite_used", "bergabung") : tr("admin_invite_waiting", "menunggu")}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label={tr("admin_aria_delete_invite", "Hapus undangan")}><Trash2 size={14} /></button></li>)}</ul>
       </Card>
 
-      {/* Hak Akses Fitur Khusus: HR & Sales Pipeline */}
-      {isTopAdmin && (() => {
-        const humanUsers = sortUsersAlpha(
-          users.filter(
-            (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
-          )
-        );
-        const hrUsersCount = humanUsers.filter((u) => canAccessHrHub(u)).length;
-        const salesUsersCount = humanUsers.filter((u) => canAccessSalesPipeline(u)).length;
-        const qNorm = featureAccessSearch.trim().toLowerCase();
-        const filteredFeatureUsers = humanUsers.filter((u) => {
-          if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
-          if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u)) return false;
-          if (!qNorm) return true;
-          return (
-            String(u.name || "").toLowerCase().includes(qNorm) ||
-            String(u.department || "").toLowerCase().includes(qNorm) ||
-            String(u.job_title || "").toLowerCase().includes(qNorm) ||
-            String(u.email || "").toLowerCase().includes(qNorm)
-          );
-        });
-
-        const personaLabelMap = {
-          admin: tr("admin_feat_persona_admin", "Admin"),
-          atasan_sales: tr("admin_feat_persona_atasan_sales", "Pimpinan Sales"),
-          atasan: tr("admin_feat_persona_atasan", "Pimpinan"),
-          sales: tr("admin_feat_persona_sales", "PIC Sales"),
-          legal: tr("admin_feat_persona_legal", "Legal"),
-          finance: tr("admin_feat_persona_finance", "Finance"),
-          none: tr("admin_feat_persona_none", "Nonaktif"),
-        };
-
-        const hrModuleOn = ws?.hr_enabled !== false;
-        const salesModuleOn = ws?.sales_enabled !== false;
-        const toggleWorkspaceModule = async (field, nextVal, label) => {
-          if (me?.role !== "super_admin") {
-            toast.error(tr("admin_feat_err_super_only", "Hanya Super Admin yang dapat mengubah status modul workspace."));
-            return;
-          }
-          setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: Boolean(nextVal) } } : s));
-          toast.success(
-            nextVal
-              ? tr("admin_feat_mod_enabled", `Modul ${label} diaktifkan.`).replace("{label}", label)
-              : tr("admin_feat_mod_disabled", `Modul ${label} dinonaktifkan.`).replace("{label}", label)
-          );
-          try {
-            const { data } = await api.patch("/workspace", { [field]: Boolean(nextVal) });
-            if (data && typeof data === "object") {
-              setSession((s) => (s ? { ...s, workspace: data } : s));
-            }
-            syncWorkspaceMirror(api, true).catch(() => {});
-          } catch (err) {
-            setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: !nextVal } } : s));
-            toast.error(errMsg(err, tr("admin_feat_mod_err", `Gagal mengubah status modul ${label}`).replace("{label}", label)));
-          }
-        };
-
-        return (
-          <Card title={tr("admin_feat_title", "Hak Akses Fitur HR & Sales Pipeline")} testid="feature-access-admin">
-            <div className="space-y-4">
-              {me?.role === "super_admin" && (
-                <div className="grid gap-3 sm:grid-cols-2 rounded-2xl border border-border bg-surface2/50 p-3.5" data-testid="workspace-hr-sales-module-toggles">
-                  <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 cursor-pointer">
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-ink">{tr("admin_feat_mod_hr_title", "Modul HR & Karyawan")}</p>
-                      <p className="text-[11px] text-sub mt-0.5">{tr("admin_feat_mod_hr_desc", "Tampilkan menu HR Hub di workspace ini")}</p>
-                    </div>
-                    <Switch
-                      checked={hrModuleOn}
-                      onCheckedChange={(v) => toggleWorkspaceModule("hr_enabled", v, tr("admin_feat_mod_hr_short", "HR & Karyawan"))}
-                      data-testid="toggle-workspace-hr-enabled"
-                    />
-                  </label>
-                  <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface p-3 cursor-pointer">
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-ink">{tr("admin_feat_mod_sales_title", "Modul Sales Pipeline")}</p>
-                      <p className="text-[11px] text-sub mt-0.5">{tr("admin_feat_mod_sales_desc", "Tampilkan tracker Sales Pipeline & tab Dashboard")}</p>
-                    </div>
-                    <Switch
-                      checked={salesModuleOn}
-                      onCheckedChange={(v) => toggleWorkspaceModule("sales_enabled", v, tr("admin_feat_mod_sales_short", "Sales Pipeline"))}
-                      data-testid="toggle-workspace-sales-enabled"
-                    />
-                  </label>
-                </div>
-              )}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3.5">
-                <p className="text-xs text-sub leading-relaxed max-w-xl">
-                  {tr("admin_feat_desc", "Atur siapa saja yang di-assign untuk mengakses fitur khusus HR & Karyawan dan Sales Pipeline. Anggota baru (termasuk saat onboarding) tidak memiliki akses ke kedua fitur ini sebelum diaktifkan di sini.")}
-                </p>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setFeatureAccessFilter("all")}
-                    className={`h-8 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                      featureAccessFilter === "all"
-                        ? "bg-brand text-white shadow-2xs"
-                        : "bg-surface2 text-sub hover:text-ink"
-                    }`}
-                    data-testid="feature-access-filter-all"
-                  >
-                    {tr("admin_feat_filter_all", "Semua")} · {humanUsers.length}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFeatureAccessFilter("hr")}
-                    className={`h-8 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                      featureAccessFilter === "hr"
-                        ? "bg-indigo-600 text-white shadow-2xs"
-                        : "bg-surface2 text-sub hover:text-ink"
-                    }`}
-                    data-testid="feature-access-filter-hr"
-                  >
-                    {tr("admin_feat_filter_hr", "Akses HR")} · {hrUsersCount}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFeatureAccessFilter("sales")}
-                    className={`h-8 rounded-xl px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                      featureAccessFilter === "sales"
-                        ? "bg-emerald-600 text-white shadow-2xs"
-                        : "bg-surface2 text-sub hover:text-ink"
-                    }`}
-                    data-testid="feature-access-filter-sales"
-                  >
-                    {tr("admin_feat_filter_sales", "Akses Sales")} · {salesUsersCount}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <input
-                  type="text"
-                  value={featureAccessSearch}
-                  onChange={(e) => setFeatureAccessSearch(e.target.value)}
-                  placeholder={tr("admin_feat_search_ph", "Cari nama anggota, jabatan, atau divisi...")}
-                  className={`${inp} h-9 flex-1 min-w-[220px] text-xs`}
-                  data-testid="feature-access-search"
-                />
-                <div className="flex items-center gap-2 text-[11px] text-sub">
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/40 px-3 py-1.5 font-semibold text-indigo-700 dark:text-indigo-300">
-                    {tr("admin_feat_hr_active", "HR Aktif:")} <b>{hrUsersCount}</b>
-                  </span>
-                  <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 px-3 py-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
-                    {tr("admin_feat_sales_active", "Sales Aktif:")} <b>{salesUsersCount}</b>
-                  </span>
-                </div>
-              </div>
-
-              <div className="divide-y divide-slate-100 dark:divide-slate-800/80 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface">
-                {filteredFeatureUsers.map((u) => {
-                  const isSuper = u.role === "super_admin";
-                  const canManageTarget = me?.role === "super_admin" || !isSuper;
-                  const hasHr = canAccessHrHub(u);
-                  const hasSales = canAccessSalesPipeline(u);
-                  const salesPersona = getUserSalesPersona(u);
-                  const salesTeamBucket = getUserSalesTeamBucket(u);
-                  const lvl = inferUserOrgLevel(u, DEFAULT_ORG_LEVELS);
-
-                  return (
-                    <div
-                      key={`feat_${u.user_id}`}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 px-4 py-3.5 text-xs"
-                      data-testid={`feature-access-row-${u.user_id}`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <Avatar user={u} size={36} showStatus={false} />
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-bold text-sm text-ink truncate">{u.name}</span>
-                            <span className="rounded-md bg-surface2 px-2 py-0.5 text-[10.5px] font-semibold text-sub">
-                              {u.department || tr("common_general", "General")} · {lvl}
-                            </span>
-                            {isSuper && (
-                              <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10.5px] font-bold text-brand">
-                                {tr("admin_role_super_admin", "Super Admin")}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-sub truncate">
-                            {u.job_title || u.email}
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                        {/* Toggle Akses HR */}
-                        <div className="flex items-center gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-surface2/40 px-3 py-2">
-                          <div>
-                            <span className="block text-[11px] font-bold text-ink leading-tight">
-                              {tr("admin_feat_hr_label", "Fitur HR")}
-                            </span>
-                            <span className="block text-[10px] text-sub leading-tight mt-0.5">
-                              {isSuper ? tr("admin_role_super_admin", "Super Admin") : hasHr ? tr("admin_feat_assigned", "Di-assign") : tr("admin_feat_unassigned", "Tidak Di-assign")}
-                            </span>
-                          </div>
-                          <Switch
-                            checked={hasHr}
-                            disabled={!canManageTarget || isSuper}
-                            onCheckedChange={(checked) =>
-                              upd(
-                                u.user_id,
-                                { can_access_hr: checked },
-                                checked
-                                  ? tr("admin_feat_hr_toggled_on", `Akses HR untuk ${u.name} diaktifkan`).replace("{name}", u.name)
-                                  : tr("admin_feat_hr_toggled_off", `Akses HR untuk ${u.name} dinonaktifkan`).replace("{name}", u.name)
-                              )
-                            }
-                            data-testid={`toggle-hr-access-${u.user_id}`}
-                          />
-                        </div>
-
-                        {/* Toggle Akses Sales Pipeline & Override Peran Tim */}
-                        <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-surface2/40 px-3 py-2">
-                          <div>
-                            <span className="block text-[11px] font-bold text-ink leading-tight">
-                              {tr("admin_feat_sales_label", "Sales Pipeline")}
-                            </span>
-                            <span className="block text-[10px] text-sub leading-tight mt-0.5">
-                              {hasSales
-                                ? `${personaLabelMap[salesPersona] || tr("admin_feat_active", "Aktif")} · ${isSuper ? tr("admin_role_super_admin", "Super Admin") : tr("admin_feat_assigned", "Di-assign")}`
-                                : salesTeamBucket === "legal"
-                                ? tr("admin_feat_legal_task_only", "Tim Legal · Nonaktif (Via Tugas)")
-                                : salesTeamBucket === "finance"
-                                ? tr("admin_feat_finance_task_only", "Tim Finance · Nonaktif (Via Tugas)")
-                                : tr("admin_feat_unassigned", "Tidak Di-assign")}
-                            </span>
-                          </div>
-                          {!isSuper && canManageTarget && (
-                            <AppSelect
-                              value={u.sales_team_role || "auto"}
-                              onValueChange={(val) => {
-                                const nextRole = val === "auto" ? null : val;
-                                const isTaskOnlyTeam = nextRole === "legal" || nextRole === "finance";
-                                const payload = nextRole
-                                  ? isTaskOnlyTeam
-                                    ? { sales_team_role: nextRole, can_access_sales: false }
-                                    : { sales_team_role: nextRole, can_access_sales: true }
-                                  : { sales_team_role: null };
-                                const roleLabel =
-                                  SALES_TEAM_ROLE_OPTIONS.find((o) => o.value === val)?.label || tr("admin_feat_role_auto", "Sesuai Profil");
-                                upd(
-                                  u.user_id,
-                                  payload,
-                                  isTaskOnlyTeam
-                                    ? `Peran ${u.name} diatur ke ${roleLabel} (menu Sales Pipeline nonaktif — tugas dikirim ke menu Tugas)`
-                                    : `Peran tim Sales Pipeline ${u.name} diatur ke ${roleLabel}`
-                                );
-                              }}
-                              className="h-8 w-[132px] shrink-0 rounded-lg border-slate-200 dark:border-slate-700 bg-surface px-2.5 text-[11px] font-semibold"
-                              options={SALES_TEAM_ROLE_OPTIONS}
-                              data-testid={`sales-team-role-${u.user_id}`}
-                              title={tr("admin_feat_role_tooltip", "Atur tim Sales, Legal, atau Finance secara manual")}
-                            />
-                          )}
-                          <Switch
-                            checked={hasSales}
-                            disabled={!canManageTarget || isSuper}
-                            onCheckedChange={(checked) => {
-                              const keepTaskOnlyRole =
-                                u.sales_team_role === "legal" || u.sales_team_role === "finance";
-                              upd(
-                                u.user_id,
-                                checked
-                                  ? { can_access_sales: true }
-                                  : keepTaskOnlyRole
-                                  ? { can_access_sales: false }
-                                  : { can_access_sales: false, sales_team_role: null },
-                                checked
-                                  ? tr("admin_feat_sales_toggled_on", `Akses Sales Pipeline untuk ${u.name} diaktifkan`).replace("{name}", u.name)
-                                  : tr("admin_feat_sales_toggled_off", `Akses Sales Pipeline untuk ${u.name} dinonaktifkan`).replace("{name}", u.name)
-                              );
-                            }}
-                            data-testid={`toggle-sales-access-${u.user_id}`}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </Card>
-        );
-      })()}
-
       <Card title={tr("admin_users_title", "Tim, Divisi & Akses")} testid="users-admin">
         <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
           {(() => {
@@ -1316,7 +1031,7 @@ export function PeopleAccess() {
                       onValueChange={(val) => upd(u.user_id, { role: val })}
                       disabled={!canManageTarget}
                     >
-                      <SelectTrigger className="h-9 w-[130px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`role-select-${u.user_id}`}>
+                      <SelectTrigger className="h-9 w-[146px] shrink-0 rounded-xl bg-surface2 border-slate-200 dark:border-slate-800 px-3 text-xs font-medium" data-testid={`role-select-${u.user_id}`}>
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -1327,18 +1042,6 @@ export function PeopleAccess() {
                           ))}
                       </SelectContent>
                     </Select>
-
-                    <button
-                      type="button"
-                      disabled={!canManageTarget}
-                      onClick={() => canManageTarget && openResetPwModal(u)}
-                      className="h-9 w-9 shrink-0 rounded-xl flex items-center justify-center text-sub hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-950/40 border border-transparent hover:border-indigo-200 dark:hover:border-indigo-900/50 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-                      aria-label={tr("admin_users_reset_pw_aria", `Reset password untuk ${u.name}`).replace("{name}", u.name)}
-                      title={canManageTarget ? tr("admin_users_reset_pw_aria", `Reset password untuk ${u.name}`).replace("{name}", u.name) : tr("admin_users_super_only_tooltip", "Hanya Super Admin yang dapat mengelola akun Super Admin")}
-                      data-testid={`reset-pw-user-${u.user_id}`}
-                    >
-                      <KeyRound size={15} />
-                    </button>
 
                     <button
                       type="button"
@@ -1562,6 +1265,582 @@ export function PeopleAccess() {
           )}
         </DialogContent>
       </Dialog>
+    </div>
+  );
+}
+
+export function FeatureAccessAdmin() {
+  const { me, ws, users: appUsers, setSession, reloadWs, reloadUsers, subscribe, currentRoomSlug, t: tr } = useApp();
+  const rid = currentRoomSlug || ensureAdminCacheRoom();
+  const [users, setUsers] = useState(() => (Array.isArray(appUsers) && appUsers.length > 0 ? appUsers : USERS_CACHE || []));
+  const [featureAccessFilter, setFeatureAccessFilter] = useState("all");
+  const [featureAccessSearch, setFeatureAccessSearch] = useState("");
+  const [pipelineManagerOpen, setPipelineManagerOpen] = useState(false);
+  const [busyPipelineMemberKey, setBusyPipelineMemberKey] = useState(null);
+
+  const isTopAdmin = me?.role === "super_admin" || me?.role === "workspace_admin";
+
+  const sortUsersAlpha = (list) =>
+    Array.isArray(list)
+      ? [...list].sort((a, b) =>
+          String(a?.name || a?.email || "")
+            .trim()
+            .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
+        )
+      : [];
+
+  useEffect(() => {
+    if (Array.isArray(appUsers) && appUsers.length > 0) {
+      const sorted = sortUsersAlpha(appUsers);
+      USERS_CACHE = sorted;
+      setUsers(sorted);
+    }
+  }, [appUsers]);
+
+  const loadUsers = () => {
+    const activeSlug = ensureAdminCacheRoom();
+    api
+      .get("/admin/users")
+      .then((r) => {
+        if (getActiveRoomSlug() !== activeSlug) return;
+        const sorted = sortUsersAlpha(r.data);
+        USERS_CACHE = sorted;
+        setUsers(sorted);
+        try {
+          localStorage.setItem(roomStorageKey("circle_admin_users", activeSlug), JSON.stringify(sorted));
+        } catch {}
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadUsers();
+  }, [rid]);
+
+  useEffect(() => {
+    return subscribe((e) => {
+      if (e.type === "users:changed" || e.type === "workspace:changed") {
+        loadUsers();
+      }
+    });
+  }, [subscribe]);
+
+  const upd = async (uid, body, customMsg = tr("admin_msg_user_updated", "Hak akses fitur diperbarui")) => {
+    setUsers((prev) => prev.map((u) => (u && u.user_id === uid ? { ...u, ...body } : u)));
+    if (uid === me?.user_id && typeof setSession === "function") {
+      setSession((prev) => (prev?.user ? { ...prev, user: { ...prev.user, ...body } } : prev));
+    }
+    const ok = await run(() => api.patch(`/admin/users/${uid}`, body), customMsg);
+    loadUsers();
+    reloadUsers?.();
+    return ok;
+  };
+
+  if (!isTopAdmin) {
+    return (
+      <Card title={tr("admin_feat_page_title", "Akses Fitur Khusus")} testid="feature-access-admin">
+        <div className="flex items-start gap-3 py-3 text-xs text-sub">
+          <Lock className="h-4 w-4 shrink-0 text-brand mt-0.5" />
+          <p className="leading-relaxed">
+            {tr(
+              "admin_feat_restricted_notice",
+              "Pengaturan hak akses modul HR & Karyawan, Sales Pipeline, dan Marketing Hub hanya dapat dikelola oleh Workspace Admin atau Super Admin."
+            )}
+          </p>
+        </div>
+      </Card>
+    );
+  }
+
+  const humanUsers = sortUsersAlpha(
+    users.filter(
+      (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
+    )
+  );
+  const wsPipelines = getWorkspaceSalesPipelines(ws);
+  const hrUsersCount = humanUsers.filter((u) => canAccessHrHub(u)).length;
+  const salesUsersCount = humanUsers.filter((u) => canAccessSalesPipeline(u, ws)).length;
+  const marketingUsersCount = humanUsers.filter((u) => canAccessMarketingHub(u)).length;
+
+  const qNorm = featureAccessSearch.trim().toLowerCase();
+  const filteredFeatureUsers = humanUsers.filter((u) => {
+    if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
+    if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u, ws)) return false;
+    if (featureAccessFilter === "marketing" && !canAccessMarketingHub(u)) return false;
+    if (!qNorm) return true;
+    return (
+      String(u.name || "").toLowerCase().includes(qNorm) ||
+      String(u.department || "").toLowerCase().includes(qNorm) ||
+      String(u.job_title || "").toLowerCase().includes(qNorm) ||
+      String(u.email || "").toLowerCase().includes(qNorm)
+    );
+  });
+
+  const toggleUserInPipeline = async (pipeline, targetUser) => {
+    if (!pipeline?.id || !targetUser?.user_id || busyPipelineMemberKey) return;
+    if (pipeline.restrict_members === false) {
+      setPipelineManagerOpen(true);
+      return;
+    }
+    const key = `${pipeline.id}:${targetUser.user_id}`;
+    setBusyPipelineMemberKey(key);
+    try {
+      const currentIds = Array.isArray(pipeline.member_ids) ? pipeline.member_ids : [];
+      const exists = currentIds.includes(targetUser.user_id);
+      const nextIds = exists
+        ? currentIds.filter((id) => id !== targetUser.user_id)
+        : [...currentIds, targetUser.user_id];
+      const { data } = await api.patch(`/sales/pipelines/${pipeline.id}`, {
+        member_ids: nextIds,
+      });
+      if (Array.isArray(data?.pipelines)) {
+        setSession((s) =>
+          s?.workspace
+            ? { ...s, workspace: { ...s.workspace, sales_pipelines: data.pipelines } }
+            : s
+        );
+      }
+      invalidateApiGetCache("/sales");
+      clearCachedSalesOverview();
+      reloadUsers?.();
+      toast.success(
+        exists
+          ? `${targetUser.name} dilepas dari sub-menu ${pipeline.name}`
+          : `${targetUser.name} di-assign ke sub-menu ${pipeline.name}`
+      );
+    } catch (err) {
+      toast.error(errMsg(err, "Gagal memperbarui akses sub-menu Sales Pipeline"));
+    } finally {
+      setBusyPipelineMemberKey(null);
+    }
+  };
+
+  const personaLabelMap = {
+    admin: tr("admin_feat_persona_admin", "Admin"),
+    atasan_sales: tr("admin_feat_persona_atasan_sales", "Pimpinan Sales"),
+    atasan: tr("admin_feat_persona_atasan", "Pimpinan"),
+    sales: tr("admin_feat_persona_sales", "PIC Sales"),
+    legal: tr("admin_feat_persona_legal", "Legal"),
+    finance: tr("admin_feat_persona_finance", "Finance"),
+    none: tr("admin_feat_persona_none", "Nonaktif"),
+  };
+
+  const hrModuleOn = ws?.hr_enabled !== false;
+  const salesModuleOn = ws?.sales_enabled !== false;
+  const marketingModuleOn = ws?.marketing_enabled !== false;
+
+  const toggleWorkspaceModule = async (field, nextVal, label) => {
+    if (me?.role !== "super_admin") {
+      toast.error(tr("admin_feat_err_super_only", "Hanya Super Admin yang dapat mengubah status modul workspace."));
+      return;
+    }
+    setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: Boolean(nextVal) } } : s));
+    toast.success(
+      nextVal
+        ? tr("admin_feat_mod_enabled", `Modul ${label} diaktifkan.`).replace("{label}", label)
+        : tr("admin_feat_mod_disabled", `Modul ${label} dinonaktifkan.`).replace("{label}", label)
+    );
+    try {
+      const { data } = await api.patch("/workspace", { [field]: Boolean(nextVal) });
+      if (data && typeof data === "object") {
+        setSession((s) => (s ? { ...s, workspace: data } : s));
+      }
+      syncWorkspaceMirror(api, true).catch(() => {});
+    } catch (err) {
+      setSession((s) => (s?.workspace ? { ...s, workspace: { ...s.workspace, [field]: !nextVal } } : s));
+      toast.error(errMsg(err, tr("admin_feat_mod_err", `Gagal mengubah status modul ${label}`).replace("{label}", label)));
+    }
+  };
+
+  return (
+    <div className="space-y-5 animate-crossfade" data-testid="feature-access-admin">
+      {/* 1. Status Modul Workspace */}
+      {me?.role === "super_admin" && (
+        <section className="card p-4 sm:p-5 space-y-3.5" data-testid="workspace-hr-sales-module-toggles">
+          <div>
+            <h3 className="font-bold text-ink">
+              {tr("admin_feat_modules_heading", "Aktifkan Modul Khusus Workspace")}
+            </h3>
+            <p className="mt-1 text-xs text-sub">
+              {tr(
+                "admin_feat_modules_desc",
+                "Kontrol ketersediaan menu HR & Karyawan, Sales Pipeline, dan Marketing Hub untuk seluruh ruang kerja ini."
+              )}
+            </p>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 px-3.5 py-3 cursor-pointer transition-colors hover:bg-surface2/70">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-ink">{tr("admin_feat_mod_hr_title", "HR & Karyawan")}</p>
+                <p className="text-[11px] text-sub mt-0.5 leading-snug">
+                  {tr("admin_feat_mod_hr_desc", "Tampilkan menu HR Hub")}
+                </p>
+              </div>
+              <Switch
+                checked={hrModuleOn}
+                onCheckedChange={(v) => toggleWorkspaceModule("hr_enabled", v, tr("admin_feat_mod_hr_short", "HR & Karyawan"))}
+                data-testid="toggle-workspace-hr-enabled"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 px-3.5 py-3 cursor-pointer transition-colors hover:bg-surface2/70">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-ink">{tr("admin_feat_mod_sales_title", "Sales Pipeline")}</p>
+                <p className="text-[11px] text-sub mt-0.5 leading-snug">
+                  {tr("admin_feat_mod_sales_desc", "Tracker deal & dashboard")}
+                </p>
+              </div>
+              <Switch
+                checked={salesModuleOn}
+                onCheckedChange={(v) => toggleWorkspaceModule("sales_enabled", v, tr("admin_feat_mod_sales_short", "Sales Pipeline"))}
+                data-testid="toggle-workspace-sales-enabled"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 px-3.5 py-3 cursor-pointer transition-colors hover:bg-surface2/70">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-ink">{tr("admin_feat_mod_mkt_title", "Marketing Hub")}</p>
+                <p className="text-[11px] text-sub mt-0.5 leading-snug">
+                  {tr("admin_feat_mod_mkt_desc", "Paid Ads, SOSMED & Funnel")}
+                </p>
+              </div>
+              <Switch
+                checked={marketingModuleOn}
+                onCheckedChange={(v) => toggleWorkspaceModule("marketing_enabled", v, tr("admin_feat_mod_mkt_short", "Marketing Hub"))}
+                data-testid="toggle-workspace-marketing-enabled"
+              />
+            </label>
+          </div>
+        </section>
+      )}
+
+      {/* 2. Sub-Menu Sales Pipeline Multi-Perusahaan */}
+      <section className="card p-4 sm:p-5" data-testid="sales-pipelines-admin-summary">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <h3 className="font-bold text-ink">
+              {tr("admin_feat_sales_submenus_title", "Sub-Menu Sales Pipeline (Multi-Perusahaan)")}
+            </h3>
+            <p className="text-xs text-sub leading-relaxed max-w-2xl">
+              {tr(
+                "admin_feat_sales_submenus_desc",
+                "Buat beberapa Sales Pipeline dengan nama kustom (misalnya beda PT/brand) dan tetapkan siapa saja yang boleh mengakses masing-masing pipeline. Anggota yang hanya memiliki 1 akses tetap melihat menu Sales Pipeline tanpa sub-menu."
+              )}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs">
+              {wsPipelines.map((p) => (
+                <span key={p.id} className="inline-flex items-center gap-1.5 text-ink">
+                  <span className="font-bold">{p.name}</span>
+                  {p.company_label && <span className="text-sub">· {p.company_label}</span>}
+                  <span className="text-sub tabular-nums">
+                    (
+                    {p.restrict_members === false
+                      ? tr("sales_mgr_all_short", "Semua tim Sales")
+                      : `${Array.isArray(p.member_ids) ? p.member_ids.length : 0} anggota`}
+                    )
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPipelineManagerOpen(true)}
+            data-testid="admin-open-sales-pipeline-manager"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface2/60 px-3.5 text-xs font-bold text-ink transition hover:border-brand/40 hover:bg-surface2 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5 text-brand" />
+            <span>{tr("admin_feat_sales_submenus_btn", "Kelola Sub-Menu Pipeline")}</span>
+          </button>
+        </div>
+      </section>
+
+      {/* 3. Matriks Akses Fitur Khusus per Anggota */}
+      <section className="card p-4 sm:p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-border pb-4">
+          <div className="space-y-1 max-w-xl">
+            <h3 className="font-bold text-ink">
+              {tr("admin_feat_members_title", "Akses Anggota ke Fitur Khusus")}
+            </h3>
+            <p className="text-xs text-sub leading-relaxed">
+              {tr(
+                "admin_feat_members_desc",
+                "Tetapkan anggota yang dapat membuka menu HR & Karyawan, Sales Pipeline, dan Marketing Hub. Anggota baru tidak memiliki akses ke fitur-fitur ini sebelum diaktifkan di sini."
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-border bg-surface2/50 p-1 shrink-0">
+            {[
+              { key: "all", label: tr("admin_feat_filter_all", "Semua"), count: humanUsers.length },
+              { key: "hr", label: "HR & Karyawan", count: hrUsersCount },
+              { key: "sales", label: "Sales Pipeline", count: salesUsersCount },
+              { key: "marketing", label: "Marketing Hub", count: marketingUsersCount },
+            ].map((f) => {
+              const active = featureAccessFilter === f.key;
+              return (
+                <button
+                  key={f.key}
+                  type="button"
+                  onClick={() => setFeatureAccessFilter(f.key)}
+                  data-testid={`feature-access-filter-${f.key}`}
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+                    active
+                      ? "bg-surface text-ink shadow-xs border border-border/80"
+                      : "text-sub hover:text-ink"
+                  }`}
+                >
+                  <span>{f.label}</span>
+                  <span className={active ? "text-brand font-bold" : "text-sub"}>{f.count}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <SearchBar
+          value={featureAccessSearch}
+          onChange={setFeatureAccessSearch}
+          placeholder={tr("admin_feat_search_ph", "Cari nama anggota, jabatan, atau divisi...")}
+          data-testid="feature-access-search"
+        />
+
+        {filteredFeatureUsers.length === 0 ? (
+          <div className="rounded-xl border border-border bg-surface2/30 px-4 py-10 text-center space-y-2">
+            <p className="text-xs font-semibold text-ink">
+              {tr("admin_feat_empty_title", "Tidak ada anggota yang cocok dengan filter ini")}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setFeatureAccessFilter("all");
+                setFeatureAccessSearch("");
+              }}
+              className="inline-flex h-8 items-center rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+            >
+              {tr("common_reset_filter", "Reset Filter")}
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-border rounded-2xl border border-border bg-surface overflow-hidden">
+            {filteredFeatureUsers.map((u) => {
+              const isSuper = u.role === "super_admin";
+              const canManageTarget = me?.role === "super_admin" || !isSuper;
+              const hasHr = canAccessHrHub(u);
+              const hasSales = canAccessSalesPipeline(u, ws);
+              const hasMarketing = canAccessMarketingHub(u);
+              const salesPersona = getUserSalesPersona(u);
+              const salesTeamBucket = getUserSalesTeamBucket(u);
+              const lvl = inferUserOrgLevel(u, DEFAULT_ORG_LEVELS);
+
+              return (
+                <div
+                  key={`feat_${u.user_id}`}
+                  className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 px-4 py-3.5 text-xs hover:bg-surface2/30 transition-colors"
+                  data-testid={`feature-access-row-${u.user_id}`}
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <Avatar user={u} size={36} showStatus={false} />
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-bold text-sm text-ink truncate">{u.name}</span>
+                        {isSuper && (
+                          <span className="text-[11px] font-bold text-brand">
+                            · {tr("admin_role_super_admin", "Super Admin")}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-sub truncate">
+                        {u.department || tr("common_general", "General")} · {lvl}
+                        {u.job_title ? ` · ${u.job_title}` : u.email ? ` · ${u.email}` : ""}
+                      </p>
+                      {wsPipelines.length >= 2 && hasSales && !isSuper && canManageTarget && (
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          <span className="text-[10.5px] font-semibold text-sub mr-0.5">
+                            Pipeline:
+                          </span>
+                          {wsPipelines.map((p) => {
+                            const isOpenAll = p.restrict_members === false;
+                            const assigned =
+                              isOpenAll ||
+                              (Array.isArray(p.member_ids) && p.member_ids.includes(u.user_id));
+                            const busyKey = `${p.id}:${u.user_id}`;
+                            return (
+                              <button
+                                key={p.id}
+                                type="button"
+                                disabled={busyPipelineMemberKey === busyKey}
+                                onClick={() => toggleUserInPipeline(p, u)}
+                                title={
+                                  isOpenAll
+                                    ? "Sub-menu ini terbuka untuk seluruh tim Sales (klik untuk atur)"
+                                    : assigned
+                                    ? `Klik untuk melepas akses ke ${p.name}`
+                                    : `Klik untuk memberi akses ke ${p.name}`
+                                }
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                                  assigned
+                                    ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/45 dark:text-emerald-300"
+                                    : "border-border bg-surface2/60 text-sub hover:border-brand/40 hover:text-ink"
+                                }`}
+                              >
+                                {assigned ? (
+                                  <Check className="h-3 w-3 shrink-0" />
+                                ) : (
+                                  <Plus className="h-3 w-3 shrink-0 opacity-70" />
+                                )}
+                                <span className="truncate max-w-[140px]">{p.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    {/* Akses HR & Karyawan */}
+                    <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface2/40 px-3 py-2 min-w-[148px] justify-between">
+                      <div className="min-w-0">
+                        <span className="block text-[11px] font-bold text-ink leading-tight whitespace-nowrap">
+                          {tr("admin_feat_hr_label", "HR & Karyawan")}
+                        </span>
+                        <span className="block text-[10px] text-sub leading-tight mt-0.5 whitespace-nowrap">
+                          {isSuper
+                            ? tr("admin_role_super_admin", "Super Admin")
+                            : hasHr
+                            ? tr("admin_feat_assigned", "Aktif")
+                            : tr("admin_feat_unassigned", "Nonaktif")}
+                        </span>
+                      </div>
+                      <Switch
+                        checked={hasHr}
+                        disabled={!canManageTarget || isSuper}
+                        onCheckedChange={(checked) =>
+                          upd(
+                            u.user_id,
+                            { can_access_hr: checked },
+                            checked
+                              ? tr("admin_feat_hr_toggled_on", `Akses HR untuk ${u.name} diaktifkan`).replace("{name}", u.name)
+                              : tr("admin_feat_hr_toggled_off", `Akses HR untuk ${u.name} dinonaktifkan`).replace("{name}", u.name)
+                          )
+                        }
+                        data-testid={`toggle-hr-access-${u.user_id}`}
+                      />
+                    </div>
+
+                    {/* Akses Sales Pipeline & Peran Tim */}
+                    <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-border bg-surface2/40 px-3 py-2">
+                      <div className="min-w-[100px]">
+                        <span className="block text-[11px] font-bold text-ink leading-tight whitespace-nowrap">
+                          {tr("admin_feat_sales_label", "Sales Pipeline")}
+                        </span>
+                        <span className="block text-[10px] text-sub leading-tight mt-0.5 whitespace-nowrap">
+                          {hasSales
+                            ? `${personaLabelMap[salesPersona] || tr("admin_feat_active", "Aktif")}`
+                            : salesTeamBucket === "legal"
+                            ? tr("admin_feat_legal_task_only", "Legal (Via Tugas)")
+                            : salesTeamBucket === "finance"
+                            ? tr("admin_feat_finance_task_only", "Finance (Via Tugas)")
+                            : tr("admin_feat_unassigned", "Nonaktif")}
+                        </span>
+                      </div>
+                      {!isSuper && canManageTarget && (
+                        <AppSelect
+                          value={u.sales_team_role || "auto"}
+                          onValueChange={(val) => {
+                            const nextRole = val === "auto" ? null : val;
+                            const isTaskOnlyTeam = nextRole === "legal" || nextRole === "finance";
+                            const payload = nextRole
+                              ? isTaskOnlyTeam
+                                ? { sales_team_role: nextRole, can_access_sales: false }
+                                : { sales_team_role: nextRole, can_access_sales: true }
+                              : { sales_team_role: null };
+                            const roleLabel =
+                              SALES_TEAM_ROLE_OPTIONS.find((o) => o.value === val)?.label || tr("admin_feat_role_auto", "Sesuai Profil");
+                            upd(
+                              u.user_id,
+                              payload,
+                              isTaskOnlyTeam
+                                ? `Peran ${u.name} diatur ke ${roleLabel} (menu Sales Pipeline nonaktif — tugas dikirim ke menu Tugas)`
+                                : `Peran tim Sales Pipeline ${u.name} diatur ke ${roleLabel}`
+                            );
+                          }}
+                          className="h-8 w-[128px] shrink-0 rounded-lg border-border bg-surface px-2.5 text-[11px] font-semibold"
+                          options={SALES_TEAM_ROLE_OPTIONS}
+                          data-testid={`sales-team-role-${u.user_id}`}
+                          title={tr("admin_feat_role_tooltip", "Atur peran tim Sales, Legal, atau Finance")}
+                        />
+                      )}
+                      <Switch
+                        checked={hasSales}
+                        disabled={!canManageTarget || isSuper}
+                        onCheckedChange={(checked) => {
+                          const keepTaskOnlyRole =
+                            u.sales_team_role === "legal" || u.sales_team_role === "finance";
+                          upd(
+                            u.user_id,
+                            checked
+                              ? { can_access_sales: true }
+                              : keepTaskOnlyRole
+                              ? { can_access_sales: false }
+                              : { can_access_sales: false, sales_team_role: null },
+                            checked
+                              ? tr("admin_feat_sales_toggled_on", `Akses Sales Pipeline untuk ${u.name} diaktifkan`).replace("{name}", u.name)
+                              : tr("admin_feat_sales_toggled_off", `Akses Sales Pipeline untuk ${u.name} dinonaktifkan`).replace("{name}", u.name)
+                          );
+                        }}
+                        data-testid={`toggle-sales-access-${u.user_id}`}
+                      />
+                    </div>
+
+                    {/* Akses Marketing Hub */}
+                    <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface2/40 px-3 py-2 min-w-[152px] justify-between">
+                      <div className="min-w-0">
+                        <span className="block text-[11px] font-bold text-ink leading-tight whitespace-nowrap">
+                          {tr("admin_feat_mkt_label", "Marketing Hub")}
+                        </span>
+                        <span className="block text-[10px] text-sub leading-tight mt-0.5 whitespace-nowrap">
+                          {isSuper
+                            ? tr("admin_role_super_admin", "Super Admin")
+                            : hasMarketing
+                            ? tr("admin_feat_assigned", "Aktif")
+                            : tr("admin_feat_unassigned", "Nonaktif")}
+                        </span>
+                      </div>
+                      <Switch
+                        checked={hasMarketing}
+                        disabled={!canManageTarget || isSuper}
+                        onCheckedChange={(checked) =>
+                          upd(
+                            u.user_id,
+                            { can_access_marketing: checked },
+                            checked
+                              ? tr("admin_feat_mkt_toggled_on", `Akses Marketing Hub untuk ${u.name} diaktifkan`).replace("{name}", u.name)
+                              : tr("admin_feat_mkt_toggled_off", `Akses Marketing Hub untuk ${u.name} dinonaktifkan`).replace("{name}", u.name)
+                          )
+                        }
+                        data-testid={`toggle-marketing-access-${u.user_id}`}
+                      />
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <SalesPipelineManagerModal
+        open={pipelineManagerOpen}
+        onOpenChange={setPipelineManagerOpen}
+        pipelines={wsPipelines}
+        users={humanUsers}
+        onUpdated={() => {
+          clearCachedSalesOverview();
+          reloadWs?.();
+          reloadUsers?.();
+        }}
+      />
     </div>
   );
 }
@@ -1920,402 +2199,6 @@ export function WeeklyReportCard() {
   );
 }
 
-export function WorkspaceBranding() {
-  const { me, ws, platformNotices, reloadWs, setSession, savePrefs, t: tr } = useApp();
-  const isSuperAdmin = me?.role === "super_admin";
-  const globalFaviconUrl =
-    platformNotices?.login_branding?.favicon_url ||
-    "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
-  const formatOrgLevels = (val) => Array.isArray(val) ? val.join(", ") : String(val || "");
-  const resolvedWsName = ws?.brand_name || ws?.name || "";
-  const resolvedPlatformHandle = ws?.platform_handle || "@aslispace";
-  const [f, setF] = useState({
-    brand_name: resolvedWsName,
-    name: resolvedWsName,
-    tagline: ws?.tagline || "",
-    description: ws?.description || "",
-    org_levels: formatOrgLevels(ws?.org_levels)
-  });
-
-  const buildLoginTextsState = (copyMap) => {
-    const src = copyMap && typeof copyMap === "object" ? copyMap : {};
-    const next = {};
-    LOGIN_COPYWRITING_SECTIONS.forEach((sec) => {
-      sec.fields.forEach(([key]) => {
-        next[key] = typeof src[key] === "string" && src[key].trim() ? src[key] : (DEFAULT_COPYWRITING[key] || "");
-      });
-    });
-    return next;
-  };
-
-  const [loginTexts, setLoginTexts] = useState(() => buildLoginTextsState(ws?.custom_copywriting));
-  const [activeLoginSec, setActiveLoginSec] = useState(0);
-  const [savingLoginTexts, setSavingLoginTexts] = useState(false);
-
-  useEffect(() => {
-    const nextWsName = ws?.brand_name || ws?.name || "";
-    setF({
-      brand_name: nextWsName,
-      name: nextWsName,
-      tagline: ws?.tagline || "",
-      description: ws?.description || "",
-      org_levels: formatOrgLevels(ws?.org_levels)
-    });
-    setLoginTexts(buildLoginTextsState(ws?.custom_copywriting));
-  }, [ws]);
-
-  const computeMergedCopywriting = (overrideLoginMap = loginTexts) => {
-    const base = cleanCopywritingMap(ws?.custom_copywriting || {});
-    LOGIN_COPYWRITING_SECTIONS.forEach((sec) => {
-      sec.fields.forEach(([key]) => {
-        const val = String(overrideLoginMap[key] ?? "").trim();
-        const defVal = String(DEFAULT_COPYWRITING[key] ?? "").trim();
-        if (!val || val === defVal) {
-          delete base[key];
-        } else {
-          base[key] = val;
-        }
-      });
-    });
-    return cleanCopywritingMap(base);
-  };
-
-  const saveAllWorkspaceAndLogin = async () => {
-    const cleanWsName = String(f.brand_name || f.name || "").trim();
-    if (isSuperAdmin && !cleanWsName) {
-      toast.error(tr("admin_branding_err_name_required", "Nama Workspace tidak boleh kosong."));
-      return;
-    }
-    setSavingLoginTexts(true);
-    try {
-      const mergedCopy = computeMergedCopywriting(loginTexts);
-      const payload = {
-        tagline: f.tagline,
-        description: f.description,
-        org_levels: String(f.org_levels || "").split(",").map((x) => x.trim()).filter(Boolean),
-        custom_copywriting: mergedCopy,
-        ...(isSuperAdmin
-          ? {
-              name: cleanWsName,
-              brand_name: cleanWsName,
-            }
-          : {}),
-      };
-      const { data } = await api.patch("/workspace", payload);
-      if (data && typeof data === "object") {
-        setSession?.((s) => (s ? { ...s, workspace: data } : s));
-      } else {
-        await reloadWs();
-      }
-      await savePrefs?.({ custom_copywriting: mergedCopy });
-      syncWorkspaceMirror(api, true).catch(() => {});
-      toast.success(tr("admin_branding_save_success", "Identitas Workspace & teks halaman login berhasil disimpan!"));
-    } catch (er) {
-      toast.error(errMsg(er, tr("admin_branding_save_err", "Gagal menyimpan pengaturan workspace")));
-    } finally {
-      setSavingLoginTexts(false);
-    }
-  };
-
-  const resetAllLoginTexts = async () => {
-    const defaultLoginMap = buildLoginTextsState({});
-    setLoginTexts(defaultLoginMap);
-    setSavingLoginTexts(true);
-    try {
-      const mergedCopy = computeMergedCopywriting({});
-      const { data } = await api.patch("/workspace", { custom_copywriting: mergedCopy });
-      if (data && typeof data === "object") {
-        setSession?.((s) => (s ? { ...s, workspace: data } : s));
-      } else {
-        await reloadWs();
-      }
-      await savePrefs?.({ custom_copywriting: mergedCopy });
-      syncWorkspaceMirror(api, true).catch(() => {});
-      toast.success(tr("admin_branding_reset_login_success", "Seluruh teks halaman login dikembalikan ke default!"));
-    } catch (er) {
-      toast.error(errMsg(er, tr("admin_branding_reset_login_err", "Gagal mereset teks halaman login")));
-    } finally {
-      setSavingLoginTexts(false);
-    }
-  };
-
-  const logo = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    try {
-      const up = await uploadFile(file, {
-        maxDim: 1024,
-        quality: 0.92,
-        minBytesToCompress: 200 * 1024,
-        preservePngThresholdBytes: 512 * 1024,
-      });
-      await api.patch("/workspace", { logo_file_id: up.id });
-      toast.success(tr("admin_branding_logo_success", "Foto profil workspace berhasil diperbarui!"));
-      reloadWs();
-    } catch (er) {
-      toast.error(errMsg(er, tr("admin_branding_logo_err", "Gagal mengupload logo workspace")));
-    }
-  };
-  const loginImg = async (e) => {
-    const fl = e.target.files[0];
-    if (!fl) return;
-    if (!fl.type.startsWith("image/")) return toast.error(tr("admin_branding_err_image_only", "Pilih file gambar"));
-    try {
-      const up = await uploadFile(fl, {
-        maxDim: 2880,
-        quality: 0.93,
-        minBytesToCompress: 600 * 1024,
-        preservePngThresholdBytes: 2 * 1024 * 1024,
-      });
-      await api.patch("/workspace", { login_image_file_id: up.id });
-      toast.success(tr("admin_branding_login_img_success", "Gambar halaman login berhasil diperbarui!"));
-      reloadWs();
-    } catch (er) {
-      toast.error(errMsg(er, tr("admin_branding_login_img_err", "Gagal mengupload gambar login")));
-    }
-  };
-  return (
-    <Card title={tr("admin_branding_title", "Identitas & Branding Workspace")} testid="workspace-branding">
-      <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border bg-surface2/50 p-4">
-        <Logo ws={ws} size={56} />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold">{tr("admin_branding_logo_title", "Foto Profil / Logo Workspace")}</p>
-          <p className="text-xs text-sub">{tr("admin_branding_logo_desc", "Tampil di header sidebar dan identitas room workspace ini.")}</p>
-          <div className="mt-2 flex items-center gap-3">
-            <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
-              {tr("admin_branding_logo_change_btn", "Ubah Foto Profil Workspace")}
-              <input type="file" accept="image/*" hidden onChange={logo} data-testid="logo-upload-input" />
-            </label>
-            {ws.logo_file_id && (
-              <button onClick={() => run(() => api.patch("/workspace", { logo_file_id: null }), tr("admin_branding_logo_deleted", "Logo dihapus")).then(reloadWs)} className="text-xs text-rose-500 hover:underline">
-                {tr("admin_branding_logo_delete_btn", "Hapus Logo Kustom")}
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Favicon (Icon Tab Browser Global - Locked to Superpower Admin in Platform Console) */}
-      <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border bg-surface2/50 p-4" data-testid="favicon-setting">
-        <div className="flex h-14 w-14 items-center justify-center rounded-2xl border bg-surface p-2 shadow-xs">
-          <img
-            src={globalFaviconUrl}
-            alt="Global platform favicon"
-            onError={(e) => {
-              e.currentTarget.src = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
-            }}
-            className="h-10 w-10 object-contain rounded-lg"
-            data-testid="favicon-preview"
-          />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-bold">{tr("admin_branding_favicon_title", "Icon Website (Browser Tab)")}</p>
-            <span className="rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 px-2.5 py-0.5 text-[10px] font-bold">
-              {tr("admin_branding_favicon_locked_badge", "Dikunci · Hanya Superpower Admin (Platform Console)")}
-            </span>
-          </div>
-          <p className="text-xs text-sub mt-1">
-            {tr(
-              "admin_branding_favicon_locked_desc",
-              "Meskipun setiap room dapat mengatur Foto Profil / Logo Workspace masing-masing, icon tab browser bersifat global platform dan hanya dapat diatur oleh Superpower Admin di Platform Owner Console."
-            )}
-          </p>
-        </div>
-      </div>
-
-      <div className="mb-5 flex flex-wrap items-center gap-4 rounded-2xl border bg-surface2/50 p-4" data-testid="login-image-setting">
-        <img
-          src={ws.login_image_file_id && ws.login_image_file_id !== "default_login_bg" ? `/api/public/login-image/${ws.login_image_file_id}` : "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg"}
-          alt="Gambar login"
-          onError={(e) => { e.currentTarget.src = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg"; }}
-          className="h-16 w-28 rounded-xl object-cover shadow-sm border"
-          data-testid="login-image-preview"
-        />
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold">{tr("admin_branding_login_img_title", "Gambar Halaman Login")}</p>
-          <p className="text-xs text-sub">{tr("admin_branding_login_img_desc", "Background ilustrasi di sisi kiri halaman masuk (kompresi optimal hingga 2K/Retina agar detail tetap tajam).")}</p>
-          <div className="mt-2 flex items-center gap-3">
-            <label className="cursor-pointer rounded-xl bg-brand px-3 py-1.5 text-xs font-semibold text-white shadow-sm hover:opacity-90 transition-opacity">
-              {tr("admin_branding_login_img_change_btn", "Ubah Gambar Login")}
-              <input type="file" accept="image/*" hidden onChange={loginImg} data-testid="login-image-upload-input" />
-            </label>
-            {ws.login_image_file_id && (
-              <button onClick={() => run(() => api.patch("/workspace", { login_image_file_id: null }), tr("admin_branding_login_img_reset_msg", "Kembali ke gambar default")).then(reloadWs)} className="text-xs text-sub hover:underline" data-testid="login-image-reset">
-                {tr("admin_branding_use_default_btn", "Pakai Default")}
-              </button>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-xs font-semibold text-sub">
-          <span className="flex items-center justify-between gap-2">
-            <span>{tr("admin_branding_field_name", "Nama Workspace")}</span>
-            {!isSuperAdmin && (
-              <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sub">
-                <Lock size={11} /> {tr("admin_branding_super_admin_only_badge", "Khusus Super Admin")}
-              </span>
-            )}
-          </span>
-          <input
-            value={f.brand_name || ""}
-            readOnly={!isSuperAdmin}
-            disabled={!isSuperAdmin}
-            onChange={(e) => setF({ ...f, brand_name: e.target.value, name: e.target.value })}
-            placeholder="Contoh: ASLI GROUP"
-            className={`${inp} mt-1 w-full font-bold ${!isSuperAdmin ? "bg-surface2/90 text-ink/75 cursor-not-allowed" : ""}`}
-            data-testid="ws-name-input"
-          />
-          <span className="mt-1 block text-[11px] font-normal text-sub">
-            {tr("admin_branding_field_name_hint", "Tampil di header sidebar & halaman masuk. Dapat disesuaikan oleh Super Admin.")}
-          </span>
-        </label>
-        <label className="text-xs font-semibold text-sub">
-          <span className="flex items-center justify-between gap-2">
-            <span>{tr("admin_branding_app_name_label", "Sub-identitas Sidebar")}</span>
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sub">
-              <Lock size={11} /> {tr("admin_branding_locked_badge", "Terkunci")}
-            </span>
-          </span>
-          <input
-            value={resolvedPlatformHandle}
-            readOnly
-            disabled
-            className={`${inp} mt-1 w-full bg-surface2/90 font-extrabold text-ink/80 cursor-not-allowed`}
-            data-testid="ws-app-name-locked"
-          />
-          <span className="mt-1 block text-[11px] font-normal text-sub">
-            {tr("admin_branding_platform_handle_hint", "Tetap — hanya dapat diubah oleh Superpower Admin melalui Platform Console.")}
-          </span>
-        </label>
-        {[
-          ["tagline", tr("admin_branding_field_tagline", "Tagline")],
-          ["description", tr("admin_branding_field_desc", "Deskripsi")],
-          ["org_levels", tr("admin_branding_field_org_levels", "Level Organisasi")],
-        ].map(([k, l]) => <label key={k} className="text-xs font-semibold text-sub">{l}<input value={f[k] || ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} className={`${inp} mt-1 w-full`} data-testid={`ws-${k}-input`} /></label>)}
-      </div>
-
-      {/* Pengaturan Teks Halaman Login & Pendaftaran */}
-      <div className="mt-6 rounded-2xl border bg-surface2/40 p-4 sm:p-5" data-testid="login-page-text-settings">
-        <div className="flex flex-wrap items-start justify-between gap-3 mb-3.5">
-          <div>
-            <h4 className="text-sm font-bold text-ink">{tr("admin_branding_login_texts_title", "Pengaturan Teks Halaman Login & Pendaftaran")}</h4>
-            <p className="text-xs text-sub mt-0.5">
-              {tr("admin_branding_login_texts_desc", "Ubah seluruh teks, judul hero, tab, label input, placeholder, tombol, hingga pesan di halaman masuk & pendaftaran akun.")}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={resetAllLoginTexts}
-              disabled={savingLoginTexts}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl border bg-surface px-3 text-xs font-semibold text-sub hover:text-rose-600 hover:border-rose-300 transition-colors cursor-pointer"
-              data-testid="reset-login-texts-btn"
-            >
-              <RotateCcw size={12} /> {tr("admin_branding_reset_default_btn", "Reset Default")}
-            </button>
-            <button
-              type="button"
-              onClick={saveAllWorkspaceAndLogin}
-              disabled={savingLoginTexts}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-semibold text-white shadow-xs hover:opacity-90 transition-opacity cursor-pointer"
-              data-testid="save-login-texts-btn"
-            >
-              <Check size={13} /> {savingLoginTexts ? tr("admin_saving_short", "Menyimpan...") : tr("admin_branding_save_login_texts_btn", "Simpan Teks Login")}
-            </button>
-          </div>
-        </div>
-
-        {/* Section Tabs */}
-        <div className="mb-4 flex items-center gap-1.5 overflow-x-auto pb-1 scroll-thin">
-          {LOGIN_COPYWRITING_SECTIONS.map((sec, idx) => {
-            const active = activeLoginSec === idx;
-            return (
-              <button
-                key={sec.title}
-                type="button"
-                onClick={() => setActiveLoginSec(idx)}
-                className={`h-8 shrink-0 whitespace-nowrap rounded-full px-3.5 text-xs font-semibold transition-colors cursor-pointer ${
-                  active ? "bg-brand text-white shadow-xs" : "border bg-surface text-sub hover:bg-surface2 hover:text-ink"
-                }`}
-                data-testid={`login-text-tab-${idx}`}
-              >
-                {sec.title}
-              </button>
-            );
-          })}
-        </div>
-
-        {LOGIN_COPYWRITING_SECTIONS[activeLoginSec] && (
-          <div className="space-y-3">
-            <p className="text-[11px] font-medium text-sub">
-              {LOGIN_COPYWRITING_SECTIONS[activeLoginSec].subtitle}
-            </p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              {LOGIN_COPYWRITING_SECTIONS[activeLoginSec].fields.map(([key, label]) => {
-                const defVal = DEFAULT_COPYWRITING[key] || "";
-                const curVal = loginTexts[key] ?? defVal;
-                const isModified = String(curVal).trim() !== String(defVal).trim();
-                const isLongText = defVal.length > 70 || key.includes("subtitle") || key.includes("notice") || key.includes("desc") || key.includes("status_");
-                return (
-                  <div
-                    key={key}
-                    className={`flex flex-col justify-between rounded-xl border bg-surface p-3 ${isLongText ? "sm:col-span-2" : ""}`}
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1.5">
-                      <span className="text-xs font-semibold text-ink">{label}</span>
-                      {isModified && (
-                        <button
-                          type="button"
-                          onClick={() => setLoginTexts((prev) => ({ ...prev, [key]: defVal }))}
-                          className="inline-flex items-center gap-1 text-[10px] font-semibold text-rose-500 hover:underline cursor-pointer"
-                          title={tr("admin_branding_restore_default_tooltip", "Kembalikan ke teks default")}
-                        >
-                          <RotateCcw size={10} /> {tr("admin_branding_default_chip", "Default")}
-                        </button>
-                      )}
-                    </div>
-                    {isLongText ? (
-                      <textarea
-                        rows={2}
-                        value={curVal}
-                        onChange={(e) => setLoginTexts((prev) => ({ ...prev, [key]: e.target.value }))}
-                        placeholder={defVal}
-                        className="w-full rounded-xl border bg-surface2 p-2.5 text-xs text-ink outline-none focus:border-brand resize-none"
-                        data-testid={`login-copy-${key}`}
-                      />
-                    ) : (
-                      <input
-                        value={curVal}
-                        onChange={(e) => setLoginTexts((prev) => ({ ...prev, [key]: e.target.value }))}
-                        placeholder={defVal}
-                        className="h-9 w-full rounded-xl border bg-surface2 px-3 text-xs text-ink outline-none focus:border-brand"
-                        data-testid={`login-copy-${key}`}
-                      />
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      <button
-        type="button"
-        disabled={savingLoginTexts}
-        onClick={saveAllWorkspaceAndLogin}
-        className="btn-accent mt-5 h-10 px-5 text-sm font-semibold cursor-pointer disabled:opacity-50"
-        data-testid="ws-save-btn"
-      >
-        {savingLoginTexts ? tr("admin_saving_short", "Menyimpan...") : tr("admin_save_btn", "Simpan")}
-      </button>
-    </Card>
-  );
-}
-
 export function DivisionsAdmin() {
   const { ws, reloadWs, currentRoomSlug, t: tr } = useApp();
   const rid = currentRoomSlug || ensureAdminCacheRoom();
@@ -2541,7 +2424,7 @@ export function DivisionsAdmin() {
 }
 
 export function BoardsNameAdmin() {
-  const { boards: ctxBoards, reloadTasks, t: tr } = useApp();
+  const { boards: ctxBoards, reloadAll, reloadTasks, t: tr } = useApp();
   const [boards, setBoards] = useState(() => (Array.isArray(ctxBoards) ? ctxBoards : []));
   const [drafts, setDrafts] = useState({});
   const [loading, setLoading] = useState(() => !Array.isArray(ctxBoards) || ctxBoards.length === 0);
@@ -2615,6 +2498,9 @@ export function BoardsNameAdmin() {
       setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...(data || {}), name: nextName } : x)));
       setDrafts((prev) => ({ ...prev, [b.id]: nextName }));
       toast.success(`${tr("admin_boards_renamed_prefix", "Nama board diubah menjadi")} "${nextName}"`);
+      invalidateApiGetCache("/boards");
+      invalidateApiGetCache("/bootstrap");
+      reloadAll?.(true);
       reloadTasks?.({ silent: true });
     } catch (e) {
       toast.error(errMsg(e, tr("admin_boards_rename_err", "Gagal mengubah nama board.")));
@@ -2632,6 +2518,9 @@ export function BoardsNameAdmin() {
       setBoards((prev) => prev.map((x) => (x.id === b.id ? { ...x, ...(data || {}), name: resetName, custom_name_set: false } : x)));
       setDrafts((prev) => ({ ...prev, [b.id]: resetName }));
       toast.success(`${tr("admin_boards_reset_prefix", "Nama board dikembalikan ke")} "${resetName}"`);
+      invalidateApiGetCache("/boards");
+      invalidateApiGetCache("/bootstrap");
+      reloadAll?.(true);
       reloadTasks?.({ silent: true });
     } catch (e) {
       toast.error(errMsg(e, tr("admin_boards_reset_err", "Gagal mereset nama board.")));
@@ -2848,26 +2737,38 @@ export function ItemTypesAdmin() {
 }
 
 export function LabelsAdmin() {
-  const { labels, reloadLabels, isManager, t: tr } = useApp();
+  const { labels, reloadLabels, isAdmin, isManager, t: tr } = useApp();
+  const canManage = isAdmin || isManager;
   const [n, setN] = useState({ name: "", color: "#2F7DE1", description: "" });
+  const syncLabels = () => {
+    invalidateApiGetCache("/labels");
+    invalidateApiGetCache("/bootstrap");
+    return reloadLabels?.();
+  };
   return (
     <Card title={tr("admin_labels_title", "Brand & Label")} testid="labels-admin">
-      <div className="mb-4 flex flex-wrap gap-2"><input value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} placeholder={tr("admin_labels_name_placeholder", "Nama label")} className={`${inp} flex-1`} data-testid="label-name-input" /><input type="color" value={n.color} onChange={(e) => setN({ ...n, color: e.target.value })} className="h-10 w-12" aria-label={tr("admin_color_aria", "Warna")} /><input value={n.description} onChange={(e) => setN({ ...n, description: e.target.value })} placeholder={tr("admin_labels_desc_placeholder", "Deskripsi")} className={`${inp} flex-1`} />
-        <button onClick={() => run(() => api.post("/labels", n), tr("admin_labels_created", "Label berhasil dibuat")).then((ok) => { if (ok) { setN({ name: "", color: "#2F7DE1", description: "" }); reloadLabels(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="label-create-btn"><Plus size={14} /></button></div>
+      {canManage && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          <input value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} placeholder={tr("admin_labels_name_placeholder", "Nama label")} className={`${inp} flex-1`} data-testid="label-name-input" />
+          <input type="color" value={n.color} onChange={(e) => setN({ ...n, color: e.target.value })} className="h-10 w-12" aria-label={tr("admin_color_aria", "Warna")} />
+          <input value={n.description} onChange={(e) => setN({ ...n, description: e.target.value })} placeholder={tr("admin_labels_desc_placeholder", "Deskripsi")} className={`${inp} flex-1`} />
+          <button onClick={() => run(() => api.post("/labels", n), tr("admin_labels_created", "Label berhasil dibuat")).then((ok) => { if (ok) { setN({ name: "", color: "#2F7DE1", description: "" }); syncLabels(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="label-create-btn"><Plus size={14} /></button>
+        </div>
+      )}
       <div className="divide-y">{labels.map((l) => (
         <div key={l.id} className="flex flex-wrap items-center gap-2 py-2" data-testid={`label-row-${l.id}`}>
-          <input type="color" value={l.color} disabled={!isManager} onChange={(e) => run(() => api.patch(`/labels/${l.id}`, { color: e.target.value })).then(reloadLabels)} className="h-8 w-8" aria-label={tr("admin_labels_color_aria", "Warna label")} data-testid={`label-color-${l.id}`} />
-          <input defaultValue={l.name} disabled={!isManager} onBlur={(e) => e.target.value !== l.name && run(() => api.patch(`/labels/${l.id}`, { name: e.target.value }), tr("admin_labels_updated", "Nama label diperbarui")).then(reloadLabels)} className="h-9 w-40 rounded-lg border bg-surface2 px-3 text-sm" data-testid={`label-name-${l.id}`} />
+          <input type="color" value={l.color} disabled={!canManage} onChange={(e) => run(() => api.patch(`/labels/${l.id}`, { color: e.target.value })).then(syncLabels)} className="h-8 w-8" aria-label={tr("admin_labels_color_aria", "Warna label")} data-testid={`label-color-${l.id}`} />
+          <input defaultValue={l.name} disabled={!canManage} onBlur={(e) => e.target.value !== l.name && run(() => api.patch(`/labels/${l.id}`, { name: e.target.value }), tr("admin_labels_updated", "Nama label diperbarui")).then(syncLabels)} className="h-9 w-40 rounded-lg border bg-surface2 px-3 text-sm" data-testid={`label-name-${l.id}`} />
           <LabelChip label={l} small /><span className="flex-1 truncate text-xs text-sub">{l.description}</span>
-          {isManager && <><button onClick={() => run(() => api.patch(`/labels/${l.id}`, { archived: !l.archived }), l.archived ? tr("admin_labels_restored", "Label dipulihkan") : tr("admin_labels_archived", "Label diarsipkan")).then(reloadLabels)} className="text-xs font-semibold text-sub" data-testid={`label-archive-${l.id}`}>{l.archived ? tr("admin_labels_restore_btn", "Pulihkan") : tr("admin_labels_archive_btn", "Arsipkan")}</button>
-            <button onClick={() => run(() => api.delete(`/labels/${l.id}`), tr("admin_labels_deleted", "Label dihapus")).then(reloadLabels)} className="text-rose-500" aria-label={tr("admin_labels_delete_aria", "Hapus label")} data-testid={`label-delete-${l.id}`}><Trash2 size={14} /></button></>}
+          {canManage && <><button onClick={() => run(() => api.patch(`/labels/${l.id}`, { archived: !l.archived }), l.archived ? tr("admin_labels_restored", "Label dipulihkan") : tr("admin_labels_archived", "Label diarsipkan")).then(syncLabels)} className="text-xs font-semibold text-sub" data-testid={`label-archive-${l.id}`}>{l.archived ? tr("admin_labels_restore_btn", "Pulihkan") : tr("admin_labels_archive_btn", "Arsipkan")}</button>
+            <button onClick={() => run(() => api.delete(`/labels/${l.id}`), tr("admin_labels_deleted", "Label dihapus")).then(syncLabels)} className="text-rose-500" aria-label={tr("admin_labels_delete_aria", "Hapus label")} data-testid={`label-delete-${l.id}`}><Trash2 size={14} /></button></>}
         </div>))}</div>
     </Card>
   );
 }
 
 export function StatusesAdmin() {
-  const { me, ws, users, boards, reloadWs, t: tr } = useApp();
+  const { me, ws, users, boards, reloadWs, reloadTasks, t: tr } = useApp();
   const isSuperAdmin = me?.role === "super_admin";
   const myDivision = String(me?.department || "").trim();
 
@@ -2928,7 +2829,10 @@ export function StatusesAdmin() {
         ? { division: "__default__", task_statuses: list }
         : { division: activeScope, task_statuses: list };
       await api.put("/settings/task-config", payload);
+      invalidateApiGetCache("/workspace");
+      invalidateApiGetCache("/bootstrap");
       await reloadWs();
+      reloadTasks?.({ silent: true });
       toast.success(
         isDefaultScope
           ? tr("admin_statuses_saved_default", "Status default workspace berhasil disimpan!")
@@ -2946,7 +2850,10 @@ export function StatusesAdmin() {
     setSaving(true);
     try {
       await api.put("/settings/task-config", { division: activeScope, reset_to_default: true });
+      invalidateApiGetCache("/workspace");
+      invalidateApiGetCache("/bootstrap");
       await reloadWs();
+      reloadTasks?.({ silent: true });
       toast.success(`${tr("admin_statuses_reset_prefix", "Status divisi")} ${activeScope} ${tr("admin_statuses_reset_suffix", "dikembalikan ke Default Workspace.")}`);
     } catch (e) {
       toast.error(errMsg(e, tr("admin_statuses_reset_err", "Gagal mereset status divisi")));
@@ -3433,7 +3340,6 @@ export function MarketplaceSettingsCard({ compact = false }) {
   const [uploadingBanner, setUploadingBanner] = useState(false);
   const [simulatingWh, setSimulatingWh] = useState(false);
   const [copiedWhUrl, setCopiedWhUrl] = useState(false);
-  const [copyTab, setCopyTab] = useState("header_nav");
   const bannerFileRef = useRef(null);
   const [stats, setStats] = useState(() => getCachedMarketplaceStats());
   const [gwInfo, setGwInfo] = useState(() => getCachedGatewayInfo());
@@ -3617,32 +3523,6 @@ export function MarketplaceSettingsCard({ compact = false }) {
       banner_overlay_style: "dark_slate",
     });
     toast.success(tr("admin_mkt_banner_reset_toast", "Hero Banner dikembalikan ke tampilan default."));
-  };
-
-  const handleResetAllMarketplaceCopywriting = async () => {
-    const nextCfg = { ...cfg, ...DEFAULT_MARKETPLACE_COPYWRITING };
-    const nextCustomCopy = { ...(ws?.custom_copywriting || {}) };
-    Object.keys(DEFAULT_MARKETPLACE_COPYWRITING).forEach((k) => {
-      delete nextCustomCopy[`mkt_${k}`];
-    });
-    setCfg(nextCfg);
-    applyOptimisticWs({ marketplace_config: nextCfg, custom_copywriting: nextCustomCopy });
-    reconcileMarketplaceEnabledCache(me?.user_id, ws?.marketplace_enabled !== false, nextCfg);
-    try {
-      const { data } = await api.patch("/workspace", {
-        marketplace_config: nextCfg,
-        custom_copywriting: nextCustomCopy,
-      });
-      if (data && typeof data === "object") {
-        setSession((s) => (s ? { ...s, workspace: data } : s));
-        reconcileMarketplaceEnabledCache(me?.user_id, data.marketplace_enabled !== false, data.marketplace_config);
-      }
-      toast.success(tr("admin_mkt_copy_reset_toast", "Seluruh copywriting Marketplace dikembalikan ke default."));
-      refreshStats();
-      syncWorkspaceMirror(api, true).catch(() => {});
-    } catch (err) {
-      toast.error(errMsg(err, tr("admin_mkt_copy_reset_err", "Gagal mereset copywriting Marketplace")));
-    }
   };
 
   const handleSaveConfig = async (e) => {
@@ -4128,154 +4008,10 @@ export function MarketplaceSettingsCard({ compact = false }) {
               )}
             </div>
 
-            {/* Full Marketplace Copywriting Editor (Super Admin Only) */}
-            <div
-              className="rounded-2xl border bg-surface2/30 p-4 space-y-3.5"
-              data-testid="marketplace-copywriting-customizer"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold text-ink">
-                      {tr("admin_mkt_copy_title", "Kustomisasi Seluruh Copywriting Marketplace")}
-                    </span>
-                    <span className="rounded-md bg-brand/10 px-2 py-0.5 text-[10px] font-bold text-brand whitespace-nowrap">
-                      {tr("admin_mkt_copy_superadmin_badge", "Khusus Super Admin")}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 text-xs text-sub">
-                    {tr("admin_mkt_copy_desc", "Ubah seluruh teks tombol, tab navigasi, placeholder pencarian, Toko Saya, keranjang, hingga pesan status kosong. Mendukung Enter (baris baru) & Bold (**teks**).")}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleResetAllMarketplaceCopywriting}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg border bg-surface px-2.5 text-[11px] font-bold text-sub hover:text-ink cursor-pointer shrink-0"
-                  data-testid="marketplace-copywriting-reset-btn"
-                >
-                  <RefreshCw size={11} />
-                  <span>{tr("admin_mkt_copy_reset_btn", "Reset Default Teks")}</span>
-                </button>
-              </div>
-
-              {/* Copywriting Category Sub-Tabs */}
-              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-1">
-                {[
-                  { id: "header_nav", label: tr("admin_mkt_copy_tab_header", "Header, Tab & Tombol") },
-                  { id: "seller_cart", label: tr("admin_mkt_copy_tab_seller", "Toko Saya & Keranjang") },
-                  { id: "empty_disabled", label: tr("admin_mkt_copy_tab_empty", "Status Kosong & Nonaktif") },
-                ].map((ct) => (
-                  <button
-                    key={ct.id}
-                    type="button"
-                    onClick={() => setCopyTab(ct.id)}
-                    className={`h-8 shrink-0 rounded-xl px-3 text-xs font-bold transition-colors cursor-pointer ${
-                      copyTab === ct.id
-                        ? "bg-ink text-surface"
-                        : "border bg-surface text-sub hover:text-ink"
-                    }`}
-                    data-testid={`marketplace-copy-tab-${ct.id}`}
-                  >
-                    {ct.label}
-                  </button>
-                ))}
-              </div>
-
-              {copyTab === "header_nav" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-start">
-                  {[
-                    ["cart_btn_label", tr("admin_mkt_lbl_cart_btn", "Tombol Keranjang (Header)")],
-                    ["sell_btn_label", tr("admin_mkt_lbl_sell_btn", "Tombol Jual Barang / Jasa (Header)")],
-                    ["tab_explore_label", tr("admin_mkt_lbl_tab_explore", "Label Tab 1 (Jelajahi)")],
-                    ["tab_orders_label", tr("admin_mkt_lbl_tab_orders", "Label Tab 2 (Pesanan Saya)")],
-                    ["tab_seller_label", tr("admin_mkt_lbl_tab_seller", "Label Tab 3 (Toko Saya)")],
-                    ["tab_wishlist_label", tr("admin_mkt_lbl_tab_wishlist", "Label Tab 4 (Favorit)")],
-                    ["add_to_cart_label", tr("admin_mkt_lbl_add_cart", "Tombol Tambah ke Keranjang (Kartu Produk)")],
-                    ["sold_out_label", tr("admin_mkt_lbl_sold_out", "Badge Stok Habis (Kartu Produk)")],
-                  ].map(([k, label]) => (
-                    <RichCopyField
-                      key={k}
-                      label={label}
-                      singleLineLabel
-                      value={cfg[k] ?? ""}
-                      onChange={(val) => setCfg({ ...cfg, [k]: val })}
-                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING[k]}
-                      testid={`marketplace-copy-${k}`}
-                    />
-                  ))}
-                  <RichCopyField
-                    className="sm:col-span-2"
-                    label={tr("admin_mkt_lbl_search_placeholder", "Placeholder Kolom Pencarian Produk")}
-                    value={cfg.search_placeholder ?? ""}
-                    onChange={(val) => setCfg({ ...cfg, search_placeholder: val })}
-                    placeholder={DEFAULT_MARKETPLACE_COPYWRITING.search_placeholder}
-                    testid="marketplace-copy-search_placeholder"
-                  />
-                </div>
-              )}
-
-              {copyTab === "seller_cart" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-start">
-                  {[
-                    ["seller_kpi_products_label", tr("admin_mkt_lbl_kpi_products", "KPI 1 Toko Saya (Produk Saya)")],
-                    ["seller_kpi_pending_label", tr("admin_mkt_lbl_kpi_pending", "KPI 2 Toko Saya (Pesanan Perlu Diproses)")],
-                    ["seller_kpi_revenue_label", tr("admin_mkt_lbl_kpi_revenue", "KPI 3 Toko Saya (Total Omzet Toko)")],
-                    ["seller_incoming_title", tr("admin_mkt_lbl_incoming_title", "Judul Seksi Pesanan Masuk")],
-                    ["seller_catalog_title", tr("admin_mkt_lbl_catalog_title", "Judul Seksi Etalase Produk Saya")],
-                    ["seller_add_product_btn", tr("admin_mkt_lbl_add_product", "Tombol Tambah Produk (Toko Saya)")],
-                    ["cart_drawer_title", tr("admin_mkt_lbl_cart_drawer", "Judul Panel Keranjang Belanja")],
-                    ["cart_checkout_btn", tr("admin_mkt_lbl_cart_checkout", "Tombol Lanjut ke Pembayaran (Keranjang)")],
-                  ].map(([k, label]) => (
-                    <RichCopyField
-                      key={k}
-                      label={label}
-                      singleLineLabel
-                      value={cfg[k] ?? ""}
-                      onChange={(val) => setCfg({ ...cfg, [k]: val })}
-                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING[k]}
-                      testid={`marketplace-copy-${k}`}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {copyTab === "empty_disabled" && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 items-start">
-                  {[
-                    ["empty_explore_title", tr("admin_mkt_lbl_empty_explore_title", "Judul Produk Tidak Ditemukan")],
-                    ["empty_wishlist_title", tr("admin_mkt_lbl_empty_wishlist_title", "Judul Favorit Kosong")],
-                    ["empty_explore_subtitle", tr("admin_mkt_lbl_empty_explore_sub", "Subjudul Produk Tidak Ditemukan")],
-                    ["empty_orders_title", tr("admin_mkt_lbl_empty_orders_title", "Judul Pesanan Pembelian Kosong")],
-                    ["empty_orders_subtitle", tr("admin_mkt_lbl_empty_orders_sub", "Subjudul Pesanan Pembelian Kosong")],
-                    ["empty_orders_cta", tr("admin_mkt_lbl_empty_orders_cta", "Tombol Aksi Saat Pesanan Kosong")],
-                    ["seller_incoming_empty", tr("admin_mkt_lbl_seller_incoming_empty", "Teks Pesanan Masuk Kosong (Toko Saya)")],
-                    ["seller_catalog_empty_title", tr("admin_mkt_lbl_seller_catalog_empty_title", "Judul Etalase Produk Saya Kosong")],
-                    ["seller_catalog_empty_subtitle", tr("admin_mkt_lbl_seller_catalog_empty_sub", "Subjudul Etalase Produk Saya Kosong")],
-                    ["cart_empty_title", tr("admin_mkt_lbl_cart_empty_title", "Judul Keranjang Kosong")],
-                    ["cart_empty_subtitle", tr("admin_mkt_lbl_cart_empty_sub", "Subjudul Keranjang Kosong")],
-                    ["disabled_title", tr("admin_mkt_lbl_disabled_title", "Judul Saat Marketplace Dinonaktifkan")],
-                  ].map(([k, label]) => (
-                    <RichCopyField
-                      key={k}
-                      label={label}
-                      singleLineLabel
-                      value={cfg[k] ?? ""}
-                      onChange={(val) => setCfg({ ...cfg, [k]: val })}
-                      placeholder={DEFAULT_MARKETPLACE_COPYWRITING[k]}
-                      testid={`marketplace-copy-${k}`}
-                    />
-                  ))}
-                  <RichCopyField
-                    className="sm:col-span-2"
-                    label={tr("admin_mkt_lbl_disabled_subtitle", "Deskripsi Saat Marketplace Dinonaktifkan")}
-                    value={cfg.disabled_subtitle ?? ""}
-                    onChange={(val) => setCfg({ ...cfg, disabled_subtitle: val })}
-                    placeholder={DEFAULT_MARKETPLACE_COPYWRITING.disabled_subtitle}
-                    minRows={2}
-                    testid="marketplace-copy-disabled_subtitle"
-                  />
-                </div>
-              )}
+            {/* Copywriting Notice — Centralized in Platform Console */}
+            <div className="rounded-2xl border bg-surface2/30 px-4 py-3 text-xs text-sub">
+              <span className="font-semibold text-ink">{tr("admin_mkt_copy_centralized_title", "Kustomisasi Teks & Copywriting Marketplace:")}</span>{" "}
+              {tr("admin_mkt_copy_centralized_desc", "Seluruh copywriting Marketplace dan aplikasi dikelola terpusat melalui Platform Console pada menu Copywriting & Teks.")}
             </div>
 
             {/* Payment Gateway Integration (Clean & Minimalist) */}

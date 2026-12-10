@@ -26,6 +26,35 @@ export function formatCompactNumber(value) {
   return Math.round(n).toLocaleString("id-ID");
 }
 
+export function formatNullableCompactNumber(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return formatCompactNumber(n);
+}
+
+export function formatNullablePercent(value) {
+  if (value === null || value === undefined || value === "") return "—";
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return `${Number(n.toFixed(2))}%`;
+}
+
+export function formatRelativeSyncId(isoString) {
+  if (!isoString) return "Belum disinkronkan";
+  const ts = Date.parse(isoString);
+  if (!Number.isFinite(ts)) return "Belum disinkronkan";
+  const diffMs = Date.now() - ts;
+  if (diffMs < 60_000) return "Baru saja diperbarui";
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return `Diperbarui ${mins} mnt lalu`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `Diperbarui ${hours} jam lalu`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "Diperbarui kemarin";
+  return `Diperbarui ${formatDateId(isoString.slice(0, 10))}`;
+}
+
 export function formatDateId(ymd) {
   if (!ymd) return "-";
   const s = String(ymd).slice(0, 10);
@@ -72,13 +101,22 @@ export const AD_STATUS_OPTIONS = [
 ];
 
 export const SOCIAL_PLATFORM_META = {
-  instagram: { label: "Instagram", color: "#E1306C" },
-  tiktok: { label: "TikTok", color: "#0F172A" },
-  linkedin: { label: "LinkedIn", color: "#0A66C2" },
-  youtube: { label: "YouTube", color: "#DC2626" },
-  email: { label: "Email / CRM", color: "#0284C7" },
-  blog: { label: "Blog / SEO", color: "#059669" },
+  instagram: { label: "Instagram", color: "#E1306C", followerLabel: "Followers", placeholder: "@namaakun atau instagram.com/namaakun" },
+  tiktok: { label: "TikTok", color: "#0F172A", followerLabel: "Followers", placeholder: "@namaakun atau tiktok.com/@namaakun" },
+  youtube: { label: "YouTube", color: "#DC2626", followerLabel: "Subscribers", placeholder: "@namachannel atau youtube.com/@namachannel" },
+  linkedin: { label: "LinkedIn", color: "#0A66C2", followerLabel: "Followers", placeholder: "company/nama-pt atau linkedin.com/company/..." },
+  facebook: { label: "Facebook Page", color: "#1877F2", followerLabel: "Followers", placeholder: "namapage atau facebook.com/namapage" },
+  email: { label: "Email / CRM", color: "#0284C7", followerLabel: "Subscribers", placeholder: "" },
+  blog: { label: "Blog / SEO", color: "#059669", followerLabel: "Pembaca", placeholder: "" },
 };
+
+export const SOCIAL_PLATFORM_OPTIONS = [
+  { value: "instagram", label: "Instagram" },
+  { value: "tiktok", label: "TikTok" },
+  { value: "youtube", label: "YouTube" },
+  { value: "linkedin", label: "LinkedIn" },
+  { value: "facebook", label: "Facebook Page" },
+];
 
 export const CONTENT_STATUS_META = {
   draft: { label: "Draft", dot: "#94A3B8", textCls: "text-sub" },
@@ -148,5 +186,63 @@ export function getSafeExternalHref(rawUrl) {
     return "";
   }
   return "";
+}
+
+export function detectSocialPlatformFromLink(rawInput) {
+  const trimmed = String(rawInput || "").trim();
+  if (!trimmed) return null;
+  const candidate = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : /^(www\.|m\.|web\.|id\.)?(instagram\.com|tiktok\.com|youtube\.com|linkedin\.com|facebook\.com|fb\.com)\//i.test(trimmed)
+    ? `https://${trimmed}`
+    : "";
+  if (!candidate) return null;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase();
+    let platform = null;
+    if (host === "instagram.com" || host.endsWith(".instagram.com")) platform = "instagram";
+    else if (host === "tiktok.com" || host.endsWith(".tiktok.com")) platform = "tiktok";
+    else if (host === "youtube.com" || host.endsWith(".youtube.com")) platform = "youtube";
+    else if (host === "linkedin.com" || host.endsWith(".linkedin.com")) platform = "linkedin";
+    else if (
+      host === "facebook.com" ||
+      host.endsWith(".facebook.com") ||
+      host === "fb.com" ||
+      host.endsWith(".fb.com")
+    ) {
+      platform = "facebook";
+    }
+    if (!platform) return null;
+
+    const segments = parsed.pathname
+      .split("/")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (segments.length === 0) return { platform, handle: "" };
+
+    let handle = "";
+    if (platform === "linkedin") {
+      if ((segments[0] === "company" || segments[0] === "in" || segments[0] === "school") && segments[1]) {
+        handle = `${segments[0]}/${segments[1]}`;
+      } else {
+        handle = `company/${segments[0]}`;
+      }
+    } else if (platform === "youtube") {
+      const slug =
+        (segments[0] === "c" || segments[0] === "user" || segments[0] === "channel") && segments[1]
+          ? segments[1]
+          : segments[0];
+      handle = `@${slug.replace(/^@+/, "")}`;
+    } else if (platform === "facebook") {
+      handle = segments[0].replace(/^@+/, "");
+    } else {
+      handle = `@${segments[0].replace(/^@+/, "")}`;
+    }
+
+    return { platform, handle };
+  } catch {
+    return null;
+  }
 }
 

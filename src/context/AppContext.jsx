@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { api, wsUrl, fileUrl, setAuthUserId, setAuthToken, getAuthToken, getAuthGeneration, invalidateApiGetCache, switchActiveRoom } from "../lib/api";
 import { DEFAULT_ROOM_SLUG, getActiveRoomSlug, setActiveRoomSlug, extractRoomSlugFromPath, roomStorageKey, recordRecentGoogleAccount } from "../lib/roomContext";
 import { applyTheme, buildTheme } from "../lib/theme";
-import { getTranslation, getEffectiveCopywriting } from "../lib/i18n";
+import { getTranslation, getEffectiveCopywriting } from "../lib/i18nCore";
 import { playSound, setWorkspaceSoundConfig } from "../lib/sound";
 import {
   hydrateConversationsCache,
@@ -25,7 +25,7 @@ import {
 import { setDraftActiveUserId, flushAllDrafts } from "../lib/draftStorage";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
 import { preloadAllRoutes } from "../lib/routePreload";
-import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, getUserSalesPersona } from "../lib/orgLevels";
+import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, canAccessMarketingHub, getUserSalesPersona, getWorkspaceSalesPipelines, getAccessibleSalesPipelines } from "../lib/orgLevels";
 import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesCache";
 import { clearArchivesCache } from "../lib/archivesCache";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
@@ -320,6 +320,7 @@ export function AppProvider({ children }) {
     maintenance: { enabled: false, scope: null, message: "" },
     ads: [],
     login_branding: null,
+    copywriting: {},
   });
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState([]);
   const dismissPlatformAnnouncement = useCallback((id) => {
@@ -363,7 +364,7 @@ export function AppProvider({ children }) {
   const applyServerTasksSafely = useCallback((incomingList, { silentSync = false } = {}) => {
     if (!Array.isArray(incomingList)) return false;
     const rid = getActiveRoomSlug();
-    if (incomingList.length === 0 && (!hasCompletedInitialHydrate() || (Array.isArray(tasksRef.current) && tasksRef.current.length > 0))) {
+    if (incomingList.length === 0 && rid === DEFAULT_ROOM_SLUG && (!hasCompletedInitialHydrate() || (Array.isArray(tasksRef.current) && tasksRef.current.length > 0))) {
       loadPersistentMirror()
         .then((m) => m.rehydrateIfServerRestarted(api))
         .then((restored) => {
@@ -782,6 +783,10 @@ export function AppProvider({ children }) {
               ? bootData.platform_notices.ads
               : prev.ads || [],
             login_branding: bootData.platform_notices.login_branding || prev.login_branding || null,
+            copywriting:
+              bootData.platform_notices.copywriting && typeof bootData.platform_notices.copywriting === "object"
+                ? bootData.platform_notices.copywriting
+                : prev.copywriting || {},
           }));
         }
         recordBootstrapDashboardData(currentUid, bootData);
@@ -867,6 +872,10 @@ export function AppProvider({ children }) {
             ? data.platform_notices.ads
             : prev.ads || [],
           login_branding: data.platform_notices.login_branding || prev.login_branding || null,
+          copywriting:
+            data.platform_notices.copywriting && typeof data.platform_notices.copywriting === "object"
+              ? data.platform_notices.copywriting
+              : prev.copywriting || {},
         }));
       }
       scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs", rid), mergedPrefs);
@@ -1678,6 +1687,22 @@ export function AppProvider({ children }) {
             login_branding: evt.data || prev.login_branding || null,
           }));
         }
+        if (evt.type === "platform:copywriting") {
+          const nextCopy = evt.data && typeof evt.data === "object" ? evt.data : {};
+          setPlatformNotices((prev) => ({
+            ...prev,
+            copywriting: nextCopy,
+          }));
+          setSession((s) => {
+            if (!s) return s;
+            const nextWs = s.workspace ? { ...s.workspace, custom_copywriting: {} } : s.workspace;
+            const nextPrefs = s.prefs ? { ...s.prefs } : s.prefs;
+            if (nextPrefs && nextPrefs.custom_copywriting) {
+              delete nextPrefs.custom_copywriting;
+            }
+            return { ...s, workspace: nextWs, prefs: nextPrefs };
+          });
+        }
         if (evt.type === "user:force_logout") {
           const curMe = meRef.current;
           const targetUid = String(evt.user_id || "").trim();
@@ -1937,8 +1962,8 @@ export function AppProvider({ children }) {
     [ws?.task_statuses, ws?.division_task_statuses]
   );
   const effectiveCopywriting = useMemo(
-    () => getEffectiveCopywriting(ws?.custom_copywriting, prefs?.custom_copywriting),
-    [ws?.custom_copywriting, prefs?.custom_copywriting]
+    () => getEffectiveCopywriting(ws?.custom_copywriting, prefs?.custom_copywriting, platformNotices?.copywriting),
+    [ws?.custom_copywriting, prefs?.custom_copywriting, platformNotices?.copywriting]
   );
   const t = useCallback(
     (key, fallback) => getTranslation(key, effectiveCopywriting, fallback),
@@ -2104,7 +2129,10 @@ export function AppProvider({ children }) {
 
   const logout = useCallback(async () => {
     flushAllDrafts();
-    await api.post("/auth/logout").catch(() => {});
+    await Promise.race([
+      api.post("/auth/logout").catch(() => {}),
+      new Promise((resolve) => setTimeout(resolve, 200)),
+    ]);
     clearChatCache();
     clearCachedSalesOverview();
     clearDriveShortcutsCache();
@@ -2165,9 +2193,22 @@ export function AppProvider({ children }) {
   );
   const hrModuleEnabled = ws?.hr_enabled !== false;
   const salesModuleEnabled = ws?.sales_enabled !== false;
+  const marketingModuleEnabled = ws?.marketing_enabled !== false;
   const canAccessHr = useMemo(() => hrModuleEnabled && canAccessHrHub(me), [hrModuleEnabled, me]);
   const isHr = useMemo(() => isHrRole(me), [me]);
-  const canAccessSales = useMemo(() => salesModuleEnabled && canAccessSalesPipeline(me), [salesModuleEnabled, me]);
+  const salesPipelines = useMemo(() => getWorkspaceSalesPipelines(ws), [ws]);
+  const accessibleSalesPipelines = useMemo(
+    () => (salesModuleEnabled ? getAccessibleSalesPipelines(ws, me) : []),
+    [salesModuleEnabled, ws, me]
+  );
+  const canAccessSales = useMemo(
+    () => salesModuleEnabled && canAccessSalesPipeline(me, ws),
+    [salesModuleEnabled, me, ws]
+  );
+  const canAccessMarketing = useMemo(
+    () => marketingModuleEnabled && canAccessMarketingHub(me),
+    [marketingModuleEnabled, me]
+  );
   const salesPersona = useMemo(() => getUserSalesPersona(me), [me]);
 
   const [gpsStatus, setGpsStatus] = useState("idle");
@@ -2303,6 +2344,9 @@ export function AppProvider({ children }) {
       isHr,
       canAccessHr,
       canAccessSales,
+      canAccessMarketing,
+      salesPipelines,
+      accessibleSalesPipelines,
       salesPersona,
       isManager: ["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(me?.role),
       canAccessArchives,
@@ -2331,7 +2375,7 @@ export function AppProvider({ children }) {
       dismissedAnnouncementIds,
       dismissPlatformAnnouncement,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

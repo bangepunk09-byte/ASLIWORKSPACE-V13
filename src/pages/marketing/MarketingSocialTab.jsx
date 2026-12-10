@@ -4,10 +4,13 @@ import {
   Clock,
   ExternalLink,
   Heart,
+  Pencil,
   Plus,
+  RefreshCw,
   Share2,
   Trash2,
   TrendingUp,
+  Upload,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -18,9 +21,19 @@ import {
   FORMAT_OPTIONS,
   PILLAR_OPTIONS,
   SOCIAL_PLATFORM_META,
+  SOCIAL_PLATFORM_OPTIONS,
   formatCompactNumber,
   formatDateId,
+  formatNullableCompactNumber,
+  formatNullablePercent,
+  formatRelativeSyncId,
+  getSafeExternalHref,
 } from "./marketingUtils";
+import {
+  AddSocialAccountModal,
+  EditSocialAccountModal,
+  InsightImportModal,
+} from "./SocialAccountModals";
 
 export default function MarketingSocialTab({ data, onRefresh }) {
   const [platformFilter, setPlatformFilter] = useState("all");
@@ -28,10 +41,15 @@ export default function MarketingSocialTab({ data, onRefresh }) {
   const [showAddPost, setShowAddPost] = useState(false);
   const [showAddComp, setShowAddComp] = useState(false);
   const [showAddAccount, setShowAddAccount] = useState(false);
+  const [insightAccount, setInsightAccount] = useState(null);
+  const [editingAccount, setEditingAccount] = useState(null);
+  const [syncingAccountId, setSyncingAccountId] = useState(null);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState(null);
 
   const [postForm, setPostForm] = useState({
     platform: "instagram",
-    handle: "@asliri.id",
+    handle: "",
     brand: data?.brands?.[0] || "ASLI RI Korporat",
     title: "",
     format: "reels",
@@ -56,17 +74,6 @@ export default function MarketingSocialTab({ data, onRefresh }) {
     est_er_pct: "3.5",
     top_format: "Reels",
     notes: "",
-  });
-
-  const [accForm, setAccForm] = useState({
-    platform: "instagram",
-    handle: "",
-    name: "",
-    brand: data?.brands?.[0] || "ASLI RI Korporat",
-    followers: "",
-    reach: "",
-    engagement_rate: "4.2",
-    website_clicks: "",
   });
 
   const accounts = (data?.social_accounts || []).filter((a) =>
@@ -150,37 +157,65 @@ export default function MarketingSocialTab({ data, onRefresh }) {
     }
   };
 
-  const handleAddAccount = async (e) => {
-    e.preventDefault();
-    if (!accForm.handle.trim()) {
-      toast.error("Handle akun wajib diisi");
-      return;
-    }
+  const handleSyncAccount = async (acc) => {
+    setSyncingAccountId(acc.id);
     try {
-      await api.post("/marketing/social/accounts", {
-        ...accForm,
-        followers: Number(accForm.followers || 0),
-        reach: Number(accForm.reach || 0),
-        engagement_rate: Number(accForm.engagement_rate || 0),
-        website_clicks: Number(accForm.website_clicks || 0),
-      });
-      toast.success("Akun sosial media ditambahkan");
-      setShowAddAccount(false);
-      setAccForm((f) => ({ ...f, handle: "", name: "", followers: "", reach: "", website_clicks: "" }));
+      const res = await api.post(`/marketing/social/accounts/${acc.id}/sync`);
+      const status = res.data?.account?.sync_status;
+      if (status === "ok") {
+        toast.success(`Data publik ${acc.handle} berhasil diperbarui`);
+      } else {
+        toast.info(res.data?.account?.sync_note || `Sinkronisasi ${acc.handle} selesai dengan data parsial`);
+      }
       onRefresh?.();
-    } catch {
-      toast.error("Gagal menambahkan akun sosial media");
+    } catch (err) {
+      toast.error(err?.response?.data?.detail || `Gagal memperbarui ${acc.handle}`);
+    } finally {
+      setSyncingAccountId(null);
     }
   };
+
+  const handleSyncAll = async () => {
+    if ((data?.social_accounts || []).length === 0) return;
+    setSyncingAll(true);
+    try {
+      const res = await api.post("/marketing/social/accounts/sync-all");
+      const synced = res.data?.synced_count || 0;
+      const failed = res.data?.failed_count || 0;
+      toast.success(
+        failed > 0
+          ? `${synced} akun diperbarui, ${failed} akun perlu dicek ulang`
+          : `${synced} akun sosial media berhasil diperbarui`
+      );
+      onRefresh?.();
+    } catch {
+      toast.error("Gagal menyinkronkan semua akun");
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  const handleDeleteAccount = async (id) => {
+    try {
+      await api.delete(`/marketing/social/accounts/${id}`);
+      toast.success("Akun sosial media dihapus");
+      setConfirmDeleteId(null);
+      onRefresh?.();
+    } catch {
+      toast.error("Gagal menghapus akun sosial media");
+    }
+  };
+
+  const totalAccountsCount = (data?.social_accounts || []).length;
 
   return (
     <div className="space-y-6">
       {/* Multi-Platform Account Cards */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-ink">Akun Sosial Media & Analitik Instagram</h2>
+          <h2 className="text-base font-bold text-ink">Akun Sosial Media</h2>
           <p className="text-xs text-sub mt-0.5">
-            Tersinkron dengan akun Instagram workspace serta kanal TikTok, LinkedIn, dan YouTube
+            Cukup tempelkan tautan profil Instagram, TikTok, YouTube, LinkedIn, atau Facebook Page — platform terdeteksi otomatis dan diperbarui setiap hari
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -188,18 +223,23 @@ export default function MarketingSocialTab({ data, onRefresh }) {
             value={platformFilter}
             onValueChange={setPlatformFilter}
             className="w-44 h-9 text-xs"
-            options={[
-              { value: "all", label: "Semua Platform" },
-              { value: "instagram", label: "Instagram" },
-              { value: "tiktok", label: "TikTok" },
-              { value: "linkedin", label: "LinkedIn" },
-              { value: "youtube", label: "YouTube" },
-            ]}
+            options={[{ value: "all", label: "Semua Platform" }, ...SOCIAL_PLATFORM_OPTIONS]}
           />
+          {totalAccountsCount > 0 && (
+            <button
+              type="button"
+              onClick={handleSyncAll}
+              disabled={syncingAll}
+              className="btn-ghost h-9 px-3.5 rounded-full border border-border text-xs font-semibold text-ink inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw size={13} className={syncingAll ? "animate-spin" : ""} />
+              {syncingAll ? "Menyinkronkan..." : "Sync Semua"}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowAddAccount(true)}
-            className="btn-ghost h-9 px-3.5 rounded-full border border-border text-xs font-semibold text-ink inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="btn-accent h-9 px-3.5 rounded-full text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Plus size={14} />
             Tambah Akun
@@ -207,53 +247,252 @@ export default function MarketingSocialTab({ data, onRefresh }) {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {accounts.map((acc) => {
-          const meta = SOCIAL_PLATFORM_META[acc.platform] || { label: acc.platform, color: "#FF5364" };
-          return (
-            <div key={acc.id} className="card rounded-2xl border border-border bg-surface p-4">
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-2 text-xs font-bold text-ink truncate">
-                  <span className="h-2.5 w-2.5 rounded-full shrink-0" style={{ backgroundColor: meta.color }} />
-                  <span className="truncate">{acc.handle}</span>
-                </span>
-                <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 tabular-nums shrink-0">
-                  +{acc.follower_growth_pct}%
-                </span>
-              </div>
-              <div className="text-[11px] text-sub mt-0.5 truncate">
-                {meta.label} · {acc.brand}
-              </div>
-              <div className="mt-3 flex items-baseline justify-between gap-2 tabular-nums">
-                <div>
-                  <div className="text-2xl font-extrabold text-ink">
-                    {formatCompactNumber(acc.followers)}
-                  </div>
-                  <div className="text-[11px] text-sub">Followers</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-base font-extrabold text-brand">{acc.engagement_rate}%</div>
-                  <div className="text-[11px] text-sub">Eng. Rate</div>
-                </div>
-              </div>
-              <div className="mt-3 pt-2.5 border-t border-border/70 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-                <div>
-                  <div className="text-sub">Reach</div>
-                  <div className="font-bold text-ink">{formatCompactNumber(acc.reach)}</div>
-                </div>
-                <div>
-                  <div className="text-sub">Saves</div>
-                  <div className="font-bold text-ink">{formatCompactNumber(acc.saves)}</div>
-                </div>
-                <div>
-                  <div className="text-sub">Klik Link</div>
-                  <div className="font-bold text-ink">{formatCompactNumber(acc.website_clicks)}</div>
-                </div>
-              </div>
+      {accounts.length === 0 ? (
+        <div className="card rounded-2xl border border-border bg-surface p-8 text-center">
+          <div className="mx-auto max-w-md space-y-2">
+            <h3 className="text-sm font-bold text-ink">
+              {totalAccountsCount === 0
+                ? "Belum ada akun sosial media yang dipantau"
+                : "Tidak ada akun pada filter platform ini"}
+            </h3>
+            <p className="text-xs text-sub leading-relaxed">
+              {totalAccountsCount === 0
+                ? "Tempelkan tautan profil Instagram, TikTok, YouTube, LinkedIn, atau Facebook Page tanpa perlu login. Platform dan data publik ditarik otomatis, lalu metrik privat (Reach, Saves, Klik Link) dapat dilengkapi kapan saja lewat upload CSV atau screenshot Insights."
+                : "Ubah filter platform di atas atau tambahkan akun baru untuk platform yang dipilih."}
+            </p>
+            <div className="pt-2">
+              <button
+                type="button"
+                onClick={() => setShowAddAccount(true)}
+                className="btn-accent h-9 px-4 rounded-full text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <Plus size={14} />
+                Tambah Akun via Tautan
+              </button>
             </div>
-          );
-        })}
-      </div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+          {accounts.map((acc) => {
+            const meta = SOCIAL_PLATFORM_META[acc.platform] || {
+              label: acc.platform,
+              color: "#FF5364",
+              followerLabel: "Followers",
+            };
+            const isSyncing = syncingAccountId === acc.id;
+            const safeProfileHref = getSafeExternalHref(acc.profile_url);
+            const growthNum = Number(acc.follower_growth_pct || 0);
+            const growthCls =
+              growthNum > 0
+                ? "text-emerald-600 dark:text-emerald-400"
+                : growthNum < 0
+                ? "text-rose-600 dark:text-rose-400"
+                : "text-sub";
+            const hasPrivateMetrics =
+              acc.reach !== null && acc.reach !== undefined ||
+              acc.saves !== null && acc.saves !== undefined ||
+              acc.website_clicks !== null && acc.website_clicks !== undefined;
+            const privateSourceLabel =
+              acc.private_metrics_source === "csv"
+                ? "Insight CSV"
+                : acc.private_metrics_source === "screenshot"
+                ? "Insight Screenshot"
+                : acc.private_metrics_source === "manual"
+                ? "Insight Manual"
+                : null;
+            const firstSource = Array.isArray(acc.data_sources) && acc.data_sources.length > 0
+              ? acc.data_sources.find((s) => getSafeExternalHref(s?.uri))
+              : null;
+
+            return (
+              <div
+                key={acc.id}
+                className="card rounded-2xl border border-border bg-surface p-4 flex flex-col justify-between"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: meta.color }}
+                        />
+                        {safeProfileHref ? (
+                          <a
+                            href={safeProfileHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-sm font-bold text-ink hover:text-brand truncate inline-flex items-center gap-1"
+                            title={`Buka profil ${acc.handle}`}
+                          >
+                            <span className="truncate">{acc.handle}</span>
+                            <ExternalLink size={11} className="shrink-0 opacity-60" />
+                          </a>
+                        ) : (
+                          <span className="text-sm font-bold text-ink truncate">{acc.handle}</span>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-sub mt-0.5 truncate">
+                        {[
+                          meta.label,
+                          acc.brand,
+                          acc.name &&
+                          acc.name.toLowerCase() !== String(acc.handle || "").replace(/^@/, "").toLowerCase() &&
+                          acc.name.toLowerCase() !== String(acc.brand || "").toLowerCase()
+                            ? acc.name
+                            : "",
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </div>
+                    </div>
+                    <span className={`text-xs font-bold tabular-nums shrink-0 ${growthCls}`}>
+                      {growthNum > 0 ? `+${growthNum}%` : `${growthNum}%`}
+                    </span>
+                  </div>
+
+                  <div className="mt-3.5 flex items-baseline justify-between gap-2 tabular-nums">
+                    <div>
+                      <div className="text-2xl font-extrabold text-ink leading-none">
+                        {formatNullableCompactNumber(acc.followers)}
+                      </div>
+                      <div className="text-[11px] text-sub mt-1">
+                        {meta.followerLabel || "Followers"}
+                        {acc.posts_count !== null && acc.posts_count !== undefined
+                          ? ` · ${formatCompactNumber(acc.posts_count)} konten`
+                          : ""}
+                      </div>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-base font-extrabold text-brand leading-none">
+                        {formatNullablePercent(acc.engagement_rate)}
+                      </div>
+                      <div className="text-[11px] text-sub mt-1">Eng. Rate</div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3.5 pt-3 border-t border-border/70 grid grid-cols-3 gap-2 text-[11px] tabular-nums">
+                    <div>
+                      <div className="text-sub">Reach</div>
+                      <div className="font-bold text-ink mt-0.5">
+                        {formatNullableCompactNumber(acc.reach)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-sub">Saves</div>
+                      <div className="font-bold text-ink mt-0.5">
+                        {formatNullableCompactNumber(acc.saves)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-sub">Klik Link</div>
+                      <div className="font-bold text-ink mt-0.5">
+                        {formatNullableCompactNumber(acc.website_clicks)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-sub">
+                    <span className="truncate">
+                      {formatRelativeSyncId(acc.last_synced_at)}
+                      {acc.auto_sync_daily !== false ? " · Auto-sync harian" : ""}
+                    </span>
+                    {privateSourceLabel ? (
+                      <span className="text-ink/80 font-medium">{privateSourceLabel}</span>
+                    ) : !hasPrivateMetrics ? (
+                      <span>Insight privat belum diunggah</span>
+                    ) : null}
+                  </div>
+
+                  {(acc.sync_status === "partial" || acc.sync_status === "error") && acc.sync_note && (
+                    <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400 line-clamp-2 leading-snug">
+                      {acc.sync_note}
+                    </p>
+                  )}
+
+                  {firstSource && (
+                    <div className="mt-1.5 text-[11px] text-sub truncate">
+                      Sumber:{" "}
+                      <a
+                        href={getSafeExternalHref(firstSource.uri)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="hover:text-brand underline decoration-border underline-offset-2"
+                      >
+                        {firstSource.title}
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                {/* Card Footer Actions */}
+                <div className="mt-3.5 pt-2.5 border-t border-border/70 flex items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSyncAccount(acc)}
+                      disabled={isSyncing || syncingAll}
+                      className="btn-ghost h-7 px-2.5 rounded-lg border border-border/80 text-[11px] font-semibold text-ink inline-flex items-center gap-1 disabled:opacity-50"
+                      title="Perbarui data publik sekarang"
+                    >
+                      <RefreshCw size={11} className={isSyncing ? "animate-spin" : ""} />
+                      {isSyncing ? "Sync..." : "Sync"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInsightAccount(acc)}
+                      className="btn-ghost h-7 px-2.5 rounded-lg border border-border/80 text-[11px] font-semibold text-ink inline-flex items-center gap-1"
+                      title="Unggah CSV atau screenshot Insights untuk melengkapi Reach, Saves & Klik Link"
+                    >
+                      <Upload size={11} />
+                      Lengkapi Insight
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setEditingAccount(acc)}
+                      className="btn-ghost h-7 w-7 rounded-lg inline-flex items-center justify-center text-sub hover:text-ink"
+                      title="Edit akun"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                    {confirmDeleteId === acc.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteAccount(acc.id)}
+                          className="h-7 px-2 rounded-lg bg-rose-600 text-white text-[11px] font-bold"
+                        >
+                          Hapus
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="btn-ghost h-7 px-1.5 rounded-lg text-[11px] text-sub"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(acc.id)}
+                        className="btn-ghost h-7 w-7 rounded-lg inline-flex items-center justify-center text-sub hover:text-rose-600"
+                        title="Hapus akun"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* Format Breakdown, Content Pillar & Best Time to Post Heatmap */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5">
@@ -544,12 +783,7 @@ export default function MarketingSocialTab({ data, onRefresh }) {
                     value={postForm.platform}
                     onValueChange={(v) => setPostForm((f) => ({ ...f, platform: v }))}
                     className="w-full"
-                    options={[
-                      { value: "instagram", label: "Instagram" },
-                      { value: "tiktok", label: "TikTok" },
-                      { value: "linkedin", label: "LinkedIn" },
-                      { value: "youtube", label: "YouTube" },
-                    ]}
+                    options={SOCIAL_PLATFORM_OPTIONS}
                   />
                 </div>
                 <div>
@@ -624,7 +858,12 @@ export default function MarketingSocialTab({ data, onRefresh }) {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-sub mb-1">Platform</label>
-                  <AppSelect value={compForm.platform} onValueChange={(v) => setCompForm((f) => ({ ...f, platform: v }))} className="w-full" options={[{ value: "instagram", label: "Instagram" }, { value: "tiktok", label: "TikTok" }, { value: "linkedin", label: "LinkedIn" }, { value: "youtube", label: "YouTube" }]} />
+                  <AppSelect
+                    value={compForm.platform}
+                    onValueChange={(v) => setCompForm((f) => ({ ...f, platform: v }))}
+                    className="w-full"
+                    options={SOCIAL_PLATFORM_OPTIONS}
+                  />
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-sub mb-1">Followers</label>
@@ -658,52 +897,32 @@ export default function MarketingSocialTab({ data, onRefresh }) {
         </div>
       )}
 
-      {/* Add Social Account Modal */}
+      {/* Quick-Add Social Account Modal (Handle-Only Auto-Fetch) */}
       {showAddAccount && (
-        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-surface p-5 shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-base font-bold text-ink">Tambah Akun Sosial Media</h3>
-              <button type="button" onClick={() => setShowAddAccount(false)} className="btn-ghost h-8 px-2.5 rounded-full text-xs text-sub">Tutup</button>
-            </div>
-            <form onSubmit={handleAddAccount} className="space-y-3">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Platform</label>
-                  <AppSelect value={accForm.platform} onValueChange={(v) => setAccForm((f) => ({ ...f, platform: v }))} className="w-full" options={[{ value: "instagram", label: "Instagram" }, { value: "tiktok", label: "TikTok" }, { value: "linkedin", label: "LinkedIn" }, { value: "youtube", label: "YouTube" }]} />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Brand</label>
-                  <AppSelect value={accForm.brand} onValueChange={(v) => setAccForm((f) => ({ ...f, brand: v }))} className="w-full" options={(data?.brands || []).map((b) => ({ value: b, label: b }))} />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Handle *</label>
-                  <input value={accForm.handle} onChange={(e) => setAccForm((f) => ({ ...f, handle: e.target.value }))} placeholder="@brand.id" className="h-10 w-full rounded-xl border border-border bg-surface2 px-3 text-sm text-ink outline-none focus:border-brand" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Followers</label>
-                  <input type="number" value={accForm.followers} onChange={(e) => setAccForm((f) => ({ ...f, followers: e.target.value }))} className="h-10 w-full rounded-xl border border-border bg-surface2 px-3 text-sm text-ink tabular-nums outline-none focus:border-brand" />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Reach Bulanan</label>
-                  <input type="number" value={accForm.reach} onChange={(e) => setAccForm((f) => ({ ...f, reach: e.target.value }))} className="h-10 w-full rounded-xl border border-border bg-surface2 px-3 text-sm text-ink tabular-nums outline-none focus:border-brand" />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-sub mb-1">Engagement Rate %</label>
-                  <input type="number" step="0.1" value={accForm.engagement_rate} onChange={(e) => setAccForm((f) => ({ ...f, engagement_rate: e.target.value }))} className="h-10 w-full rounded-xl border border-border bg-surface2 px-3 text-sm text-ink tabular-nums outline-none focus:border-brand" />
-                </div>
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => setShowAddAccount(false)} className="btn-ghost h-9 px-4 rounded-full text-xs font-semibold whitespace-nowrap shrink-0">Batal</button>
-                <button type="submit" className="btn-accent h-9 px-4 rounded-full text-xs font-bold whitespace-nowrap shrink-0">Simpan Akun</button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <AddSocialAccountModal
+          brands={data?.brands || []}
+          onClose={() => setShowAddAccount(false)}
+          onSaved={() => onRefresh?.()}
+        />
+      )}
+
+      {/* Upload CSV / Screenshot Insight Modal */}
+      {insightAccount && (
+        <InsightImportModal
+          account={insightAccount}
+          onClose={() => setInsightAccount(null)}
+          onApplied={() => onRefresh?.()}
+        />
+      )}
+
+      {/* Edit Social Account Modal */}
+      {editingAccount && (
+        <EditSocialAccountModal
+          account={editingAccount}
+          brands={data?.brands || []}
+          onClose={() => setEditingAccount(null)}
+          onSaved={() => onRefresh?.()}
+        />
       )}
     </div>
   );

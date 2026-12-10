@@ -2,16 +2,19 @@ import { api, fileUrl } from "./api";
 import { hydratePostsCache } from "./workspaceCaches";
 import { prewarmImages } from "./imagePreloader";
 import { OWNER_CONSOLE_PATH } from "./roomContext";
+import { writeCachedSalesOverview } from "./salesCache";
+import { writeCachedMarketingOverview } from "./marketingCache";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
 export const routeLoaders = {
+  "__shell__": () => import("../components/Shell"),
   "/login": () => import("../pages/Login"),
   "/": () => import("../pages/Dashboard"),
   "/beranda": () => import("../pages/Beranda"),
   "/messages": () => import("../pages/Messages"),
   "/groups": () => import("../pages/Groups"),
   "/directory": () => import("../pages/Directory"),
-  "/employee": () => import("../pages/Employees"),
+  "/employee": () => import("../pages/Org"),
   "/people": () => import("../pages/Profile"),
   "/org": () => import("../pages/Org"),
   "/tasks": () => import("../pages/Tasks"),
@@ -33,7 +36,8 @@ const dataPrefetchTimestamps = new Map();
 
 function normalizeRoutePath(path) {
   if (!path || typeof path !== "string") return "";
-  const cleaned = path.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
+  const noQuery = path.split("?")[0];
+  const cleaned = noQuery.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
   return cleaned === "/" ? "/" : `/${cleaned.split("/").filter(Boolean)[0] || ""}`;
 }
 
@@ -57,10 +61,17 @@ export function preloadRoute(path) {
 export function prefetchRouteData(path) {
   const normalized = normalizeRoutePath(path);
   if (!normalized) return;
+  const qsIdx = typeof path === "string" ? path.indexOf("?") : -1;
+  const queryStr = qsIdx >= 0 ? path.slice(qsIdx + 1) : "";
+  const pipeId =
+    normalized === "/sales"
+      ? String(new URLSearchParams(queryStr).get("pipeline") || "").trim() || "default"
+      : "";
+  const throttleKey = normalized === "/sales" ? `/sales::${pipeId}` : normalized;
   const now = Date.now();
-  const lastAt = dataPrefetchTimestamps.get(normalized) || 0;
+  const lastAt = dataPrefetchTimestamps.get(throttleKey) || 0;
   if (now - lastAt < 8000) return;
-  dataPrefetchTimestamps.set(normalized, now);
+  dataPrefetchTimestamps.set(throttleKey, now);
 
   const warm = (url, params) => {
     api.get(url, params ? { params } : undefined).catch(() => {});
@@ -119,17 +130,29 @@ export function prefetchRouteData(path) {
       warm("/hr/overview", { year: new Date().getFullYear() });
       break;
     case "/sales":
-      warm("/sales/overview");
+      api
+        .get("/sales/overview", pipeId !== "default" ? { params: { pipeline_id: pipeId } } : undefined)
+        .then((r) => {
+          if (r?.data) {
+            writeCachedSalesOverview(r.data, null, r.data.active_pipeline_id || pipeId || "default");
+          }
+        })
+        .catch(() => {});
       break;
     case "/marketing":
-      warm("/marketing/overview", { range: "4w", brand: "all" });
+      api
+        .get("/marketing/overview", { params: { range: "4w", brand: "all" } })
+        .then((r) => {
+          if (r?.data) {
+            writeCachedMarketingOverview(r.data, null, "4w", "all");
+          }
+        })
+        .catch(() => {});
       break;
     case "/org":
       warm("/org/units");
       break;
     case "/settings":
-      warm("/admin/users");
-      warm("/admin/access-requests");
       break;
     case "/":
       warm("/boards");
@@ -137,6 +160,21 @@ export function prefetchRouteData(path) {
     default:
       break;
   }
+}
+
+let entryRoutesPreloaded = false;
+export function preloadWorkspaceEntryRoutes() {
+  if (entryRoutesPreloaded) return;
+  entryRoutesPreloaded = true;
+  if (typeof navigator !== "undefined" && navigator.connection) {
+    const conn = navigator.connection;
+    if (conn.saveData || conn.effectiveType === "slow-2g" || conn.effectiveType === "2g") {
+      return;
+    }
+  }
+  preloadRoute("__shell__");
+  preloadRoute("/");
+  preloadRoute("/setup");
 }
 
 let allRoutesPreloaded = false;
@@ -152,42 +190,21 @@ export function preloadAllRoutes() {
       return;
     }
   }
-  // Warm all sidebar workspace chunks rapidly in small parallel batches right after first paint
-  // so every menu switch renders instantaneously without waiting for chunk downloads.
-  const allTargets = [
-    "/",
-    "/sales",
-    "/marketing",
-    "/settings",
-    "/tasks",
-    "/hr",
-    "/org",
-    "/employee",
-    "/projects",
-    "/schedule",
-    "/groups",
-    "/directory",
-    "/archives",
-    "/marketplace",
-    "/people",
-  ];
-  const BATCH_SIZE = 4;
-  const runBatch = (idx) => {
-    if (idx >= allTargets.length) return;
-    const end = Math.min(allTargets.length, idx + BATCH_SIZE);
-    for (let i = idx; i < end; i++) {
-      preloadRoute(allTargets[i]);
-    }
-    if (end < allTargets.length) {
-      setTimeout(() => runBatch(end), 75);
-    }
-  };
+  // Gently warm only the 3 highest-frequency routes during true browser idle
+  // so initial load bandwidth and CPU remain dedicated to the active view.
+  // All other routes preload on hover/pointerdown via Sidebar navigation.
+  const coreTargets = ["/", "/messages", "/tasks"];
   const scheduleIdleStart = () => {
+    const warmCore = () => {
+      coreTargets.forEach((route, idx) => {
+        setTimeout(() => preloadRoute(route), idx * 180);
+      });
+    };
     if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-      window.requestIdleCallback(() => runBatch(0), { timeout: 1100 });
+      window.requestIdleCallback(warmCore, { timeout: 3500 });
     } else {
-      setTimeout(() => runBatch(0), 650);
+      setTimeout(warmCore, 1500);
     }
   };
-  setTimeout(scheduleIdleStart, 450);
+  setTimeout(scheduleIdleStart, 1800);
 }

@@ -19,12 +19,13 @@ import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, setAuthToken, setAuthUserId } from "../lib/api";
 import { getActiveRoomSlug, isValidRoomSlug, roomStorageKey, getRecentGoogleAccounts, recordRecentGoogleAccount } from "../lib/roomContext";
 import { Avatar } from "../components/common";
-import { getTranslation } from "../lib/i18n";
+import { getTranslation } from "../lib/i18nCore";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
-import { preloadRoute } from "../lib/routePreload";
+import { preloadRoute, preloadWorkspaceEntryRoutes } from "../lib/routePreload";
 
-const CreateRoomModal = lazy(() => import("../components/CreateRoomModal"));
+const loadCreateRoomModal = () => import("../components/CreateRoomModal");
+const CreateRoomModal = lazy(loadCreateRoomModal);
 const loadAuthModule = () => import("../lib/auth");
 const loadPersistentMirror = () => import("../lib/persistentMirror");
 
@@ -273,16 +274,24 @@ export default function Login({ roomSlugOverride = null }) {
         })
         .catch(() => {});
     };
-    const timer = setTimeout(() => {
+    const timer = setTimeout(attach, 40);
+    const warmTimer = setTimeout(() => {
+      if (cancelled) return;
+      const runWarm = () => {
+        if (cancelled) return;
+        preloadWorkspaceEntryRoutes();
+        loadCreateRoomModal().catch(() => {});
+      };
       if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(attach, { timeout: 1500 });
+        window.requestIdleCallback(runWarm, { timeout: 500 });
       } else {
-        attach();
+        runWarm();
       }
-    }, 900);
+    }, 180);
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      clearTimeout(warmTimer);
       unsub?.();
     };
   }, [targetRoomSlug]);
@@ -392,11 +401,14 @@ export default function Login({ roomSlugOverride = null }) {
     };
     let { data } = await api.post("/saas/auth/google-lookup", lookupPayload);
 
-    // Cold-start fallback: only attempt local/cloud mirror hydration if server returned 0 rooms for this email
-    if (!Array.isArray(data?.rooms) || data.rooms.length === 0) {
-      const restored = await loadPersistentMirror()
-        .then((m) => m.attemptAutoHydrateServer(api))
-        .catch(() => false);
+    // Cold-start fallback: only run mirror hydration if server explicitly booted in an empty fresh-seed state
+    if ((!Array.isArray(data?.rooms) || data.rooms.length === 0) && data?.cold_start_empty === true) {
+      const restored = await Promise.race([
+        loadPersistentMirror()
+          .then((m) => m.attemptAutoHydrateServer(api))
+          .catch(() => false),
+        new Promise((resolve) => setTimeout(() => resolve(false), 1800)),
+      ]);
       if (restored) {
         const retry = await api.post("/saas/auth/google-lookup", lookupPayload);
         data = retry.data;
@@ -430,6 +442,22 @@ export default function Login({ roomSlugOverride = null }) {
         (entered?.user?.role === "super_admin" && entered?.workspace?.onboarding_setup_completed === false) ||
         (entered?.user?.personal_setup_pending === true && entered?.prefs?.personal_setup_completed !== true);
       navigate(needsSetup ? `/w/${entered.slug}/setup` : `/w/${entered.slug}`, { replace: true });
+      return;
+    }
+
+    if (data?.entry_blocked?.detail) {
+      setLoginAlert({
+        type: data.entry_blocked.status === "pending" ? "quota" : "error",
+        message: data.entry_blocked.detail,
+      });
+      toast.error(data.entry_blocked.detail);
+      setGoogleAccount(resolvedAcc);
+      setStep("rooms");
+      return;
+    }
+
+    if (data?.onboarding_payload?.status === "needs_onboarding") {
+      beginRoomOnboarding(data.onboarding_payload, resolvedAcc, "enter");
       return;
     }
 
@@ -1158,8 +1186,8 @@ export default function Login({ roomSlugOverride = null }) {
                 <div
                   className={`flex items-start gap-2.5 rounded-2xl border p-3 text-xs font-medium ${
                     loginAlert.type === "quota"
-                      ? "border-amber-200 bg-amber-50 text-amber-800"
-                      : "border-rose-200 bg-rose-50 text-rose-700"
+                      ? "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200"
+                      : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200"
                   }`}
                 >
                   <ShieldAlert size={15} className="shrink-0 mt-0.5" />
@@ -1319,7 +1347,7 @@ export default function Login({ roomSlugOverride = null }) {
 
           <form onSubmit={handleFallbackEmailSubmit} className="space-y-4 pt-3">
             {fallbackError && (
-              <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700">
+              <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-700 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-200">
                 <ShieldAlert size={15} className="shrink-0 mt-0.5" />
                 <span>{fallbackError}</span>
               </div>

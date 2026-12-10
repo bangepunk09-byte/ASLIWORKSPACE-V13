@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { format, formatDistanceToNowStrict, isToday, isPast, differenceInHours } from "date-fns";
 import { id as localeId } from "date-fns/locale";
-import { X, Download, ZoomIn, ZoomOut, Maximize2, Minimize2 } from "lucide-react";
+import { X, Search, Download, ZoomIn, ZoomOut, Maximize2, Minimize2 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { downloadAttachment, fileUrl, resolveAttachmentSafeUrl } from "../lib/api";
@@ -1121,4 +1121,73 @@ export function RichCopyField({
     </div>
   );
 }
+
+export const SearchBar = memo(function SearchBar({
+  value = "",
+  onChange,
+  onClear,
+  placeholder = "Cari...",
+  size = "sm",
+  variant = "surface",
+  className = "",
+  inputClassName = "",
+  clearLabel = "Hapus pencarian",
+  autoFocus = false,
+  disabled = false,
+  onKeyDown,
+  ...rest
+}) {
+  const isMd = size === "md";
+  const handleClear = () => {
+    if (onClear) onClear();
+    else onChange?.("");
+  };
+  return (
+    <div
+      className={cn(
+        "flex w-full min-w-0 items-center gap-2 border border-border transition-colors focus-within:border-brand",
+        variant === "subtle" ? "bg-surface2/60" : "bg-surface",
+        isMd ? "h-10 rounded-full px-3.5 shadow-xs" : "h-9 rounded-xl px-3",
+        disabled && "opacity-60 cursor-not-allowed",
+        className
+      )}
+    >
+      <Search className={cn("shrink-0 text-sub", isMd ? "h-4 w-4" : "h-3.5 w-3.5")} />
+      <input
+        type="text"
+        value={value}
+        disabled={disabled}
+        autoFocus={autoFocus}
+        onChange={(e) => onChange?.(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && value) {
+            e.preventDefault();
+            e.stopPropagation();
+            handleClear();
+            return;
+          }
+          onKeyDown?.(e);
+        }}
+        placeholder={placeholder}
+        className={cn(
+          "h-full flex-1 min-w-0 bg-transparent text-ink placeholder:text-sub outline-none",
+          isMd ? "text-xs sm:text-sm" : "text-xs",
+          inputClassName
+        )}
+        {...rest}
+      />
+      {Boolean(value) && !disabled && (
+        <button
+          type="button"
+          onClick={handleClear}
+          aria-label={clearLabel}
+          title={clearLabel}
+          className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-sub transition-colors hover:bg-surface2 hover:text-ink cursor-pointer"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+});
 

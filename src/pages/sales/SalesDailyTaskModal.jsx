@@ -6,13 +6,12 @@ import {
   Clock,
   Mail,
   MessageCircle,
-  Search,
   Send,
   Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../../lib/api";
-import { Avatar } from "../../components/common";
+import { Avatar, SearchBar } from "../../components/common";
 import {
   Dialog,
   DialogContent,
@@ -54,6 +53,7 @@ export default function SalesDailyTaskModal({
   users = [],
   currentUser = null,
   defaultRecipientIds = [],
+  pipelineId = "default",
   t = null,
   onCreated = null,
 }) {
@@ -188,6 +188,7 @@ export default function SalesDailyTaskModal({
     setSubmitting(true);
     try {
       const { data } = await api.post("/sales/daily-tasks", {
+        pipeline_id: pipelineId || "default",
         deal_ids: selectedDealIds,
         recipient_ids: selectedRecipientIds,
       });
@@ -235,7 +236,7 @@ export default function SalesDailyTaskModal({
         <DialogHeader className="px-5 pt-5 pb-4 border-b border-border">
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
-              <ClipboardCheck className="h-4.5 w-4.5" />
+              <ClipboardCheck className="h-[18px] w-[18px]" />
             </div>
             <div className="min-w-0">
               <DialogTitle className="text-base font-bold text-ink">
@@ -287,16 +288,12 @@ export default function SalesDailyTaskModal({
               </div>
 
               <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <div className="relative flex-1">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-                  <input
-                    type="text"
-                    value={dealQuery}
-                    onChange={(e) => setDealQuery(e.target.value)}
-                    placeholder="Cari nama perusahaan, PIC, atau rencana follow-up..."
-                    className="h-9 w-full rounded-xl border border-border bg-surface pl-8 pr-3 text-xs text-ink placeholder:text-sub outline-none transition focus:border-brand"
-                  />
-                </div>
+                <SearchBar
+                  value={dealQuery}
+                  onChange={setDealQuery}
+                  placeholder="Cari nama perusahaan, PIC, atau rencana follow-up..."
+                  className="flex-1"
+                />
                 <div className="inline-flex shrink-0 rounded-xl border border-border bg-surface2/60 p-0.5">
                   {tabOptions.map((tab) => {
                     const active = dealFilter === tab.key;
@@ -347,7 +344,7 @@ export default function SalesDailyTaskModal({
                         }`}
                       >
                         <span
-                          className={`mt-0.5 flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition ${
+                          className={`mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${
                             checked
                               ? "border-brand bg-brand text-white"
                               : "border-border bg-surface text-transparent"
@@ -414,16 +411,11 @@ export default function SalesDailyTaskModal({
                 </span>
               </div>
 
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-                <input
-                  type="text"
-                  value={recipientQuery}
-                  onChange={(e) => setRecipientQuery(e.target.value)}
-                  placeholder="Cari nama atasan, manager, atau divisi..."
-                  className="h-9 w-full rounded-xl border border-border bg-surface pl-8 pr-3 text-xs text-ink placeholder:text-sub outline-none transition focus:border-brand"
-                />
-              </div>
+              <SearchBar
+                value={recipientQuery}
+                onChange={setRecipientQuery}
+                placeholder="Cari nama atasan, manager, atau divisi..."
+              />
 
               <div className="max-h-40 overflow-y-auto rounded-xl border border-border bg-surface divide-y divide-border/70">
                 {filteredRecipients.length === 0 ? (
@@ -448,7 +440,7 @@ export default function SalesDailyTaskModal({
                         }`}
                       >
                         <span
-                          className={`flex h-4.5 w-4.5 shrink-0 items-center justify-center rounded-md border transition ${
+                          className={`flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition ${
                             checked
                               ? "border-brand bg-brand text-white"
                               : "border-border bg-surface text-transparent"

@@ -26,6 +26,7 @@ import SmartLinkChip from "../../components/SmartLinkChip";
 import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken, normalizeExplicitLinkInput } from "../../lib/smartLinks";
 import { useDraftText } from "../../hooks/useDraft";
 import { formatDocSize, getDocBadgeMeta, isImageFile, openDocumentPreview } from "../../lib/docPreview";
+import ReactionBadges from "../../components/ReactionBadges";
 
 const STICKY_THEMES = {
   amber: {
@@ -475,7 +476,7 @@ const TaskPreview = memo(function TaskPreview({ m }) {
         className="block w-full text-left group cursor-pointer"
       >
         <div className="flex items-center justify-end text-sub mb-1">
-          <span className="text-xs font-semibold text-slate-500">{t.number_str || `T-${t.number}`}</span>
+          <span className="text-xs font-semibold text-sub">{t.number_str || `T-${t.number}`}</span>
         </div>
         <p className="font-bold text-sm text-ink group-hover:text-brand transition-colors line-clamp-2">{t.title}</p>
         <div className="mt-2 flex flex-wrap gap-1.5 items-center">
@@ -594,8 +595,8 @@ const TaskPreview = memo(function TaskPreview({ m }) {
       {/* 2-Person Approval Progress */}
       <div className="mt-3 pt-3 border-t">
         <div className="flex items-center justify-between gap-2 text-xs font-semibold mb-1.5">
-          <span className="text-slate-500 truncate">{tr("chat_task_approval_progress", "Progres Approval")}</span>
-          <span className={`font-bold shrink-0 whitespace-nowrap ${isApprovedFull ? "text-emerald-600" : approvedCount === 1 ? "text-amber-600" : "text-slate-500"}`}>
+          <span className="text-sub truncate">{tr("chat_task_approval_progress", "Progres Approval")}</span>
+          <span className={`font-bold shrink-0 whitespace-nowrap ${isApprovedFull ? "text-emerald-600 dark:text-emerald-400" : approvedCount === 1 ? "text-amber-600 dark:text-amber-400" : "text-sub"}`}>
             {isApprovedFull
               ? `${approvedCount >= 2 ? `${approvedCount}/2` : "2/2"} ${tr("chat_task_approved_suffix", "Approved")}`
               : approvedCount === 1
@@ -620,13 +621,13 @@ const TaskPreview = memo(function TaskPreview({ m }) {
                 key={slot.key}
                 className={`flex items-center justify-between gap-1.5 rounded-lg border px-2 py-1 text-[10.5px] ${
                   slot.done
-                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-700"
+                    ? "border-emerald-200 bg-emerald-50/70 text-emerald-700 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300"
                     : "border-dashed border-border bg-surface2/50 text-sub"
                 }`}
               >
                 <span className="inline-flex items-center gap-1 font-bold truncate">
                   {slot.done ? (
-                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600" />
+                    <CheckCircle2 className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
                   ) : (
                     <Clock className="h-3 w-3 shrink-0 opacity-70" />
                   )}
@@ -640,7 +641,7 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           </div>
         ) : (
           approvedList.length > 0 && (
-            <p className="mt-2 text-[11px] text-slate-500">
+            <p className="mt-2 text-[11px] text-sub">
               {tr("chat_task_approved_suffix", "Approved")}: <b className="text-ink">{approvedList.map((uid) => userMap[uid]?.name?.split(" ")[0] || uid).join(", ")}</b>
             </p>
           )
@@ -1565,24 +1566,14 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
             </div>
           )}
         </div>
-        {Object.keys(localReactions || {}).length > 0 && (
-          <div className="mt-1 flex flex-wrap gap-1">
-            {Object.entries(localReactions).map(([e, us]) => {
-              const arr = Array.isArray(us) ? us : [];
-              return (
-                <button
-                  key={e}
-                  onClick={(evt) => react(e, evt)}
-                  title={arr.map((u) => userMap[u]?.name).filter(Boolean).join(", ")}
-                  className={`rounded-full border px-2 py-0.5 text-xs ${arr.includes(me?.user_id) ? "border-[var(--c-accent)] bg-soft-red" : "bg-surface"}`}
-                  data-testid={`reaction-${e}`}
-                >
-                  {e} {arr.length}
-                </button>
-              );
-            })}
-          </div>
-        )}
+        <ReactionBadges
+          reactions={localReactions}
+          onToggle={react}
+          size="sm"
+          align={isMine ? "end" : "start"}
+          className="mt-1.5"
+          getTestId={(e) => `reaction-${e}`}
+        />
         {isMine && readBy !== undefined && (
           <ReadReceiptStatus
             readBy={readBy}

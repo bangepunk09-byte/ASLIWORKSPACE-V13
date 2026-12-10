@@ -550,7 +550,12 @@ export function createFreshRoomDb(params: {
       logo_file_id: params.logoFileId || "default_workspace_logo",
       favicon_file_id: params.faviconFileId || params.logoFileId || "default_workspace_logo",
       login_image_file_id: params.loginImageFileId || "default_login_bg",
-      theme: { button: "pill", radius: 14, light: {}, dark: {} },
+      theme: {
+        button: "pill",
+        radius: 14,
+        light: { chatBubbleMine: "#0B7F52", chatBubbleOther: "#FFFFFF" },
+        dark: { chatBubbleMine: "#0B7F52", chatBubbleOther: "#132E25" },
+      },
       task_statuses: ["todo", "in_progress", "in_review", "done"],
       division_task_statuses: {},
       task_fields: [],
@@ -564,6 +569,7 @@ export function createFreshRoomDb(params: {
       require_approval: params.requireApproval !== false,
       hr_enabled: true,
       sales_enabled: true,
+      marketing_enabled: true,
       marketplace_enabled: true,
       asli_assistant_enabled: true,
       onboarding_setup_completed: false,
@@ -730,6 +736,7 @@ export class SaaSPlatformManager {
     message: "Sistem sedang menjalani pemeliharaan terjadwal. Beberapa fitur penulisan data sementara dibatasi.",
   };
   loginBranding: PlatformLoginBranding = { ...DEFAULT_PLATFORM_LOGIN_BRANDING };
+  platformCopywriting: Record<string, string> = {};
   auditLogs: PlatformAuditEntry[] = [];
   snapshots: PlatformSnapshot[] = [];
   minuteTelemetryBuckets = new Map<number, { requests: number; errors_4xx: number; errors_5xx: number; online_users: number }>();
@@ -911,10 +918,38 @@ export class SaaSPlatformManager {
       adsMockupSeeded: this.adsMockupSeeded,
       maintenanceConfig: this.maintenanceConfig,
       loginBranding: this.loginBranding,
+      platformCopywriting: this.platformCopywriting,
       auditLogs: this.auditLogs.slice(0, 500),
       snapshots: this.snapshots,
       platformRevision: this.platformRevision,
     };
+  }
+
+  getPlatformCopywriting(): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (this.platformCopywriting && typeof this.platformCopywriting === "object") {
+      for (const [k, v] of Object.entries(this.platformCopywriting)) {
+        if (typeof v === "string" && v.trim().length > 0) {
+          out[String(k).trim()] = v;
+        }
+      }
+    }
+    return out;
+  }
+
+  setPlatformCopywriting(raw: unknown): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+        const cleanKey = String(k || "").trim();
+        if (!cleanKey || cleanKey.length > 120) continue;
+        if (typeof v === "string" && v.trim().length > 0) {
+          out[cleanKey] = v.slice(0, 4000);
+        }
+      }
+    }
+    this.platformCopywriting = out;
+    return out;
   }
 
   getPublicLoginBranding() {
@@ -947,7 +982,8 @@ export class SaaSPlatformManager {
       this.snapshots.length > 0 ||
       this.announcements.length > 0 ||
       this.adPlacements.length > 0 ||
-      this.auditLogs.length > 0
+      this.auditLogs.length > 0 ||
+      Object.keys(this.platformCopywriting || {}).length > 0
     )
       return true;
     return false;
@@ -1007,6 +1043,9 @@ export class SaaSPlatformManager {
         }
         if (parsed.loginBranding && typeof parsed.loginBranding === "object") {
           this.loginBranding = normalizePlatformLoginBranding(parsed.loginBranding);
+        }
+        if (parsed.platformCopywriting && typeof parsed.platformCopywriting === "object") {
+          this.setPlatformCopywriting(parsed.platformCopywriting);
         }
         if (Array.isArray(parsed.auditLogs)) {
           this.auditLogs = parsed.auditLogs.slice(0, 500);
@@ -1186,6 +1225,9 @@ export class SaaSPlatformManager {
           }
           if (parsed.loginBranding && typeof parsed.loginBranding === "object") {
             this.loginBranding = normalizePlatformLoginBranding(parsed.loginBranding);
+          }
+          if (parsed.platformCopywriting && typeof parsed.platformCopywriting === "object") {
+            this.setPlatformCopywriting(parsed.platformCopywriting);
           }
           if (Array.isArray(parsed.auditLogs)) {
             this.auditLogs = parsed.auditLogs.slice(0, 500);
@@ -2206,6 +2248,11 @@ export class SaaSPlatformManager {
         name: identity.name,
         brand_name: identity.brand_name,
         platform_handle: identity.platform_handle,
+        logo_file_id: rdb.workspace?.logo_file_id ?? (meta as any).logo_file_id ?? null,
+        login_image_file_id: rdb.workspace?.login_image_file_id ?? (meta as any).login_image_file_id ?? null,
+        tagline: rdb.workspace?.tagline || "",
+        description: rdb.workspace?.description || "",
+        org_levels: Array.isArray(rdb.workspace?.org_levels) ? rdb.workspace.org_levels : [],
         plan_id: plan.id,
         plan_name: plan.name,
         max_members: effectiveMaxMembers,
@@ -2223,6 +2270,7 @@ export class SaaSPlatformManager {
       modules: {
         sales_enabled: rdb.workspace?.sales_enabled !== false,
         hr_enabled: rdb.workspace?.hr_enabled !== false,
+        marketing_enabled: rdb.workspace?.marketing_enabled !== false,
         marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
         asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
       },
@@ -2370,6 +2418,7 @@ export class SaaSPlatformManager {
         modules: {
           sales_enabled: rdb.workspace?.sales_enabled !== false,
           hr_enabled: rdb.workspace?.hr_enabled !== false,
+          marketing_enabled: rdb.workspace?.marketing_enabled !== false,
           marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
           asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
         },

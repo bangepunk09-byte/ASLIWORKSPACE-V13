@@ -1564,7 +1564,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           >
             <SlidersHorizontal size={15} className="shrink-0" />
             {active > 0 && (
-              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-extrabold text-brand border border-brand/30 shadow-xs">
+              <span className="absolute -top-1 -right-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-surface px-1 text-[10px] font-extrabold text-brand border border-brand/30 dark:border-brand/50 shadow-xs">
                 {active}
               </span>
             )}

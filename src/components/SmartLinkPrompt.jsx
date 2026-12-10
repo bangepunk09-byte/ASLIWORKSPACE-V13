@@ -86,7 +86,7 @@ export function SmartLinkTabPrompt({
                 onRenamePending?.(next);
                 onConvert?.(next);
               }}
-              className="flex h-5 w-5 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+              className="flex h-5 w-5 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40 cursor-pointer"
               title={tr("common_smartlink_save_convert", "Simpan & Ubah ke Chip")}
             >
               <Check size={12} />
@@ -203,7 +203,7 @@ export function DraftSmartChipsBar({ text, onChangeText, className = "" }) {
               <button
                 type="button"
                 onClick={save}
-                className="flex h-4 w-4 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 cursor-pointer"
+                className="flex h-4 w-4 items-center justify-center rounded text-emerald-600 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40 cursor-pointer"
                 title={tr("common_smartlink_save_name", "Simpan nama")}
               >
                 <Check size={11} />

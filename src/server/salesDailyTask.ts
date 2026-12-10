@@ -1,6 +1,12 @@
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
-import { isSalesDealTrashed, type SalesPipelineDeps } from "./salesPipeline";
+import {
+  ensureSalesPipelines,
+  getDealPipelineId,
+  isSalesDealTrashed,
+  resolveAuthorizedPipelineId,
+  type SalesPipelineDeps,
+} from "./salesPipeline";
 
 const CIRCLE_BOT_ID = "user_circle_assistant";
 
@@ -31,6 +37,8 @@ export interface SalesDailyTaskItem {
 export interface SalesDailyTaskRecord {
   id: string;
   task_date: string; // YYYY-MM-DD in Asia/Jakarta
+  pipeline_id?: string;
+  pipeline_name?: string;
   created_by: string;
   created_by_name: string;
   created_by_role: string;
@@ -1504,6 +1512,20 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
 
     const list = ensureSalesDailyTaskCollection(db);
     const body = req.body && typeof req.body === "object" ? req.body : {};
+    const requestedPipelineId = body.pipeline_id ? String(body.pipeline_id).trim() : undefined;
+    const pipeCheck = resolveAuthorizedPipelineId(db, reqUser, requestedPipelineId);
+    if (pipeCheck.forbiddenRequested) {
+      return res.status(403).json({
+        detail: "Anda tidak memiliki izin akses untuk membuat Daily Task pada Sales Pipeline ini.",
+      });
+    }
+    const targetPipelineId = pipeCheck.pipelineId;
+    const allPipelines = ensureSalesPipelines(db);
+    const targetPipelineName =
+      allPipelines.length >= 2 && pipeCheck.pipeline && !pipeCheck.pipeline.is_default
+        ? String(pipeCheck.pipeline.name || "").trim()
+        : "";
+
     const dealIds: string[] = Array.from(
       new Set(
         (Array.isArray(body.deal_ids) ? body.deal_ids : [])
@@ -1527,14 +1549,17 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
     }
 
     const activeDeals = (Array.isArray(db.sales_deals) ? db.sales_deals : []).filter(
-      (d: any) => d && !isSalesDealTrashed(d)
+      (d: any) =>
+        d &&
+        !isSalesDealTrashed(d) &&
+        (!requestedPipelineId || getDealPipelineId(d) === targetPipelineId)
     );
     const selectedDeals = dealIds
       .map((did) => activeDeals.find((d: any) => d.id === did))
       .filter(Boolean);
 
     if (selectedDeals.length === 0) {
-      return res.status(400).json({ detail: "Klien yang dipilih tidak ditemukan di Sales Pipeline." });
+      return res.status(400).json({ detail: "Klien yang dipilih tidak ditemukan pada Sales Pipeline aktif." });
     }
 
     const nowIso = new Date().toISOString();
@@ -1593,6 +1618,8 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
     const newTask: SalesDailyTaskRecord = {
       id: taskId,
       task_date: jkt.dateStr,
+      pipeline_id: targetPipelineId,
+      pipeline_name: targetPipelineName || undefined,
       created_by: reqUser.user_id,
       created_by_name: reqUser.name || "Tim Sales",
       created_by_role: reqUser.job_title || reqUser.role || "Sales",
@@ -1617,7 +1644,8 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
 
     const hydrated = hydrateDailyTaskSnapshot(db, newTask);
     const stats = computeDailyTaskStats(hydrated);
-    const previewText = `Daily Task Follow-Up (${jkt.dateStr}) — ${stats.contacted}/${stats.total} klien dikontak (${stats.progress_percent}%)`;
+    const pipeTitleSuffix = targetPipelineName ? ` · ${targetPipelineName}` : "";
+    const previewText = `Daily Task Follow-Up (${jkt.dateStr}${pipeTitleSuffix}) — ${stats.contacted}/${stats.total} klien dikontak (${stats.progress_percent}%)`;
 
     const msg = {
       id: msgId,

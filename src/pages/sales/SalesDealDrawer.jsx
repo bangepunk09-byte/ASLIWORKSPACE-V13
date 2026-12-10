@@ -30,7 +30,6 @@ import {
   Paperclip,
   FileText,
   Lock,
-  MessageSquare,
   Share2,
   Download,
   RotateCcw,
@@ -58,7 +57,7 @@ import {
 } from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker, TimePicker } from "../../components/ui/date-picker";
-import { Avatar, MentionText } from "../../components/common";
+import { Avatar, MentionText, SearchBar } from "../../components/common";
 import { SmartTextarea } from "../../components/SmartLinkPrompt";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { normalizeExplicitLinkInput, normalizeSafeHttpUrl } from "../../lib/smartLinks";
@@ -193,6 +192,7 @@ function buildHumanEscalationPreview({
 }
 
 const EMPTY_FORM = {
+  pipeline_id: "default",
   company_name: "",
   client_pic_name: "",
   client_pic_phone: "",
@@ -255,9 +255,13 @@ const dateCls =
 const areaCls =
   "w-full rounded-xl border border-border bg-surface p-2.5 text-xs font-medium text-ink outline-none transition focus:border-brand";
 
-function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, allHumans }) {
+function buildDrawerFormFromDeal(
+  deal,
+  { me, salesTeam, legalTeam, financeTeam, allHumans, pipelineId = "default" }
+) {
   if (deal?.id) {
     return {
+      pipeline_id: deal.pipeline_id || pipelineId || "default",
       company_name: deal.company_name || "",
       client_pic_name: deal.client_pic_name || "",
       client_pic_phone: deal.client_pic_phone || "",
@@ -334,6 +338,7 @@ function buildDrawerFormFromDeal(deal, { me, salesTeam, legalTeam, financeTeam, 
     : me?.user_id || salesTeam[0]?.user_id || allHumans[0]?.user_id || "";
   return {
     ...EMPTY_FORM,
+    pipeline_id: pipelineId || "default",
     sales_owner_id: defaultSalesOwner,
     legal_pic_id: legalTeam.length === 1 ? legalTeam[0].user_id : "",
     finance_pic_id: financeTeam.length === 1 ? financeTeam[0].user_id : "",
@@ -533,9 +538,9 @@ function DocApprovalStatusPanel({ approval, docLabel }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           {approval.is_fully_approved ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
           ) : (
-            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+            <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
           )}
           <span className="text-xs font-extrabold text-ink truncate">
             Approval {docLabel}
@@ -590,7 +595,7 @@ function DocApprovalStatusPanel({ approval, docLabel }) {
           >
             <div className="flex items-center gap-1.5 min-w-0">
               {slot.done ? (
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
               ) : (
                 <Clock className="h-3.5 w-3.5 shrink-0 opacity-70" />
               )}
@@ -729,16 +734,11 @@ function DocShareApprovalPicker({
         </div>
       </div>
 
-      <div className="relative">
-        <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-        <input
-          type="text"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={tab === "group" ? "Cari grup (misal: SalesxLegal / SalesxFinance)..." : "Cari rekan kerja atau divisi..."}
-          className="h-8 w-full rounded-xl border border-border bg-surface pl-8 pr-3 text-xs text-ink outline-none focus:border-brand"
-        />
-      </div>
+      <SearchBar
+        value={search}
+        onChange={setSearch}
+        placeholder={tab === "group" ? "Cari grup (misal: SalesxLegal / SalesxFinance)..." : "Cari rekan kerja atau divisi..."}
+      />
 
       {loadingGroups && tab === "group" ? (
         <p className="py-2 text-center text-xs text-sub">Memuat daftar grup...</p>
@@ -931,22 +931,19 @@ function GmailThreadPickerBox({
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                loadThreads(query, false);
-              }
-            }}
-            placeholder="Cari email klien, nama PT, atau subjek..."
-            className="h-8 w-full rounded-lg border border-border bg-surface2/40 pl-8 pr-2.5 text-xs text-ink outline-none focus:border-brand"
-          />
-        </div>
+        <SearchBar
+          value={query}
+          onChange={setQuery}
+          variant="subtle"
+          onKeyDown={(e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              loadThreads(query, false);
+            }
+          }}
+          placeholder="Cari email klien, nama PT, atau subjek..."
+          className="flex-1"
+        />
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -980,7 +977,7 @@ function GmailThreadPickerBox({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-medium text-rose-700">
+        <div className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-2 text-[11px] font-medium text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300">
           {error}
         </div>
       )}
@@ -1002,8 +999,8 @@ function GmailThreadPickerBox({
                 key={th.thread_id}
                 className={`rounded-xl border p-2.5 transition ${
                   isSelected
-                    ? "border-sky-400 bg-sky-50/70"
-                    : "border-border bg-surface2/30 hover:border-sky-300"
+                    ? "border-sky-400 bg-sky-50/70 dark:border-sky-700 dark:bg-sky-950/40"
+                    : "border-border bg-surface2/30 hover:border-sky-300 dark:hover:border-sky-700"
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -1012,7 +1009,7 @@ function GmailThreadPickerBox({
                       <p className="truncate text-xs font-bold text-ink">
                         {th.subject || "(Tanpa Subjek)"}
                       </p>
-                      <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+                      <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
                         {th.message_count || 1} email
                       </span>
                     </div>
@@ -1028,7 +1025,7 @@ function GmailThreadPickerBox({
                     className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold transition cursor-pointer ${
                       isSelected
                         ? "bg-sky-600 text-white"
-                        : "border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100"
+                        : "border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60"
                     }`}
                   >
                     {isSelected ? <Check className="h-3 w-3" /> : <Reply className="h-3 w-3" />}
@@ -1095,7 +1092,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
     <div className="sm:col-span-2 rounded-xl border border-border bg-surface px-3.5 py-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700 border border-sky-200">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-700 border border-sky-200 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300">
             <Reply className="h-3.5 w-3.5" />
           </div>
           <div className="min-w-0">
@@ -1115,7 +1112,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
             type="button"
             disabled={saving}
             onClick={() => setPickerOpen((v) => !v)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 disabled:opacity-50 cursor-pointer"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60 disabled:opacity-50 cursor-pointer"
           >
             <Mail className="h-3.5 w-3.5 shrink-0" />
             <span>{linkedThread?.thread_id ? "Ganti Thread" : "Tautkan Thread Gmail"}</span>
@@ -1126,7 +1123,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
               disabled={saving}
               onClick={handleUnlink}
               title="Lepas tautan thread"
-              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 dark:hover:border-rose-800/70 dark:hover:bg-rose-950/45 dark:hover:text-rose-300 disabled:opacity-50 cursor-pointer"
             >
               <Unlink className="h-3 w-3 shrink-0" />
               <span>Putus</span>
@@ -1136,12 +1133,12 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
       </div>
 
       {linkedThread?.thread_id && (
-        <div className="rounded-lg border border-sky-200/70 bg-sky-50/40 px-3 py-2 text-xs space-y-1">
+        <div className="rounded-lg border border-sky-200/70 bg-sky-50/40 dark:border-sky-800/60 dark:bg-sky-950/30 px-3 py-2 text-xs space-y-1">
           <div className="flex flex-wrap items-center justify-between gap-1.5">
             <span className="font-bold text-ink truncate">
               {linkedThread.subject || "(Tanpa Subjek)"}
             </span>
-            <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+            <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
               {linkedThread.message_count || 1} email dalam thread
             </span>
           </div>
@@ -1152,7 +1149,7 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
             </p>
           )}
           {Array.isArray(linkedThread.messages) && linkedThread.messages.length > 0 ? (
-            <div className="space-y-0.5 border-t border-sky-200/60 pt-1">
+            <div className="space-y-0.5 border-t border-sky-200/60 dark:border-sky-800/60 pt-1">
               {linkedThread.messages.slice(-2).map((m, idx) => (
                 <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
                   <span className="font-semibold text-ink/80">
@@ -1376,7 +1373,7 @@ function SalesGmailSendModal({
       <DialogContent className="max-w-2xl overflow-hidden bg-[var(--c-surface)] p-0">
         <DialogHeader className="border-b border-border bg-surface2/40 px-5 py-4 text-left">
           <div className="flex items-center gap-2.5 pr-6">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300">
               {replyInThread && selectedThread?.thread_id ? (
                 <Reply className="h-4 w-4" />
               ) : (
@@ -1431,7 +1428,7 @@ function SalesGmailSendModal({
                   <button
                     type="button"
                     onClick={() => setShowThreadPicker((v) => !v)}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 hover:bg-sky-100 cursor-pointer"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60 cursor-pointer"
                   >
                     <Search className="h-3 w-3" />
                     <span>{selectedThread?.thread_id ? "Ganti Thread" : "Cari & Pilih Thread"}</span>
@@ -1440,17 +1437,17 @@ function SalesGmailSendModal({
               </div>
 
               {replyInThread && selectedThread?.thread_id && (
-                <div className="rounded-lg border border-sky-200/80 bg-sky-50/50 px-3 py-2 text-xs space-y-1">
+                <div className="rounded-lg border border-sky-200/80 bg-sky-50/50 dark:border-sky-800/60 dark:bg-sky-950/30 px-3 py-2 text-xs space-y-1">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="font-bold text-ink truncate">
                       Membalas thread: {selectedThread.subject || "(Tanpa Subjek)"}
                     </span>
-                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700">
+                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
                       {selectedThread.message_count || 1} email sebelumnya
                     </span>
                   </div>
                   {Array.isArray(selectedThread.messages) && selectedThread.messages.length > 0 && (
-                    <div className="space-y-1 border-t border-sky-200/60 pt-1">
+                    <div className="space-y-1 border-t border-sky-200/60 dark:border-sky-800/60 pt-1">
                       {selectedThread.messages.slice(-3).map((m, idx) => (
                         <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
                           <span className="font-semibold text-ink/85">
@@ -1465,7 +1462,7 @@ function SalesGmailSendModal({
               )}
 
               {replyInThread && !selectedThread?.thread_id && !showThreadPicker && (
-                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 dark:border-amber-800/70 dark:bg-amber-950/45 dark:text-amber-300 rounded-lg px-2.5 py-1.5">
                   Belum ada thread email awal yang dipilih. Klik{" "}
                   <button
                     type="button"
@@ -1558,18 +1555,18 @@ function SalesGmailSendModal({
                         onClick={() => toggleAttachment(aid)}
                         className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
                           checked
-                            ? "border-sky-300 bg-sky-50 text-sky-800"
+                            ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-700/70 dark:bg-sky-950/55 dark:text-sky-200"
                             : "border-border bg-surface text-sub opacity-70"
                         }`}
                       >
                         <Paperclip className="h-3 w-3 shrink-0" />
                         <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
                         {att.sales_version && (
-                          <span className="rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700">
+                          <span className="rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
                             {att.sales_version}
                           </span>
                         )}
-                        {checked && <Check className="h-3 w-3 text-sky-600" />}
+                        {checked && <Check className="h-3 w-3 text-sky-600 dark:text-sky-400" />}
                       </button>
                     );
                   })}
@@ -1578,7 +1575,7 @@ function SalesGmailSendModal({
             )}
 
             {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300">
                 {error}
               </div>
             )}
@@ -1711,7 +1708,7 @@ function SyncedTaskPreviewField({
             <button
               type="button"
               onClick={() => setShowVersions((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-[10px] font-bold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/55 dark:text-indigo-300 dark:hover:bg-indigo-900/60 cursor-pointer"
             >
               <History className="h-2.5 w-2.5" />
               <span>{versionList.length} versi ({versionList[0]?.version || nextVersionLabel})</span>
@@ -1733,7 +1730,7 @@ function SyncedTaskPreviewField({
 
       {/* Expandable Version Tracking List */}
       {showVersions && versionList.length > 0 && (
-        <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-indigo-200/70 bg-indigo-50/30 p-2.5">
+        <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-xl border border-indigo-200/70 bg-indigo-50/30 dark:border-indigo-800/60 dark:bg-indigo-950/25 p-2.5">
           {versionList.map((v) => (
             <div
               key={v.id || v.version}
@@ -1741,7 +1738,7 @@ function SyncedTaskPreviewField({
             >
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex items-center gap-1.5">
-                  <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-extrabold text-indigo-700">
+                  <span className="rounded bg-indigo-100 px-1.5 py-0.5 font-extrabold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
                     {v.version}
                   </span>
                   <span className="font-bold text-ink">{v.uploaded_by_name || teamLabel}</span>
@@ -1823,7 +1820,7 @@ function SyncedTaskPreviewField({
                     >
                       <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
                       {att.sales_version && (
-                        <span className="shrink-0 rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700">
+                        <span className="shrink-0 rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
                           {att.sales_version}
                         </span>
                       )}
@@ -1889,14 +1886,14 @@ function SyncedTaskPreviewField({
               {pendingFiles.map((pf, idx) => (
                 <span
                   key={`${pf.name}-${pf.size}-${idx}`}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800"
+                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800 dark:border-indigo-800/70 dark:bg-indigo-950/55 dark:text-indigo-300"
                 >
                   <FileText className="h-3 w-3 shrink-0" />
                   <span className="max-w-[160px] truncate">{pf.name}</span>
                   <button
                     type="button"
                     onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
-                    className="ml-0.5 text-indigo-500 hover:text-rose-600 cursor-pointer"
+                    className="ml-0.5 text-indigo-500 hover:text-rose-600 dark:text-indigo-300 dark:hover:text-rose-400 cursor-pointer"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -1940,9 +1937,9 @@ function SyncedTaskPreviewField({
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface2/40 px-3 py-2">
           <div className="flex items-center gap-1.5 min-w-0">
             {!canSendToClient ? (
-              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+              <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
             ) : (
-              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
             )}
             <span className="text-[11px] font-semibold text-sub truncate">
               {canSendToClient
@@ -1962,7 +1959,7 @@ function SyncedTaskPreviewField({
                   "sales_drawer_send_wa_doc_tooltip",
                   "Kirim {doc} ke Klien via WhatsApp (otomatis ubah posisi ke Di Klien)"
                 ).replace("{doc}", docLabel)}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
               >
                 <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                 <span>Kirim Surat WA</span>
@@ -1991,7 +1988,7 @@ function SyncedTaskPreviewField({
                         "Kirim {doc} ke Klien via Email (otomatis ubah posisi ke Di Klien)"
                       ).replace("{doc}", docLabel)
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60 cursor-pointer"
               >
                 {linkedThread?.thread_id ? (
                   <Reply className="h-3.5 w-3.5 shrink-0" />
@@ -2052,7 +2049,7 @@ function AutoAssignedPicField({
           {pics.map((pic) => (
             <span
               key={pic.user_id || pic.name}
-              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700"
+              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs font-bold text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300"
             >
               <CheckCircle2 className="h-3 w-3 shrink-0" />
               <span>{pic.name}</span>
@@ -2094,6 +2091,9 @@ export default function SalesDealDrawer({
   directory = [],
   customBottlenecks = [],
   onCustomBottlenecksChanged,
+  pipelineId = "default",
+  accessiblePipelines = [],
+  canManageSettings = false,
   me,
   canDelete = false,
   onClose,
@@ -2353,9 +2353,10 @@ export default function SalesDealDrawer({
             legalTeam,
             financeTeam,
             allHumans,
+            pipelineId,
           })
         : null,
-    [deal, me, salesTeam, legalTeam, financeTeam, allHumans]
+    [deal, me, salesTeam, legalTeam, financeTeam, allHumans, pipelineId]
   );
 
   const { clearDraft: clearDealDraft } = useDraftPersistence({
@@ -2404,6 +2405,7 @@ export default function SalesDealDrawer({
       legalTeam,
       financeTeam,
       allHumans,
+      pipelineId,
     });
 
     if (isNewSession) {
@@ -2496,7 +2498,7 @@ export default function SalesDealDrawer({
       }
       return changed ? next : prev;
     });
-  }, [open, loading, deal, me, salesTeam, legalTeam, financeTeam, allHumans]);
+  }, [open, loading, deal, me, salesTeam, legalTeam, financeTeam, allHumans, pipelineId]);
 
   useEffect(() => {
     if (!open || !deal?.id) return;
@@ -2600,7 +2602,11 @@ export default function SalesDealDrawer({
     if (!clean || savingCustomBn) return;
     setSavingCustomBn(true);
     try {
-      const { data } = await api.post("/sales/custom-bottlenecks", { label: clean });
+      const targetPipeId = form.pipeline_id || deal?.pipeline_id || pipelineId || "default";
+      const { data } = await api.post("/sales/custom-bottlenecks", {
+        label: clean,
+        pipeline_id: targetPipeId,
+      });
       const created = data?.item;
       const nextList = Array.isArray(data?.custom_bottlenecks)
         ? data.custom_bottlenecks
@@ -2613,7 +2619,7 @@ export default function SalesDealDrawer({
         setField("bottleneck_type", created.key);
       }
       invalidateApiGetCache("/sales");
-      clearCachedSalesOverview(me?.user_id);
+      clearCachedSalesOverview(me?.user_id, targetPipeId);
       setCustomBnDraft("");
       setShowCustomBnInput(false);
       toast.success(
@@ -2637,7 +2643,10 @@ export default function SalesDealDrawer({
     if (!targetKey || deletingCustomBnKey) return;
     setDeletingCustomBnKey(targetKey);
     try {
-      const { data } = await api.delete(`/sales/custom-bottlenecks/${encodeURIComponent(targetKey)}`);
+      const targetPipeId = form.pipeline_id || deal?.pipeline_id || pipelineId || "default";
+      const { data } = await api.delete(`/sales/custom-bottlenecks/${encodeURIComponent(targetKey)}`, {
+        params: { pipeline_id: targetPipeId },
+      });
       const nextList = Array.isArray(data?.custom_bottlenecks)
         ? data.custom_bottlenecks
         : localCustomBottlenecks.filter((c) => c && c.key !== targetKey);
@@ -2647,7 +2656,7 @@ export default function SalesDealDrawer({
         setField("bottleneck_type", "none");
       }
       invalidateApiGetCache("/sales");
-      clearCachedSalesOverview(me?.user_id);
+      clearCachedSalesOverview(me?.user_id, targetPipeId);
       toast.success(tr("sales_drawer_toast_custom_bn_deleted", "Kategori hambatan custom dihapus"));
     } catch (err) {
       toast.error(
@@ -2843,6 +2852,7 @@ export default function SalesDealDrawer({
     try {
       const payload = {
         ...form,
+        pipeline_id: form.pipeline_id || pipelineId || "default",
         deal_value: Number(form.deal_value || 0),
         invoice_amount: Number(form.invoice_amount || form.deal_value || 0),
         remind_before_days: Number(form.remind_before_days || 0),
@@ -4897,7 +4907,7 @@ export default function SalesDealDrawer({
                   {String(stageMeta.label || "").replace(/\s*\([^)]*\)/g, "").trim()}
                 </span>
                 {deal?.is_aging_breached && (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300">
                     <AlertTriangle className="h-3 w-3 shrink-0" />
                     {tr("sales_stalled_short", "Tertahan")} {deal.days_in_stage}
                     {tr("sales_unit_day_short", "h")} · {tr("sales_sla_limit", "Batas")}{" "}
@@ -4906,7 +4916,7 @@ export default function SalesDealDrawer({
                   </span>
                 )}
                 {form.in_nurture && (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700">
+                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/55 dark:text-amber-300">
                     {tr("sales_badge_nurture_cycle", "Siklus Nurture")}
                   </span>
                 )}
@@ -4951,7 +4961,7 @@ export default function SalesDealDrawer({
                           "{pic}",
                           followUpTarget.assignedPic?.name || tr("sales_team_legal", "Tim Legal")
                         )}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-60 cursor-pointer"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-indigo-200 bg-indigo-50 px-3 text-xs font-bold text-indigo-700 transition hover:bg-indigo-100 dark:border-indigo-800/70 dark:bg-indigo-950/55 dark:text-indigo-300 dark:hover:bg-indigo-900/60 disabled:opacity-60 cursor-pointer"
                     >
                       <Scale className="h-3.5 w-3.5 shrink-0" />
                       <span>
@@ -4968,14 +4978,14 @@ export default function SalesDealDrawer({
                         href={waUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100"
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
                       >
                         <MessageCircle className="h-3.5 w-3.5 shrink-0" />
                         {tr("sales_drawer_btn_wa_pic", "WhatsApp PIC")}
                       </a>
                       <a
                         href={mailUrl}
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 transition hover:bg-sky-100"
+                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-sky-200 bg-sky-50 px-3 text-xs font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60"
                       >
                         <Send className="h-3.5 w-3.5 shrink-0" />
                         {tr("sales_drawer_btn_email", "Email")}
@@ -5056,6 +5066,25 @@ export default function SalesDealDrawer({
                 </div>
 
                 <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+                  {Array.isArray(accessiblePipelines) && accessiblePipelines.length >= 2 && (
+                    <div className="sm:col-span-2">
+                      <label className="mb-1 block text-xs font-semibold text-sub">
+                        {tr("sales_drawer_lbl_pipeline_menu", "Sub-Menu Sales Pipeline")}
+                      </label>
+                      <AppSelect
+                        value={form.pipeline_id || pipelineId || "default"}
+                        onValueChange={(v) => setField("pipeline_id", v)}
+                        disabled={!isCreate && !canManageSettings}
+                        className={selCls}
+                        data-testid="sales-drawer-pipeline-select"
+                        options={accessiblePipelines.map((p) => ({
+                          value: p.id,
+                          label: p.company_label ? `${p.name} (${p.company_label})` : p.name,
+                        }))}
+                      />
+                    </div>
+                  )}
+
                   <div className="sm:col-span-2">
                     <label className="mb-1 block text-xs font-semibold text-sub">
                       {tr("sales_drawer_lbl_company", "Nama Perusahaan Klien")}{" "}
@@ -5249,7 +5278,7 @@ export default function SalesDealDrawer({
                       </div>
 
                       {createdQuickMeeting && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300">
                           <CheckCircle2 className="h-3 w-3 shrink-0" />
                           {tr("sales_drawer_qm_scheduled", "Sudah Terjadwal")}
                         </span>
@@ -5257,7 +5286,7 @@ export default function SalesDealDrawer({
                     </div>
 
                     {createdQuickMeeting ? (
-                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 p-3 space-y-2">
+                      <div className="rounded-xl border border-emerald-200/80 bg-emerald-50/40 dark:border-emerald-800/60 dark:bg-emerald-950/25 p-3 space-y-2">
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="min-w-0 space-y-0.5">
                             <p className="text-xs font-bold text-ink truncate">
@@ -5277,7 +5306,7 @@ export default function SalesDealDrawer({
                             <Link
                               to="/schedule"
                               onClick={() => onClose?.()}
-                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-white px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-50"
+                              className="inline-flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-surface px-2.5 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-50 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300 dark:hover:bg-emerald-900/60"
                             >
                               <span>{tr("sales_drawer_qm_open_schedule", "Buka Jadwal")}</span>
                               <ExternalLink className="h-3 w-3" />
@@ -5288,7 +5317,7 @@ export default function SalesDealDrawer({
                                 setCreatedQuickMeeting(null);
                                 setAutoScheduleOnSave(false);
                               }}
-                              className="inline-flex h-7 items-center rounded-lg border border-border bg-white px-2.5 text-[11px] font-bold text-sub transition hover:text-ink cursor-pointer"
+                              className="inline-flex h-7 items-center rounded-lg border border-border bg-surface px-2.5 text-[11px] font-bold text-sub transition hover:bg-surface2 hover:text-ink cursor-pointer"
                             >
                               {tr("sales_drawer_qm_create_again", "+ Buat Lagi")}
                             </button>
@@ -5418,16 +5447,12 @@ export default function SalesDealDrawer({
                               {tr("sales_drawer_qm_lbl_participants", "Peserta Tim")} ({quickMeeting.attendee_ids.length}{" "}
                               {tr("sales_drawer_qm_selected_suffix", "dipilih")})
                             </label>
-                            <div className="relative w-full sm:w-56">
-                              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-                              <input
-                                type="text"
-                                value={quickMeetingSearch}
-                                onChange={(e) => setQuickMeetingSearch(e.target.value)}
-                                placeholder={tr("sales_drawer_qm_ph_search_participant", "Cari peserta...")}
-                                className="h-9 w-full rounded-xl border border-border bg-surface pl-9 pr-3.5 text-xs font-medium text-ink placeholder:text-sub outline-none transition focus:border-brand"
-                              />
-                            </div>
+                            <SearchBar
+                              value={quickMeetingSearch}
+                              onChange={setQuickMeetingSearch}
+                              placeholder={tr("sales_drawer_qm_ph_search_participant", "Cari peserta...")}
+                              className="sm:w-56"
+                            />
                           </div>
 
                           <div className="max-h-32 space-y-1 overflow-y-auto rounded-xl border border-border bg-surface2/35 p-1.5">
@@ -5554,11 +5579,11 @@ export default function SalesDealDrawer({
                 )}
 
                 {form.stage === "closed_lost" && (
-                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-3 space-y-2.5">
+                  <div className="rounded-xl border border-rose-200 bg-rose-50/70 dark:border-rose-800/70 dark:bg-rose-950/35 p-3 space-y-2.5">
                     <div>
-                      <label className="mb-1.5 block text-xs font-bold text-rose-800">
+                      <label className="mb-1.5 block text-xs font-bold text-rose-800 dark:text-rose-200">
                         {tr("sales_drawer_lbl_lost_reason", "Alasan Batal / Loss Client")}{" "}
-                        <span className="text-rose-600">*</span>
+                        <span className="text-rose-600 dark:text-rose-400">*</span>
                       </label>
                       <SmartTextarea
                         rows={2}
@@ -5569,11 +5594,11 @@ export default function SalesDealDrawer({
                           "sales_drawer_ph_lost_reason",
                           "Jelaskan alasan klien menunda atau membatalkan deal ini..."
                         )}
-                        className={`${areaCls} border-rose-200 bg-white`}
+                        className={`${areaCls} border-rose-200 bg-surface dark:border-rose-800/70`}
                       />
                     </div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 sm:items-center">
-                      <span className="text-xs font-semibold text-rose-800">
+                      <span className="text-xs font-semibold text-rose-800 dark:text-rose-200">
                         {tr("sales_drawer_lbl_auto_recheck", "Jadwal Otomatis Cek Ulang:")}
                       </span>
                       <DatePicker
@@ -6479,7 +6504,7 @@ export default function SalesDealDrawer({
                       type="button"
                       disabled={creatingTaskKind === "manager_escalation"}
                       onClick={openEscalateModal}
-                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300 dark:hover:bg-rose-900/60 cursor-pointer"
                     >
                       {tr("sales_drawer_btn_escalate", "+ Eskalasi ke Pimpinan")}
                     </button>
@@ -6497,11 +6522,11 @@ export default function SalesDealDrawer({
                           done: tr("common_done", "Selesai"),
                         };
                         const statusBadgeClassMap = {
-                          todo: "bg-slate-100 text-slate-700",
-                          in_progress: "bg-sky-100 text-sky-700",
-                          in_review: "bg-amber-100 text-amber-700",
-                          signing: "bg-violet-100 text-violet-700",
-                          done: "bg-emerald-100 text-emerald-700",
+                          todo: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+                          in_progress: "bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300",
+                          in_review: "bg-amber-100 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300",
+                          signing: "bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300",
+                          done: "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300",
                         };
                         const stKey = isDone ? "done" : t.status || "todo";
                         const stLabel = t.status_label || statusLabelMap[stKey] || stKey;
@@ -6513,14 +6538,14 @@ export default function SalesDealDrawer({
                             onClick={() => onClose?.()}
                             className={`group flex flex-col gap-1.5 rounded-xl border px-3.5 py-2.5 transition ${
                               isDone
-                                ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-50"
+                                ? "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-50 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-100 dark:hover:bg-emerald-950/60"
                                 : "border-border bg-surface text-ink hover:border-brand/60 hover:bg-surface2/30"
                             }`}
                           >
                             <div className="flex items-center justify-between gap-2">
                               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                                 {isDone ? (
-                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                                 ) : (
                                   <ListTodo className="h-3.5 w-3.5 shrink-0 text-brand" />
                                 )}
@@ -6685,11 +6710,11 @@ export default function SalesDealDrawer({
           <div className="shrink-0 flex items-center justify-between gap-2 sm:gap-3 border-t border-border bg-surface px-4 py-3 sm:px-5 sm:py-3.5">
             <div>
               {!isCreate && canDelete && (
-                <button
+                  <button
                   type="button"
                   disabled={deleting}
                   onClick={() => setConfirmDeleteOpen(true)}
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2.5 sm:px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-rose-200 bg-rose-50 px-2.5 sm:px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300 dark:hover:bg-rose-900/60 disabled:opacity-50 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                   <span>
@@ -6735,9 +6760,9 @@ export default function SalesDealDrawer({
       onOpenChange={(nextOpen) => !nextOpen && !deleting && setConfirmDeleteOpen(false)}
     >
       <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
-        <DialogHeader className="border-b border-border bg-rose-50 px-5 py-4 text-left">
+        <DialogHeader className="border-b border-border bg-rose-50 dark:bg-rose-950/40 px-5 py-4 text-left">
           <div className="flex items-center gap-2 pr-6">
-            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700">
+            <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700 dark:border-rose-800/70 dark:bg-rose-900/60 dark:text-rose-300">
               <Trash2 className="h-4 w-4" />
             </span>
             <DialogTitle className="text-sm font-extrabold text-ink">
@@ -6878,7 +6903,7 @@ export default function SalesDealDrawer({
                           escalationCandidateGroups.leaders.map((u) => u.user_id)
                         )
                       }
-                      className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-bold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                      className="rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 font-bold text-rose-700 hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300 dark:hover:bg-rose-900/60 cursor-pointer"
                     >
                       {tr("sales_esc_select_all_leaders", "Pilih Semua Pimpinan")}
                     </button>
@@ -6895,25 +6920,11 @@ export default function SalesDealDrawer({
                 </div>
               </div>
 
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-sub" />
-                <input
-                  type="text"
-                  value={escalateSearch}
-                  onChange={(e) => setEscalateSearch(e.target.value)}
-                  placeholder={tr("sales_esc_search_ph", "Cari nama, jabatan, atau divisi...")}
-                  className="h-9 w-full rounded-xl border border-border bg-surface pl-8 pr-8 text-xs text-ink outline-none focus:border-brand"
-                />
-                {escalateSearch && (
-                  <button
-                    type="button"
-                    onClick={() => setEscalateSearch("")}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-sub hover:text-ink cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
+              <SearchBar
+                value={escalateSearch}
+                onChange={setEscalateSearch}
+                placeholder={tr("sales_esc_search_ph", "Cari nama, jabatan, atau divisi...")}
+              />
 
               {(() => {
                 const q = escalateSearch.trim().toLowerCase();

@@ -1,8 +1,46 @@
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
+import multer from "multer";
 import { isSalesDealTrashed } from "./salesPipeline";
+import {
+  applyLookupResultToAccount,
+  classifyBrandFromProfile,
+  detectPlatformFromUrl,
+  extractInsightsFromCsv,
+  extractInsightsFromScreenshot,
+  lookupPublicSocialProfile,
+  normalizeSocialPlatform,
+  sanitizeHandleAndBuildUrl,
+  upsertDailySnapshotAndGrowth,
+} from "./socialPublicSync";
 
 const CIRCLE_BOT_ID = "user_circle_assistant";
+const DAILY_SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const DAILY_SYNC_CHECK_COOLDOWN_MS = 5 * 60 * 1000;
+const dailySyncRunningDbs = new WeakSet<object>();
+const dailySyncLastCheckAt = new WeakMap<object, number>();
+
+const insightUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 8 * 1024 * 1024 },
+});
+
+function isValidImageBuffer(buf: Buffer, mime: string): boolean {
+  if (!Buffer.isBuffer(buf) || buf.length < 12) return false;
+  if (mime === "image/png") {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (mime === "image/jpeg") {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (mime === "image/webp") {
+    return (
+      buf.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buf.subarray(8, 12).toString("ascii") === "WEBP"
+    );
+  }
+  return false;
+}
 
 export interface MarketingHubDeps {
   db: any;
@@ -49,6 +87,12 @@ function addDaysYmd(baseYmd: string, delta: number): string {
 function num(val: any, fallback = 0): number {
   const n = Number(val);
   return Number.isFinite(n) ? n : fallback;
+}
+
+function nullableNum(val: any): number | null {
+  if (val === null || val === undefined || val === "") return null;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : null;
 }
 
 function str(val: any, fallback = "", maxLen = 4000): string {
@@ -110,1148 +154,56 @@ function formatRupiahShort(amount: number): string {
   return `Rp ${v.toLocaleString("id-ID")}`;
 }
 
+function createEmptyMarketingHubData(existingBrands?: string[]) {
+  const brands =
+    Array.isArray(existingBrands) && existingBrands.length > 0
+      ? existingBrands
+      : ["ASLI RI Korporat", "ASLI e-KYC", "ASLI Space"];
+  return {
+    seeded_v1: false,
+    cleared_demo_v2: true,
+    brands,
+    ads_campaigns: [],
+    ab_tests: [],
+    social_accounts: [],
+    social_posts: [],
+    competitors: [],
+    content_items: [],
+    master_campaigns: [],
+    kols: [],
+    events: [],
+    broadcasts: [],
+    leads: [],
+    utm_links: [],
+    seo_keywords: [],
+    ga4_pages: [],
+    budget_items: [],
+    subscriptions: [],
+    brand_assets: [],
+    pulse_settings: {
+      enabled: false,
+      frequency: "weekly",
+      day_of_week: "monday",
+      send_time: "09:00",
+      recipient_ids: [],
+      last_sent_at: null,
+    },
+  };
+}
+
 export function ensureMarketingHubData(db: any) {
   if (!db.marketing_hub || typeof db.marketing_hub !== "object") {
-    const today = todayYmd();
-    const monthPrefix = today.slice(0, 7);
-
-    db.marketing_hub = {
-      seeded_v1: true,
-      brands: ["ASLI RI Korporat", "ASLI e-KYC", "ASLI Space"],
-      ads_campaigns: [
-        {
-          id: "mads_google_search_ekyc",
-          name: "Google Search — e-KYC & Biometrik B2B",
-          channel: "google_ads",
-          subchannel: "Search",
-          brand: "ASLI e-KYC",
-          campaign_group: "Q4 Enterprise e-KYC Push",
-          status: "active",
-          budget: 45000000,
-          spent: 38200000,
-          impressions: 248000,
-          clicks: 11420,
-          conversions: 184,
-          revenue_attributed: 265000000,
-          cpl_target: 230000,
-          frequency: 1.8,
-          hook_rate: 0,
-          hold_rate: 0,
-          start_date: addDaysYmd(today, -28),
-          end_date: addDaysYmd(today, 14),
-          notes: "Keyword high-intent (api e-kyc, verifikasi ktp ojk) menghasilkan CPL terbaik.",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mads_google_pmax_space",
-          name: "Google PMax — Workspace Kolaborasi",
-          channel: "google_ads",
-          subchannel: "Performance Max",
-          brand: "ASLI Space",
-          campaign_group: "Launch ASLI Space 2.0",
-          status: "active",
-          budget: 32000000,
-          spent: 26400000,
-          impressions: 615000,
-          clicks: 9840,
-          conversions: 132,
-          revenue_attributed: 148000000,
-          cpl_target: 210000,
-          frequency: 2.3,
-          hook_rate: 31.4,
-          hold_rate: 14.2,
-          start_date: addDaysYmd(today, -25),
-          end_date: addDaysYmd(today, 20),
-          notes: "Asset group video demo pendek perform 1.4x lebih efisien dibanding banner statis.",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mads_meta_reels_ekyc",
-          name: "Meta Ads — IG Reels Demo Verifikasi 3 Detik",
-          channel: "meta_ads",
-          subchannel: "Instagram Reels",
-          brand: "ASLI e-KYC",
-          campaign_group: "Q4 Enterprise e-KYC Push",
-          status: "active",
-          budget: 30000000,
-          spent: 27900000,
-          impressions: 842000,
-          clicks: 14600,
-          conversions: 158,
-          revenue_attributed: 185000000,
-          cpl_target: 185000,
-          frequency: 3.6,
-          hook_rate: 42.8,
-          hold_rate: 19.5,
-          start_date: addDaysYmd(today, -22),
-          end_date: addDaysYmd(today, 8),
-          notes: "Frequency mulai tinggi (3.6x) — siapkan refresh kreatif batch B minggu ini.",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mads_meta_retargeting_corp",
-          name: "Meta Retargeting — Pengunjung Website & Demo",
-          channel: "meta_ads",
-          subchannel: "IG & FB Feed",
-          brand: "ASLI RI Korporat",
-          campaign_group: "Q4 Enterprise e-KYC Push",
-          status: "active",
-          budget: 18000000,
-          spent: 13100000,
-          impressions: 192000,
-          clicks: 4920,
-          conversions: 74,
-          revenue_attributed: 112000000,
-          cpl_target: 190000,
-          frequency: 2.9,
-          hook_rate: 36.2,
-          hold_rate: 17.8,
-          start_date: addDaysYmd(today, -30),
-          end_date: addDaysYmd(today, 30),
-          notes: "Carousel studi kasus perbankan punya CTR tertinggi (2.8%).",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mads_tiktok_spark_space",
-          name: "TikTok Spark Ads — POV Kerja Tanpa Chat Berantakan",
-          channel: "tiktok_ads",
-          subchannel: "Spark Ads",
-          brand: "ASLI Space",
-          campaign_group: "Launch ASLI Space 2.0",
-          status: "learning",
-          budget: 20000000,
-          spent: 11800000,
-          impressions: 965000,
-          clicks: 12150,
-          conversions: 89,
-          revenue_attributed: 68000000,
-          cpl_target: 140000,
-          frequency: 1.9,
-          hook_rate: 48.5,
-          hold_rate: 22.1,
-          start_date: addDaysYmd(today, -12),
-          end_date: addDaysYmd(today, 18),
-          notes: "Hook rate 48.5% sangat kuat; masih dalam fase optimasi konversi lead form.",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mads_linkedin_b2b_cfo",
-          name: "LinkedIn Lead Gen — VP IT & Head of Compliance",
-          channel: "linkedin_ads",
-          subchannel: "Lead Gen Form",
-          brand: "ASLI RI Korporat",
-          campaign_group: "Webinar Keamanan Biometrik",
-          status: "active",
-          budget: 25000000,
-          spent: 19600000,
-          impressions: 118000,
-          clicks: 2310,
-          conversions: 46,
-          revenue_attributed: 210000000,
-          cpl_target: 350000,
-          frequency: 2.1,
-          hook_rate: 0,
-          hold_rate: 0,
-          start_date: addDaysYmd(today, -20),
-          end_date: addDaysYmd(today, 15),
-          notes: "CPL lebih tinggi namun kualitas SQL & ticket size Enterprise paling besar.",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mads_youtube_brand",
-          name: "YouTube In-Stream — Brand Film Keamanan Digital",
-          channel: "google_ads",
-          subchannel: "YouTube",
-          brand: "ASLI RI Korporat",
-          campaign_group: "Brand Awareness Reels Sprint",
-          status: "paused",
-          budget: 15000000,
-          spent: 9400000,
-          impressions: 430000,
-          clicks: 3120,
-          conversions: 24,
-          revenue_attributed: 32000000,
-          cpl_target: 280000,
-          frequency: 1.5,
-          hook_rate: 29.4,
-          hold_rate: 16.0,
-          start_date: addDaysYmd(today, -40),
-          end_date: addDaysYmd(today, -5),
-          notes: "Di-pause sementara untuk realokasi budget ke Search & Meta Reels.",
-          updated_at: nowIso(),
-        },
-      ],
-      ab_tests: [
-        {
-          id: "mab_1",
-          title: "IG Reels Hook — Demo Langsung vs Problem Pain-Point",
-          channel: "meta_ads",
-          brand: "ASLI e-KYC",
-          status: "completed",
-          winner: "A",
-          variant_a: { label: "A: Demo Verifikasi 3 Detik", ctr: 2.45, cpl: 152000, hook_rate: 46.2, spend: 12400000 },
-          variant_b: { label: "B: Statistik Fraud Fintech", ctr: 1.68, cpl: 218000, hook_rate: 31.8, spend: 12100000 },
-          conclusion: "Variant A menurunkan CPL 30% dan dipakai sebagai winner utama Q4.",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mab_2",
-          title: "Google Search Landing Page — Form Cepat vs Kalkulator ROI",
-          channel: "google_ads",
-          brand: "ASLI e-KYC",
-          status: "running",
-          winner: "",
-          variant_a: { label: "A: LP Form 4 Field + WA CTA", ctr: 4.82, cpl: 194000, hook_rate: 0, spend: 16500000 },
-          variant_b: { label: "B: LP Interaktif Simulasi Biaya", ctr: 4.55, cpl: 179000, hook_rate: 0, spend: 16200000 },
-          conclusion: "Variant B unggul sementara 7.7% di CPL — tunggu 50 konversi lagi.",
-          updated_at: nowIso(),
-        },
-        {
-          id: "mab_3",
-          title: "TikTok Spark — Creator POV vs Screen Recording Produk",
-          channel: "tiktok_ads",
-          brand: "ASLI Space",
-          status: "running",
-          winner: "A",
-          variant_a: { label: "A: POV Admin Kantor Stres", ctr: 1.92, cpl: 128000, hook_rate: 51.4, spend: 6800000 },
-          variant_b: { label: "B: Walkthrough Fitur Cepat", ctr: 1.34, cpl: 171000, hook_rate: 34.0, spend: 5000000 },
-          conclusion: "Storytelling POV jauh lebih organik dan tahan swipe di 3 detik pertama.",
-          updated_at: nowIso(),
-        },
-      ],
-      social_accounts: [
-        {
-          id: "msoc_ig_main",
-          platform: "instagram",
-          handle: "@asliri.id",
-          name: "ASLI RI Official",
-          brand: "ASLI RI Korporat",
-          followers: 42850,
-          follower_growth_pct: 6.4,
-          reach: 318400,
-          impressions: 486200,
-          profile_visits: 18420,
-          website_clicks: 3890,
-          engagement_rate: 4.65,
-          saves: 6420,
-          shares: 3180,
-          posts_this_month: 18,
-          updated_at: nowIso(),
-        },
-        {
-          id: "msoc_tt_main",
-          platform: "tiktok",
-          handle: "@aslispace.id",
-          name: "ASLI Space Workstyle",
-          brand: "ASLI Space",
-          followers: 28900,
-          follower_growth_pct: 14.2,
-          reach: 542000,
-          impressions: 698000,
-          profile_visits: 24100,
-          website_clicks: 2940,
-          engagement_rate: 6.12,
-          saves: 9150,
-          shares: 5840,
-          posts_this_month: 22,
-          updated_at: nowIso(),
-        },
-        {
-          id: "msoc_li_main",
-          platform: "linkedin",
-          handle: "company/asli-ri",
-          name: "ASLI RI (B2B)",
-          brand: "ASLI e-KYC",
-          followers: 19450,
-          follower_growth_pct: 4.8,
-          reach: 124600,
-          impressions: 189400,
-          profile_visits: 7850,
-          website_clicks: 2410,
-          engagement_rate: 3.92,
-          saves: 1920,
-          shares: 1240,
-          posts_this_month: 12,
-          updated_at: nowIso(),
-        },
-        {
-          id: "msoc_yt_main",
-          platform: "youtube",
-          handle: "@asliri_official",
-          name: "ASLI RI Channel",
-          brand: "ASLI RI Korporat",
-          followers: 8620,
-          follower_growth_pct: 3.1,
-          reach: 84500,
-          impressions: 142000,
-          profile_visits: 4120,
-          website_clicks: 1180,
-          engagement_rate: 4.18,
-          saves: 1450,
-          shares: 890,
-          posts_this_month: 6,
-          updated_at: nowIso(),
-        },
-      ],
-      social_posts: [
-        {
-          id: "mpost_1",
-          platform: "instagram",
-          handle: "@asliri.id",
-          brand: "ASLI e-KYC",
-          title: "Reels: Cara Bank Cegah Deepfake dalam 3 Detik",
-          format: "reels",
-          pillar: "Edukasi",
-          reach: 94200,
-          impressions: 128400,
-          likes: 4120,
-          comments: 218,
-          saves: 1890,
-          shares: 1140,
-          clicks: 940,
-          er_pct: 7.82,
-          published_at: addDaysYmd(today, -4),
-          url: "https://instagram.com",
-          insight: "Hook visual perbandingan foto asli vs deepfake memicu save & share sangat tinggi.",
-        },
-        {
-          id: "mpost_2",
-          platform: "instagram",
-          handle: "@asliri.id",
-          brand: "ASLI RI Korporat",
-          title: "Carousel: 5 Checklist Compliance OJK untuk Fintech 2026",
-          format: "carousel",
-          pillar: "Edukasi",
-          reach: 52800,
-          impressions: 74100,
-          likes: 2340,
-          comments: 112,
-          saves: 1620,
-          shares: 680,
-          clicks: 620,
-          er_pct: 8.99,
-          published_at: addDaysYmd(today, -7),
-          url: "https://instagram.com",
-          insight: "Slide terakhir CTA download checklist menghasilkan 34 leads organik.",
-        },
-        {
-          id: "mpost_3",
-          platform: "tiktok",
-          handle: "@aslispace.id",
-          brand: "ASLI Space",
-          title: "POV: Follow-up Sales Klien Gak Pernah Kelewat Lagi",
-          format: "reels",
-          pillar: "Soft-selling",
-          reach: 168500,
-          impressions: 212000,
-          likes: 9480,
-          comments: 342,
-          saves: 2940,
-          shares: 1920,
-          clicks: 1120,
-          er_pct: 8.71,
-          published_at: addDaysYmd(today, -3),
-          url: "https://tiktok.com",
-          insight: "Durasi 24 detik dengan retention >65% di detik ke-10.",
-        },
-        {
-          id: "mpost_4",
-          platform: "linkedin",
-          handle: "company/asli-ri",
-          brand: "ASLI e-KYC",
-          title: "Studi Kasus: Onboarding Nasabah Turun dari 15 Menit ke 45 Detik",
-          format: "carousel",
-          pillar: "Testimoni",
-          reach: 38400,
-          impressions: 54900,
-          likes: 1180,
-          comments: 86,
-          saves: 740,
-          shares: 410,
-          clicks: 890,
-          er_pct: 6.29,
-          published_at: addDaysYmd(today, -6),
-          url: "https://linkedin.com",
-          insight: "Audiens C-level & VP IT banyak klik link request demo di komentar pertama.",
-        },
-        {
-          id: "mpost_5",
-          platform: "instagram",
-          handle: "@asliri.id",
-          brand: "ASLI RI Korporat",
-          title: "BTS: Behind The Scene Tim Product Sprint Jakarta",
-          format: "story",
-          pillar: "BTS",
-          reach: 19200,
-          impressions: 24100,
-          likes: 640,
-          comments: 34,
-          saves: 110,
-          shares: 72,
-          clicks: 145,
-          er_pct: 4.46,
-          published_at: addDaysYmd(today, -9),
-          url: "https://instagram.com",
-          insight: "Bagus untuk employer branding & kedekatan audiens.",
-        },
-        {
-          id: "mpost_6",
-          platform: "instagram",
-          handle: "@asliri.id",
-          brand: "ASLI Space",
-          title: "Single Post: Promo Paket Tahunan Workspace Diskon 25%",
-          format: "single",
-          pillar: "Promo",
-          reach: 14600,
-          impressions: 19200,
-          likes: 280,
-          comments: 14,
-          saves: 95,
-          shares: 42,
-          clicks: 210,
-          er_pct: 2.95,
-          published_at: addDaysYmd(today, -11),
-          url: "https://instagram.com",
-          insight: "Format hard-sell single image ER lebih rendah — ubah ke format Reels/Carousel demo.",
-        },
-      ],
-      competitors: [
-        {
-          id: "mcomp_1",
-          name: "VeriHubs",
-          platform: "instagram",
-          handle: "@verihubs.id",
-          followers: 31200,
-          growth_pct: 4.1,
-          posts_per_week: 4.5,
-          est_er_pct: 3.4,
-          top_format: "Carousel Edukasi",
-          notes: "Rutin post infografis regulasi fintech, frekuensi Reels masih rendah.",
-        },
-        {
-          id: "mcomp_2",
-          name: "PrivyID",
-          platform: "instagram",
-          handle: "@privy_id",
-          followers: 68400,
-          growth_pct: 5.2,
-          posts_per_week: 6.0,
-          est_er_pct: 4.1,
-          top_format: "Reels Kolaborasi",
-          notes: "Aktif kolaborasi KOL finansial & kampanye awareness nasional.",
-        },
-        {
-          id: "mcomp_3",
-          name: "VIDA Digital",
-          platform: "linkedin",
-          handle: "company/vida-id",
-          followers: 24900,
-          growth_pct: 6.8,
-          posts_per_week: 5.0,
-          est_er_pct: 3.7,
-          top_format: "Thought Leadership",
-          notes: "Kuat di artikel opini C-level dan laporan tahunan keamanan siber.",
-        },
-        {
-          id: "mcomp_4",
-          name: "Mekari",
-          platform: "tiktok",
-          handle: "@mekari_id",
-          followers: 54100,
-          growth_pct: 9.4,
-          posts_per_week: 7.0,
-          est_er_pct: 5.2,
-          top_format: "Sketsa Kantor POV",
-          notes: "Sangat konsisten dengan humor kantor yang relate untuk tim HR & Sales.",
-        },
-      ],
-      content_items: [
-        {
-          id: "mcont_1",
-          title: "Reels: 3 Tanda Onboarding Klien Kamu Masih Bocor",
-          brand: "ASLI e-KYC",
-          channel: "instagram",
-          format: "reels",
-          pillar: "Edukasi",
-          scheduled_date: addDaysYmd(today, 1),
-          scheduled_time: "18:30",
-          pic_id: "",
-          pic_name: "Tim Konten Marketing",
-          hook: "30% calon nasabah kabur di tengah form registrasi — ini penyebabnya!",
-          caption: "Proses KYC yang ribet bikin biaya akuisisi membengkak. Dengan OCR + Liveness Detection ASLI RI, verifikasi selesai kurang dari 5 detik.",
-          cta: "Komen 'DEMO' untuk kirim link sandbox gratis",
-          hashtags: "#eKYC #FintechIndonesia #Biometrik #ASLIRI",
-          reference_url: "https://drive.google.com",
-          approval_status: "approved",
-          version: "v1.2",
-          review_notes: "Audio & subtitle sudah oke, siap tayang besok sore.",
-          approved_by: "Marketing Lead",
-          linked_task_id: null,
-          linked_task_key: null,
-          visual_accent: "#FF5364",
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-        {
-          id: "mcont_2",
-          title: "Carousel: Perbandingan Manual vs Automated Sales Pipeline",
-          brand: "ASLI Space",
-          channel: "instagram",
-          format: "carousel",
-          pillar: "Soft-selling",
-          scheduled_date: addDaysYmd(today, 2),
-          scheduled_time: "12:00",
-          pic_id: "",
-          pic_name: "Tim Desain Visual",
-          hook: "Kenapa tim sales sering lupa follow-up padahal leads sudah mahal?",
-          caption: "Slide 1-6 bedah alur follow-up otomatis di ASLI Space dari lead masuk sampai invoice cair.",
-          cta: "Simpan post ini & tag Head of Sales kamu!",
-          hashtags: "#SalesPipeline #B2BSales #ASLISpace",
-          reference_url: "",
-          approval_status: "review_manager",
-          version: "v1.0",
-          review_notes: "Menunggu review copywriting slide 4 & CTA akhir.",
-          approved_by: "",
-          linked_task_id: null,
-          linked_task_key: null,
-          visual_accent: "#2563EB",
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-        {
-          id: "mcont_3",
-          title: "TikTok POV: Meeting Senin Pagi Tanpa Rekap Manual",
-          brand: "ASLI Space",
-          channel: "tiktok",
-          format: "reels",
-          pillar: "BTS",
-          scheduled_date: addDaysYmd(today, 3),
-          scheduled_time: "19:00",
-          pic_id: "",
-          pic_name: "Video Editor",
-          hook: "Bos nanya progres klien hari Jumat, eh rekapnya udah masuk otomatis jam 10 pagi!",
-          caption: "Kerja lebih rapi pakai Daily Task & Marketing Hub dalam satu workspace.",
-          cta: "Klik link di bio untuk coba gratis 14 hari",
-          hashtags: "#WorkLifeIndonesia #Productivity #ASLISpace",
-          reference_url: "",
-          approval_status: "draft",
-          version: "v1.0",
-          review_notes: "",
-          approved_by: "",
-          linked_task_id: null,
-          linked_task_key: null,
-          visual_accent: "#0D9488",
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-        {
-          id: "mcont_4",
-          title: "LinkedIn Artikel: Standar Keamanan Liveness ISO 30107-3",
-          brand: "ASLI RI Korporat",
-          channel: "linkedin",
-          format: "carousel",
-          pillar: "Edukasi",
-          scheduled_date: addDaysYmd(today, 4),
-          scheduled_time: "09:30",
-          pic_id: "",
-          pic_name: "Content Strategist",
-          hook: "Mengapa anti-spoofing pasif jadi standar baru perbankan digital 2026?",
-          caption: "Ringkasan teknis mengenai presentation attack detection (PAD) level 2 bagi tim Risk & Compliance.",
-          cta: "Download whitepaper lengkap via link komentar",
-          hashtags: "#CyberSecurity #DigitalBanking #Compliance",
-          reference_url: "",
-          approval_status: "revision",
-          version: "v1.1",
-          review_notes: "Tambahkan grafik benchmark akurasi terbaru dari tim Product di slide 3.",
-          approved_by: "",
-          linked_task_id: null,
-          linked_task_key: null,
-          visual_accent: "#7C3AED",
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-        {
-          id: "mcont_5",
-          title: "IG Reels Testimoni: Direktur Operasional PT Sinar Logistik",
-          brand: "ASLI RI Korporat",
-          channel: "instagram",
-          format: "reels",
-          pillar: "Testimoni",
-          scheduled_date: today,
-          scheduled_time: "17:00",
-          pic_id: "",
-          pic_name: "Tim Konten Marketing",
-          hook: "Dulu verifikasi driver butuh 2 hari, sekarang cukup 10 detik di HP.",
-          caption: "Simak cerita PT Sinar Logistik menghemat 65% biaya operasional onboarding.",
-          cta: "Hubungi tim kami untuk studi kasus industri logistik",
-          hashtags: "#CustomerStory #LogistikDigital #ASLIRI",
-          reference_url: "",
-          approval_status: "published",
-          version: "v2.0",
-          review_notes: "Sudah tayang tepat waktu sesuai SLA.",
-          approved_by: "Marketing Lead",
-          linked_task_id: null,
-          linked_task_key: null,
-          visual_accent: "#059669",
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-        {
-          id: "mcont_6",
-          title: "IG Carousel: Promo Q4 Bundling e-KYC + Digital Signature",
-          brand: "ASLI e-KYC",
-          channel: "instagram",
-          format: "carousel",
-          pillar: "Promo",
-          scheduled_date: addDaysYmd(today, 6),
-          scheduled_time: "11:00",
-          pic_id: "",
-          pic_name: "Tim Desain Visual",
-          hook: "Hemat hingga 30% integrasi API kuartal ini — slot terbatas untuk 15 perusahaan.",
-          caption: "Satu kontrak, dua kapabilitas utama: Biometric KYC dan Tanda Tangan Tersertifikasi.",
-          cta: "DM 'Q4BUNDLE' atau klik link di bio",
-          hashtags: "#PromoB2B #DigitalSignature #ASLIRI",
-          reference_url: "",
-          approval_status: "approved",
-          version: "v1.0",
-          review_notes: "Approved oleh Sales & Marketing Lead.",
-          approved_by: "Marketing Lead",
-          linked_task_id: null,
-          linked_task_key: null,
-          visual_accent: "#D97706",
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-        {
-          id: "mcont_7",
-          title: "Email Newsletter: Undangan Webinar Keamanan Biometrik",
-          brand: "ASLI RI Korporat",
-          channel: "email",
-          format: "article",
-          pillar: "Edukasi",
-          scheduled_date: addDaysYmd(today, 5),
-          scheduled_time: "10:00",
-          pic_id: "",
-          pic_name: "CRM Specialist",
-          hook: "Eksklusif untuk Pimpinan IT & Compliance: Cegah Fraud Identitas 2026",
-          caption: "Blast ke 4.500 database B2B aktif dengan tombol RSVP 1-klik.",
-          cta: "Daftar Kursi Gratis Sekarang",
-          hashtags: "#Webinar #BiometricSecurity",
-          reference_url: "",
-          approval_status: "review_manager",
-          version: "v1.0",
-          review_notes: "Cek subject line A/B test sebelum jadwal blast.",
-          approved_by: "",
-          linked_task_id: null,
-          linked_task_key: null,
-          visual_accent: "#0284C7",
-          created_at: nowIso(),
-          updated_at: nowIso(),
-        },
-      ],
-      master_campaigns: [
-        {
-          id: "mcamp_q4_ekyc",
-          name: "Q4 Enterprise e-KYC Push",
-          brand: "ASLI e-KYC",
-          objective: "Lead Generation (SQL Perbankan & Fintech)",
-          status: "active",
-          start_date: addDaysYmd(today, -30),
-          end_date: addDaysYmd(today, 30),
-          budget: 120000000,
-          spent: 88600000,
-          target_leads: 450,
-          actual_leads: 416,
-          pic_name: "Growth Lead",
-          channels: ["Google Ads", "Meta Ads", "LinkedIn"],
-          notes: "Fokus akuisisi bank daerah & multifinance menjelang tutup tahun.",
-        },
-        {
-          id: "mcamp_space_2",
-          name: "Launch ASLI Space 2.0",
-          brand: "ASLI Space",
-          objective: "Product Adoption & Free Trial",
-          status: "active",
-          start_date: addDaysYmd(today, -20),
-          end_date: addDaysYmd(today, 40),
-          budget: 85000000,
-          spent: 49200000,
-          target_leads: 320,
-          actual_leads: 221,
-          pic_name: "Product Marketing",
-          channels: ["TikTok Ads", "Google PMax", "KOL"],
-          notes: "Campaign kombinasi Spark Ads + KOL produktivitas kantor.",
-        },
-        {
-          id: "mcamp_webinar_bio",
-          name: "Webinar Keamanan Biometrik 2026",
-          brand: "ASLI RI Korporat",
-          objective: "Authority & MQL Webinar",
-          status: "active",
-          start_date: addDaysYmd(today, -14),
-          end_date: addDaysYmd(today, 10),
-          budget: 45000000,
-          spent: 31400000,
-          target_leads: 250,
-          actual_leads: 218,
-          pic_name: "Event & PR",
-          channels: ["LinkedIn Ads", "Email Blast", "WA Broadcast"],
-          notes: "Kolaborasi narasumber praktisi keamanan siber & asosiasi fintech.",
-        },
-      ],
-      kols: [
-        {
-          id: "mkol_1",
-          name: "Raka Pratama (Tech & Productivity)",
-          handle: "@rakatech.id",
-          platform: "tiktok",
-          tier: "micro",
-          niche: "SaaS & Produktivitas",
-          followers: 86500,
-          rate_card: 6500000,
-          promo_code: "ASLI-RAKA",
-          views: 245000,
-          clicks: 3820,
-          conversions: 42,
-          revenue: 38500000,
-          status: "live",
-          campaign_name: "Launch ASLI Space 2.0",
-          notes: "Audiens sangat relevan (manager & founder UKM). CPV super murah.",
-        },
-        {
-          id: "mkol_2",
-          name: "Nadia Kusuma (B2B Career & Ops)",
-          handle: "@nadiakusuma.work",
-          platform: "instagram",
-          tier: "micro",
-          niche: "Karir & Operasional",
-          followers: 62000,
-          rate_card: 5200000,
-          promo_code: "ASLI-NADIA",
-          views: 138000,
-          clicks: 2190,
-          conversions: 28,
-          revenue: 24000000,
-          status: "paid",
-          campaign_name: "Launch ASLI Space 2.0",
-          notes: "1x Reels + 3x Story mirror link sudah live tepat waktu.",
-        },
-        {
-          id: "mkol_3",
-          name: "Dr. Hendra CyberSec",
-          handle: "in/hendra-cybersec",
-          platform: "linkedin",
-          tier: "macro",
-          niche: "Fintech & Keamanan Siber",
-          followers: 124000,
-          rate_card: 14000000,
-          promo_code: "BIO-HENDRA",
-          views: 92000,
-          clicks: 1940,
-          conversions: 19,
-          revenue: 115000000,
-          status: "live",
-          campaign_name: "Webinar Keamanan Biometrik 2026",
-          notes: "Speaker tamu webinar + 2 artikel LinkedIn berbayar.",
-        },
-        {
-          id: "mkol_4",
-          name: "Bima Digital Ops",
-          handle: "@bimadigitalops",
-          platform: "youtube",
-          tier: "nano",
-          niche: "Review Aplikasi Kerja",
-          followers: 18400,
-          rate_card: 2800000,
-          promo_code: "ASLI-BIMA",
-          views: 41200,
-          clicks: 890,
-          conversions: 11,
-          revenue: 9800000,
-          status: "draft_review",
-          campaign_name: "Launch ASLI Space 2.0",
-          notes: "Video review 8 menit sedang direview tim Product Marketing.",
-        },
-      ],
-      events: [
-        {
-          id: "mevt_1",
-          name: "Webinar Nasional: Anti-Deepfake & e-KYC 2026",
-          type: "webinar",
-          brand: "ASLI e-KYC",
-          date: addDaysYmd(today, 8),
-          registrants: 412,
-          attendees: 286,
-          cost: 14500000,
-          leads_generated: 94,
-          status: "upcoming",
-          notes: "Registrasi sudah melampaui target 350 peserta.",
-        },
-        {
-          id: "mevt_2",
-          name: "Indonesia Fintech Summit — Booth A12",
-          type: "offline_booth",
-          brand: "ASLI RI Korporat",
-          date: addDaysYmd(today, -15),
-          registrants: 620,
-          attendees: 540,
-          cost: 42000000,
-          leads_generated: 118,
-          status: "completed",
-          notes: "118 kartu nama/scan QR masuk; 14 sudah lanjut ke tahap Proposal di Sales Pipeline.",
-        },
-        {
-          id: "mevt_3",
-          name: "Live Product Demo: Automasi Sales & Marketing Hub",
-          type: "webinar",
-          brand: "ASLI Space",
-          date: addDaysYmd(today, 14),
-          registrants: 165,
-          attendees: 0,
-          cost: 3500000,
-          leads_generated: 48,
-          status: "upcoming",
-          notes: "Fokus demo interaktif untuk kepala divisi operasional.",
-        },
-      ],
-      broadcasts: [
-        {
-          id: "mbrc_1",
-          title: "Newsletter Bulanan — Update Fitur Biometrik & Promo Q4",
-          channel: "email",
-          brand: "ASLI e-KYC",
-          segment: "Database Enterprise & Fintech (4.200 kontak)",
-          sent_count: 4210,
-          open_count: 1642,
-          click_count: 412,
-          reply_count: 38,
-          leads_count: 29,
-          sent_at: addDaysYmd(today, -5),
-          status: "sent",
-        },
-        {
-          id: "mbrc_2",
-          title: "WA Reminder H-3 Webinar Anti-Deepfake",
-          channel: "whatsapp",
-          brand: "ASLI RI Korporat",
-          segment: "Pendaftar Webinar Terkonfirmasi",
-          sent_count: 412,
-          open_count: 389,
-          click_count: 214,
-          reply_count: 64,
-          leads_count: 42,
-          sent_at: addDaysYmd(today, -1),
-          status: "sent",
-        },
-        {
-          id: "mbrc_3",
-          title: "Email Drip — Re-engagement Trial User 14 Hari",
-          channel: "email",
-          brand: "ASLI Space",
-          segment: "Workspace Trial Aktif",
-          sent_count: 680,
-          open_count: 312,
-          click_count: 98,
-          reply_count: 19,
-          leads_count: 16,
-          sent_at: addDaysYmd(today, -3),
-          status: "sent",
-        },
-      ],
-      leads: [
-        {
-          id: "mlead_1",
-          company_name: "PT Bank Digital Sejahtera",
-          pic_name: "Ibu Ratna Dewi (Head of Digital Onboarding)",
-          phone: "081298765432",
-          email: "ratna.dewi@banksejahtera.co.id",
-          brand: "ASLI e-KYC",
-          source_channel: "google_ads",
-          utm_campaign: "q4_search_ekyc_ojk",
-          estimated_value: 185000000,
-          quality: "qualified",
-          notes: "Minta sandbox API Liveness & OCR KTP untuk 250rb verifikasi/bulan.",
-          linked_deal_id: null,
-          created_at: addDaysYmd(today, -1),
-        },
-        {
-          id: "mlead_2",
-          company_name: "PT Karya Finansial Nusantara",
-          pic_name: "Bpk. Dimas Aryo (VP Engineering)",
-          phone: "081311223344",
-          email: "dimas@karyafinansial.id",
-          brand: "ASLI e-KYC",
-          source_channel: "linkedin_ads",
-          utm_campaign: "linkedin_b2b_cfo_q4",
-          estimated_value: 240000000,
-          quality: "qualified",
-          notes: "Datang dari Lead Gen Form LinkedIn, minta jadwalkan demo teknis minggu ini.",
-          linked_deal_id: null,
-          created_at: addDaysYmd(today, -2),
-        },
-        {
-          id: "mlead_3",
-          company_name: "CV Maju Logistik Express",
-          pic_name: "Bpk. Wahyu Santoso (Operations Manager)",
-          phone: "085677889900",
-          email: "wahyu@majulogistik.co.id",
-          brand: "ASLI Space",
-          source_channel: "meta_ads",
-          utm_campaign: "ig_reels_demo_3detik",
-          estimated_value: 48000000,
-          quality: "qualified",
-          notes: "Tim 60 orang, butuh workspace terintegrasi dengan Sales Pipeline.",
-          linked_deal_id: null,
-          created_at: today,
-        },
-        {
-          id: "mlead_4",
-          company_name: "PT Solusi Retail Bersama",
-          pic_name: "Ibu Sinta Larasati (HR & GA Lead)",
-          phone: "081566778899",
-          email: "sinta@solusiretail.id",
-          brand: "ASLI Space",
-          source_channel: "tiktok_ads",
-          utm_campaign: "tiktok_spark_pov_kerja",
-          estimated_value: 36000000,
-          quality: "pending",
-          notes: "Baru mengisi form trial, belum dikonfirmasi kebutuhan seat.",
-          linked_deal_id: null,
-          created_at: today,
-        },
-        {
-          id: "mlead_5",
-          company_name: "PT Asuransi Prima Proteksi",
-          pic_name: "Bpk. Teguh Wibowo (Chief Risk Officer)",
-          phone: "081122446688",
-          email: "teguh@primaproteksi.co.id",
-          brand: "ASLI RI Korporat",
-          source_channel: "webinar",
-          utm_campaign: "webinar_biometrik_2026",
-          estimated_value: 310000000,
-          quality: "qualified",
-          notes: "Bertanya aktif saat sesi Q&A webinar, siap diskusi NDA.",
-          linked_deal_id: null,
-          created_at: addDaysYmd(today, -3),
-        },
-        {
-          id: "mlead_6",
-          company_name: "Toko Jaya Online (Personal)",
-          pic_name: "Andi",
-          phone: "089912340000",
-          email: "andi.test@gmail.com",
-          brand: "ASLI e-KYC",
-          source_channel: "meta_ads",
-          utm_campaign: "ig_reels_demo_3detik",
-          estimated_value: 0,
-          quality: "unqualified",
-          notes: "Kebutuhan perorangan, bukan segmen B2B API.",
-          linked_deal_id: null,
-          created_at: addDaysYmd(today, -4),
-        },
-      ],
-      utm_links: [
-        {
-          id: "mutm_1",
-          label: "LP e-KYC — Google Search Q4",
-          base_url: "https://asliri.id/ekyc-enterprise",
-          utm_source: "google",
-          utm_medium: "cpc",
-          utm_campaign: "q4_search_ekyc_ojk",
-          utm_content: "rsa_biometrik_v1",
-          full_url: "https://asliri.id/ekyc-enterprise?utm_source=google&utm_medium=cpc&utm_campaign=q4_search_ekyc_ojk&utm_content=rsa_biometrik_v1",
-          clicks: 3420,
-          created_at: addDaysYmd(today, -20),
-        },
-        {
-          id: "mutm_2",
-          label: "Bio Instagram — Demo Sandbox",
-          base_url: "https://asliri.id/demo",
-          utm_source: "instagram",
-          utm_medium: "social",
-          utm_campaign: "ig_bio_evergreen",
-          utm_content: "link_bio_top",
-          full_url: "https://asliri.id/demo?utm_source=instagram&utm_medium=social&utm_campaign=ig_bio_evergreen&utm_content=link_bio_top",
-          clicks: 1890,
-          created_at: addDaysYmd(today, -35),
-        },
-        {
-          id: "mutm_3",
-          label: "TikTok KOL Raka — Trial ASLI Space",
-          base_url: "https://aslispace.id/trial",
-          utm_source: "tiktok",
-          utm_medium: "kol",
-          utm_campaign: "launch_space_2",
-          utm_content: "kol_raka_pov",
-          full_url: "https://aslispace.id/trial?utm_source=tiktok&utm_medium=kol&utm_campaign=launch_space_2&utm_content=kol_raka_pov",
-          clicks: 2410,
-          created_at: addDaysYmd(today, -10),
-        },
-        {
-          id: "mutm_4",
-          label: "LinkedIn Webinar Biometrik",
-          base_url: "https://asliri.id/webinar-biometrik",
-          utm_source: "linkedin",
-          utm_medium: "paid_social",
-          utm_campaign: "webinar_biometrik_2026",
-          utm_content: "carousel_ciso",
-          full_url: "https://asliri.id/webinar-biometrik?utm_source=linkedin&utm_medium=paid_social&utm_campaign=webinar_biometrik_2026&utm_content=carousel_ciso",
-          clicks: 1120,
-          created_at: addDaysYmd(today, -12),
-        },
-      ],
-      seo_keywords: [
-        {
-          id: "mseo_1",
-          keyword: "api e-kyc indonesia",
-          brand: "ASLI e-KYC",
-          position: 2,
-          prev_position: 4,
-          monthly_volume: 6400,
-          organic_clicks: 1420,
-          ctr_pct: 6.8,
-          target_url: "/ekyc-enterprise",
-        },
-        {
-          id: "mseo_2",
-          keyword: "verifikasi biometrik ktp ojk",
-          brand: "ASLI e-KYC",
-          position: 1,
-          prev_position: 2,
-          monthly_volume: 4900,
-          organic_clicks: 1680,
-          ctr_pct: 9.4,
-          target_url: "/biometric-verification",
-        },
-        {
-          id: "mseo_3",
-          keyword: "liveness detection fintech",
-          brand: "ASLI e-KYC",
-          position: 3,
-          prev_position: 6,
-          monthly_volume: 3200,
-          organic_clicks: 610,
-          ctr_pct: 5.2,
-          target_url: "/liveness-detection",
-        },
-        {
-          id: "mseo_4",
-          keyword: "aplikasi sales pipeline indonesia",
-          brand: "ASLI Space",
-          position: 5,
-          prev_position: 9,
-          monthly_volume: 5100,
-          organic_clicks: 490,
-          ctr_pct: 3.9,
-          target_url: "/asli-space/sales-pipeline",
-        },
-        {
-          id: "mseo_5",
-          keyword: "workspace kolaborasi tim kantor",
-          brand: "ASLI Space",
-          position: 4,
-          prev_position: 5,
-          monthly_volume: 4300,
-          organic_clicks: 540,
-          ctr_pct: 4.6,
-          target_url: "/asli-space",
-        },
-        {
-          id: "mseo_6",
-          keyword: "tanda tangan digital tersertifikasi",
-          brand: "ASLI RI Korporat",
-          position: 6,
-          prev_position: 4,
-          monthly_volume: 8800,
-          organic_clicks: 720,
-          ctr_pct: 3.1,
-          target_url: "/digital-signature",
-        },
-      ],
-      ga4_pages: [
-        { path: "/ekyc-enterprise", sessions: 14820, active_users: 11420, engagement_rate: 68.4, avg_time_sec: 164, conversions: 218, bounce_rate: 31.6 },
-        { path: "/asli-space", sessions: 11240, active_users: 9180, engagement_rate: 64.2, avg_time_sec: 142, conversions: 164, bounce_rate: 35.8 },
-        { path: "/demo", sessions: 6420, active_users: 5390, engagement_rate: 76.8, avg_time_sec: 198, conversions: 284, bounce_rate: 23.2 },
-        { path: "/blog/compliance-ojk-2026", sessions: 8940, active_users: 7820, engagement_rate: 71.5, avg_time_sec: 226, conversions: 72, bounce_rate: 28.5 },
-        { path: "/webinar-biometrik", sessions: 4180, active_users: 3640, engagement_rate: 74.1, avg_time_sec: 138, conversions: 148, bounce_rate: 25.9 },
-      ],
-      budget_items: [
-        {
-          id: "mbud_1",
-          title: "Top-Up Billing Google Ads (Search & PMax)",
-          channel: "google_ads",
-          brand: "ASLI e-KYC",
-          period: monthPrefix,
-          allocated: 92000000,
-          spent: 74000000,
-          invoice_status: "approved",
-          finance_task_id: null,
-          finance_task_key: null,
-          notes: "Pembayaran kartu korporat berjalan lancar.",
-        },
-        {
-          id: "mbud_2",
-          title: "Meta Ads Business Manager (IG & FB)",
-          channel: "meta_ads",
-          brand: "ASLI e-KYC",
-          period: monthPrefix,
-          allocated: 48000000,
-          spent: 41000000,
-          invoice_status: "requested",
-          finance_task_id: null,
-          finance_task_key: null,
-          notes: "Perlu top-up tambahan untuk refresh kreatif Reels.",
-        },
-        {
-          id: "mbud_3",
-          title: "TikTok Ads & KOL Production Budget",
-          channel: "tiktok_ads",
-          brand: "ASLI Space",
-          period: monthPrefix,
-          allocated: 48000000,
-          spent: 26300000,
-          invoice_status: "none",
-          finance_task_id: null,
-          finance_task_key: null,
-          notes: "Termasuk termin pelunasan 2 KOL Micro.",
-        },
-        {
-          id: "mbud_4",
-          title: "LinkedIn B2B Lead Gen & Event Booth",
-          channel: "linkedin_ads",
-          brand: "ASLI RI Korporat",
-          period: monthPrefix,
-          allocated: 67000000,
-          spent: 61600000,
-          invoice_status: "paid",
-          finance_task_id: null,
-          finance_task_key: null,
-          notes: "Invoice Fintech Summit sudah lunas.",
-        },
-      ],
-      subscriptions: [
-        { id: "msub_1", name: "Canva Teams (8 Seat)", vendor: "Canva", category: "Desain", monthly_cost: 1650000, renewal_date: addDaysYmd(today, 9), pic_name: "Tim Desain", status: "active" },
-        { id: "msub_2", name: "Semrush Pro SEO Suite", vendor: "Semrush", category: "SEO & Riset", monthly_cost: 2250000, renewal_date: addDaysYmd(today, 16), pic_name: "SEO Specialist", status: "active" },
-        { id: "msub_3", name: "CapCut Pro Business", vendor: "ByteDance", category: "Video Editing", monthly_cost: 620000, renewal_date: addDaysYmd(today, 4), pic_name: "Video Editor", status: "active" },
-        { id: "msub_4", name: "Mailchimp Standard", vendor: "Intuit", category: "Email CRM", monthly_cost: 1480000, renewal_date: addDaysYmd(today, 21), pic_name: "CRM Specialist", status: "active" },
-        { id: "msub_5", name: "Metricool Agency Plan", vendor: "Metricool", category: "Social Analytics", monthly_cost: 980000, renewal_date: addDaysYmd(today, 12), pic_name: "Social Media Lead", status: "review" },
-      ],
-      brand_assets: [
-        { id: "masset_1", title: "Brand Guidelines & Sistem Tipografi ASLI 2026", brand: "ASLI RI Korporat", category: "Guideline", format: "PDF · 18 MB", url: "https://drive.google.com", tags: ["logo", "warna", "font"], updated_at: addDaysYmd(today, -12) },
-        { id: "masset_2", title: "Master Logo Pack (SVG, PNG Transparan, Dark/Light)", brand: "ASLI RI Korporat", category: "Logo", format: "ZIP · 24 MB", url: "https://drive.google.com", tags: ["svg", "brand"], updated_at: addDaysYmd(today, -18) },
-        { id: "masset_3", title: "Template Carousel Instagram & LinkedIn (Figma/Canva)", brand: "ASLI e-KYC", category: "Template Sosmed", format: "Figma Link", url: "https://figma.com", tags: ["carousel", "ig", "linkedin"], updated_at: addDaysYmd(today, -5) },
-        { id: "masset_4", title: "Pitch Deck Enterprise e-KYC & Biometrik Q4", brand: "ASLI e-KYC", category: "Sales Kit", format: "PPTX / PDF", url: "https://drive.google.com", tags: ["deck", "b2b"], updated_at: addDaysYmd(today, -7) },
-        { id: "masset_5", title: "Ad Creative Winner Archive (Reels & Spark Video)", brand: "ASLI Space", category: "Ad Creative", format: "Folder Drive", url: "https://drive.google.com", tags: ["reels", "ads", "video"], updated_at: addDaysYmd(today, -2) },
-      ],
-      pulse_settings: {
-        enabled: true,
-        frequency: "weekly",
-        day_of_week: "monday",
-        send_time: "09:00",
-        recipient_ids: [],
-        last_sent_at: null,
-      },
-    };
+    db.marketing_hub = createEmptyMarketingHubData();
+  } else if (!db.marketing_hub.cleared_demo_v2) {
+    // One-time cleanup: empty all legacy seeded/demo data in Marketing Hub
+    const prevPulse = db.marketing_hub.pulse_settings;
+    db.marketing_hub = createEmptyMarketingHubData(db.marketing_hub.brands);
+    if (prevPulse && typeof prevPulse === "object") {
+      db.marketing_hub.pulse_settings = {
+        ...db.marketing_hub.pulse_settings,
+        ...prevPulse,
+      };
+    }
   }
   const mh = db.marketing_hub;
   if (!Array.isArray(mh.brands)) mh.brands = ["ASLI RI Korporat", "ASLI e-KYC", "ASLI Space"];
@@ -1274,7 +226,7 @@ export function ensureMarketingHubData(db: any) {
   if (!Array.isArray(mh.brand_assets)) mh.brand_assets = [];
   if (!mh.pulse_settings || typeof mh.pulse_settings !== "object") {
     mh.pulse_settings = {
-      enabled: true,
+      enabled: false,
       frequency: "weekly",
       day_of_week: "monday",
       send_time: "09:00",
@@ -1286,6 +238,9 @@ export function ensureMarketingHubData(db: any) {
 }
 
 function buildTrendSeries(range: string, totalSpend: number, totalLeads: number, totalRevenue: number) {
+  if (totalSpend <= 0 && totalLeads <= 0 && totalRevenue <= 0) {
+    return [];
+  }
   const safeRange = ["7d", "4w", "3m", "1y"].includes(range) ? range : "4w";
   const today = new Date();
   const points: Array<{ label: string; spend: number; leads: number; revenue: number; clicks: number }> = [];
@@ -1299,7 +254,7 @@ function buildTrendSeries(range: string, totalSpend: number, totalLeads: number,
       const dt = new Date(today.getTime() - i * 86400000);
       const w = weights[6 - i] / sumW;
       const sp = Math.round(totalSpend * scale * w);
-      const ld = Math.max(1, Math.round(totalLeads * scale * w * (0.94 + ((6 - i) % 3) * 0.05)));
+      const ld = totalLeads > 0 ? Math.max(0, Math.round(totalLeads * scale * w * (0.94 + ((6 - i) % 3) * 0.05))) : 0;
       const rv = Math.round(totalRevenue * scale * w * (0.92 + ((6 - i) % 4) * 0.06));
       points.push({
         label: `${dayNames[dt.getDay()]} ${dt.getDate()}`,
@@ -1322,7 +277,7 @@ function buildTrendSeries(range: string, totalSpend: number, totalLeads: number,
       points.push({
         label: `${dt.getDate()} ${monthNames[dt.getMonth()]}`,
         spend: Math.round(totalSpend * w),
-        leads: Math.max(1, Math.round(totalLeads * w * (0.95 + ((7 - i) % 3) * 0.04))),
+        leads: totalLeads > 0 ? Math.max(0, Math.round(totalLeads * w * (0.95 + ((7 - i) % 3) * 0.04))) : 0,
         revenue: Math.round(totalRevenue * w * (0.9 + ((7 - i) % 4) * 0.06)),
         clicks: Math.round(totalLeads * w * 56),
       });
@@ -1339,7 +294,7 @@ function buildTrendSeries(range: string, totalSpend: number, totalLeads: number,
       points.push({
         label: `M${12 - i}`,
         spend: Math.round(totalSpend * scale * w),
-        leads: Math.max(1, Math.round(totalLeads * scale * w)),
+        leads: totalLeads > 0 ? Math.max(0, Math.round(totalLeads * scale * w)) : 0,
         revenue: Math.round(totalRevenue * scale * w * (0.94 + ((11 - i) % 3) * 0.05)),
         clicks: Math.round(totalLeads * scale * w * 58),
       });
@@ -1359,7 +314,7 @@ function buildTrendSeries(range: string, totalSpend: number, totalLeads: number,
     points.push({
       label: monthLabels[mIdx],
       spend: Math.round(totalSpend * scale * w),
-      leads: Math.max(1, Math.round(totalLeads * scale * w)),
+      leads: totalLeads > 0 ? Math.max(0, Math.round(totalLeads * scale * w)) : 0,
       revenue: Math.round(totalRevenue * scale * w * (0.93 + ((11 - i) % 4) * 0.05)),
       clicks: Math.round(totalLeads * scale * w * 55),
     });
@@ -1367,9 +322,12 @@ function buildTrendSeries(range: string, totalSpend: number, totalLeads: number,
   return points;
 }
 
-function buildBestTimeHeatmap() {
+function buildBestTimeHeatmap(hasSocialData: boolean) {
   const days = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
   const slots = ["08:00", "11:00", "14:00", "17:00", "19:30", "21:00"];
+  if (!hasSocialData) {
+    return { days, slots, matrix: days.map(() => slots.map(() => 0)) };
+  }
   const matrix = [
     [42, 68, 54, 78, 86, 61],
     [48, 74, 62, 84, 92, 66],
@@ -1472,52 +430,22 @@ function buildMarketingOverview(db: any, range: string, brandFilter: string) {
   const broadcasts = mh.broadcasts.filter(matchesBrand);
   const assets = mh.brand_assets.filter(matchesBrand);
 
-  // Merge live workspace Instagram tracker accounts if any exist
-  const wsIgAccounts = Array.isArray(db.workspace?.instagram_accounts)
-    ? db.workspace.instagram_accounts
-    : [];
-  const mergedSocialAccounts = [...mh.social_accounts];
-  for (const wsIg of wsIgAccounts) {
-    const rawHandle = str(wsIg?.username || wsIg?.handle || "").replace(/^@/, "");
-    if (!rawHandle) continue;
-    const exists = mergedSocialAccounts.some(
-      (a: any) =>
-        a.platform === "instagram" &&
-        str(a.handle).replace(/^@/, "").toLowerCase() === rawHandle.toLowerCase()
-    );
-    if (!exists) {
-      mergedSocialAccounts.push({
-        id: `msoc_ws_ig_${rawHandle}`,
-        platform: "instagram",
-        handle: `@${rawHandle}`,
-        name: str(wsIg?.name || wsIg?.full_name || `@${rawHandle}`),
-        brand: mh.brands[0] || "ASLI RI Korporat",
-        followers: num(wsIg?.followers_count || wsIg?.followers, 12400),
-        follower_growth_pct: 4.2,
-        reach: num(wsIg?.reach, 64000),
-        impressions: num(wsIg?.impressions, 92000),
-        profile_visits: 3100,
-        website_clicks: 640,
-        engagement_rate: 4.25,
-        saves: 980,
-        shares: 520,
-        posts_this_month: Array.isArray(wsIg?.posts) ? wsIg.posts.length : 8,
-        synced_from_tracker: true,
-        updated_at: nowIso(),
-      });
-    }
-  }
-  const socialAccounts = mergedSocialAccounts.filter(matchesBrand);
+  const socialAccounts = mh.social_accounts.filter(matchesBrand);
 
-  // Live Sales Pipeline Deals Integration
+  // Live Sales Pipeline Deals Integration (attributed only when marketing campaigns or leads exist)
+  const hasMarketingAcquisitionData = ads.length > 0 || leads.length > 0;
   const activeSalesDeals = (Array.isArray(db.sales_deals) ? db.sales_deals : []).filter(
     (d: any) => d && !isSalesDealTrashed(d)
   );
   const wonDeals = activeSalesDeals.filter((d: any) => d.stage === "closed_won");
-  const livePipelineValue = activeSalesDeals
-    .filter((d: any) => d.stage !== "closed_lost")
-    .reduce((sum: number, d: any) => sum + num(d.deal_value), 0);
-  const liveClosedWonValue = wonDeals.reduce((sum: number, d: any) => sum + num(d.deal_value), 0);
+  const livePipelineValue = hasMarketingAcquisitionData
+    ? activeSalesDeals
+        .filter((d: any) => d.stage !== "closed_lost")
+        .reduce((sum: number, d: any) => sum + num(d.deal_value), 0)
+    : 0;
+  const liveClosedWonValue = hasMarketingAcquisitionData
+    ? wonDeals.reduce((sum: number, d: any) => sum + num(d.deal_value), 0)
+    : 0;
 
   // Aggregate Paid Ads KPIs
   const totalSpend = ads.reduce((s: number, a: any) => s + num(a.spent), 0);
@@ -1527,7 +455,9 @@ function buildMarketingOverview(db: any, range: string, brandFilter: string) {
   const totalAdConversions = ads.reduce((s: number, a: any) => s + num(a.conversions), 0);
   const totalAdRevenue = ads.reduce((s: number, a: any) => s + num(a.revenue_attributed), 0);
 
-  const combinedRevenue = totalAdRevenue + Math.round(liveClosedWonValue * 0.45);
+  const combinedRevenue = hasMarketingAcquisitionData
+    ? totalAdRevenue + Math.round(liveClosedWonValue * 0.45)
+    : 0;
   const blendedRoas = totalSpend > 0 ? Number((combinedRevenue / totalSpend).toFixed(2)) : 0;
   const avgCtr = totalImpressions > 0 ? Number(((totalClicks / totalImpressions) * 100).toFixed(2)) : 0;
   const avgCpl = totalAdConversions > 0 ? Math.round(totalSpend / totalAdConversions) : 0;
@@ -1535,12 +465,15 @@ function buildMarketingOverview(db: any, range: string, brandFilter: string) {
   // Social KPIs
   const totalFollowers = socialAccounts.reduce((s: number, a: any) => s + num(a.followers), 0);
   const totalSocialReach = socialAccounts.reduce((s: number, a: any) => s + num(a.reach), 0);
+  const accountsWithEr = socialAccounts.filter(
+    (a: any) => a.engagement_rate !== null && a.engagement_rate !== undefined && Number.isFinite(Number(a.engagement_rate))
+  );
   const avgEr =
-    socialAccounts.length > 0
+    accountsWithEr.length > 0
       ? Number(
           (
-            socialAccounts.reduce((s: number, a: any) => s + num(a.engagement_rate), 0) /
-            socialAccounts.length
+            accountsWithEr.reduce((s: number, a: any) => s + num(a.engagement_rate), 0) /
+            accountsWithEr.length
           ).toFixed(2)
         )
       : 0;
@@ -1555,8 +488,10 @@ function buildMarketingOverview(db: any, range: string, brandFilter: string) {
   const qualifiedLeads = leads.filter((l: any) => l.quality === "qualified").length;
   const pushedToSalesCount = leads.filter((l: any) => Boolean(l.linked_deal_id)).length;
   const totalMql = totalAdConversions + leads.length;
-  const totalSql = Math.max(activeSalesDeals.length, qualifiedLeads + pushedToSalesCount);
-  const totalWonCount = wonDeals.length;
+  const totalSql = hasMarketingAcquisitionData
+    ? Math.max(pushedToSalesCount, qualifiedLeads)
+    : 0;
+  const totalWonCount = hasMarketingAcquisitionData ? wonDeals.length : 0;
 
   const funnel = [
     {
@@ -1757,7 +692,7 @@ function buildMarketingOverview(db: any, range: string, brandFilter: string) {
       combined_revenue: combinedRevenue,
       live_pipeline_value: livePipelineValue,
       live_closed_won_value: liveClosedWonValue,
-      live_deals_count: activeSalesDeals.length,
+      live_deals_count: hasMarketingAcquisitionData ? activeSalesDeals.length : 0,
       blended_roas: blendedRoas,
       total_leads: totalMql,
       qualified_leads: qualifiedLeads,
@@ -1786,7 +721,7 @@ function buildMarketingOverview(db: any, range: string, brandFilter: string) {
     social_posts: socialPosts,
     pillar_stats: pillarStats,
     format_stats: formatStats,
-    best_time_heatmap: buildBestTimeHeatmap(),
+    best_time_heatmap: buildBestTimeHeatmap(socialPosts.length > 0 || socialAccounts.length > 0),
     competitors: mh.competitors,
     content_items: contentItems,
     master_campaigns: masterCampaigns,
@@ -1799,14 +734,100 @@ function buildMarketingOverview(db: any, range: string, brandFilter: string) {
     ga4_pages: mh.ga4_pages,
     budget_items: budgets,
     subscriptions: mh.subscriptions,
-    brand_assets: [...assets, ...driveAssets],
+    brand_assets: assets,
     pulse_settings: mh.pulse_settings,
     workspace_users: workspaceUsers,
   };
 }
 
+const marketingOverviewMemo = new WeakMap<
+  object,
+  Map<string, { fingerprint: string; at: number; payload: any }>
+>();
+const marketingMutationVer = new WeakMap<object, number>();
+
+function bumpMarketingCache(db: any) {
+  if (!db || typeof db !== "object") return;
+  marketingMutationVer.set(db, (marketingMutationVer.get(db) || 0) + 1);
+  marketingOverviewMemo.delete(db);
+}
+
+function getMarketingOverviewFingerprint(db: any, range: string, brand: string): string {
+  const mhVer = marketingMutationVer.get(db) || 0;
+  const deals = Array.isArray(db?.sales_deals) ? db.sales_deals : [];
+  const latestDeal = deals.length > 0 ? String(deals[0]?.updated_at || deals[0]?.created_at || "") : "";
+  const usersLen = Array.isArray(db?.users) ? db.users.length : 0;
+  const driveLen = Array.isArray(db?.drive_shortcuts) ? db.drive_shortcuts.length : 0;
+  const igLen = Array.isArray(db?.workspace?.instagram_accounts) ? db.workspace.instagram_accounts.length : 0;
+  return `${mhVer}|${range}|${brand}|${deals.length}|${latestDeal}|${usersLen}|${driveLen}|${igLen}`;
+}
+
+export async function evaluateDailySocialAccountSync(deps: {
+  db: any;
+  saveDbToFile: (immediate?: boolean) => void;
+  broadcast: (payload: any, targetUserIds?: string[]) => void;
+}): Promise<{ synced: number; failed: number }> {
+  const { db, saveDbToFile, broadcast } = deps;
+  if (!db || typeof db !== "object") return { synced: 0, failed: 0 };
+  if (dailySyncRunningDbs.has(db)) return { synced: 0, failed: 0 };
+
+  const nowMs = Date.now();
+  const lastCheck = dailySyncLastCheckAt.get(db) || 0;
+  if (nowMs - lastCheck < DAILY_SYNC_CHECK_COOLDOWN_MS) {
+    return { synced: 0, failed: 0 };
+  }
+  dailySyncLastCheckAt.set(db, nowMs);
+
+  const mh = ensureMarketingHubData(db);
+  const dueAccounts = (mh.social_accounts || []).filter((acc: any) => {
+    if (!acc || acc.auto_sync_daily === false || !acc.handle) return false;
+    const lastMs = acc.last_synced_at ? Date.parse(acc.last_synced_at) : 0;
+    return !Number.isFinite(lastMs) || lastMs <= 0 || nowMs - lastMs >= DAILY_SYNC_INTERVAL_MS;
+  });
+
+  if (dueAccounts.length === 0) return { synced: 0, failed: 0 };
+
+  dailySyncRunningDbs.add(db);
+  let synced = 0;
+  let failed = 0;
+  try {
+    for (const acc of dueAccounts.slice(0, 10)) {
+      try {
+        const lookup = await lookupPublicSocialProfile(acc.platform, acc.handle);
+        applyLookupResultToAccount(acc, lookup);
+        synced += 1;
+      } catch {
+        acc.sync_status = "error";
+        acc.sync_note = "Sinkronisasi harian otomatis gagal sementara. Akan dicoba kembali.";
+        acc.last_synced_at = nowIso();
+        failed += 1;
+      }
+    }
+    if (synced > 0 || failed > 0) {
+      bumpMarketingCache(db);
+      saveDbToFile(false);
+      broadcast({ type: "marketing:changed" });
+    }
+  } finally {
+    dailySyncRunningDbs.delete(db);
+  }
+  return { synced, failed };
+}
+
 export function registerMarketingHubRoutes(app: Express, deps: MarketingHubDeps) {
-  const { db, getReqUser, saveDbToFile, broadcast, createNotification, ensureDirectDmConversation } = deps;
+  const {
+    db,
+    getReqUser,
+    saveDbToFile: rawSaveDbToFile,
+    broadcast,
+    createNotification,
+    ensureDirectDmConversation,
+  } = deps;
+
+  const saveDbToFile = (immediate?: boolean) => {
+    bumpMarketingCache(db);
+    return rawSaveDbToFile(immediate);
+  };
 
   const requireAuth = (req: Request, res: Response) => {
     const user = getReqUser(req);
@@ -1814,20 +835,44 @@ export function registerMarketingHubRoutes(app: Express, deps: MarketingHubDeps)
       res.status(401).json({ detail: "Unauthorized" });
       return null;
     }
-    if (user.role !== "super_admin") {
-      res.status(403).json({ detail: "Fitur Marketing Hub saat ini hanya tersedia untuk Super Admin." });
+    if (db.workspace?.marketing_enabled === false) {
+      res.status(403).json({ detail: "Modul Marketing Hub sedang dinonaktifkan di workspace ini." });
+      return null;
+    }
+    const allowed = user.role === "super_admin" || user.can_access_marketing === true;
+    if (!allowed) {
+      res.status(403).json({
+        detail: "Fitur Marketing Hub khusus anggota yang diberi izin akses oleh Super Admin / Workspace Admin.",
+      });
       return null;
     }
     return user;
   };
 
-  // GET Overview + All Collections
+  // GET Overview + All Collections (memoized per room + range + brand)
   app.get("/api/marketing/overview", (req: Request, res: Response) => {
     const user = requireAuth(req, res);
     if (!user) return;
+    // Non-blocking daily auto-sync trigger for accounts older than 24h
+    void evaluateDailySocialAccountSync({ db, saveDbToFile, broadcast }).catch(() => {});
+
     const range = str(req.query.range, "4w");
     const brand = str(req.query.brand, "all");
-    res.json(buildMarketingOverview(db, range, brand));
+    const cacheKey = `${range}::${brand}`;
+    const fingerprint = getMarketingOverviewFingerprint(db, range, brand);
+    const now = Date.now();
+    let roomMap = marketingOverviewMemo.get(db);
+    const cached = roomMap?.get(cacheKey);
+    if (cached && cached.fingerprint === fingerprint && now - cached.at < 15000) {
+      return res.json(cached.payload);
+    }
+    const payload = buildMarketingOverview(db, range, brand);
+    if (!roomMap) {
+      roomMap = new Map();
+      marketingOverviewMemo.set(db, roomMap);
+    }
+    roomMap.set(cacheKey, { fingerprint, at: now, payload });
+    res.json(payload);
   });
 
   // --- PAID ADS CAMPAIGNS CRUD ---
@@ -1949,36 +994,373 @@ export function registerMarketingHubRoutes(app: Express, deps: MarketingHubDeps)
   });
 
   // --- SOCIAL ACCOUNTS, POSTS & COMPETITORS ---
+  app.post("/api/marketing/social/accounts/lookup", async (req: Request, res: Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mh = ensureMarketingHubData(db);
+    const b = req.body || {};
+    const rawHandle = str(b.url || b.handle, "", 300);
+    if (!rawHandle) {
+      return res.status(400).json({ detail: "Tautan profil media sosial wajib diisi." });
+    }
+    const detectedPlatform = detectPlatformFromUrl(rawHandle);
+    const hasExplicitPlatform = Boolean(b.platform && str(b.platform));
+    if (!detectedPlatform && !hasExplicitPlatform) {
+      return res.status(400).json({
+        detail:
+          "Tautan tidak dikenali. Tempelkan tautan profil resmi dari Instagram, TikTok, YouTube, LinkedIn, atau Facebook Page.",
+      });
+    }
+    const platform = detectedPlatform || normalizeSocialPlatform(b.platform);
+    const sanitized = sanitizeHandleAndBuildUrl(platform, rawHandle);
+    if (!sanitized) {
+      return res.status(400).json({
+        detail:
+          "Format tautan profil tidak valid. Contoh: https://instagram.com/namaakun atau https://tiktok.com/@namaakun.",
+      });
+    }
+    try {
+      const result = await lookupPublicSocialProfile(platform, rawHandle);
+      const detectedBrand = classifyBrandFromProfile(
+        mh.brands || [],
+        result.slug,
+        result.name,
+        result.bio
+      );
+      return res.json({ ...result, detected_brand: detectedBrand });
+    } catch (err: any) {
+      return res.status(400).json({
+        detail: err?.message || "Gagal mengambil profil publik akun.",
+      });
+    }
+  });
+
+  app.post("/api/marketing/social/accounts/sync-all", async (req: Request, res: Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mh = ensureMarketingHubData(db);
+    const targets = (mh.social_accounts || []).slice(0, 30);
+    let syncedCount = 0;
+    let failedCount = 0;
+
+    // Concurrency limit of 2 to stay polite & fast
+    for (let i = 0; i < targets.length; i += 2) {
+      const batch = targets.slice(i, i + 2);
+      await Promise.all(
+        batch.map(async (acc: any) => {
+          try {
+            const lookup = await lookupPublicSocialProfile(acc.platform, acc.handle);
+            applyLookupResultToAccount(acc, lookup);
+            syncedCount += 1;
+          } catch {
+            acc.sync_status = "error";
+            acc.sync_note = "Gagal memperbarui data publik saat sinkronisasi.";
+            acc.last_synced_at = nowIso();
+            failedCount += 1;
+          }
+        })
+      );
+    }
+
+    saveDbToFile(false);
+    broadcast({ type: "marketing:changed" });
+    return res.json({
+      ok: true,
+      synced_count: syncedCount,
+      failed_count: failedCount,
+      accounts: mh.social_accounts,
+    });
+  });
+
   app.post("/api/marketing/social/accounts", (req: Request, res: Response) => {
     const user = requireAuth(req, res);
     if (!user) return;
     const mh = ensureMarketingHubData(db);
     const b = req.body || {};
-    const handle = str(b.handle);
-    if (!handle) return res.status(400).json({ detail: "Handle akun wajib diisi" });
-    const item = {
+    const rawHandle = str(b.url || b.handle, "", 300);
+    if (!rawHandle) return res.status(400).json({ detail: "Tautan profil media sosial wajib diisi." });
+
+    const detectedPlatform = detectPlatformFromUrl(rawHandle) || detectPlatformFromUrl(str(b.profile_url, "", 300));
+    const hasExplicitPlatform = Boolean(b.platform && str(b.platform));
+    if (!detectedPlatform && !hasExplicitPlatform) {
+      return res.status(400).json({
+        detail:
+          "Platform tidak terdeteksi dari tautan. Tempelkan tautan profil resmi Instagram, TikTok, YouTube, LinkedIn, atau Facebook Page.",
+      });
+    }
+    const platform = detectedPlatform || normalizeSocialPlatform(b.platform);
+
+    const sanitized = sanitizeHandleAndBuildUrl(platform, rawHandle);
+    if (!sanitized) {
+      return res.status(400).json({
+        detail: "Format tautan profil tidak valid.",
+      });
+    }
+
+    const exists = mh.social_accounts.find(
+      (a: any) =>
+        normalizeSocialPlatform(a.platform) === platform &&
+        String(a.handle || "").toLowerCase() === sanitized.handle.toLowerCase()
+    );
+    if (exists) {
+      return res.status(409).json({
+        detail: `Akun ${sanitized.handle} di platform tersebut sudah terdaftar di Marketing Hub.`,
+      });
+    }
+
+    const reachVal = nullableNum(b.reach);
+    const impVal = nullableNum(b.impressions);
+    const visitsVal = nullableNum(b.profile_visits);
+    const clicksVal = nullableNum(b.website_clicks);
+    const savesVal = nullableNum(b.saves);
+    const sharesVal = nullableNum(b.shares);
+    const hasPrivateData =
+      reachVal !== null ||
+      impVal !== null ||
+      visitsVal !== null ||
+      clicksVal !== null ||
+      savesVal !== null ||
+      sharesVal !== null;
+
+    const safeSources = Array.isArray(b.data_sources)
+      ? b.data_sources
+          .map((s: any) => ({
+            title: str(s?.title, "Sumber Publik", 100),
+            uri: sanitizeHttpUrl(s?.uri, ""),
+          }))
+          .filter((s: any) => Boolean(s.uri))
+          .slice(0, 5)
+      : [];
+
+    const resolvedName = str(b.name, sanitized.slug, 120);
+    const resolvedBio = str(b.bio, "", 280);
+    const explicitBrand = str(b.brand, "", 120);
+    const autoBrand = classifyBrandFromProfile(mh.brands || [], sanitized.slug, resolvedName, resolvedBio);
+
+    const now = nowIso();
+    const item: any = {
       id: uid("msoc"),
-      platform: str(b.platform, "instagram"),
-      handle: handle.startsWith("@") || b.platform === "linkedin" ? handle : `@${handle}`,
-      name: str(b.name, handle),
-      brand: str(b.brand, mh.brands[0] || "ASLI RI Korporat"),
-      followers: num(b.followers, 0),
+      platform,
+      handle: sanitized.handle,
+      name: resolvedName,
+      brand: explicitBrand || autoBrand || "",
+      profile_url: sanitizeHttpUrl(b.profile_url, sanitized.profileUrl) || sanitized.profileUrl,
+      bio: resolvedBio,
+      followers: nullableNum(b.followers),
+      following: nullableNum(b.following),
+      posts_count: nullableNum(b.posts_count ?? b.posts_this_month),
       follower_growth_pct: num(b.follower_growth_pct, 0),
-      reach: num(b.reach, 0),
-      impressions: num(b.impressions, 0),
-      profile_visits: num(b.profile_visits, 0),
-      website_clicks: num(b.website_clicks, 0),
-      engagement_rate: num(b.engagement_rate, 0),
-      saves: num(b.saves, 0),
-      shares: num(b.shares, 0),
-      posts_this_month: num(b.posts_this_month, 0),
-      updated_at: nowIso(),
+      engagement_rate: nullableNum(b.engagement_rate),
+      reach: reachVal,
+      impressions: impVal,
+      profile_visits: visitsVal,
+      website_clicks: clicksVal,
+      saves: savesVal,
+      shares: sharesVal,
+      posts_this_month: nullableNum(b.posts_this_month),
+      auto_sync_daily: b.auto_sync_daily !== false,
+      last_synced_at: str(b.last_synced_at, now, 60),
+      sync_status: ["ok", "partial", "error"].includes(str(b.sync_status)) ? str(b.sync_status) : "ok",
+      sync_note: str(b.sync_note, "", 280),
+      data_sources: safeSources,
+      private_metrics_updated_at: hasPrivateData ? now : null,
+      private_metrics_source: hasPrivateData ? str(b.private_metrics_source, "manual", 32) : null,
+      history: [],
+      created_at: now,
+      updated_at: now,
     };
+
+    upsertDailySnapshotAndGrowth(item);
     mh.social_accounts.push(item);
     saveDbToFile(false);
     broadcast({ type: "marketing:changed" });
     res.status(201).json(item);
   });
+
+  app.patch("/api/marketing/social/accounts/:id", (req: Request, res: Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mh = ensureMarketingHubData(db);
+    const item = mh.social_accounts.find((x: any) => x.id === req.params.id);
+    if (!item) return res.status(404).json({ detail: "Akun sosial media tidak ditemukan" });
+
+    const b = req.body || {};
+    if (b.platform !== undefined) item.platform = normalizeSocialPlatform(b.platform);
+    if (b.handle !== undefined) {
+      const sanitized = sanitizeHandleAndBuildUrl(normalizeSocialPlatform(item.platform), str(b.handle, "", 200));
+      if (!sanitized) {
+        return res.status(400).json({ detail: "Format username/handle tidak valid." });
+      }
+      item.handle = sanitized.handle;
+      item.profile_url = sanitized.profileUrl;
+    }
+    if (b.name !== undefined) item.name = str(b.name, item.name, 120);
+    if (b.brand !== undefined) item.brand = str(b.brand, item.brand, 120);
+    if (b.bio !== undefined) item.bio = str(b.bio, "", 280);
+    if (b.auto_sync_daily !== undefined) item.auto_sync_daily = Boolean(b.auto_sync_daily);
+
+    if (b.followers !== undefined) item.followers = nullableNum(b.followers);
+    if (b.following !== undefined) item.following = nullableNum(b.following);
+    if (b.posts_count !== undefined) item.posts_count = nullableNum(b.posts_count);
+    if (b.engagement_rate !== undefined) item.engagement_rate = nullableNum(b.engagement_rate);
+    if (b.follower_growth_pct !== undefined) item.follower_growth_pct = num(b.follower_growth_pct, 0);
+
+    let privateUpdated = false;
+    for (const key of ["reach", "impressions", "profile_visits", "website_clicks", "saves", "shares"]) {
+      if (b[key] !== undefined) {
+        item[key] = nullableNum(b[key]);
+        privateUpdated = true;
+      }
+    }
+    if (privateUpdated) {
+      item.private_metrics_updated_at = nowIso();
+      item.private_metrics_source = ["csv", "screenshot", "manual"].includes(str(b.private_metrics_source))
+        ? str(b.private_metrics_source)
+        : "manual";
+    }
+
+    // Optional post rows imported from CSV Insights
+    let importedPostsCount = 0;
+    if (Array.isArray(b.import_posts) && b.import_posts.length > 0) {
+      for (const rawPost of b.import_posts.slice(0, 20)) {
+        const title = str(rawPost?.title, "", 160);
+        if (!title) continue;
+        const pReach = num(rawPost?.reach, 0);
+        const pLikes = num(rawPost?.likes, 0);
+        const pComments = num(rawPost?.comments, 0);
+        const pSaves = num(rawPost?.saves, 0);
+        const pShares = num(rawPost?.shares, 0);
+        const computedEr =
+          pReach > 0
+            ? Number((((pLikes + pComments + pSaves + pShares) / pReach) * 100).toFixed(2))
+            : 0;
+        mh.social_posts.unshift({
+          id: uid("mpost"),
+          platform: item.platform,
+          handle: item.handle,
+          brand: item.brand,
+          title,
+          format: str(rawPost?.format, "reels", 32),
+          pillar: str(rawPost?.pillar, "Edukasi", 60),
+          reach: pReach,
+          impressions: num(rawPost?.impressions, pReach),
+          likes: pLikes,
+          comments: pComments,
+          saves: pSaves,
+          shares: pShares,
+          clicks: num(rawPost?.clicks, 0),
+          er_pct: rawPost?.er_pct !== undefined && rawPost?.er_pct !== "" ? num(rawPost.er_pct) : computedEr,
+          published_at: str(rawPost?.published_at, todayYmd(), 20),
+          url: "",
+          insight: "Diimpor dari CSV Insights",
+        });
+        importedPostsCount += 1;
+      }
+    }
+
+    item.updated_at = nowIso();
+    upsertDailySnapshotAndGrowth(item);
+    saveDbToFile(false);
+    broadcast({ type: "marketing:changed" });
+    res.json({ account: item, imported_posts_count: importedPostsCount });
+  });
+
+  app.delete("/api/marketing/social/accounts/:id", (req: Request, res: Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mh = ensureMarketingHubData(db);
+    mh.social_accounts = mh.social_accounts.filter((x: any) => x.id !== req.params.id);
+    saveDbToFile(false);
+    broadcast({ type: "marketing:changed" });
+    res.json({ ok: true });
+  });
+
+  app.post("/api/marketing/social/accounts/:id/sync", async (req: Request, res: Response) => {
+    const user = requireAuth(req, res);
+    if (!user) return;
+    const mh = ensureMarketingHubData(db);
+    const acc = mh.social_accounts.find((x: any) => x.id === req.params.id);
+    if (!acc) return res.status(404).json({ detail: "Akun sosial media tidak ditemukan" });
+
+    try {
+      const lookup = await lookupPublicSocialProfile(acc.platform, acc.handle);
+      applyLookupResultToAccount(acc, lookup);
+      saveDbToFile(false);
+      broadcast({ type: "marketing:changed" });
+      return res.json({ account: acc, lookup });
+    } catch (err: any) {
+      acc.sync_status = "error";
+      acc.sync_note = err?.message || "Gagal memperbarui data publik akun.";
+      acc.last_synced_at = nowIso();
+      saveDbToFile(false);
+      return res.status(500).json({ detail: acc.sync_note });
+    }
+  });
+
+  app.post(
+    "/api/marketing/social/accounts/:id/extract-insight",
+    (req: Request, res: Response, next) => {
+      insightUpload.single("file")(req, res, (err: any) => {
+        if (err) {
+          if (err.code === "LIMIT_FILE_SIZE") {
+            return res.status(400).json({ detail: "Ukuran file maksimal 8 MB." });
+          }
+          return res.status(400).json({ detail: "Gagal memproses file unggahan." });
+        }
+        next();
+      });
+    },
+    async (req: Request, res: Response) => {
+      const user = requireAuth(req, res);
+      if (!user) return;
+      const mh = ensureMarketingHubData(db);
+      const acc = mh.social_accounts.find((x: any) => x.id === req.params.id);
+      if (!acc) return res.status(404).json({ detail: "Akun sosial media tidak ditemukan" });
+
+      const file = (req as any).file as Express.Multer.File | undefined;
+      if (!file || !file.buffer || file.buffer.length === 0) {
+        return res.status(400).json({ detail: "Silakan pilih file CSV atau screenshot Insights terlebih dahulu." });
+      }
+
+      const originalName = String(file.originalname || "").toLowerCase();
+      const mime = String(file.mimetype || "").toLowerCase();
+      const isCsv =
+        originalName.endsWith(".csv") ||
+        mime === "text/csv" ||
+        mime === "application/csv" ||
+        mime === "application/vnd.ms-excel" ||
+        (mime === "text/plain" && originalName.endsWith(".csv"));
+
+      const isImage =
+        mime === "image/png" || mime === "image/jpeg" || mime === "image/webp";
+
+      if (!isCsv && !isImage) {
+        return res.status(400).json({
+          detail: "Format file tidak didukung. Unggah file .csv atau gambar screenshot (.png, .jpg, .webp).",
+        });
+      }
+
+      try {
+        if (isCsv) {
+          const csvText = file.buffer.toString("utf8");
+          const extracted = extractInsightsFromCsv(csvText, acc.platform);
+          return res.json(extracted);
+        }
+
+        if (!isValidImageBuffer(file.buffer, mime)) {
+          return res.status(400).json({
+            detail: "Isi file gambar tidak valid atau rusak. Pastikan mengunggah PNG, JPG, atau WebP asli.",
+          });
+        }
+        const extracted = await extractInsightsFromScreenshot(file.buffer, mime, acc.platform);
+        return res.json(extracted);
+      } catch (err: any) {
+        return res.status(400).json({
+          detail: err?.message || "Gagal mengekstrak metrik dari file yang diunggah.",
+        });
+      }
+    }
+  );
 
   app.post("/api/marketing/social/posts", (req: Request, res: Response) => {
     const user = requireAuth(req, res);
@@ -2412,8 +1794,10 @@ export function registerMarketingHubRoutes(app: Express, deps: MarketingHubDeps)
     const dealId = uid("sdeal_mkt");
     const ownerId = resolveValidHumanUserId(db, req.body?.sales_owner_id, String(user.user_id), deps.isHumanWorkspaceUser);
 
+    const targetPipelineId = String(req.body?.pipeline_id || "default").trim() || "default";
     const newDeal = {
       id: dealId,
+      pipeline_id: targetPipelineId,
       company_name: lead.company_name,
       industry: "Enterprise / Digital",
       product_interest: lead.brand || "ASLI RI Solution",

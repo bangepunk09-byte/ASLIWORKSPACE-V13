@@ -27,10 +27,10 @@ import {
 
 const TASK_STATUS_BADGE = {
   todo: { label: "To Do", cls: "border-brand/25 bg-brand/10 text-brand" },
-  in_progress: { label: "In Progress", cls: "border-sky-300 bg-sky-50 text-sky-700" },
-  in_review: { label: "In Review", cls: "border-amber-300 bg-amber-50 text-amber-700" },
-  signing: { label: "Signing", cls: "border-violet-300 bg-violet-50 text-violet-700" },
-  done: { label: "Selesai", cls: "border-emerald-300 bg-emerald-50 text-emerald-700" },
+  in_progress: { label: "In Progress", cls: "border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300" },
+  in_review: { label: "In Review", cls: "border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-800/70 dark:bg-amber-950/55 dark:text-amber-300" },
+  signing: { label: "Signing", cls: "border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-800/70 dark:bg-violet-950/55 dark:text-violet-300" },
+  done: { label: "Selesai", cls: "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300" },
 };
 
 function formatTrashedDateTime(iso) {
@@ -51,6 +51,7 @@ export default function SalesTrashModal({
   open,
   onClose,
   me,
+  pipelineId = null,
   refreshNonce = 0,
   onTrashCountChange,
   onRestored,
@@ -72,7 +73,9 @@ export default function SalesTrashModal({
     if (!silent) setLoading(true);
     try {
       invalidateApiGetCache("/sales/trash");
-      const { data } = await api.get("/sales/trash");
+      const { data } = await api.get("/sales/trash", {
+        params: pipelineId ? { pipeline_id: pipelineId } : undefined,
+      });
       if (seq !== requestSeqRef.current) return;
       const nextItems = Array.isArray(data?.items) ? data.items : [];
       setItems(nextItems);
@@ -87,7 +90,7 @@ export default function SalesTrashModal({
         setLoading(false);
       }
     }
-  }, [t]);
+  }, [t, pipelineId]);
 
   useEffect(() => {
     if (!open) {
@@ -114,7 +117,7 @@ export default function SalesTrashModal({
       const { data } = await api.post(`/sales/trash/${item.id}/restore`);
       invalidateApiGetCache("/sales");
       invalidateApiGetCache("/tasks");
-      clearCachedSalesOverview(me?.user_id);
+      clearCachedSalesOverview(me?.user_id, pipelineId || "default");
 
       const nextItems = items.filter((x) => x.id !== item.id);
       setItems(nextItems);
@@ -145,7 +148,7 @@ export default function SalesTrashModal({
         const { data } = await api.delete(`/sales/trash/${target.id}`);
         invalidateApiGetCache("/sales");
         invalidateApiGetCache("/tasks");
-        clearCachedSalesOverview(me?.user_id);
+        clearCachedSalesOverview(me?.user_id, pipelineId || "default");
 
         const nextItems = items.filter((x) => x.id !== target.id);
         setItems(nextItems);
@@ -174,10 +177,12 @@ export default function SalesTrashModal({
     if (confirmState.mode === "empty") {
       setBusyActionKey("empty_all");
       try {
-        const { data } = await api.delete("/sales/trash");
+        const { data } = await api.delete("/sales/trash", {
+          params: pipelineId ? { pipeline_id: pipelineId } : undefined,
+        });
         invalidateApiGetCache("/sales");
         invalidateApiGetCache("/tasks");
-        clearCachedSalesOverview(me?.user_id);
+        clearCachedSalesOverview(me?.user_id, pipelineId || "default");
 
         setConfirmState(null);
         await loadTrash({ silent: true });
@@ -206,7 +211,7 @@ export default function SalesTrashModal({
             <div className="flex flex-wrap items-start justify-between gap-3 pr-9">
               <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-400">
                     <Trash2 className="h-4 w-4" />
                   </span>
                   <DialogTitle className="text-base font-extrabold text-ink">
@@ -226,7 +231,7 @@ export default function SalesTrashModal({
                   type="button"
                   disabled={Boolean(busyActionKey)}
                   onClick={() => setConfirmState({ mode: "empty", items: deletableItems })}
-                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300 dark:hover:bg-rose-900/60 disabled:opacity-50 cursor-pointer"
                 >
                   <Trash2 className="h-3.5 w-3.5 shrink-0" />
                   <span>{t("sales_trash_btn_empty", "Kosongkan Trash")}</span>
@@ -293,7 +298,7 @@ export default function SalesTrashModal({
                             type="button"
                             disabled={Boolean(busyActionKey)}
                             onClick={() => handleRestore(item)}
-                            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100 disabled:opacity-50 cursor-pointer"
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-bold text-emerald-700 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/55 dark:text-emerald-300 dark:hover:bg-emerald-900/60 disabled:opacity-50 cursor-pointer"
                           >
                             {isRestoring ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -308,7 +313,7 @@ export default function SalesTrashModal({
                             type="button"
                             disabled={Boolean(busyActionKey)}
                             onClick={() => setConfirmState({ mode: "single", item })}
-                            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 cursor-pointer"
+                            className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-bold text-rose-700 transition hover:bg-rose-100 dark:border-rose-800/70 dark:bg-rose-950/55 dark:text-rose-300 dark:hover:bg-rose-900/60 disabled:opacity-50 cursor-pointer"
                           >
                             {isDeletingPerm ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -387,7 +392,7 @@ export default function SalesTrashModal({
 
           <div className="flex shrink-0 items-center justify-between gap-3 border-t border-border bg-[var(--c-surface)] px-5 py-3">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-sub">
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
               {t("sales_trash_footer_note", "Memulihkan deal akan langsung mengembalikan seluruh tugas paketnya ke board aktif.")}
             </span>
             <button
@@ -407,9 +412,9 @@ export default function SalesTrashModal({
         onOpenChange={(nextOpen) => !nextOpen && !busyActionKey && setConfirmState(null)}
       >
         <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
-          <DialogHeader className="border-b border-border bg-rose-50 px-5 py-4 text-left">
+          <DialogHeader className="border-b border-border bg-rose-50 dark:bg-rose-950/40 px-5 py-4 text-left">
             <div className="flex items-center gap-2 pr-6">
-              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700">
+              <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700 dark:border-rose-800/70 dark:bg-rose-900/60 dark:text-rose-300">
                 <AlertTriangle className="h-4 w-4" />
               </span>
               <DialogTitle className="text-sm font-extrabold text-ink">

@@ -11,7 +11,7 @@ export const DEFAULTS = {
     accentHover: "#F04456",
     accent2: "#6C8CFF",
     chatBubbleMine: "#0B7F52",
-    chatBubbleOther: "#ECFDF5",
+    chatBubbleOther: "#FFFFFF",
   },
   dark: {
     bg: "#101522",
@@ -33,7 +33,7 @@ const SOFT = {
   dark: { red: "#3A2230", blue: "#1E2F4A", purple: "#2C2546", green: "#1B3A2E", yellow: "#3A3420" },
 };
 export const CHAT_BUBBLE_PRESETS = [
-  { id: "emerald", name: "Emerald Mint", mine: "#0B7F52", otherLight: "#ECFDF5", otherDark: "#132E25" },
+  { id: "emerald", name: "Emerald Mint", isDefault: true, mine: "#0B7F52", otherLight: "#FFFFFF", otherDark: "#132E25" },
   { id: "coral", name: "Coral Brand", mine: "#FF5364", otherLight: "#FFFFFF", otherDark: "#171E2E" },
   { id: "rose_tint", name: "Soft Rose", mine: "#FF5364", otherLight: "#FFF0F2", otherDark: "#2A1822" },
   { id: "ocean", name: "Ocean Blue", mine: "#2563EB", otherLight: "#EFF6FF", otherDark: "#172544" },
@@ -150,7 +150,7 @@ export function applyTheme(t) {
   Object.entries(SOFT[t.mode]).forEach(([k, v]) => root.style.setProperty(`--s-${k}`, v));
 
   const mineBg = t.tokens.chatBubbleMine || DEFAULTS[t.mode]?.chatBubbleMine || "#0B7F52";
-  const otherBg = t.tokens.chatBubbleOther || DEFAULTS[t.mode]?.chatBubbleOther || (t.mode === "dark" ? "#132E25" : "#ECFDF5");
+  const otherBg = t.tokens.chatBubbleOther || DEFAULTS[t.mode]?.chatBubbleOther || (t.mode === "dark" ? "#132E25" : "#FFFFFF");
   const mineText = getReadableTextColor(mineBg, "#FFFFFF");
   const otherText = getReadableTextColor(otherBg, t.mode === "dark" ? "#F4F6FC" : "#20283B");
   const otherLink = getReadableBubbleLinkColor(otherBg, mineBg, otherText);

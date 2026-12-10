@@ -5,13 +5,13 @@ import {
   Pause,
   Play,
   Plus,
-  Search,
   Trash2,
   Trophy,
   Pencil,
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../../lib/api";
+import { SearchBar } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
@@ -255,15 +255,13 @@ export default function MarketingPaidAdsTab({ data, onRefresh }) {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-sub pointer-events-none" />
-              <input
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari campaign..."
-                className="h-9 w-44 sm:w-52 rounded-full border border-border bg-surface2 pl-8 pr-3 text-xs text-ink outline-none focus:border-brand"
-              />
-            </div>
+            <SearchBar
+              value={search}
+              onChange={setSearch}
+              variant="subtle"
+              placeholder="Cari campaign..."
+              className="w-44 sm:w-52 rounded-full px-3.5"
+            />
             <AppSelect
               value={channelFilter}
               onValueChange={setChannelFilter}

@@ -13,7 +13,7 @@ import {
   FileText,
   Users,
   CalendarClock,
-  MessageSquare,
+  MessageCircle,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "sonner";
@@ -105,6 +105,7 @@ export default function SalesReminderSettingsModal({
   reportPreview = null,
   metrics = null,
   deals = [],
+  pipelineId = "default",
   onClose,
   onSaved,
   onRunRemindersNow,
@@ -193,7 +194,7 @@ export default function SalesReminderSettingsModal({
         ...(rawSched.include_sections || {}),
       },
     });
-  }, [open, initialTab, settings, leaderUsers]);
+  }, [open, initialTab, pipelineId, settings, leaderUsers]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -251,6 +252,7 @@ export default function SalesReminderSettingsModal({
     setSendingReport(true);
     try {
       const { data } = await api.post("/sales/reports/send", {
+        pipeline_id: pipelineId || "default",
         recipient_ids: reportSchedule.recipient_ids,
         include_sections: reportSchedule.include_sections,
         custom_note: reportSchedule.custom_note,
@@ -305,6 +307,7 @@ export default function SalesReminderSettingsModal({
     setSaving(true);
     try {
       const payload = {
+        pipeline_id: pipelineId || "default",
         lead_no_reply_days: parseDayList(leadDaysInput, [2, 5, 10]),
         lead_auto_nurture_day: Math.max(3, Number(leadAutoNurtureDay || 10)),
         proposal_followup_days: parseDayList(proposalDaysInput, [3, 7]),
@@ -450,9 +453,9 @@ export default function SalesReminderSettingsModal({
                         onClose?.();
                         navigate("/messages");
                       }}
-                      className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-center rounded-xl border border-brand/30 bg-white px-3 text-[11px] font-bold text-brand shadow-2xs transition hover:bg-brand/10"
+                      className="inline-flex h-8 shrink-0 items-center gap-1.5 self-start sm:self-center rounded-xl border border-brand/30 bg-surface px-3 text-[11px] font-bold text-brand shadow-2xs transition hover:bg-brand/10 dark:bg-surface2 cursor-pointer"
                     >
-                      <MessageSquare className="h-3.5 w-3.5" />
+                      <MessageCircle className="h-3.5 w-3.5" />
                       {tr("sales_rem_btn_open_assistant", "Buka Chat Asli Assistant")}
                     </button>
                   </div>
@@ -539,7 +542,7 @@ export default function SalesReminderSettingsModal({
                           </div>
                         </div>
                         {isLeader && (
-                          <span className="shrink-0 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
+                          <span className="shrink-0 rounded-md border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-800 dark:border-amber-800/70 dark:bg-amber-950/55 dark:text-amber-300">
                             {tr("sales_rem_leader_badge", "Pimpinan")}
                           </span>
                         )}
@@ -552,7 +555,7 @@ export default function SalesReminderSettingsModal({
               {/* 2. Isi Konten Report & Catatan Pengantar */}
               <div className="rounded-2xl border border-border bg-surface2/25 p-4 space-y-3">
                 <div className="flex items-center gap-2">
-                  <FileText className="h-4 w-4 text-indigo-600" />
+                  <FileText className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                   <h3 className="text-sm font-bold text-ink">
                     {tr("sales_rem_sec_report_content", "2. Rincian Informasi yang Disertakan dalam Report")}
                   </h3>
@@ -627,7 +630,7 @@ export default function SalesReminderSettingsModal({
               <div className="rounded-2xl border border-border bg-surface2/25 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <CalendarClock className="h-4 w-4 text-emerald-600" />
+                    <CalendarClock className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                     <div>
                       <h3 className="text-sm font-bold text-ink">
                         {tr("sales_rem_sec_auto_schedule", "3. Jadwal Pengiriman Report Otomatis ke Penerima Terpilih")}
@@ -799,7 +802,7 @@ export default function SalesReminderSettingsModal({
               {/* 2. Legal NDA & PKS */}
               <div className="rounded-2xl border border-border bg-surface2/25 p-4">
                 <div className="mb-3 flex items-center gap-2">
-                  <Scale className="h-4 w-4 text-indigo-600" />
+                  <Scale className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
                   <h3 className="text-sm font-bold text-ink">
                     {tr("sales_rem_sec2_title", "2. Pengingat Dokumen Legal")}
                   </h3>
@@ -859,7 +862,7 @@ export default function SalesReminderSettingsModal({
               {/* 3. Invoice & Penagihan */}
               <div className="rounded-2xl border border-border bg-surface2/25 p-4">
                 <div className="mb-3 flex items-center gap-2">
-                  <RupiahReceiptIcon size={16} className="h-4 w-4 text-amber-600" />
+                  <RupiahReceiptIcon size={16} className="h-4 w-4 text-amber-600 dark:text-amber-400" />
                   <h3 className="text-sm font-bold text-ink">
                     {tr("sales_rem_sec3_title", "3. Pengingat Tagihan Invoice")}
                   </h3>
@@ -927,7 +930,7 @@ export default function SalesReminderSettingsModal({
               {/* 4. Siklus Klien Aktif & Cek Ulang Closed Lost */}
               <div className="rounded-2xl border border-border bg-surface2/25 p-4">
                 <div className="mb-3 flex items-center gap-2">
-                  <RefreshCw className="h-4 w-4 text-emerald-600" />
+                  <RefreshCw className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                   <h3 className="text-sm font-bold text-ink">
                     {tr("sales_rem_sec4_title", "4. Siklus Klien Aktif & Sapa Ulang")}
                   </h3>
@@ -995,7 +998,7 @@ export default function SalesReminderSettingsModal({
 
           {tab === "aging" && (
             <div className="space-y-4">
-              <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5 text-xs text-amber-900">
+              <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
                 {tr("sales_rem_aging_notice", "Apabila sebuah deal berada di proses yang sama melebihi batas hari di bawah ini, sistem otomatis menandainya sebagai Deal Tertahan dan mengirimkan pengingat ramah melalui Asli Assistant.")}
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

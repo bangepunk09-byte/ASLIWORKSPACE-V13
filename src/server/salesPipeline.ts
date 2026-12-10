@@ -122,8 +122,176 @@ function buildPackagedTaskPreviews(db: Record<string, any>, deal: any, packagedT
   });
 }
 
-function canViewDealInSales(deal: any, reqUser: any, roleInfo: any): boolean {
+export interface SalesPipelineConfig {
+  id: string;
+  name: string;
+  company_label: string;
+  is_default: boolean;
+  restrict_members: boolean;
+  member_ids: string[];
+  order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export function getDealPipelineId(deal: any): string {
+  const raw = String(deal?.pipeline_id || "").trim();
+  return raw || "default";
+}
+
+function buildDealSalesLink(deal: any): string {
+  const pid = getDealPipelineId(deal);
+  const qs = new URLSearchParams();
+  if (deal?.id) qs.set("deal", String(deal.id));
+  if (pid && pid !== "default") qs.set("pipeline", pid);
+  const q = qs.toString();
+  return q ? `/sales?${q}` : "/sales";
+}
+
+function buildPipelineSalesLink(pipelineId?: string | null): string {
+  const pid = String(pipelineId || "").trim();
+  return pid && pid !== "default" ? `/sales?pipeline=${encodeURIComponent(pid)}` : "/sales";
+}
+
+export function ensureSalesPipelines(db: Record<string, any>): SalesPipelineConfig[] {
+  if (!db.workspace || typeof db.workspace !== "object") db.workspace = {};
+  const nowIso = new Date().toISOString();
+  const raw = Array.isArray(db.workspace.sales_pipelines) ? db.workspace.sales_pipelines : [];
+  const validUserIds = new Set(
+    (Array.isArray(db.users) ? db.users : [])
+      .filter((u: any) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.status !== "deleted")
+      .map((u: any) => String(u.user_id))
+  );
+
+  const normalized: SalesPipelineConfig[] = [];
+  const seenIds = new Set<string>();
+  raw.forEach((p: any, idx: number) => {
+    if (!p || typeof p !== "object") return;
+    const id = String(p.id || "").trim();
+    if (!id || seenIds.has(id)) return;
+    seenIds.add(id);
+    const isDefault = id === "default" || (Boolean(p.is_default) && !normalized.some((x) => x.is_default));
+    const memberIds: string[] = Array.isArray(p.member_ids)
+      ? Array.from(
+          new Set<string>(
+            p.member_ids
+              .map((m: any) => String(m || "").trim())
+              .filter((m: string) => Boolean(m) && (validUserIds.size === 0 || validUserIds.has(m)))
+          )
+        )
+      : [];
+    normalized.push({
+      id: isDefault ? "default" : id,
+      name:
+        String(p.name || (isDefault ? "Sales Pipeline" : "Pipeline Baru")).trim().slice(0, 60) ||
+        "Sales Pipeline",
+      company_label: String(p.company_label || "").trim().slice(0, 80),
+      is_default: isDefault,
+      restrict_members: p.restrict_members !== undefined ? Boolean(p.restrict_members) : !isDefault,
+      member_ids: memberIds,
+      order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx,
+      created_at: String(p.created_at || nowIso),
+      updated_at: String(p.updated_at || nowIso),
+    });
+  });
+
+  if (!normalized.some((p) => p.id === "default" || p.is_default)) {
+    normalized.unshift({
+      id: "default",
+      name: "Sales Pipeline",
+      company_label: "",
+      is_default: true,
+      restrict_members: false,
+      member_ids: [],
+      order: 0,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
+  }
+
+  normalized.sort((a, b) => {
+    if (a.is_default !== b.is_default) return a.is_default ? -1 : 1;
+    return (a.order ?? 0) - (b.order ?? 0);
+  });
+  normalized.forEach((p, idx) => {
+    p.order = idx;
+  });
+
+  db.workspace.sales_pipelines = normalized;
+  return normalized;
+}
+
+export function canUserAccessPipeline(
+  db: Record<string, any> | undefined,
+  user: any,
+  pipelineOrId: any
+): boolean {
+  if (!user?.user_id || user.is_bot || user.role === "assistant" || user.status === "deleted") {
+    return false;
+  }
+  const role = String(user.role || "").toLowerCase();
+  if (role === "super_admin") return true;
+
+  const uid = String(user.user_id);
+  const pipelines = db ? ensureSalesPipelines(db) : [];
+  const target =
+    typeof pipelineOrId === "object" && pipelineOrId !== null
+      ? pipelineOrId
+      : pipelines.find((p) => p.id === String(pipelineOrId || "default")) ||
+        pipelines.find((p) => p.is_default) ||
+        null;
+
+  if (!target) {
+    return user.can_access_sales === true;
+  }
+
+  const explicitMembers = Array.isArray(target.member_ids) ? target.member_ids : [];
+  if (explicitMembers.includes(uid)) {
+    return user.can_access_sales !== false;
+  }
+  if (!target.restrict_members && user.can_access_sales === true) {
+    return true;
+  }
+  return false;
+}
+
+export function getAccessibleSalesPipelines(
+  db: Record<string, any> | undefined,
+  user: any
+): SalesPipelineConfig[] {
+  if (!db) return [];
+  const all = ensureSalesPipelines(db);
+  return all.filter((p) => canUserAccessPipeline(db, user, p));
+}
+
+export function resolveAuthorizedPipelineId(
+  db: Record<string, any>,
+  user: any,
+  requestedPipelineId?: string | null
+): { pipeline: SalesPipelineConfig; pipelineId: string; forbiddenRequested: boolean } {
+  const all = ensureSalesPipelines(db);
+  const accessible = getAccessibleSalesPipelines(db, user);
+  const reqId = String(requestedPipelineId || "").trim();
+  if (reqId) {
+    const reqTarget = all.find((p) => p.id === reqId);
+    if (reqTarget) {
+      const canEnter = accessible.some((p) => p.id === reqTarget.id);
+      if (!canEnter) {
+        const fallback = accessible[0] || all[0];
+        return { pipeline: fallback, pipelineId: fallback.id, forbiddenRequested: true };
+      }
+      return { pipeline: reqTarget, pipelineId: reqTarget.id, forbiddenRequested: false };
+    }
+  }
+  const active = accessible[0] || all[0];
+  return { pipeline: active, pipelineId: active.id, forbiddenRequested: false };
+}
+
+function canViewDealInSales(deal: any, reqUser: any, roleInfo: any, db?: Record<string, any>): boolean {
   if (!deal || !reqUser?.user_id) return false;
+  if (db && !canUserAccessPipeline(db, reqUser, getDealPipelineId(deal))) {
+    return false;
+  }
   if (roleInfo?.canViewAllDeals) return true;
   const uid = reqUser.user_id;
   return Boolean(
@@ -328,10 +496,13 @@ const BOTTLENECK_LABEL_MAP: Record<string, string> = {
   client_internal_approval: "Menunggu Persetujuan Direksi Klien",
 };
 
-function resolveBottleneckLabel(code: string, db?: Record<string, any>): string {
+function resolveBottleneckLabel(code: string, db?: Record<string, any>, pipelineId = "default"): string {
   const cleanCode = String(code || "none").trim() || "none";
   if (BOTTLENECK_LABEL_MAP[cleanCode]) return BOTTLENECK_LABEL_MAP[cleanCode];
-  const customList = Array.isArray(db?.sales_settings?.custom_bottlenecks)
+  const pipeSettings = db ? getSalesSettingsForPipeline(db, pipelineId) : null;
+  const customList = Array.isArray(pipeSettings?.custom_bottlenecks)
+    ? pipeSettings.custom_bottlenecks
+    : Array.isArray(db?.sales_settings?.custom_bottlenecks)
     ? db.sales_settings.custom_bottlenecks
     : [];
   const found = customList.find(
@@ -347,15 +518,14 @@ function resolveBottleneckLabel(code: string, db?: Record<string, any>): string 
 function ensureCustomBottleneckOption(
   db: Record<string, any>,
   rawLabel: string,
-  preferredKey?: string
+  preferredKey?: string,
+  pipelineId = "default"
 ): { key: string; label: string } | null {
   const label = String(rawLabel || "").trim();
   if (!label) return null;
-  if (!db.sales_settings || typeof db.sales_settings !== "object") {
-    db.sales_settings = JSON.parse(JSON.stringify(DEFAULT_SALES_SETTINGS));
-  }
-  if (!Array.isArray(db.sales_settings.custom_bottlenecks)) {
-    db.sales_settings.custom_bottlenecks = [];
+  const targetSettings = getSalesSettingsForPipeline(db, pipelineId);
+  if (!Array.isArray(targetSettings.custom_bottlenecks)) {
+    targetSettings.custom_bottlenecks = [];
   }
   const labelLower = label.toLowerCase();
   for (const [stdKey, stdLabel] of Object.entries(BOTTLENECK_LABEL_MAP)) {
@@ -364,7 +534,7 @@ function ensureCustomBottleneckOption(
       return { key: stdKey, label: stdLabel };
     }
   }
-  const existing = db.sales_settings.custom_bottlenecks.find(
+  const existing = targetSettings.custom_bottlenecks.find(
     (c: any) => c && String(c.label || "").trim().toLowerCase() === labelLower
   );
   if (existing) return existing;
@@ -378,15 +548,16 @@ function ensureCustomBottleneckOption(
   if (!key || key === "none" || BOTTLENECK_LABEL_MAP[key]) {
     key = `custom_${slug || Date.now()}`;
   }
-  if (db.sales_settings.custom_bottlenecks.some((c: any) => c && c.key === key)) {
+  if (targetSettings.custom_bottlenecks.some((c: any) => c && c.key === key)) {
     key = `${key}_${Date.now().toString(36).slice(-4)}`;
   }
   const entry = { key, label };
-  db.sales_settings.custom_bottlenecks.push(entry);
+  targetSettings.custom_bottlenecks.push(entry);
   return entry;
 }
 
 function normalizeBottleneckHistoryList(deal: any, db?: Record<string, any>): any[] {
+  const dealPipeId = getDealPipelineId(deal);
   const existing = Array.isArray(deal?.bottleneck_history) ? deal.bottleneck_history : [];
   if (existing.length > 0) {
     return existing
@@ -399,7 +570,7 @@ function normalizeBottleneckHistoryList(deal: any, db?: Record<string, any>): an
           stage: st,
           stage_label: String(item.stage_label || STAGE_LABEL_BY_ID[st] || st),
           bottleneck_type: bt,
-          bottleneck_label: String(item.bottleneck_label || resolveBottleneckLabel(bt, db) || bt),
+          bottleneck_label: String(item.bottleneck_label || resolveBottleneckLabel(bt, db, dealPipeId) || bt),
           note: String(item.note || "").trim(),
           solved: Boolean(item.solved),
           created_at: item.created_at || deal?.updated_at || deal?.created_at || new Date().toISOString(),
@@ -424,7 +595,7 @@ function normalizeBottleneckHistoryList(deal: any, db?: Record<string, any>): an
         stage: st,
         stage_label: STAGE_LABEL_BY_ID[st] || st,
         bottleneck_type: effectiveBt,
-        bottleneck_label: resolveBottleneckLabel(effectiveBt, db) || effectiveBt,
+        bottleneck_label: resolveBottleneckLabel(effectiveBt, db, dealPipeId) || effectiveBt,
         note: bnNote,
         solved: false,
         created_at: deal?.updated_at || deal?.created_at || new Date().toISOString(),
@@ -443,6 +614,7 @@ function normalizeBottleneckHistoryList(deal: any, db?: Record<string, any>): an
 function syncBottleneckHistoryEntry(
   deal: any,
   opts: {
+    db?: Record<string, any>;
     actorUser?: any;
     prevStage?: string;
     stageChanged?: boolean;
@@ -461,9 +633,9 @@ function syncBottleneckHistoryEntry(
       bottleneck_type: opts.prevType ?? deal.bottleneck_type,
       bottleneck_note: opts.prevNote ?? deal.bottleneck_note,
       stage: opts.prevStage || deal.stage,
-    });
+    }, opts.db);
   } else {
-    deal.bottleneck_history = normalizeBottleneckHistoryList(deal);
+    deal.bottleneck_history = normalizeBottleneckHistoryList(deal, opts.db);
   }
 
   const curStage = String(deal.stage || "lead");
@@ -543,7 +715,7 @@ function syncBottleneckHistoryEntry(
   }
 }
 
-export function classifyUserSalesRole(user: any): {
+export function classifyUserSalesRole(user: any, db?: Record<string, any>): {
   canAccess: boolean;
   persona: "sales" | "legal" | "finance" | "leader" | "admin" | "none";
   canViewAllDeals: boolean;
@@ -562,6 +734,9 @@ export function classifyUserSalesRole(user: any): {
   }
 
   if (user.can_access_sales !== true) {
+    return { canAccess: false, persona: "none", canViewAllDeals: false, canManageSettings: false };
+  }
+  if (db && getAccessibleSalesPipelines(db, user).length === 0) {
     return { canAccess: false, persona: "none", canViewAllDeals: false, canManageSettings: false };
   }
 
@@ -651,8 +826,8 @@ function resolveSalesTeamBucket(user: any): "sales" | "legal" | "finance" | "oth
   return "other";
 }
 
-export function canAccessSalesPipelineServer(user: any): boolean {
-  return classifyUserSalesRole(user).canAccess;
+export function canAccessSalesPipelineServer(user: any, db?: Record<string, any>): boolean {
+  return classifyUserSalesRole(user, db).canAccess;
 }
 
 export function isManagerOrLeadUser(user: any, db?: Record<string, any>): boolean {
@@ -1511,7 +1686,7 @@ export function recordSalesDocApproval(
     for (const uid of notifiedIds) {
       const recUser = (Array.isArray(db.users) ? db.users : []).find((u: any) => u && u.user_id === uid);
       const perUserLink = canAccessSalesPipelineServer(recUser)
-        ? `/sales?deal=${deal.id}`
+        ? buildDealSalesLink(deal)
         : linkedTask
         ? `/tasks?task=${linkedTask.id}`
         : "/tasks";
@@ -3019,7 +3194,7 @@ function notifyDepartmentTaskAssignment(
 ) {
   const { db, createNotification } = deps;
   const { deal, task, board, canonicalKind, recipientIds, actorUser, created } = params;
-  const settings = db.sales_settings || DEFAULT_SALES_SETTINGS;
+  const settings = getSalesSettingsForPipeline(db, getDealPipelineId(deal));
   const uniqueRecipients = Array.from(new Set((recipientIds || []).filter(Boolean)));
   if (uniqueRecipients.length === 0) return;
 
@@ -3347,7 +3522,8 @@ function syncAutoDepartmentTasksForDeal(
   } = {}
 ): Array<{ task: any; created: boolean; board: any; canonicalKind: string }> {
   const { db } = deps;
-  if (!deal || deal.sync_task === false || db.sales_settings?.auto_create_sales_tasks === false) {
+  const pipeSettings = getSalesSettingsForPipeline(db, getDealPipelineId(deal));
+  if (!deal || deal.sync_task === false || pipeSettings?.auto_create_sales_tasks === false) {
     return [];
   }
 
@@ -3808,41 +3984,78 @@ export function syncSalesDealOnTaskAssignmentChange(
   return linkedDeal;
 }
 
+function normalizeSalesSettingsObject(raw: any = {}) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  return {
+    ...DEFAULT_SALES_SETTINGS,
+    ...src,
+    custom_bottlenecks: Array.isArray(src.custom_bottlenecks)
+      ? src.custom_bottlenecks
+      : [],
+    stage_max_days: {
+      ...DEFAULT_SALES_SETTINGS.stage_max_days,
+      ...(src.stage_max_days || {}),
+    },
+    invoice_reminder_days: {
+      ...DEFAULT_SALES_SETTINGS.invoice_reminder_days,
+      ...(src.invoice_reminder_days || {}),
+    },
+    client_cycle_days: {
+      ...DEFAULT_SALES_SETTINGS.client_cycle_days,
+      ...(src.client_cycle_days || {}),
+    },
+    auto_report_schedule: {
+      ...DEFAULT_SALES_SETTINGS.auto_report_schedule,
+      ...(src.auto_report_schedule || {}),
+      include_sections: {
+        ...DEFAULT_SALES_SETTINGS.auto_report_schedule.include_sections,
+        ...(src.auto_report_schedule?.include_sections || {}),
+      },
+    },
+  };
+}
+
+export function getSalesSettingsForPipeline(db: Record<string, any>, pipelineId = "default") {
+  const pid = String(pipelineId || "default").trim() || "default";
+  if (!db.sales_settings || typeof db.sales_settings !== "object") {
+    db.sales_settings = normalizeSalesSettingsObject({});
+  }
+  if (!db.sales_pipeline_settings || typeof db.sales_pipeline_settings !== "object" || Array.isArray(db.sales_pipeline_settings)) {
+    db.sales_pipeline_settings = {};
+  }
+  if (pid === "default") {
+    db.sales_settings = normalizeSalesSettingsObject(db.sales_settings);
+    db.sales_pipeline_settings.default = db.sales_settings;
+    return db.sales_settings;
+  }
+  if (!db.sales_pipeline_settings[pid] || typeof db.sales_pipeline_settings[pid] !== "object") {
+    const baseClone = JSON.parse(JSON.stringify(normalizeSalesSettingsObject(db.sales_settings)));
+    baseClone.custom_bottlenecks = [];
+    if (baseClone.auto_report_schedule) {
+      baseClone.auto_report_schedule.last_sent_at = null;
+      baseClone.auto_report_schedule.last_sent_date = null;
+    }
+    db.sales_pipeline_settings[pid] = baseClone;
+  } else {
+    db.sales_pipeline_settings[pid] = normalizeSalesSettingsObject(db.sales_pipeline_settings[pid]);
+  }
+  return db.sales_pipeline_settings[pid];
+}
+
 function ensureSalesCollections(db: Record<string, any>) {
   if (!Array.isArray(db.sales_deals)) db.sales_deals = [];
   if (!Array.isArray(db.sales_reminder_logs)) db.sales_reminder_logs = [];
   if (!Array.isArray(db.deleted_sales_deal_ids)) db.deleted_sales_deal_ids = [];
+  ensureSalesPipelines(db);
   if (!db.sales_settings || typeof db.sales_settings !== "object") {
-    db.sales_settings = JSON.parse(JSON.stringify(DEFAULT_SALES_SETTINGS));
+    db.sales_settings = normalizeSalesSettingsObject({});
   } else {
-    db.sales_settings = {
-      ...DEFAULT_SALES_SETTINGS,
-      ...db.sales_settings,
-      custom_bottlenecks: Array.isArray(db.sales_settings.custom_bottlenecks)
-        ? db.sales_settings.custom_bottlenecks
-        : [],
-      stage_max_days: {
-        ...DEFAULT_SALES_SETTINGS.stage_max_days,
-        ...(db.sales_settings.stage_max_days || {}),
-      },
-      invoice_reminder_days: {
-        ...DEFAULT_SALES_SETTINGS.invoice_reminder_days,
-        ...(db.sales_settings.invoice_reminder_days || {}),
-      },
-      client_cycle_days: {
-        ...DEFAULT_SALES_SETTINGS.client_cycle_days,
-        ...(db.sales_settings.client_cycle_days || {}),
-      },
-      auto_report_schedule: {
-        ...DEFAULT_SALES_SETTINGS.auto_report_schedule,
-        ...(db.sales_settings.auto_report_schedule || {}),
-        include_sections: {
-          ...DEFAULT_SALES_SETTINGS.auto_report_schedule.include_sections,
-          ...(db.sales_settings.auto_report_schedule?.include_sections || {}),
-        },
-      },
-    };
+    db.sales_settings = normalizeSalesSettingsObject(db.sales_settings);
   }
+  if (!db.sales_pipeline_settings || typeof db.sales_pipeline_settings !== "object" || Array.isArray(db.sales_pipeline_settings)) {
+    db.sales_pipeline_settings = {};
+  }
+  db.sales_pipeline_settings.default = db.sales_settings;
 
   // Ensure default report recipients include managers/leaders if none selected yet
   if (
@@ -4664,7 +4877,7 @@ function sendNaturalAssistantDm(
   const primaryHref = opts.taskId
     ? `/tasks?task=${opts.taskId}`
     : recHasSalesAccess
-    ? `/sales?deal=${deal.id}`
+    ? buildDealSalesLink(deal)
     : "/tasks";
   const resolvedCtaHref = recHasSalesAccess
     ? opts.ctaHref || primaryHref
@@ -4758,7 +4971,7 @@ function sendNaturalAssistantDm(
 
 export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   ensureSalesCollections(db);
-  const settings = db.sales_settings || DEFAULT_SALES_SETTINGS;
+  const settings = getSalesSettingsForPipeline(db, getDealPipelineId(deal));
   const users = Array.isArray(db.users) ? db.users : [];
   const owner = users.find((u: any) => u && u.user_id === deal.sales_owner_id);
   const legalNdaPic = users.find((u: any) => u && u.user_id === deal.legal_tracker?.nda?.pic_user_id);
@@ -5371,7 +5584,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     client_message: String(deal.client_message || ""),
     // Per-stage bottleneck checklist history
     bottleneck_type: deal.bottleneck_type === "no_reply" ? "no_response" : (deal.bottleneck_type || "none"),
-    bottleneck_label: resolveBottleneckLabel(deal.bottleneck_type || "none", db),
+    bottleneck_label: resolveBottleneckLabel(deal.bottleneck_type || "none", db, getDealPipelineId(deal)),
     bottleneck_history: normalizeBottleneckHistoryList(deal, db),
     // Expected close date & month for forecasting
     expected_close_date: deal.expected_close_date || "",
@@ -5393,6 +5606,10 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
       linkedTaskList[0] ? linkedTaskList[0].status === "done" : rawLinked.next_action_task_done
     ),
     email_thread: normalizeSalesEmailThread(deal.email_thread),
+    pipeline_id: getDealPipelineId(deal),
+    pipeline_name:
+      ensureSalesPipelines(db).find((p) => p.id === getDealPipelineId(deal))?.name ||
+      "Sales Pipeline",
   };
 }
 
@@ -5604,11 +5821,12 @@ function buildSalesMimeEmail(opts: {
 
 export function evaluateSalesPipelineReminders(
   deps: SalesPipelineDeps,
-  options: { forceSendForToday?: boolean; targetDealId?: string; collectAlertsOnly?: boolean } = {}
+  options: { forceSendForToday?: boolean; targetDealId?: string; collectAlertsOnly?: boolean; pipelineId?: string } = {}
 ) {
   const { db, createNotification, saveDbToFile } = deps;
   ensureSalesCollections(db);
-  const settings = db.sales_settings || DEFAULT_SALES_SETTINGS;
+  const requestedPipeId = options.pipelineId ? String(options.pipelineId).trim() : "";
+  const defaultSettings = getSalesSettingsForPipeline(db, requestedPipeId || "default");
   const today = todayIso();
 
   const humanUsers = (db.users || []).filter(
@@ -5745,10 +5963,11 @@ export function evaluateSalesPipelineReminders(
       const linkedTask = resolveReminderTaskForUser(params.deal, params.preferredTaskKind, recUser);
       const linkedTaskKey = linkedTask?.key || linkedTask?.number_str || undefined;
       const recipientLink = recHasSalesAccess
-        ? `/sales?deal=${params.deal.id}`
+        ? buildDealSalesLink(params.deal)
         : linkedTask
         ? `/tasks?task=${linkedTask.id}`
         : "/tasks";
+      const dealPipeSettings = getSalesSettingsForPipeline(db, getDealPipelineId(params.deal));
       const perUserBody = params.buildBody ? params.buildBody(recUser, recFirstName) : params.naturalBody;
       const perUserHint = recHasSalesAccess
         ? params.actionHint
@@ -5756,7 +5975,7 @@ export function evaluateSalesPipelineReminders(
         ? `${params.actionHint} Buka Card Tugas ${linkedTaskKey || ""} di menu Tugas.`
         : `${params.actionHint} Cek detail pekerjaan Anda di menu Tugas.`;
 
-      if (settings.in_app_notif_enabled !== false) {
+      if (dealPipeSettings.in_app_notif_enabled !== false) {
         createNotification({
           user_id: uid,
           title: params.title,
@@ -5769,7 +5988,7 @@ export function evaluateSalesPipelineReminders(
           link: recipientLink,
         });
       }
-      if (settings.assistant_dm_enabled !== false) {
+      if (dealPipeSettings.assistant_dm_enabled !== false) {
         sendNaturalAssistantDm(deps, uid, {
           greetingTitle: params.title,
           naturalMessage: perUserBody,
@@ -5799,6 +6018,9 @@ export function evaluateSalesPipelineReminders(
   for (const rawDeal of db.sales_deals || []) {
     if (!rawDeal || isSalesDealTrashed(rawDeal)) continue;
     if (options.targetDealId && rawDeal.id !== options.targetDealId) continue;
+    const dealPipeId = getDealPipelineId(rawDeal);
+    if (requestedPipeId && dealPipeId !== requestedPipeId) continue;
+    const settings = getSalesSettingsForPipeline(db, dealPipeId) || defaultSettings;
 
     const dec = decorateSalesDeal(rawDeal, db);
     const ownerUser = humanUsers.find((u: any) => u.user_id === rawDeal.sales_owner_id);
@@ -6211,40 +6433,50 @@ export function evaluateSalesPipelineReminders(
     }
   }
 
-  // 7. Scheduled Executive Sales Report to Atasan / Selected Recipients
-  const repSched = settings.auto_report_schedule;
-  if (!options.collectAlertsOnly && repSched && repSched.enabled) {
+  // 7. Scheduled Executive Sales Report per Pipeline to Atasan / Selected Recipients
+  if (!options.collectAlertsOnly) {
+    const allPipelines = ensureSalesPipelines(db);
+    const targetPipelines = requestedPipeId
+      ? allPipelines.filter((p) => p.id === requestedPipeId)
+      : allPipelines;
     const now = new Date();
     const curDayOfWeek = now.getDay(); // 0=Sun, 1=Mon...
     const curDayOfMonth = now.getDate();
-    const freq = repSched.frequency || "daily";
-    let dueToday = false;
-    if (freq === "daily") {
-      dueToday = true;
-    } else if (freq === "weekly") {
-      dueToday = curDayOfWeek === Number(repSched.day_of_week ?? 1);
-    } else if (freq === "monthly") {
-      dueToday = curDayOfMonth === Number(repSched.day_of_month ?? 1);
-    }
 
-    if (dueToday && repSched.last_sent_date !== today) {
-      const targetRecipients =
-        Array.isArray(repSched.recipient_ids) && repSched.recipient_ids.length > 0
-          ? repSched.recipient_ids
-          : leaderUsers.map((u: any) => u.user_id);
-      if (targetRecipients.length > 0) {
-        const res = dispatchExecutiveSalesReport(deps, {
-          recipientIds: targetRecipients,
-          includeSections: repSched.include_sections,
-          customNote: repSched.custom_note,
-          senderName: "Jadwal Otomatis Asli Assistant",
-          isScheduled: true,
-        });
-        if (res.sent_count > 0) {
-          repSched.last_sent_date = today;
-          repSched.last_sent_at = new Date().toISOString();
-          mutated = true;
-          notificationsSent += res.sent_count;
+    for (const pipe of targetPipelines) {
+      const pipeSettings = getSalesSettingsForPipeline(db, pipe.id);
+      const repSched = pipeSettings?.auto_report_schedule;
+      if (!repSched || !repSched.enabled) continue;
+      const freq = repSched.frequency || "daily";
+      let dueToday = false;
+      if (freq === "daily") {
+        dueToday = true;
+      } else if (freq === "weekly") {
+        dueToday = curDayOfWeek === Number(repSched.day_of_week ?? 1);
+      } else if (freq === "monthly") {
+        dueToday = curDayOfMonth === Number(repSched.day_of_month ?? 1);
+      }
+
+      if (dueToday && repSched.last_sent_date !== today) {
+        const targetRecipients =
+          Array.isArray(repSched.recipient_ids) && repSched.recipient_ids.length > 0
+            ? repSched.recipient_ids
+            : leaderUsers.map((u: any) => u.user_id);
+        if (targetRecipients.length > 0) {
+          const res = dispatchExecutiveSalesReport(deps, {
+            recipientIds: targetRecipients,
+            includeSections: repSched.include_sections,
+            customNote: repSched.custom_note,
+            senderName: "Jadwal Otomatis Asli Assistant",
+            isScheduled: true,
+            pipelineId: pipe.id,
+          });
+          if (res.sent_count > 0) {
+            repSched.last_sent_date = today;
+            repSched.last_sent_at = new Date().toISOString();
+            mutated = true;
+            notificationsSent += res.sent_count;
+          }
         }
       }
     }
@@ -6284,11 +6516,18 @@ export function buildExecutiveSalesReportData(
     senderName?: string;
     recipientName?: string;
     isScheduled?: boolean;
+    pipelineId?: string;
   } = {}
 ) {
   ensureSalesCollections(db);
+  const targetPipelineId = opts.pipelineId ? String(opts.pipelineId).trim() : "";
+  const allPipelinesList = ensureSalesPipelines(db);
+  const matchedPipeline = targetPipelineId
+    ? allPipelinesList.find((p) => p.id === targetPipelineId)
+    : null;
+  const showPipelineLabel = allPipelinesList.length >= 2 && matchedPipeline && !matchedPipeline.is_default;
   const allDecorated = (db.sales_deals || [])
-    .filter((d: any) => d && !isSalesDealTrashed(d))
+    .filter((d: any) => d && !isSalesDealTrashed(d) && (!targetPipelineId || getDealPipelineId(d) === targetPipelineId))
     .map((d: any) => decorateSalesDeal(d, db));
   const activeDeals = allDecorated.filter((d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost");
   const wonDeals = allDecorated.filter((d: any) => d.stage === "closed_won");
@@ -6347,7 +6586,7 @@ export function buildExecutiveSalesReportData(
         right_value: formatRupiahNatural(d.deal_value),
         user_ids: [d.sales_owner_id].filter(Boolean),
         progress: stageProgressFor(d.stage),
-        href: `/sales?deal=${d.id}`,
+        href: buildDealSalesLink(d),
       });
     });
   }
@@ -6387,7 +6626,7 @@ export function buildExecutiveSalesReportData(
         right_value: formatRupiahNatural(d.deal_value),
         user_ids: [d.sales_owner_id, d.legal_pic_id].filter(Boolean),
         progress: docStatus === "signing" ? 90 : stageProgressFor(d.stage),
-        href: `/sales?deal=${d.id}`,
+        href: buildDealSalesLink(d),
       });
     });
   }
@@ -6404,7 +6643,7 @@ export function buildExecutiveSalesReportData(
         right_value: formatRupiahNatural(d.invoice_amount || d.deal_value),
         user_ids: [d.sales_owner_id, d.finance_pic_id].filter(Boolean),
         progress: 90,
-        href: `/sales?deal=${d.id}`,
+        href: buildDealSalesLink(d),
       });
     });
   }
@@ -6425,7 +6664,7 @@ export function buildExecutiveSalesReportData(
         right_value: formatRupiahNatural(d.deal_value),
         user_ids: [d.sales_owner_id].filter(Boolean),
         progress: 100,
-        href: `/sales?deal=${d.id}`,
+        href: buildDealSalesLink(d),
       });
     });
   }
@@ -6506,14 +6745,15 @@ export function buildExecutiveSalesReportData(
     },
   ];
 
+  const pipelineSuffix = showPipelineLabel && matchedPipeline ? ` (${matchedPipeline.name})` : "";
   const title = opts.isScheduled
-    ? `Laporan Terjadwal Sales Pipeline · ${formatShortDateNatural(todayIso())}`
-    : `Laporan Eksekutif Sales Pipeline · ${formatShortDateNatural(todayIso())}`;
+    ? `Laporan Terjadwal Sales Pipeline${pipelineSuffix} · ${formatShortDateNatural(todayIso())}`
+    : `Laporan Eksekutif Sales Pipeline${pipelineSuffix} · ${formatShortDateNatural(todayIso())}`;
 
   const recFirstName = String(opts.recipientName || "").trim().split(/\s+/)[0];
   const greetingPrefix = recFirstName ? `Halo ${recFirstName} 👋,` : "Halo Tim Manajemen 👋,";
   const summaryText = [
-    `${greetingPrefix} berikut laporan eksekutif & analisis statistik Sales Pipeline dari ${
+    `${greetingPrefix} berikut laporan eksekutif & analisis statistik Sales Pipeline${pipelineSuffix} dari ${
       opts.senderName || "Tim Sales"
     }:`,
     `• Ringkasan Eksekutif: ${executiveSummary}`,
@@ -6525,6 +6765,8 @@ export function buildExecutiveSalesReportData(
   const assistantReport = buildSummaryReportPayload({
     title,
     subtitle: `Dikirim oleh ${opts.senderName || "Tim Sales"} · Klik kotak statistik di bawah untuk memfilter daftar deal`,
+    ctaLabel: showPipelineLabel && matchedPipeline ? `Buka ${matchedPipeline.name}` : "Buka Sales Pipeline",
+    ctaHref: buildPipelineSalesLink(targetPipelineId || "default"),
     progressPercent: coveragePct,
     progressLabel: `Kepatuhan Rencana Follow-Up: ${coveragePct}% · Target 95%`,
     progressTone: coveragePct >= 95 ? "good" : "warn",
@@ -6573,8 +6815,6 @@ export function buildExecutiveSalesReportData(
     footerNote:
       opts.customNote ||
       "Klik salah satu kartu statistik di atas untuk memfilter kategori, atau klik baris klien untuk membuka detail deal.",
-    ctaLabel: "Buka Dashboard Sales Pipeline",
-    ctaHref: "/sales",
   });
 
   return {
@@ -7035,7 +7275,7 @@ export function answerSalesPipelineQuery(
         right_value: formatRupiahNatural(d.deal_value),
         user_ids: [d.sales_owner_id].filter(Boolean),
         progress: stageProgressFor(d.stage),
-        href: `/sales?deal=${d.id}`,
+        href: buildDealSalesLink(d),
       })),
       ctaLabel: "Buka Sales Pipeline",
       ctaHref: "/sales",
@@ -7078,7 +7318,7 @@ export function answerSalesPipelineQuery(
           right_value: formatRupiahNatural(d.deal_value),
           user_ids: [d.sales_owner_id].filter(Boolean),
           progress: stageProgressFor(d.stage),
-          href: `/sales?deal=${d.id}`,
+          href: buildDealSalesLink(d),
         });
       }
     }
@@ -7118,10 +7358,12 @@ export function dispatchExecutiveSalesReport(
     customNote?: string;
     senderName?: string;
     isScheduled?: boolean;
+    pipelineId?: string;
   }
 ) {
   const { db, broadcast, createNotification } = deps;
   const users = Array.isArray(db.users) ? db.users : [];
+  const effectivePipelineId = opts.pipelineId ? String(opts.pipelineId).trim() : "default";
   const { title, summaryText, executiveSummary, assistantReport } = buildExecutiveSalesReportData(db, opts);
   const uniqueRecipients = Array.from(new Set((opts.recipientIds || []).filter(Boolean)));
   const nowIso = new Date().toISOString();
@@ -7131,7 +7373,7 @@ export function dispatchExecutiveSalesReport(
 
   for (const uid of uniqueRecipients) {
     const recUser = users.find((u: any) => u && u.user_id === uid);
-    if (!canAccessSalesPipelineServer(recUser)) continue;
+    if (!canAccessSalesPipelineServer(recUser) || !canUserAccessPipeline(db, recUser, effectivePipelineId)) continue;
     const recFirstName = String(recUser?.name || "").trim().split(/\s+/)[0];
     const greetingPrefix = recFirstName ? `Halo ${recFirstName} 👋,` : "Halo Tim Manajemen 👋,";
     const personalizedSummaryText = [
@@ -7150,7 +7392,7 @@ export function dispatchExecutiveSalesReport(
       body: personalizedSummaryText,
       type: "sales_executive_report",
       category: "sales",
-      link: "/sales",
+      link: buildPipelineSalesLink(effectivePipelineId),
     });
 
     let conv = db.conversations.find(
@@ -7431,17 +7673,38 @@ export function decorateTrashedSalesDeal(
 export function buildSalesOverviewForUser(
   db: Record<string, any>,
   reqUser: any,
-  sanitizeUser: (u: any) => any
+  sanitizeUser: (u: any) => any,
+  requestedPipelineId?: string
 ) {
   ensureSalesCollections(db);
-  const roleInfo = classifyUserSalesRole(reqUser);
+  const roleInfo = classifyUserSalesRole(reqUser, db);
+  const allPipelines = ensureSalesPipelines(db);
+  const accessiblePipelines = getAccessibleSalesPipelines(db, reqUser);
+  const { pipeline: activePipeline } = resolveAuthorizedPipelineId(db, reqUser, requestedPipelineId);
+
   const rawDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
+  const activeCountByPipeline = new Map<string, number>();
+  const totalCountByPipeline = new Map<string, number>();
+  for (const d of rawDeals) {
+    if (!d || isSalesDealTrashed(d)) continue;
+    const pid = getDealPipelineId(d);
+    totalCountByPipeline.set(pid, (totalCountByPipeline.get(pid) || 0) + 1);
+    if (d.stage !== "closed_won" && d.stage !== "closed_lost") {
+      activeCountByPipeline.set(pid, (activeCountByPipeline.get(pid) || 0) + 1);
+    }
+  }
+  const enrichPipelineMeta = (p: SalesPipelineConfig) => ({
+    ...p,
+    deals_count: totalCountByPipeline.get(p.id) || 0,
+    active_deals_count: activeCountByPipeline.get(p.id) || 0,
+  });
+
   const allDecorated = rawDeals
-    .filter((d: any) => d && !isSalesDealTrashed(d))
+    .filter((d: any) => d && !isSalesDealTrashed(d) && getDealPipelineId(d) === activePipeline.id)
     .map((d: any) => decorateSalesDeal(d, db));
 
   const visibleDeals = allDecorated
-    .filter((d: any) => canViewDealInSales(d, reqUser, roleInfo))
+    .filter((d: any) => canViewDealInSales(d, reqUser, roleInfo, db))
     .sort((a: any, b: any) =>
       String(b.updated_at || b.created_at || "").localeCompare(
         String(a.updated_at || a.created_at || "")
@@ -7449,10 +7712,16 @@ export function buildSalesOverviewForUser(
     );
 
   const trashCount = rawDeals.filter(
-    (d: any) => isSalesDealTrashed(d) && canViewDealInSales(d, reqUser, roleInfo)
+    (d: any) =>
+      isSalesDealTrashed(d) &&
+      getDealPipelineId(d) === activePipeline.id &&
+      canViewDealInSales(d, reqUser, roleInfo, db)
   ).length;
 
-  const visibleDealIds = new Set(visibleDeals.map((d: any) => d.id));
+  const dealPipelineById = new Map<string, string>();
+  for (const d of rawDeals) {
+    if (d?.id) dealPipelineById.set(String(d.id), getDealPipelineId(d));
+  }
 
   let allAlerts: any[] = [];
   try {
@@ -7466,16 +7735,22 @@ export function buildSalesOverviewForUser(
         createNotification: () => null,
         normalizeEmployeeOrgLevel: (lvl: any) => (lvl ? String(lvl) : null),
       },
-      { collectAlertsOnly: true }
+      { collectAlertsOnly: true, pipelineId: activePipeline.id }
     );
     allAlerts = Array.isArray(evalRes?.alerts) ? evalRes.alerts : [];
   } catch {
     allAlerts = [];
   }
 
-  const visibleAlerts = roleInfo.canViewAllDeals
-    ? allAlerts
-    : allAlerts.filter((a: any) => !a?.deal_id || visibleDealIds.has(a.deal_id));
+  const visibleDealIds = new Set(visibleDeals.map((d: any) => d.id));
+  const visibleAlerts = allAlerts.filter((a: any) => {
+    if (a?.deal_id) {
+      const aPipe = dealPipelineById.get(String(a.deal_id)) || "default";
+      if (aPipe !== activePipeline.id) return false;
+      if (!roleInfo.canViewAllDeals && !visibleDealIds.has(a.deal_id)) return false;
+    }
+    return true;
+  });
 
   const activeDeals = visibleDeals.filter(
     (d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost"
@@ -7540,19 +7815,25 @@ export function buildSalesOverviewForUser(
     .map((u: any) => ({
       ...sanitizeUser(u),
       sales_bucket: resolveSalesTeamBucket(u),
-      sales_persona: classifyUserSalesRole(u).persona,
+      sales_persona: classifyUserSalesRole(u, db).persona,
     }));
 
+  const activeSettings = getSalesSettingsForPipeline(db, activePipeline.id);
   const reportPreview = buildExecutiveSalesReportData(db, {
-    includeSections: db.sales_settings?.auto_report_schedule?.include_sections,
-    customNote: db.sales_settings?.auto_report_schedule?.custom_note || "",
+    includeSections: activeSettings?.auto_report_schedule?.include_sections,
+    customNote: activeSettings?.auto_report_schedule?.custom_note || "",
+    pipelineId: activePipeline.id,
   });
+
+  const accessibleEnriched = accessiblePipelines.map(enrichPipelineMeta);
+  const allEnriched = allPipelines.map(enrichPipelineMeta);
+  const activeEnriched = enrichPipelineMeta(activePipeline);
 
   return {
     deals: visibleDeals,
     metrics,
     alerts: visibleAlerts,
-    settings: db.sales_settings || DEFAULT_SALES_SETTINGS,
+    settings: activeSettings,
     stages: SALES_PIPELINE_STAGES,
     team_members: humanUsers,
     directory: humanUsers,
@@ -7561,6 +7842,10 @@ export function buildSalesOverviewForUser(
     can_manage_settings: roleInfo.canManageSettings,
     trash_count: trashCount,
     access: roleInfo,
+    pipelines: accessibleEnriched,
+    all_pipelines: roleInfo.canManageSettings ? allEnriched : accessibleEnriched,
+    active_pipeline_id: activePipeline.id,
+    active_pipeline: activeEnriched,
   };
 }
 
@@ -7581,7 +7866,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       });
       return null;
     }
-    const roleInfo = classifyUserSalesRole(reqUser);
+    const roleInfo = classifyUserSalesRole(reqUser, db);
     if (!roleInfo.canAccess) {
       res.status(403).json({
         detail:
@@ -7599,6 +7884,16 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
 
+    const reqPipeId = req.query?.pipeline_id ? String(req.query.pipeline_id).trim() : undefined;
+    if (reqPipeId) {
+      const check = resolveAuthorizedPipelineId(db, auth.reqUser, reqPipeId);
+      if (check.forbiddenRequested) {
+        return res.status(403).json({
+          detail: "Anda tidak memiliki izin akses ke Sales Pipeline ini.",
+        });
+      }
+    }
+
     const nowMs = Date.now();
     if (nowMs - lastBackgroundReminderEvalAt > 30000) {
       lastBackgroundReminderEvalAt = nowMs;
@@ -7611,8 +7906,249 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       });
     }
 
-    const payload = buildSalesOverviewForUser(db, auth.reqUser, sanitizeUser);
+    const payload = buildSalesOverviewForUser(db, auth.reqUser, sanitizeUser, reqPipeId);
     res.json(payload);
+  });
+
+  // GET /api/sales/pipelines — List pipelines (all for managers/admins, accessible for members)
+  app.get("/api/sales/pipelines", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+    const { reqUser, roleInfo } = auth;
+    const allPipelines = ensureSalesPipelines(db);
+    const accessiblePipelines = getAccessibleSalesPipelines(db, reqUser);
+    const rawDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
+    const activeByPipe = new Map<string, number>();
+    const totalByPipe = new Map<string, number>();
+    for (const d of rawDeals) {
+      if (!d || isSalesDealTrashed(d)) continue;
+      const pid = getDealPipelineId(d);
+      totalByPipe.set(pid, (totalByPipe.get(pid) || 0) + 1);
+      if (d.stage !== "closed_won" && d.stage !== "closed_lost") {
+        activeByPipe.set(pid, (activeByPipe.get(pid) || 0) + 1);
+      }
+    }
+    const enrich = (p: SalesPipelineConfig) => ({
+      ...p,
+      deals_count: totalByPipe.get(p.id) || 0,
+      active_deals_count: activeByPipe.get(p.id) || 0,
+    });
+    res.json({
+      pipelines: accessiblePipelines.map(enrich),
+      all_pipelines: (roleInfo.canManageSettings ? allPipelines : accessiblePipelines).map(enrich),
+    });
+  });
+
+  // POST /api/sales/pipelines — Create new custom Sales Pipeline sub-menu & assign members
+  app.post("/api/sales/pipelines", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    if (!auth.roleInfo.canManageSettings) {
+      return res.status(403).json({
+        detail: "Hanya Admin atau Pimpinan Sales yang dapat membuat sub-menu Sales Pipeline.",
+      });
+    }
+    ensureSalesCollections(db);
+    const { reqUser } = auth;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const name = String(body.name || "").trim();
+    if (!name) {
+      return res.status(400).json({ detail: "Nama Sales Pipeline wajib diisi." });
+    }
+    if (name.length > 60) {
+      return res.status(400).json({ detail: "Nama Sales Pipeline maksimal 60 karakter." });
+    }
+    const companyLabel = String(body.company_label || "").trim().slice(0, 80);
+    const restrictMembers = body.restrict_members !== undefined ? Boolean(body.restrict_members) : true;
+    const validHumanIds = new Set(
+      (Array.isArray(db.users) ? db.users : [])
+        .filter((u: any) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.status !== "deleted")
+        .map((u: any) => String(u.user_id))
+    );
+    const memberIds: string[] = Array.isArray(body.member_ids)
+      ? Array.from(
+          new Set(
+            body.member_ids
+              .map((m: any) => String(m || "").trim())
+              .filter((m: string) => validHumanIds.has(m))
+          )
+        )
+      : [];
+
+    const nowIso = new Date().toISOString();
+    const pipelines = ensureSalesPipelines(db);
+    const newPipe: SalesPipelineConfig = {
+      id: `pipe_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      name,
+      company_label: companyLabel,
+      is_default: false,
+      restrict_members: restrictMembers,
+      member_ids: memberIds,
+      order: pipelines.length,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    pipelines.push(newPipe);
+    db.workspace.sales_pipelines = pipelines;
+
+    // Ensure assigned members have Sales Pipeline feature access enabled
+    let usersTouched = false;
+    if (memberIds.length > 0 && Array.isArray(db.users)) {
+      const mSet = new Set(memberIds);
+      for (const u of db.users) {
+        if (u && mSet.has(String(u.user_id)) && u.can_access_sales !== true && String(u.role || "").toLowerCase() !== "super_admin") {
+          u.can_access_sales = true;
+          u.updated_at = nowIso;
+          usersTouched = true;
+        }
+      }
+    }
+
+    createAuditLog?.(reqUser.user_id, `membuat sub-menu Sales Pipeline baru: "${name}"`);
+    saveDbToFile(true);
+    broadcast({ type: "workspace:changed", workspace: db.workspace });
+    if (usersTouched) broadcast({ type: "users:changed" });
+    broadcast({ type: "sales:changed" });
+
+    res.status(201).json({
+      pipeline: { ...newPipe, deals_count: 0, active_deals_count: 0 },
+      all_pipelines: ensureSalesPipelines(db),
+    });
+  });
+
+  // PATCH /api/sales/pipelines/:id — Rename pipeline, update company label, or assign/unassign members
+  app.patch("/api/sales/pipelines/:id", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    if (!auth.roleInfo.canManageSettings) {
+      return res.status(403).json({
+        detail: "Hanya Admin atau Pimpinan Sales yang dapat mengubah pengaturan Sales Pipeline.",
+      });
+    }
+    ensureSalesCollections(db);
+    const { reqUser } = auth;
+    const pipelines = ensureSalesPipelines(db);
+    const target = pipelines.find((p) => p.id === String(req.params.id || "").trim());
+    if (!target) {
+      return res.status(404).json({ detail: "Sales Pipeline tidak ditemukan." });
+    }
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    if (body.name !== undefined) {
+      const nextName = String(body.name || "").trim();
+      if (!nextName) {
+        return res.status(400).json({ detail: "Nama Sales Pipeline tidak boleh kosong." });
+      }
+      target.name = nextName.slice(0, 60);
+    }
+    if (body.company_label !== undefined) {
+      target.company_label = String(body.company_label || "").trim().slice(0, 80);
+    }
+    if (body.restrict_members !== undefined) {
+      target.restrict_members = Boolean(body.restrict_members);
+    }
+    const nowIso = new Date().toISOString();
+    let usersTouched = false;
+    if (body.member_ids !== undefined) {
+      const validHumanIds = new Set(
+        (Array.isArray(db.users) ? db.users : [])
+          .filter((u: any) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.status !== "deleted")
+          .map((u: any) => String(u.user_id))
+      );
+      const nextMembers: string[] = Array.isArray(body.member_ids)
+        ? Array.from(
+            new Set(
+              body.member_ids
+                .map((m: any) => String(m || "").trim())
+                .filter((m: string) => validHumanIds.has(m))
+            )
+          )
+        : [];
+      const prevSet = new Set(target.member_ids || []);
+      target.member_ids = nextMembers;
+
+      // Auto-enable sales access for newly added members
+      const addedSet = new Set(nextMembers.filter((id) => !prevSet.has(id)));
+      if (addedSet.size > 0 && Array.isArray(db.users)) {
+        for (const u of db.users) {
+          if (u && addedSet.has(String(u.user_id)) && u.can_access_sales !== true && String(u.role || "").toLowerCase() !== "super_admin") {
+            u.can_access_sales = true;
+            u.updated_at = nowIso;
+            usersTouched = true;
+          }
+        }
+      }
+    }
+    if (body.order !== undefined && Number.isFinite(Number(body.order))) {
+      target.order = Number(body.order);
+    }
+    target.updated_at = nowIso;
+    db.workspace.sales_pipelines = ensureSalesPipelines(db);
+
+    createAuditLog?.(reqUser.user_id, `memperbarui Sales Pipeline: "${target.name}"`);
+    saveDbToFile(true);
+    broadcast({ type: "workspace:changed", workspace: db.workspace });
+    if (usersTouched) broadcast({ type: "users:changed" });
+    broadcast({ type: "sales:changed" });
+
+    res.json({
+      pipeline: target,
+      all_pipelines: db.workspace.sales_pipelines,
+    });
+  });
+
+  // DELETE /api/sales/pipelines/:id — Delete custom pipeline while safely preserving all its deals into default pipeline
+  app.delete("/api/sales/pipelines/:id", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    if (!auth.roleInfo.canManageSettings) {
+      return res.status(403).json({
+        detail: "Hanya Admin atau Pimpinan Sales yang dapat menghapus sub-menu Sales Pipeline.",
+      });
+    }
+    ensureSalesCollections(db);
+    const { reqUser } = auth;
+    const pipelines = ensureSalesPipelines(db);
+    const targetId = String(req.params.id || "").trim();
+    const target = pipelines.find((p) => p.id === targetId);
+    if (!target) {
+      return res.status(404).json({ detail: "Sales Pipeline tidak ditemukan." });
+    }
+    if (target.is_default || target.id === "default") {
+      return res.status(400).json({
+        detail: "Pipeline utama bawaan tidak dapat dihapus agar seluruh data lama tetap aman.",
+      });
+    }
+    const reassignId = String(req.query?.reassign_to || req.body?.reassign_to || "default").trim() || "default";
+    const reassignTarget = pipelines.find((p) => p.id === reassignId && p.id !== target.id) || pipelines.find((p) => p.is_default)!;
+    let movedDealsCount = 0;
+    for (const d of db.sales_deals || []) {
+      if (d && getDealPipelineId(d) === target.id) {
+        d.pipeline_id = reassignTarget.id;
+        movedDealsCount += 1;
+      }
+    }
+    db.workspace.sales_pipelines = pipelines.filter((p) => p.id !== target.id);
+    if (db.sales_pipeline_settings && typeof db.sales_pipeline_settings === "object") {
+      delete db.sales_pipeline_settings[target.id];
+    }
+    ensureSalesPipelines(db);
+
+    createAuditLog?.(
+      reqUser.user_id,
+      `menghapus sub-menu Sales Pipeline "${target.name}" (${movedDealsCount} deal dipindahkan ke "${reassignTarget.name}")`
+    );
+    saveDbToFile(true);
+    broadcast({ type: "workspace:changed", workspace: db.workspace });
+    broadcast({ type: "sales:changed" });
+
+    res.json({
+      success: true,
+      deleted_pipeline_id: target.id,
+      moved_deals_count: movedDealsCount,
+      reassign_to: reassignTarget.id,
+      all_pipelines: db.workspace.sales_pipelines,
+    });
   });
 
   // GET /api/sales/deals/:id — Fetch single decorated deal + directory for global drawer opening (e.g. from Chat)
@@ -7627,7 +8163,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
-    const roleInfo = classifyUserSalesRole(reqUser);
+    const roleInfo = classifyUserSalesRole(reqUser, db);
     const uid = String(reqUser.user_id);
     const bucket = resolveSalesTeamBucket(reqUser);
     const isTaskCollaborator = (Array.isArray(db.tasks) ? db.tasks : []).some((t: any) => {
@@ -7641,7 +8177,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       );
     });
     const allowed =
-      (roleInfo.canAccess && canViewDealInSales(deal, reqUser, roleInfo)) ||
+      (roleInfo.canAccess && canViewDealInSales(deal, reqUser, roleInfo, db)) ||
       isTaskCollaborator ||
       bucket === "legal" ||
       bucket === "finance" ||
@@ -7659,10 +8195,11 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         sales_persona: classifyUserSalesRole(u).persona,
       }));
 
+    const dealPipeSettings = getSalesSettingsForPipeline(db, getDealPipelineId(deal));
     res.json({
       deal: decorateSalesDeal(deal, db),
       directory: humanUsers,
-      custom_bottlenecks: db.sales_settings?.custom_bottlenecks || [],
+      custom_bottlenecks: dealPipeSettings?.custom_bottlenecks || [],
     });
   });
 
@@ -7674,6 +8211,16 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const { reqUser } = auth;
     const body = req.body && typeof req.body === "object" ? req.body : {};
+    const requestedPipeline = body.pipeline_id ? String(body.pipeline_id).trim() : undefined;
+    const pipeResolution = resolveAuthorizedPipelineId(db, reqUser, requestedPipeline);
+    if (pipeResolution.forbiddenRequested) {
+      return res.status(403).json({
+        detail: "Anda tidak memiliki izin akses untuk menambahkan deal di Sales Pipeline tersebut.",
+      });
+    }
+    const targetPipelineId = pipeResolution.pipelineId;
+    const pipeSettings = getSalesSettingsForPipeline(db, targetPipelineId);
+
     const companyName = String(body.company_name || "").trim();
     const clientPicName = String(body.client_pic_name || "").trim();
     const productInterest = String(body.product_interest || "").trim();
@@ -7708,6 +8255,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const newDeal: any = {
       id: `sdeal_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
+      pipeline_id: targetPipelineId,
       company_name: companyName,
       client_pic_name: clientPicName,
       client_pic_phone: String(body.client_pic_phone || "").trim(),
@@ -7750,7 +8298,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         stage === "closed_lost"
           ? body.recheck_date && ISO_DATE_RE.test(String(body.recheck_date).slice(0, 10))
             ? String(body.recheck_date).slice(0, 10)
-            : addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.lost_recheck || 90))
+            : addDaysIso(today, Number(pipeSettings?.client_cycle_days?.lost_recheck || 90))
           : null,
       legal_tracker: {
         nda: {
@@ -7790,11 +8338,11 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         contract_end: stage === "closed_won" ? addDaysIso(today, 365) : null,
         next_checkin_date:
           stage === "closed_won"
-            ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.checkin || 30))
+            ? addDaysIso(today, Number(pipeSettings?.client_cycle_days?.checkin || 30))
             : null,
         next_upsell_date:
           stage === "closed_won"
-            ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.upsell || 60))
+            ? addDaysIso(today, Number(pipeSettings?.client_cycle_days?.upsell || 60))
             : null,
         renewal_date: stage === "closed_won" ? addDaysIso(today, 275) : null,
         upsell_potential_value: 0,
@@ -7827,7 +8375,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       const savedCustom = ensureCustomBottleneckOption(
         db,
         String(body.custom_bottleneck_label),
-        newDeal.bottleneck_type
+        newDeal.bottleneck_type,
+        targetPipelineId
       );
       if (savedCustom) newDeal.bottleneck_type = savedCustom.key;
     }
@@ -7842,7 +8391,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     let createdTaskResult: any = null;
     let autoDeptTasks: Array<{ task: any; created: boolean; board: any; canonicalKind: string }> = [];
-    if (body.sync_task !== false && db.sales_settings?.auto_create_sales_tasks !== false) {
+    if (body.sync_task !== false && pipeSettings?.auto_create_sales_tasks !== false) {
       createdTaskResult = upsertSalesDealTask(deps, newDeal, "next_action", {
         title: `${nextAction} — ${companyName}`,
         deadline: nextActionDate,
@@ -7882,6 +8431,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const { reqUser } = auth;
     const body = req.body && typeof req.body === "object" ? req.body : {};
+    const requestedPipeline = body.pipeline_id ? String(body.pipeline_id).trim() : undefined;
+    const pipeResolution = resolveAuthorizedPipelineId(db, reqUser, requestedPipeline);
+    if (pipeResolution.forbiddenRequested) {
+      return res.status(403).json({
+        detail: "Anda tidak memiliki izin akses untuk mengimpor deal ke Sales Pipeline tersebut.",
+      });
+    }
+    const targetPipelineId = pipeResolution.pipelineId;
+
     const incomingDeals = Array.isArray(body.deals) ? body.deals : [];
     const mode =
       body.mode === "skip_duplicates" || body.mode === "create_new"
@@ -7923,12 +8481,13 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const today = todayIso();
+    const pipeSettings = getSalesSettingsForPipeline(db, targetPipelineId);
     const autoSyncTasks =
-      body.sync_task !== false && db.sales_settings?.auto_create_sales_tasks !== false;
+      body.sync_task !== false && pipeSettings?.auto_create_sales_tasks !== false;
 
     const existingByCompany = new Map<string, any>();
     for (const d of db.sales_deals || []) {
-      if (!d || isSalesDealTrashed(d)) continue;
+      if (!d || isSalesDealTrashed(d) || getDealPipelineId(d) !== targetPipelineId) continue;
       const key = String(d.company_name || "").trim().toLowerCase();
       if (key && !existingByCompany.has(key)) {
         existingByCompany.set(key, d);
@@ -7995,7 +8554,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
           const savedCustom = ensureCustomBottleneckOption(
             db,
             String(row.custom_bottleneck_label),
-            existing.bottleneck_type
+            existing.bottleneck_type,
+            targetPipelineId
           );
           if (savedCustom) existing.bottleneck_type = savedCustom.key;
         }
@@ -8010,7 +8570,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
               String(row.lost_reason || existing.lost_reason || existing.last_note || existing.bottleneck_note || "Diimpor sebagai Loss Client").trim();
             existing.recheck_date =
               existing.recheck_date ||
-              addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.lost_recheck || 90));
+              addDaysIso(today, Number(pipeSettings?.client_cycle_days?.lost_recheck || 90));
           }
           if (!Array.isArray(existing.stage_history)) existing.stage_history = [];
           existing.stage_history.unshift({
@@ -8070,6 +8630,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
       const newDeal: any = {
         id: `sdeal_${nowMs}_${idx}_${crypto.randomBytes(2).toString("hex")}`,
+        pipeline_id: targetPipelineId,
         company_name: companyName,
         client_pic_name: clientPicName,
         client_pic_phone: String(row.client_pic_phone || "").trim(),
@@ -8109,7 +8670,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
             : "",
         recheck_date:
           finalStage === "closed_lost"
-            ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.lost_recheck || 90))
+            ? addDaysIso(today, Number(pipeSettings?.client_cycle_days?.lost_recheck || 90))
             : null,
         legal_tracker: {
           nda: {
@@ -8149,11 +8710,11 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
           contract_end: finalStage === "closed_won" ? addDaysIso(today, 365) : null,
           next_checkin_date:
             finalStage === "closed_won"
-              ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.checkin || 30))
+              ? addDaysIso(today, Number(pipeSettings?.client_cycle_days?.checkin || 30))
               : null,
           next_upsell_date:
             finalStage === "closed_won"
-              ? addDaysIso(today, Number(db.sales_settings?.client_cycle_days?.upsell || 60))
+              ? addDaysIso(today, Number(pipeSettings?.client_cycle_days?.upsell || 60))
               : null,
           renewal_date: finalStage === "closed_won" ? addDaysIso(today, 275) : null,
           upsell_potential_value: 0,
@@ -8186,7 +8747,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         const savedCustom = ensureCustomBottleneckOption(
           db,
           String(row.custom_bottleneck_label),
-          newDeal.bottleneck_type
+          newDeal.bottleneck_type,
+          targetPipelineId
         );
         if (savedCustom) newDeal.bottleneck_type = savedCustom.key;
       }
@@ -8242,13 +8804,34 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (!auth) return;
     ensureSalesCollections(db);
 
-    const { reqUser } = auth;
+    const { reqUser, roleInfo } = auth;
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) {
       return res.status(404).json({ detail: "Data deal tidak ditemukan." });
     }
+    if (!canUserAccessPipeline(db, reqUser, getDealPipelineId(deal))) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin akses ke pipeline deal ini." });
+    }
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
+    if (body.pipeline_id !== undefined) {
+      const nextPipeId = String(body.pipeline_id || "").trim() || "default";
+      if (nextPipeId !== getDealPipelineId(deal)) {
+        const allPipelines = ensureSalesPipelines(db);
+        const validPipe = allPipelines.find((p) => p.id === nextPipeId);
+        if (!validPipe) {
+          return res.status(400).json({ detail: "Target Sales Pipeline tidak valid." });
+        }
+        if (!roleInfo.canManageSettings && !canUserAccessPipeline(db, reqUser, validPipe)) {
+          return res.status(403).json({
+            detail: "Anda tidak memiliki izin memindahkan deal ke Sales Pipeline tersebut.",
+          });
+        }
+        deal.pipeline_id = validPipe.id;
+      }
+    }
+    const activeDealPipeId = getDealPipelineId(deal);
+    const dealPipeSettings = getSalesSettingsForPipeline(db, activeDealPipeId);
     const nowIso = new Date().toISOString();
     const today = todayIso();
     const stageChanged = body.stage !== undefined && String(body.stage) !== deal.stage;
@@ -8304,13 +8887,13 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         if (!deal.client_lifecycle.next_checkin_date) {
           deal.client_lifecycle.next_checkin_date = addDaysIso(
             today,
-            Number(db.sales_settings?.client_cycle_days?.checkin || 30)
+            Number(dealPipeSettings?.client_cycle_days?.checkin || 30)
           );
         }
         if (!deal.client_lifecycle.next_upsell_date) {
           deal.client_lifecycle.next_upsell_date = addDaysIso(
             today,
-            Number(db.sales_settings?.client_cycle_days?.upsell || 60)
+            Number(dealPipeSettings?.client_cycle_days?.upsell || 60)
           );
         }
       }
@@ -8318,7 +8901,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         deal.lost_reason = nextLostReason;
         deal.recheck_date = addDaysIso(
           today,
-          Number(db.sales_settings?.client_cycle_days?.lost_recheck || 90)
+          Number(dealPipeSettings?.client_cycle_days?.lost_recheck || 90)
         );
       }
 
@@ -8372,7 +8955,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       const savedCustom = ensureCustomBottleneckOption(
         db,
         String(body.custom_bottleneck_label),
-        deal.bottleneck_type
+        deal.bottleneck_type,
+        activeDealPipeId
       );
       if (savedCustom) deal.bottleneck_type = savedCustom.key;
     }
@@ -8430,7 +9014,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     let syncedTaskResult: any = null;
     let autoDeptTasks: Array<{ task: any; created: boolean; board: any; canonicalKind: string }> = [];
-    if (body.sync_task !== false && db.sales_settings?.auto_create_sales_tasks !== false) {
+    if (body.sync_task !== false && dealPipeSettings?.auto_create_sales_tasks !== false) {
       if (deal.next_action) {
         syncedTaskResult = upsertSalesDealTask(deps, deal, "next_action", {
           title: `${deal.next_action} — ${deal.company_name}`,
@@ -8484,6 +9068,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) {
       return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+    }
+    if (!canUserAccessPipeline(db, reqUser, getDealPipelineId(deal))) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin akses ke pipeline deal ini." });
     }
 
     const body = req.body && typeof req.body === "object" ? req.body : {};
@@ -8706,6 +9293,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const { reqUser, roleInfo } = auth;
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id);
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+    if (!canUserAccessPipeline(db, reqUser, getDealPipelineId(deal))) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin akses ke pipeline deal ini." });
+    }
     if (!canModifyDealLifecycle(deal, reqUser, roleInfo)) {
       return res.status(403).json({
         detail: "Hanya pemilik deal, Pimpinan, atau Admin yang dapat menghapus deal ini.",
@@ -8810,9 +9400,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (!auth) return;
     ensureSalesCollections(db);
     const { reqUser, roleInfo } = auth;
+    const reqPipeId = req.query?.pipeline_id ? String(req.query.pipeline_id).trim() : "";
 
     const items = (db.sales_deals || [])
-      .filter((d: any) => isSalesDealTrashed(d) && canViewDealInSales(d, reqUser, roleInfo))
+      .filter(
+        (d: any) =>
+          isSalesDealTrashed(d) &&
+          (!reqPipeId || getDealPipelineId(d) === reqPipeId) &&
+          canViewDealInSales(d, reqUser, roleInfo, db)
+      )
       .sort((a: any, b: any) =>
         String(b.trashed_at || b.updated_at || "").localeCompare(
           String(a.trashed_at || a.updated_at || "")
@@ -8836,6 +9432,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal di Trash tidak ditemukan." });
+    if (!canUserAccessPipeline(db, reqUser, getDealPipelineId(deal))) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin akses ke pipeline deal ini." });
+    }
     if (!canModifyDealLifecycle(deal, reqUser, roleInfo)) {
       return res.status(403).json({
         detail: "Hanya pemilik deal, Pimpinan, atau Admin yang dapat memulihkan deal dari Trash.",
@@ -8906,6 +9505,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal di Trash tidak ditemukan." });
+    if (!canUserAccessPipeline(db, reqUser, getDealPipelineId(deal))) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin akses ke pipeline deal ini." });
+    }
     if (!canModifyDealLifecycle(deal, reqUser, roleInfo)) {
       return res.status(403).json({
         detail: "Hanya pemilik deal, Pimpinan, atau Admin yang dapat menghapus permanen deal ini.",
@@ -8937,9 +9539,17 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (!auth) return;
     ensureSalesCollections(db);
     const { reqUser, roleInfo } = auth;
+    const reqPipeId = req.query?.pipeline_id
+      ? String(req.query.pipeline_id).trim()
+      : req.body?.pipeline_id
+      ? String(req.body.pipeline_id).trim()
+      : "";
 
     const visibleTrashed = (db.sales_deals || []).filter(
-      (d: any) => isSalesDealTrashed(d) && canViewDealInSales(d, reqUser, roleInfo)
+      (d: any) =>
+        isSalesDealTrashed(d) &&
+        (!reqPipeId || getDealPipelineId(d) === reqPipeId) &&
+        canViewDealInSales(d, reqUser, roleInfo, db)
     );
     if (visibleTrashed.length === 0) {
       return res.json({ success: true, deleted_deals_count: 0, deleted_tasks_count: 0, deleted_task_ids: [] });
@@ -8999,8 +9609,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const customLabel = String(body.custom_label || body.bottleneck_label || "").trim();
     const note = String(body.note ?? body.bottleneck_note ?? "").trim();
 
+    const dealPipeId = getDealPipelineId(deal);
     if (customLabel) {
-      const savedCustom = ensureCustomBottleneckOption(db, customLabel, rawType);
+      const savedCustom = ensureCustomBottleneckOption(db, customLabel, rawType, dealPipeId);
       if (savedCustom) rawType = savedCustom.key;
     }
 
@@ -9016,7 +9627,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       stage: targetStage,
       stage_label: STAGE_LABEL_BY_ID[targetStage] || targetStage,
       bottleneck_type: effectiveType,
-      bottleneck_label: customLabel || resolveBottleneckLabel(effectiveType, db),
+      bottleneck_label: customLabel || resolveBottleneckLabel(effectiveType, db, dealPipeId),
       note,
       solved: false,
       created_at: nowIso,
@@ -9048,43 +9659,58 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     res.json({
       item: newItem,
       deal: decorateSalesDeal(deal, db),
-      custom_bottlenecks: db.sales_settings?.custom_bottlenecks || [],
+      custom_bottlenecks: getSalesSettingsForPipeline(db, dealPipeId)?.custom_bottlenecks || [],
     });
   });
 
-  // POST /api/sales/custom-bottlenecks — Add a reusable custom bottleneck option
+  // POST /api/sales/custom-bottlenecks — Add a reusable custom bottleneck option scoped by pipeline_id
   app.post("/api/sales/custom-bottlenecks", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
     ensureSalesCollections(db);
+    const { reqUser } = auth;
+    const requestedPipe = String(req.body?.pipeline_id || req.query?.pipeline_id || "default").trim();
+    const pipeCheck = resolveAuthorizedPipelineId(db, reqUser, requestedPipe);
+    if (pipeCheck.forbiddenRequested) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin akses untuk Sales Pipeline ini." });
+    }
+    const targetPipeId = pipeCheck.pipelineId;
     const label = String(req.body?.label || "").trim();
     if (!label) {
       return res.status(400).json({ detail: "Nama kategori hambatan wajib diisi." });
     }
-    const created = ensureCustomBottleneckOption(db, label);
+    const created = ensureCustomBottleneckOption(db, label, undefined, targetPipeId);
     saveDbToFile(false);
     broadcast({ type: "sales:changed" });
     res.status(201).json({
       item: created,
-      custom_bottlenecks: db.sales_settings?.custom_bottlenecks || [],
+      custom_bottlenecks: getSalesSettingsForPipeline(db, targetPipeId)?.custom_bottlenecks || [],
     });
   });
 
-  // DELETE /api/sales/custom-bottlenecks/:key — Remove a custom bottleneck option
+  // DELETE /api/sales/custom-bottlenecks/:key — Remove a custom bottleneck option scoped by pipeline_id
   app.delete("/api/sales/custom-bottlenecks/:key", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
     ensureSalesCollections(db);
+    const { reqUser } = auth;
+    const requestedPipe = String(req.query?.pipeline_id || req.body?.pipeline_id || "default").trim();
+    const pipeCheck = resolveAuthorizedPipelineId(db, reqUser, requestedPipe);
+    if (pipeCheck.forbiddenRequested) {
+      return res.status(403).json({ detail: "Anda tidak memiliki izin akses untuk Sales Pipeline ini." });
+    }
+    const targetPipeId = pipeCheck.pipelineId;
+    const targetSettings = getSalesSettingsForPipeline(db, targetPipeId);
     const targetKey = decodeURIComponent(String(req.params.key || "")).trim();
-    const list = Array.isArray(db.sales_settings?.custom_bottlenecks)
-      ? db.sales_settings.custom_bottlenecks
+    const list = Array.isArray(targetSettings?.custom_bottlenecks)
+      ? targetSettings.custom_bottlenecks
       : [];
-    db.sales_settings.custom_bottlenecks = list.filter((c: any) => c && c.key !== targetKey);
+    targetSettings.custom_bottlenecks = list.filter((c: any) => c && c.key !== targetKey);
     saveDbToFile(false);
     broadcast({ type: "sales:changed" });
     res.json({
       deleted: targetKey,
-      custom_bottlenecks: db.sales_settings.custom_bottlenecks,
+      custom_bottlenecks: targetSettings.custom_bottlenecks,
     });
   });
 
@@ -9098,7 +9724,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
     if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
 
-    deal.bottleneck_history = normalizeBottleneckHistoryList(deal);
+    deal.bottleneck_history = normalizeBottleneckHistoryList(deal, db);
     const target = deal.bottleneck_history.find((it: any) => it && it.id === req.params.bnId);
     if (!target) {
       return res.status(404).json({ detail: "Catatan hambatan tidak ditemukan." });
@@ -9636,7 +10262,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     for (const uid of notifiedIds) {
       const recUser = (Array.isArray(db.users) ? db.users : []).find((u: any) => u && u.user_id === uid);
       const perUserLink = canAccessSalesPipelineServer(recUser)
-        ? `/sales?deal=${deal.id}`
+        ? buildDealSalesLink(deal)
         : targetTask
         ? `/tasks?task=${targetTask.id}`
         : "/tasks";
@@ -10017,7 +10643,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         task_id: targetTask?.id || undefined,
         deal_id: deal.id,
         company_name: companyName,
-        link: canAccessSalesPipelineServer(recUser) ? `/sales?deal=${deal.id}` : targetTask ? `/tasks?task=${targetTask.id}` : "/tasks",
+        link: canAccessSalesPipelineServer(recUser) ? buildDealSalesLink(deal) : targetTask ? `/tasks?task=${targetTask.id}` : "/tasks",
         sender: sanitizeUser(reqUser),
       });
     }
@@ -11026,7 +11652,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         task_id: linkedTask?.id || undefined,
         deal_id: deal.id,
         company_name: companyName,
-        link: canAccessSalesPipelineServer(recUser) ? `/sales?deal=${deal.id}` : linkedTask ? `/tasks?task=${linkedTask.id}` : "/tasks",
+        link: canAccessSalesPipelineServer(recUser) ? buildDealSalesLink(deal) : linkedTask ? `/tasks?task=${linkedTask.id}` : "/tasks",
         sender: sanitizeUser(reqUser),
       });
     }
@@ -11331,14 +11957,23 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     res.json({ success: true, deal: decorateSalesDeal(deal, db) });
   });
 
-  // PATCH /api/sales/settings — Update customizable reminder days & stage aging SLA
+  // PATCH /api/sales/settings — Update customizable reminder days & stage aging SLA scoped per pipeline_id
   app.patch("/api/sales/settings", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
     ensureSalesCollections(db);
 
+    const { reqUser } = auth;
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const cur = db.sales_settings || DEFAULT_SALES_SETTINGS;
+    const requestedPipe = String(body.pipeline_id || req.query?.pipeline_id || "default").trim();
+    const pipeCheck = resolveAuthorizedPipelineId(db, reqUser, requestedPipe);
+    if (pipeCheck.forbiddenRequested) {
+      return res.status(403).json({
+        detail: "Anda tidak memiliki izin akses untuk mengubah pengaturan Sales Pipeline ini.",
+      });
+    }
+    const targetPipeId = pipeCheck.pipelineId;
+    const cur = getSalesSettingsForPipeline(db, targetPipeId);
 
     if (body.stage_max_days && typeof body.stage_max_days === "object") {
       const nextMap: Record<string, number> = { ...cur.stage_max_days };
@@ -11524,11 +12159,17 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     }
 
     cur.updated_at = new Date().toISOString();
-    db.sales_settings = cur;
+    if (!db.sales_pipeline_settings || typeof db.sales_pipeline_settings !== "object") {
+      db.sales_pipeline_settings = {};
+    }
+    db.sales_pipeline_settings[targetPipeId] = cur;
+    if (targetPipeId === "default") {
+      db.sales_settings = cur;
+    }
     saveDbToFile(false);
     broadcast({ type: "sales:changed" });
 
-    res.json({ settings: db.sales_settings, ...db.sales_settings });
+    res.json({ pipeline_id: targetPipeId, settings: cur, ...cur });
   });
 
   // POST /api/sales/reports/send — Send executive Sales Pipeline report immediately to selected Atasan / recipients (and optionally save schedule)
@@ -11539,7 +12180,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const { reqUser } = auth;
     const body = req.body && typeof req.body === "object" ? req.body : {};
-    const cur = db.sales_settings || DEFAULT_SALES_SETTINGS;
+    const reqPipeId = body.pipeline_id ? String(body.pipeline_id).trim() : undefined;
+    const pipeCheck = resolveAuthorizedPipelineId(db, reqUser, reqPipeId);
+    if (pipeCheck.forbiddenRequested) {
+      return res.status(403).json({
+        detail: "Anda tidak memiliki izin akses untuk mengirim laporan Sales Pipeline ini.",
+      });
+    }
+    const targetPipeId = pipeCheck.pipelineId;
+    const cur = getSalesSettingsForPipeline(db, targetPipeId);
 
     // Optional schedule update alongside send
     if (body.auto_report_schedule && typeof body.auto_report_schedule === "object") {
@@ -11602,7 +12251,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       recipientIds = (db.users || [])
         .filter((u: any) => {
           if (!u || u.is_bot || u.role === "assistant" || u.status === "suspended" || u.status === "deleted") return false;
-          const c = classifyUserSalesRole(u);
+          const c = classifyUserSalesRole(u, db);
           return c.persona === "leader" || c.persona === "admin";
         })
         .map((u: any) => u.user_id);
@@ -11626,12 +12275,19 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       customNote,
       senderName: reqUser.name || "Tim Sales",
       isScheduled: false,
+      pipelineId: targetPipeId,
     });
 
     if (cur.auto_report_schedule) {
       cur.auto_report_schedule.last_sent_at = new Date().toISOString();
     }
-    db.sales_settings = cur;
+    if (!db.sales_pipeline_settings || typeof db.sales_pipeline_settings !== "object") {
+      db.sales_pipeline_settings = {};
+    }
+    db.sales_pipeline_settings[targetPipeId] = cur;
+    if (targetPipeId === "default") {
+      db.sales_settings = cur;
+    }
     saveDbToFile(false);
     broadcast({ type: "sales:changed" });
 
@@ -11640,18 +12296,29 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       sent_count: sentResult.sent_count,
       recipient_ids: sentResult.recipient_ids,
       report: sentResult.report,
-      settings: db.sales_settings,
+      settings: cur,
     });
   });
 
-  // POST /api/sales/reminders/run — Trigger immediate reminder & bottleneck check (with optional deal_id)
+  // POST /api/sales/reminders/run — Trigger immediate reminder & bottleneck check (with optional deal_id / pipeline_id)
   app.post("/api/sales/reminders/run", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
+    const { reqUser } = auth;
     const targetDealId = req.body?.deal_id ? String(req.body.deal_id) : undefined;
+    const reqPipeId = req.body?.pipeline_id ? String(req.body.pipeline_id).trim() : undefined;
+    if (reqPipeId) {
+      const pipeCheck = resolveAuthorizedPipelineId(db, reqUser, reqPipeId);
+      if (pipeCheck.forbiddenRequested) {
+        return res.status(403).json({
+          detail: "Anda tidak memiliki izin akses untuk menjalankan pengingat Sales Pipeline ini.",
+        });
+      }
+    }
     const result = evaluateSalesPipelineReminders(deps, {
       forceSendForToday: true,
       targetDealId,
+      pipelineId: reqPipeId,
     });
     saveDbToFile(false);
     broadcast({ type: "sales:changed" });

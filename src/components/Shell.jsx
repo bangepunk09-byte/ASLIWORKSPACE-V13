@@ -65,10 +65,10 @@ const MOBILE_TABS = [
   { to: "/tasks", icon: CheckSquare, label: "Tugas", id: "tasks" },
 ];
 
-const NavItem = memo(function NavItem({ item, toPath, compact, unread, onClick }) {
+const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, unread, onClick }) {
   const { t } = useApp();
   const Icon = item.icon;
-  const label = t(`nav_${item.id}`, item.label);
+  const label = labelOverride || t(`nav_${item.id}`, item.label);
   const resolvedTo = toPath || item.to;
   const hoverTimerRef = useRef(null);
 
@@ -139,18 +139,30 @@ const NavItem = memo(function NavItem({ item, toPath, compact, unread, onClick }
 
 
 const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
-  const { me, ws, savePrefs, logout, unread, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, currentRoomSlug } = useApp();
+  const { me, ws, savePrefs, logout, unread, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [orderDialogOpen, setOrderDialogOpen] = useState(false);
   const { isInstalled } = usePWAInstall();
   const navigate = useNavigate();
+  const loc = useLocation();
   const dark = document.documentElement.classList.contains("dark");
   const isSuperAdmin = me?.role === "super_admin";
   const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
   const currentStatusMeta = getAvailabilityStatusMeta(me?.availability_status);
   const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
   const withRoom = (p) => (p === "/" ? roomPrefix : `${roomPrefix}${p}`);
+  const strippedPath = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
+  const onSalesRoute = strippedPath === "/sales" || strippedPath.startsWith("/sales/");
+  const [salesMenuOpen, setSalesMenuOpen] = useState(onSalesRoute);
+  useEffect(() => {
+    if (onSalesRoute) setSalesMenuOpen(true);
+  }, [onSalesRoute]);
+  const activeSalesPipeId = useMemo(() => {
+    const qPipe = new URLSearchParams(loc.search || "").get("pipeline");
+    if (qPipe && accessibleSalesPipelines.some((p) => p.id === qPipe)) return qPipe;
+    return accessibleSalesPipelines[0]?.id || "default";
+  }, [loc.search, accessibleSalesPipelines]);
 
   const handleSelectStatus = async (statusValue) => {
     setStatusMenuOpen(false);
@@ -238,9 +250,114 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         </button>
       </div>
       <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3 scroll-thin">
-        {orderedNav.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales) && (!n.requiresSuperAdmin || isSuperAdmin)).map((n) => (
-          <NavItem key={n.id} item={n} toPath={withRoom(n.to)} compact={compact} unread={unread} />
-        ))}
+        {orderedNav.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales) && (!n.requiresMarketingAccess || canAccessMarketing) && (!n.requiresSuperAdmin || isSuperAdmin)).map((n) => {
+          if (n.id === "sales") {
+            if (accessibleSalesPipelines.length <= 1) {
+              const singlePipe = accessibleSalesPipelines[0];
+              const singleTo =
+                singlePipe && singlePipe.id !== "default"
+                  ? `/sales?pipeline=${encodeURIComponent(singlePipe.id)}`
+                  : "/sales";
+              const singleLabel = t("nav_sales", n.label);
+              return (
+                <NavItem
+                  key={n.id}
+                  item={n}
+                  toPath={withRoom(singleTo)}
+                  labelOverride={singleLabel}
+                  compact={compact}
+                  unread={unread}
+                />
+              );
+            }
+            if (compact) {
+              const firstPipe = accessibleSalesPipelines[0];
+              const firstTo =
+                firstPipe && firstPipe.id !== "default"
+                  ? `/sales?pipeline=${encodeURIComponent(firstPipe.id)}`
+                  : "/sales";
+              return (
+                <NavItem
+                  key={n.id}
+                  item={n}
+                  toPath={withRoom(firstTo)}
+                  compact={true}
+                  unread={unread}
+                />
+              );
+            }
+            const SalesIcon = n.icon;
+            return (
+              <div key={n.id} className="space-y-0.5" data-testid="sidebar-sales-dropdown">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound("click");
+                    setSalesMenuOpen((prev) => !prev);
+                  }}
+                  onMouseEnter={() => {
+                    preloadRoute(withRoom("/sales"));
+                    prefetchRouteData(withRoom(activeSalesPipeId === "default" ? "/sales" : `/sales?pipeline=${encodeURIComponent(activeSalesPipeId)}`));
+                  }}
+                  data-testid="sidebar-sales-dropdown-btn"
+                  aria-expanded={salesMenuOpen}
+                  className={`group relative flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors cursor-pointer ${
+                    onSalesRoute
+                      ? "bg-surface2 text-ink font-semibold"
+                      : "text-sub hover:bg-surface2 hover:text-ink"
+                  }`}
+                >
+                  {onSalesRoute && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+                  <SalesIcon size={18} className={onSalesRoute ? "text-brand" : ""} />
+                  <span className="flex-1 truncate text-left">{t("nav_sales", n.label)}</span>
+                  <ChevronDown
+                    size={15}
+                    className={`shrink-0 transition-transform duration-150 ${
+                      salesMenuOpen ? "rotate-180 text-ink" : "text-sub"
+                    }`}
+                  />
+                </button>
+                {salesMenuOpen && (
+                  <div className="ml-4 space-y-0.5 border-l border-border/80 pl-2.5 py-0.5">
+                    {accessibleSalesPipelines.map((pipe) => {
+                      const pipePath =
+                        pipe.id === "default"
+                          ? withRoom("/sales")
+                          : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
+                      const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
+                      return (
+                        <NavLink
+                          key={pipe.id}
+                          to={pipePath}
+                          onClick={() => playSound("tab")}
+                          onMouseEnter={() => {
+                            preloadRoute(pipePath);
+                            prefetchRouteData(pipePath);
+                          }}
+                          data-testid={`sidebar-sales-sub-${pipe.id}`}
+                          title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
+                          className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors ${
+                            isSubActive
+                              ? "bg-brand/12 text-brand font-bold"
+                              : "text-sub hover:bg-surface2 hover:text-ink font-medium"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              isSubActive ? "bg-brand" : "bg-slate-400 dark:bg-slate-600"
+                            }`}
+                          />
+                          <span className="truncate flex-1">{pipe.name}</span>
+                        </NavLink>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          }
+          return <NavItem key={n.id} item={n} toPath={withRoom(n.to)} compact={compact} unread={unread} />;
+        })}
       </nav>
       {isSuperAdmin && (
         <div className="px-3 pb-2 pt-1.5">
@@ -442,8 +559,9 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
 
 function MobileNav({ openSearch }) {
   const [more, setMore] = useState(false);
+  const [mobileSalesOpen, setMobileSalesOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
-  const { unread, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, currentRoomSlug } = useApp();
+  const { unread, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const loc = useLocation();
   const navigate = useNavigate();
   const dark = document.documentElement.classList.contains("dark");
@@ -451,6 +569,12 @@ function MobileNav({ openSearch }) {
   const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
   const withRoom = (p) => (p === "/" ? roomPrefix : `${roomPrefix}${p}`);
   const strippedPath = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
+  const onSalesRoute = strippedPath === "/sales" || strippedPath.startsWith("/sales/");
+  const activeSalesPipeId = useMemo(() => {
+    const qPipe = new URLSearchParams(loc.search || "").get("pipeline");
+    if (qPipe && accessibleSalesPipelines.some((p) => p.id === qPipe)) return qPipe;
+    return accessibleSalesPipelines[0]?.id || "default";
+  }, [loc.search, accessibleSalesPipelines]);
 
   const handleMobileStatusSelect = async (statusValue) => {
     playSound("pop");
@@ -468,14 +592,28 @@ function MobileNav({ openSearch }) {
 
   const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
   const currentNav = orderedNav.find((n) => (n.to === "/" ? strippedPath === "/" : strippedPath.startsWith(n.to)));
-  const activeTitle = currentNav ? t(`nav_${currentNav.id}`, currentNav.label) : (ws?.brand_name || ws?.name || "ASLI");
+  const activeTitle = onSalesRoute
+    ? (accessibleSalesPipelines.length >= 2 ? accessibleSalesPipelines.find((p) => p.id === activeSalesPipeId)?.name : null) || t("nav_sales", "Sales Pipeline")
+    : currentNav
+    ? t(`nav_${currentNav.id}`, currentNav.label)
+    : ws?.brand_name || ws?.name || "ASLI";
 
   const isSuperAdmin = me?.role === "super_admin";
   const marketplaceOn = ws?.marketplace_enabled !== false;
   const collabItems = orderedNav.filter(
     (n) => ["schedule", "directory", "groups", "marketplace"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
   );
-  const orgItems = orderedNav.filter((n) => ["employee", "hr", "sales", "marketing", "org", "projects"].includes(n.id) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales) && (!n.requiresSuperAdmin || isSuperAdmin));
+  const hasMultiSalesDropdown = canAccessSales && accessibleSalesPipelines.length >= 2;
+  const orgItems = orderedNav.filter(
+    (n) =>
+      ["hr", "sales", "marketing", "org", "projects"].includes(n.id) &&
+      (!hasMultiSalesDropdown || n.id !== "sales") &&
+      (!n.requiresHrAccess || canAccessHr) &&
+      (!n.requiresSalesAccess || canAccessSales) &&
+      (!n.requiresMarketingAccess || canAccessMarketing) &&
+      (!n.requiresSuperAdmin || isSuperAdmin)
+  );
+  const salesNavMeta = orderedNav.find((n) => n.id === "sales");
   const sysItems = orderedNav.filter((n) => ["archives", "settings"].includes(n.id) && (!n.requiresArchiveAccess || canAccessArchives));
 
   return (
@@ -684,28 +822,89 @@ function MobileNav({ openSearch }) {
                 {t("nav_mobile_sec_org", "Organisasi & Proyek")}
               </p>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {orgItems.map((n) => (
-                  <NavLink
-                    key={n.id}
-                    to={withRoom(n.to)}
-                    onClick={() => setMore(false)}
-                    onMouseEnter={() => warmNavTarget(withRoom(n.to))}
-                    onPointerDown={() => warmNavTarget(withRoom(n.to))}
-                    onTouchStart={() => warmNavTarget(withRoom(n.to))}
-                    data-testid={`more-nav-${n.id}`}
-                    className={({ isActive }) =>
-                      `flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-xs font-semibold transition-colors ${
-                        isActive
-                          ? "border-brand bg-brand/10 text-brand"
-                          : "border-slate-200/70 dark:border-slate-800 bg-surface2/60 text-ink hover:bg-surface2"
-                      }`
-                    }
-                  >
-                    <n.icon size={20} className="text-brand shrink-0" />
-                    <span className="text-center text-[11px] leading-snug pb-0.5 line-clamp-2 max-w-full">{t(`nav_${n.id}`, n.label)}</span>
-                  </NavLink>
-                ))}
+                {orgItems.map((n) => {
+                  const singlePipe = n.id === "sales" && accessibleSalesPipelines.length === 1 ? accessibleSalesPipelines[0] : null;
+                  const targetTo =
+                    singlePipe && singlePipe.id !== "default"
+                      ? `/sales?pipeline=${encodeURIComponent(singlePipe.id)}`
+                      : n.to;
+                  const tileLabel = t(`nav_${n.id}`, n.label);
+                  return (
+                    <NavLink
+                      key={n.id}
+                      to={withRoom(targetTo)}
+                      onClick={() => setMore(false)}
+                      onMouseEnter={() => warmNavTarget(withRoom(targetTo))}
+                      onPointerDown={() => warmNavTarget(withRoom(targetTo))}
+                      onTouchStart={() => warmNavTarget(withRoom(targetTo))}
+                      data-testid={`more-nav-${n.id}`}
+                      className={({ isActive }) =>
+                        `flex min-h-[72px] flex-col items-center justify-center gap-1.5 rounded-2xl border p-2.5 text-xs font-semibold transition-colors ${
+                          isActive
+                            ? "border-brand bg-brand/10 text-brand"
+                            : "border-slate-200/70 dark:border-slate-800 bg-surface2/60 text-ink hover:bg-surface2"
+                        }`
+                      }
+                    >
+                      <n.icon size={20} className="text-brand shrink-0" />
+                      <span className="text-center text-[11px] leading-snug pb-0.5 line-clamp-2 max-w-full">{tileLabel}</span>
+                    </NavLink>
+                  );
+                })}
               </div>
+
+              {hasMultiSalesDropdown && salesNavMeta && (
+                <div className="mt-2 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/50 overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setMobileSalesOpen((v) => !v)}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-bold text-ink"
+                  >
+                    <span className="flex items-center gap-2">
+                      <salesNavMeta.icon size={17} className="text-brand shrink-0" />
+                      <span>{t("nav_sales", "Sales Pipeline")}</span>
+                      <span className="rounded-md bg-surface px-1.5 py-0.5 text-[10px] font-bold text-sub">
+                        {accessibleSalesPipelines.length}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      size={15}
+                      className={`text-sub transition-transform ${mobileSalesOpen || onSalesRoute ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                  {(mobileSalesOpen || onSalesRoute) && (
+                    <div className="border-t border-border/70 px-2 py-1.5 grid grid-cols-1 gap-1 bg-surface/70">
+                      {accessibleSalesPipelines.map((pipe) => {
+                        const pipePath =
+                          pipe.id === "default"
+                            ? withRoom("/sales")
+                            : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
+                        const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
+                        return (
+                          <NavLink
+                            key={pipe.id}
+                            to={pipePath}
+                            onClick={() => setMore(false)}
+                            onMouseEnter={() => warmNavTarget(pipePath)}
+                            onPointerDown={() => warmNavTarget(pipePath)}
+                            onTouchStart={() => warmNavTarget(pipePath)}
+                            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition ${
+                              isSubActive
+                                ? "bg-brand/12 text-brand font-bold"
+                                : "text-ink hover:bg-surface2 font-medium"
+                            }`}
+                          >
+                            <span className="truncate">{pipe.name}</span>
+                            {pipe.company_label && (
+                              <span className="truncate text-[10.5px] text-sub">{pipe.company_label}</span>
+                            )}
+                          </NavLink>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Section 3: Pengaturan & Preferensi */}
