@@ -40,7 +40,7 @@ import {
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { api, invalidateApiGetCache, uploadFile, fileUrl } from "../../lib/api";
+import { api, downloadAttachment, invalidateApiGetCache, uploadFile, fileUrl } from "../../lib/api";
 import { dedupeMeetingsList } from "../../lib/meetingDedupe";
 import {
   Sheet,
@@ -1752,16 +1752,19 @@ function SyncedTaskPreviewField({
               {Array.isArray(v.files) && v.files.length > 0 && (
                 <div className="mt-1.5 flex flex-wrap gap-1.5">
                   {v.files.map((f, idx) => (
-                    <a
+                    <button
                       key={f.id || `${v.version}-${idx}`}
-                      href={resolveDocAttachmentHref(f)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-md border border-border bg-surface2/60 px-2 py-0.5 text-[10px] font-semibold text-ink hover:border-brand hover:text-brand"
+                      type="button"
+                      onClick={() =>
+                        void downloadAttachment(f).catch((err) =>
+                          toast.error(err?.message || "Gagal mengunduh file.")
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-md border border-border bg-surface2/60 px-2 py-0.5 text-[10px] font-semibold text-ink hover:border-brand hover:text-brand cursor-pointer"
                     >
                       <FileText className="h-2.5 w-2.5 shrink-0" />
                       <span className="max-w-[160px] truncate">{f.name}</span>
-                    </a>
+                    </button>
                   ))}
                 </div>
               )}
@@ -1805,15 +1808,17 @@ function SyncedTaskPreviewField({
             <div className={`space-y-1.5 ${safeUrl ? "border-t border-border/60 pt-2" : ""}`}>
               <div className="flex flex-wrap gap-1.5">
                 {attList.map((att, idx) => {
-                  const href = resolveDocAttachmentHref(att);
                   const sz = formatFileBytes(att.size);
                   return (
-                    <a
+                    <button
                       key={att.id || `${att.url}-${idx}`}
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface2/50 px-2.5 py-1.5 text-[11px] font-semibold text-ink transition hover:border-brand hover:text-brand"
+                      type="button"
+                      onClick={() =>
+                        void downloadAttachment(att).catch((err) =>
+                          toast.error(err?.message || "Gagal mengunduh file.")
+                        )
+                      }
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border bg-surface2/50 px-2.5 py-1.5 text-[11px] font-semibold text-ink transition hover:border-brand hover:text-brand cursor-pointer"
                       title={att.name}
                     >
                       <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
@@ -1825,7 +1830,7 @@ function SyncedTaskPreviewField({
                       <span className="max-w-[180px] truncate">{att.name || "Dokumen"}</span>
                       {sz && <span className="shrink-0 text-[10px] text-sub">{sz}</span>}
                       <Download className="h-3 w-3 shrink-0 opacity-70" />
-                    </a>
+                    </button>
                   );
                 })}
               </div>

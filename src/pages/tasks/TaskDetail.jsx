@@ -1194,7 +1194,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                 {t.estimate && <Row label={tr("task_field_estimate_short", "Estimasi")}><span className="text-sm">{t.estimate}</span></Row>}
               </div>
               <Checkpoints t={t} ro={ro} patch={patch} reload={load} members={members} emptyMessage={assigneeScope.emptyMessage} />
-              <section><div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold">{tr("task_field_attachments", "Lampiran")} · {(t.attachments || []).length}</h4>{!ro && <button onClick={pick} className="flex items-center gap-1 text-xs font-semibold text-brand" data-testid="task-detail-add-attachment"><Paperclip size={12} />{tr("task_add_att_short", "Tambah")}</button>}{input}</div><AttachmentList items={t.attachments || []} onRemove={ro ? null : (a) => setAtt((x) => x.filter((y) => y.id !== a.id))} /></section>
+              <section><div className="mb-2 flex items-center justify-between"><h4 className="text-sm font-bold">{tr("task_field_attachments", "Lampiran")} · {(t.attachments || []).length}</h4>{!ro && <button onClick={pick} className="flex items-center gap-1 text-xs font-semibold text-brand" data-testid="task-detail-add-attachment"><Paperclip size={12} />{tr("task_add_att_short", "Tambah")}</button>}{input}</div><AttachmentList items={t.attachments || []} onRemove={ro ? null : (a) => setAtt((x) => (Array.isArray(x) ? x : []).filter((y) => (a?.id && y?.id ? y.id !== a.id : a?.url && y?.url ? y.url !== a.url : y !== a)))} /></section>
 
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
                 <button

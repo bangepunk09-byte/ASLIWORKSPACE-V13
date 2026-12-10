@@ -19,7 +19,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { api, fileUrl } from "../lib/api";
+import { toast } from "sonner";
+import { api, downloadAttachment, extractAttachmentFileId, resolveAttachmentSafeUrl, triggerBlobDownload } from "../lib/api";
 import { formatDocSize, getDocBadgeMeta, getDocumentKind } from "../lib/docPreview";
 
 function hasZipMagic(bytes) {
@@ -636,14 +637,16 @@ export default function DocumentPreviewModal({ file, onClose }) {
     async function loadAndParse() {
       try {
         let arrayBuffer;
-        if (file.id) {
-          const resp = await api.get(`/files/${file.id}`, {
+        const resolvedId = extractAttachmentFileId(file);
+        const safeUrl = resolveAttachmentSafeUrl(file);
+        if (resolvedId) {
+          const resp = await api.get(`/files/${encodeURIComponent(resolvedId)}`, {
             responseType: "arraybuffer",
             noCache: true,
           });
           arrayBuffer = resp.data;
-        } else if (file.url) {
-          const resp = await fetch(file.url, { credentials: "include" });
+        } else if (safeUrl) {
+          const resp = await fetch(safeUrl, { credentials: safeUrl.startsWith("/") ? "include" : "omit" });
           if (!resp.ok) throw new Error(`Gagal memuat file (${resp.status})`);
           arrayBuffer = await resp.arrayBuffer();
         } else {
@@ -774,37 +777,16 @@ export default function DocumentPreviewModal({ file, onClose }) {
   const handleDownload = async (e) => {
     e?.stopPropagation?.();
     try {
-      let blob;
-      if (rawBuffer) {
-        blob = new Blob([rawBuffer], {
+      if (rawBuffer && rawBuffer.byteLength > 0) {
+        const blob = new Blob([rawBuffer], {
           type: file.content_type || "application/octet-stream",
         });
-      } else if (file.id) {
-        const resp = await api.get(`/files/${file.id}`, {
-          params: { download: 1 },
-          responseType: "blob",
-          noCache: true,
-        });
-        blob = resp.data;
-      } else {
-        const resp = await fetch(file.url || fileUrl(file.id), { credentials: "include" });
-        blob = await resp.blob();
+        triggerBlobDownload(blob, fileName);
+        return;
       }
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 3000);
-    } catch {
-      const a = document.createElement("a");
-      a.href = file.id ? `${fileUrl(file.id)}?download=1` : file.url;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      await downloadAttachment(file, fileName);
+    } catch (err) {
+      toast.error(err?.message || "Gagal mengunduh file lampiran.");
     }
   };
 

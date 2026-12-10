@@ -77,7 +77,7 @@ function computeClientStats(items = []) {
 }
 
 /**
- * Interactive editable Daily Task Card sent by Asli Assistant to the Sales creator.
+ * Interactive editable Daily Task Card sent in the Sales creator's personal DM.
  * Clicking WhatsApp/Email opens the channel and immediately advances client progress to 100%,
  * syncing status, response, and notes directly back to Sales Pipeline & linked Follow-Up Tasks.
  */
@@ -470,7 +470,7 @@ export const SalesDailyTaskCard = memo(function SalesDailyTaskCard({ m }) {
 
 /**
  * Executive Interactive Summary Card dispatched automatically at 17:00 WIB (or manually)
- * to selected Supervisor(s) / Atasan in Asli Assistant DM.
+ * directly from the sender to selected Supervisor(s) / Atasan in DM.
  */
 export const SalesDailyTaskSummaryCard = memo(function SalesDailyTaskSummaryCard({ m }) {
   const summary = m?.sales_daily_task_summary;

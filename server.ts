@@ -47,6 +47,7 @@ import {
 } from './src/server/salesPipeline.js';
 import {
   registerSalesDailyTaskRoutes,
+  evaluateSalesDailyTaskMiddayReminders,
   evaluateSalesDailyTaskEveningSummaries,
   evaluateSalesDailyTaskWeeklyRecaps,
 } from './src/server/salesDailyTask.js';
@@ -5665,7 +5666,8 @@ async function startServer() {
         const raw = fs.readFileSync(resolved.target, "utf-8");
         res.setHeader("Content-Type", "application/json; charset=utf-8");
         if (req.query.download === "1" || req.query.download === "true") {
-          res.setHeader("Content-Disposition", `attachment; filename="${resolved.fname}"`);
+          const safeFileName = String(resolved.fname || "snapshot.json").replace(/[\x00-\x1f\x7f"\\;]/g, "_");
+          res.setHeader("Content-Disposition", `attachment; filename="${safeFileName}"`);
         }
         return res.send(raw);
       } catch {
@@ -16911,6 +16913,45 @@ async function startServer() {
     return false;
   }
 
+  function buildAttachmentContentDisposition(rawName: any, fallback = "file"): string {
+    const stripped =
+      String(rawName || fallback)
+        .replace(/[\x00-\x1f\x7f]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 180) || fallback;
+    const asciiFallback =
+      stripped
+        .replace(/[^\x20-\x7E]/g, "_")
+        .replace(/["\\;]/g, "_")
+        .trim() || fallback;
+    if (asciiFallback === stripped && /^[\x20-\x7E]+$/.test(stripped)) {
+      return `attachment; filename="${asciiFallback}"`;
+    }
+    const rfc5987 = encodeURIComponent(stripped).replace(
+      /['()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
+    );
+    return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${rfc5987}`;
+  }
+
+  function findUploadedFileMetadata(safeId: string, rawId?: string): any {
+    const direct = db?.files?.[safeId] || (rawId ? db?.files?.[rawId] : null);
+    if (direct) return direct;
+    try {
+      const candidateSlugs = new Set<string>([
+        DEFAULT_ROOM_SLUG,
+        ...Object.keys(saas?.roomsMeta || {}),
+      ]);
+      for (const slug of candidateSlugs) {
+        const roomDb = slug === DEFAULT_ROOM_SLUG ? defaultDb : saas.getRoomDb(slug);
+        const hit = roomDb?.files?.[safeId] || (rawId ? roomDb?.files?.[rawId] : null);
+        if (hit) return hit;
+      }
+    } catch {}
+    return null;
+  }
+
   function sendCachedBufferResponse(
     req: any,
     res: any,
@@ -16925,8 +16966,7 @@ async function startServer() {
         return res.status(304).end();
       }
     } else {
-      const cleanDl = (dlName || entry.name || "file").replace(/["\r\n]/g, "");
-      res.setHeader("Content-Disposition", `attachment; filename="${cleanDl}"`);
+      res.setHeader("Content-Disposition", buildAttachmentContentDisposition(dlName || entry.name || "file"));
     }
     res.setHeader("Content-Type", entry.mimetype || "application/octet-stream");
     res.setHeader("Content-Length", String(entry.buffer.length));
@@ -16934,7 +16974,7 @@ async function startServer() {
   }
 
   async function resolveAndCacheFileBuffer(rawId: string, defaultMime = "application/octet-stream") {
-    const safeId = path.basename(String(rawId || ""));
+    const safeId = path.basename(String(rawId || "").trim());
     if (!safeId || safeId.startsWith(".")) return null;
 
     const cached = getHotFileCache(safeId);
@@ -16945,7 +16985,7 @@ async function startServer() {
       return null;
     }
 
-    const file = db.files[safeId] || db.files[rawId];
+    const file = findUploadedFileMetadata(safeId, rawId);
     const uploadsRoot = path.resolve(UPLOADS_DIR);
     const mimeFromExt = (fname: string) => {
       const ext = path.extname(fname).toLowerCase();
@@ -16989,26 +17029,33 @@ async function startServer() {
 
     // Async disk lookup by file id prefix (useful after backup restore if metadata was partial)
     try {
+      const baseId = safeId.replace(/\.[^.]+$/, "");
       const entries = await fs.promises.readdir(uploadsRoot);
-      const diskMatch = entries.find((fname) => fname === safeId || fname.startsWith(`${safeId}.`));
+      const diskMatch = entries.find(
+        (fname) => fname === safeId || fname.startsWith(`${safeId}.`) || (baseId && fname.startsWith(`${baseId}.`))
+      );
       if (diskMatch) {
         const matchedPath = path.resolve(uploadsRoot, diskMatch);
         if (matchedPath.startsWith(uploadsRoot + path.sep)) {
           const stat = await fs.promises.stat(matchedPath);
           if (stat.isFile()) {
-            const mimetype = mimeFromExt(diskMatch);
+            const mimetype = file?.mimetype || mimeFromExt(diskMatch);
+            const displayName = file?.name || diskMatch;
             if (stat.size <= HOT_FILE_CACHE_MAX_SINGLE) {
               const buf = await fs.promises.readFile(matchedPath);
-              putHotFileCache(safeId, buf, mimetype, diskMatch);
-              return getHotFileCache(safeId) || { buffer: buf, mimetype, etag: computeFileEtag(safeId, buf), name: diskMatch };
+              putHotFileCache(safeId, buf, mimetype, displayName);
+              return getHotFileCache(safeId) || { buffer: buf, mimetype, etag: computeFileEtag(safeId, buf), name: displayName };
             }
-            return { diskPath: matchedPath, mimetype, name: diskMatch };
+            return { diskPath: matchedPath, mimetype, name: displayName };
           }
         }
       }
     } catch {}
 
-    const pgFile = await getUploadedFileFromPostgres(safeId);
+    const baseIdForPg = safeId.replace(/\.[^.]+$/, "");
+    const pgFile =
+      (await getUploadedFileFromPostgres(safeId)) ||
+      (baseIdForPg && baseIdForPg !== safeId ? await getUploadedFileFromPostgres(baseIdForPg) : null);
     if (pgFile?.contentBase64) {
       const buf = Buffer.from(pgFile.contentBase64, "base64");
       const pgSafeName = path.basename(pgFile.filename || `${safeId}.bin`);
@@ -17019,8 +17066,8 @@ async function startServer() {
           .then(() => fs.promises.writeFile(pgDest, buf))
           .catch(() => {});
       }
-      const mimetype = pgFile.mimetype || mimeFromExt(pgSafeName);
-      const name = pgFile.originalName || pgSafeName;
+      const mimetype = file?.mimetype || pgFile.mimetype || mimeFromExt(pgSafeName);
+      const name = file?.name || pgFile.originalName || pgSafeName;
       putHotFileCache(safeId, buf, mimetype, name);
       return getHotFileCache(safeId) || { buffer: buf, mimetype, etag: computeFileEtag(safeId, buf), name };
     }
@@ -17102,6 +17149,7 @@ async function startServer() {
     putHotFileCache(fileId, req.file.buffer, req.file.mimetype || "image/png", req.file.originalname);
 
     try {
+      await fs.promises.mkdir(uploadsRoot, { recursive: true });
       await fs.promises.writeFile(diskPath, req.file.buffer);
     } catch (e) {
       console.warn("Failed to write uploaded file to disk:", e);
@@ -17111,7 +17159,7 @@ async function startServer() {
       id: fileId,
       name: req.file.originalname,
       filename,
-      mimetype: req.file.mimetype || "image/png",
+      mimetype: req.file.mimetype || "application/octet-stream",
       size: req.file.size
     };
     invalidateUploadedFilesCache();
@@ -17120,7 +17168,7 @@ async function startServer() {
       id: fileId,
       filename,
       originalName: req.file.originalname,
-      mimetype: req.file.mimetype || "image/png",
+      mimetype: req.file.mimetype || "application/octet-stream",
       sizeBytes: req.file.size,
       buffer: req.file.buffer,
     }).catch((e) => {
@@ -17131,7 +17179,8 @@ async function startServer() {
       id: fileId,
       name: req.file.originalname,
       url: `/api/files/${fileId}`,
-      content_type: req.file.mimetype
+      content_type: req.file.mimetype,
+      size: req.file.size,
     });
   });
 
@@ -17164,7 +17213,10 @@ async function startServer() {
   }
 
   app.get("/api/files/:id", async (req, res) => {
-    const safeId = path.basename(String(req.params.id || ""));
+    const safeId = path.basename(String(req.params.id || "").trim());
+    if (!safeId || safeId.startsWith(".")) {
+      return res.status(400).json({ detail: "ID file tidak valid." });
+    }
     const isPublicAsset = isPublicAssetFileId(safeId);
     if (!isPublicAsset) {
       const reqUser = getReqUser(req);
@@ -17172,7 +17224,10 @@ async function startServer() {
         return res.status(401).json({ detail: "Autentikasi diperlukan untuk mengakses file lampiran privat." });
       }
     }
-    const isDownload = req.query.download === "1" || req.query.download === "true";
+    const isDownload =
+      req.query.download === "1" ||
+      req.query.download === "true" ||
+      req.query.dl === "1";
     const resolved: any = await resolveAndCacheFileBuffer(safeId, "application/octet-stream");
     const safeCacheControl = isPublicAsset ? "public, max-age=31536000, immutable" : "private, max-age=3600";
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -17186,20 +17241,32 @@ async function startServer() {
       });
     }
     if (resolved?.diskPath) {
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const resolvedPath = path.resolve(resolved.diskPath);
+      if (!resolvedPath.startsWith(uploadsRoot + path.sep)) {
+        return res.status(403).json({ detail: "Forbidden" });
+      }
       const mimeLower = String(resolved.mimetype || "").toLowerCase();
       const forceDownload = isDownload || mimeLower.includes("html") || mimeLower.includes("svg") || mimeLower.includes("javascript");
       if (!forceDownload) {
         res.setHeader("Cache-Control", safeCacheControl);
       } else {
-        const cleanDl = String(resolved.name || `${safeId}.bin`).replace(/["\r\n]/g, "");
-        res.setHeader("Content-Disposition", `attachment; filename="${cleanDl}"`);
+        res.setHeader("Content-Disposition", buildAttachmentContentDisposition(resolved.name || `${safeId}.bin`));
       }
       res.setHeader("Content-Type", resolved.mimetype || "application/octet-stream");
-      return res.sendFile(resolved.diskPath);
+      return res.sendFile(resolvedPath, (err: any) => {
+        if (err && !res.headersSent) {
+          res.status(404).json({ detail: "File lampiran tidak ditemukan." });
+        }
+      });
     }
-    if (isReferencedAvatarFileId(safeId)) {
+    const wantsJsonOrDownload =
+      isDownload ||
+      String(req.headers.accept || "").includes("application/json") ||
+      Boolean(req.headers["x-requested-with"]);
+    if (isReferencedAvatarFileId(safeId) || wantsJsonOrDownload) {
       res.setHeader("Cache-Control", "no-store");
-      return res.status(404).end();
+      return res.status(404).json({ detail: "File lampiran tidak ditemukan di server." });
     }
     res.redirect("/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg");
   });
@@ -24118,6 +24185,15 @@ async function startServer() {
               `[Asli Daily Briefing 09:00 WIB] Room "${slug}": terkirim ke ${res.sentCount} user (dilewati kosong: ${res.skippedEmptyCount}) untuk ${res.date}`
             );
           }
+          const middayRes = evaluateSalesDailyTaskMiddayReminders({
+            ...salesPipelineDepsRef,
+            db: roomDb,
+          });
+          if (middayRes.reminded_tasks > 0) {
+            console.log(
+              `[Sales Daily Task 13:30 WIB] Room "${slug}": ${middayRes.reminded_tasks} pengingat terkirim (belum ada klien dikontak)`
+            );
+          }
           const eveningRes = evaluateSalesDailyTaskEveningSummaries({
             ...salesPipelineDepsRef,
             db: roomDb,
@@ -27944,7 +28020,7 @@ async function startServer() {
       detail: `Mengunduh ekspor JSON lengkap untuk /w/${cleanSlug}.`,
     });
     saas.savePlatformState();
-    res.setHeader("Content-Disposition", `attachment; filename="aslispace-${cleanSlug}-backup.json"`);
+    res.setHeader("Content-Disposition", buildAttachmentContentDisposition(`aslispace-${cleanSlug}-backup.json`));
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.send(JSON.stringify(payload, null, 2));
   });

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCard, Link2, Phone, Newspaper, CornerDownRight, Heart, BarChart3, Paperclip, Hash, ArrowUpRight, BadgeCheck, Sparkles, Palette, ImagePlus, RotateCcw, Check, Trash2, Clock, Video, Plus, ExternalLink, CalendarPlus, LocateFixed, RefreshCw } from "lucide-react";
+import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCard, Link2, Phone, Newspaper, CornerDownRight, Heart, BarChart3, Paperclip, Hash, ArrowUpRight, BadgeCheck, Sparkles, Palette, ImagePlus, RotateCcw, Check, Trash2, Clock, Video, Plus, ExternalLink, CalendarPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
@@ -16,15 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
 import { Switch } from "../components/ui/switch";
-import { DEFAULT_ORG_LEVELS, inferUserOrgLevel, getOrgLevelMeta, canAccessLocationTracking } from "../lib/orgLevels";
-import {
-  detectAndSyncLiveLocation,
-  trackUserLiveLocation,
-  resolveRadiusMeters,
-  formatRadiusMeters,
-  formatLocationTimeAgo,
-} from "../lib/liveLocation";
-import { LiveLocationMapDialog } from "../components/LiveLocationMapDialog";
+import { DEFAULT_ORG_LEVELS, inferUserOrgLevel, getOrgLevelMeta } from "../lib/orgLevels";
 import {
   EMPLOYMENT_OPTIONS,
   EMPLOYMENT_LABELS,
@@ -721,69 +713,6 @@ export default function Profile() {
     }
     reloadUsers();
   };
-  const canTrackLocation = useMemo(() => canAccessLocationTracking(me), [me]);
-  const [locating, setLocating] = useState(false);
-  const [trackedResult, setTrackedResult] = useState(null);
-  const [mapPopupOpen, setMapPopupOpen] = useState(false);
-
-  useEffect(() => {
-    setTrackedResult(null);
-    setMapPopupOpen(false);
-  }, [uid]);
-
-  const handleTrackLocation = async () => {
-    if (locating || !canTrackLocation) return;
-    setLocating(true);
-    try {
-      if (uid === me?.user_id) {
-        const res = await detectAndSyncLiveLocation();
-        const loc = res?.live_location || res?.user?.live_location || null;
-        if (res?.user) {
-          syncSavedProfile(res.user);
-        } else if (loc) {
-          syncSavedProfile({
-            ...p,
-            share_location: true,
-            live_location: loc,
-            location_status: res.location_status || loc.label,
-          });
-        }
-        if (loc) {
-          setTrackedResult({
-            uid,
-            live_location: loc,
-            distance_from_you_meters: null,
-          });
-          toast.success(`Lokasi terdeteksi (${formatRadiusMeters(resolveRadiusMeters(loc))}) — klik hasil untuk lihat peta.`);
-        }
-      } else {
-        const res = await trackUserLiveLocation(uid);
-        if (!res?.available || !res?.live_location) {
-          toast.info(res?.detail || "Lokasi GPS pengguna belum tersedia.");
-          return;
-        }
-        if (res.user) {
-          syncSavedProfile(res.user);
-        }
-        setTrackedResult({
-          uid,
-          live_location: res.live_location,
-          distance_from_you_meters: res.distance_from_you_meters ?? null,
-        });
-        toast.success(`Lokasi terdeteksi (${formatRadiusMeters(resolveRadiusMeters(res.live_location))}) — klik hasil untuk lihat peta.`);
-      }
-    } catch (e) {
-      toast.error(e?.message || "Gagal melacak lokasi saat ini.");
-    } finally {
-      setLocating(false);
-    }
-  };
-  const activeTrackedLocation =
-    canTrackLocation && p.share_location !== false && trackedResult?.uid === uid
-      ? trackedResult.live_location
-      : null;
-  const activeTrackedDistance =
-    trackedResult?.uid === uid ? trackedResult.distance_from_you_meters : null;
   const [dmBusy, setDmBusy] = useState(false);
   const openDm = async () => {
     if (dmBusy) return;
@@ -1067,60 +996,6 @@ export default function Profile() {
                     }
                     return null;
                   })()}
-                  {canTrackLocation && p.share_location !== false ? (
-                    activeTrackedLocation ? (
-                      <div className="inline-flex flex-wrap items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setMapPopupOpen(true)}
-                          title="Klik untuk melihat posisi di peta"
-                          data-testid="profile-tracked-radius-btn"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-800/60 bg-emerald-50/75 dark:bg-emerald-950/35 hover:bg-emerald-100/80 dark:hover:bg-emerald-950/60 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 transition-colors cursor-pointer"
-                        >
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                          <MapPin size={12} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          <span>
-                            Dalam {formatRadiusMeters(resolveRadiusMeters(activeTrackedLocation))}
-                          </span>
-                          {activeTrackedLocation.label && (
-                            <span className="font-normal text-emerald-700/85 dark:text-emerald-300/85 max-w-[200px] truncate">
-                              · {activeTrackedLocation.label}
-                            </span>
-                          )}
-                          {formatLocationTimeAgo(activeTrackedLocation.updated_at) && (
-                            <span className="font-normal text-emerald-700/70 dark:text-emerald-400/70">
-                              · {formatLocationTimeAgo(activeTrackedLocation.updated_at)}
-                            </span>
-                          )}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={handleTrackLocation}
-                          disabled={locating}
-                          title="Lacak ulang lokasi"
-                          data-testid="profile-retrack-location-btn"
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-lg border border-border bg-surface2/70 hover:bg-surface2 text-sub hover:text-ink transition-colors disabled:opacity-60 cursor-pointer"
-                        >
-                          <RefreshCw size={11} className={locating ? "animate-spin text-brand" : ""} />
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={handleTrackLocation}
-                        disabled={locating}
-                        data-testid="profile-track-location-btn"
-                        className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface2/70 hover:bg-surface2 px-2.5 py-0.5 text-[11px] font-semibold text-sub hover:text-ink transition-colors disabled:opacity-60 cursor-pointer"
-                      >
-                        {locating ? (
-                          <RefreshCw size={11} className="animate-spin text-brand" />
-                        ) : (
-                          <LocateFixed size={11} className="text-brand" />
-                        )}
-                        <span>{locating ? "Melacak…" : "Lacak Lokasi"}</span>
-                      </button>
-                    )
-                  ) : null}
                   {isDeadlineToday && (
                     <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60 px-2.5 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap animate-pulse">
                       <span className="h-2 w-2 rounded-full bg-[#FF5364] shadow-[0_0_6px_rgba(255,83,100,0.9)]" /> {tr("profile_deadline_today", "Ada Deadline Hari Ini")}
@@ -1548,17 +1423,6 @@ export default function Profile() {
           loadProfileMeetings();
         }}
       />
-      {canTrackLocation && (
-        <LiveLocationMapDialog
-          open={mapPopupOpen && Boolean(activeTrackedLocation)}
-          onOpenChange={setMapPopupOpen}
-          user={p}
-          liveLocation={activeTrackedLocation}
-          distanceFromYouMeters={activeTrackedDistance}
-          onRefresh={handleTrackLocation}
-          refreshing={locating}
-        />
-      )}
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import DOMPurify from "dompurify";
 import { Bold, Italic, Heading2, Heading3, List, ListOrdered, ListChecks, Link2, Image as ImageIcon, Paperclip, ExternalLink, Copy, Check, Trash2, Pencil, RotateCcw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
-import { fileUrl, uploadFile, errMsg } from "../lib/api";
+import { fileUrl, uploadFile, errMsg, extractAttachmentFileId, downloadAttachment } from "../lib/api";
 import { useApp } from "../context/AppContext";
 import { SmartLinkTabPrompt } from "./SmartLinkPrompt";
 import { detectSmartLinkMeta, extractPlainUrlInfo, normalizeSafeHttpUrl, resolveSmartLinkMeta, sanitizeChipLabel } from "../lib/smartLinks";
@@ -63,7 +63,27 @@ function formatLinkLabel(url) {
 export function RichView({ html, className = "" }) {
   const { t } = useApp() || {};
   const tr = t || ((_k, fb) => fb || _k);
-  return <div className={`rich text-sm leading-relaxed ${className}`} dangerouslySetInnerHTML={{ __html: sanitize(html) || `<p style='opacity:.6'>${tr("editor_empty_desc", "Belum ada deskripsi")}</p>` }} />;
+  const handleRichClick = (e) => {
+    const anchor = e.target?.closest?.("a[href]");
+    if (!anchor) return;
+    const href = anchor.getAttribute("href") || "";
+    const fileId = extractAttachmentFileId(href);
+    if (!fileId) return;
+    e.preventDefault();
+    const label = String(anchor.textContent || "").replace(/^📎\s*/, "").trim() || `lampiran-${fileId}`;
+    void downloadAttachment({ id: fileId, url: href, name: label }, label).catch((err) => {
+      toast.error(err?.message || "Gagal mengunduh file lampiran.");
+    });
+  };
+  return (
+    <div
+      onClick={handleRichClick}
+      className={`rich text-sm leading-relaxed ${className}`}
+      dangerouslySetInnerHTML={{
+        __html: sanitize(html) || `<p style='opacity:.6'>${tr("editor_empty_desc", "Belum ada deskripsi")}</p>`,
+      }}
+    />
+  );
 }
 
 export default function RichEditor({ value, onChange, onBlur, placeholder, testid = "rich-editor" }) {

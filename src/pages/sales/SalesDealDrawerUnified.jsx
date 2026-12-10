@@ -35,7 +35,7 @@ import {
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { api, fileUrl } from "../../lib/api";
+import { api, downloadAttachment, extractAttachmentFileId, fileUrl, resolveAttachmentSafeUrl } from "../../lib/api";
 import {
   Dialog,
   DialogContent,
@@ -99,10 +99,11 @@ const dateCls =
 
 function resolveAbsoluteDocHref(att) {
   if (!att) return "";
-  const rawUrl = String(att.url || att.link_url || "").trim();
-  if (!rawUrl) return "";
-  if (/^https?:\/\//i.test(rawUrl)) return rawUrl;
-  return fileUrl(rawUrl);
+  const safe = resolveAttachmentSafeUrl(att);
+  if (safe) return safe;
+  const fid = extractAttachmentFileId(att);
+  if (fid) return fileUrl(fid);
+  return "";
 }
 
 function formatFileBytes(bytes) {
@@ -2231,16 +2232,19 @@ export function UnifiedDocumentCard({
                         );
                       }
                       return (
-                        <a
+                        <button
                           key={f.id || `${v.version}-${idx}`}
-                          href={resolveAbsoluteDocHref(f)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface2/40 px-2 py-0.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
+                          type="button"
+                          onClick={() =>
+                            void downloadAttachment(f).catch((err) =>
+                              toast.error(err?.message || "Gagal mengunduh file.")
+                            )
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface2/40 px-2 py-0.5 text-xs font-medium text-ink hover:border-brand hover:text-brand cursor-pointer"
                         >
                           <FileText className="h-3 w-3 shrink-0" />
                           <span className="max-w-[180px] truncate">{f.name}</span>
-                        </a>
+                        </button>
                       );
                     })}
                     {normalizeSafeHttpUrl(v.link_url) && (
@@ -2281,7 +2285,6 @@ export function UnifiedDocumentCard({
             {attList.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
                 {attList.map((att, idx) => {
-                  const href = resolveAbsoluteDocHref(att);
                   const sz = formatFileBytes(att.size);
                   const canPreview = isPreviewableDocument(att) && Boolean(att.id || att.url);
                   const fileKey = `${target}::${att.id || att.url || att.name}`;
@@ -2311,11 +2314,14 @@ export function UnifiedDocumentCard({
                           {sz && <span className="shrink-0 text-xs text-sub tabular-nums">{sz}</span>}
                         </button>
                       ) : (
-                        <a
-                          href={href}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-brand"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void downloadAttachment(att).catch((err) =>
+                              toast.error(err?.message || "Gagal mengunduh file.")
+                            )
+                          }
+                          className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-brand cursor-pointer"
                           title={att.name}
                         >
                           <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
@@ -2326,7 +2332,7 @@ export function UnifiedDocumentCard({
                           )}
                           <span className="max-w-[190px] truncate">{att.name || "Dokumen"}</span>
                           {sz && <span className="shrink-0 text-xs text-sub tabular-nums">{sz}</span>}
-                        </a>
+                        </button>
                       )}
 
                       <span className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" aria-hidden="true" />
@@ -2367,18 +2373,20 @@ export function UnifiedDocumentCard({
                           </>
                         ) : (
                           <>
-                            <a
-                              href={href}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              download={att.name || undefined}
-                              onClick={(e) => e.stopPropagation()}
-                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sub transition hover:bg-surface hover:text-brand"
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void downloadAttachment(att).catch((err) =>
+                                  toast.error(err?.message || "Gagal mengunduh file.")
+                                );
+                              }}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sub transition hover:bg-surface hover:text-brand cursor-pointer"
                               title="Unduh file"
                               aria-label="Unduh file"
                             >
                               <Download className="h-3.5 w-3.5" />
-                            </a>
+                            </button>
                             {canRetract && (
                               <button
                                 type="button"

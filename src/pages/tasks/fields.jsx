@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from "react";
-import { Plus, X, FileText, Check, ChevronDown, Palette, Trash2, Clock } from "lucide-react";
+import { Plus, X, FileText, Check, ChevronDown, Palette, Trash2, Clock, Download, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
+import { api, errMsg, fileUrl, uploadFile, extractAttachmentFileId, resolveAttachmentSafeUrl, downloadAttachment } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
-import { LabelChip, PRIORITY, Avatar } from "../../components/common";
+import { LabelChip, PRIORITY, Avatar, ImageLightbox } from "../../components/common";
 import { Popover, PopoverContent, PopoverTrigger } from "../../components/ui/popover";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem, AppSelect } from "../../components/ui/select";
-import { getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
+import { formatDocSize, getDocBadgeMeta, isImageFile, isPreviewableDocument, openDocumentPreview } from "../../lib/docPreview";
 
 export const CARD_COLORS = ["#FF5364", "#F59E0B", "#EAB308", "#22C55E", "#0EA5A4", "#2F7DE1", "#8B5CF6", "#EC4899", "#64748B"];
 export const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
@@ -1010,83 +1010,150 @@ export function ColorPicker({ value, onChange, style, onStyle }) {
   );
 }
 
-export function AttachmentList({ items, onRemove }) {
+export function AttachmentList({ items = [], onRemove }) {
   const { t: tr } = useApp();
+  const [downloadingKey, setDownloadingKey] = useState(null);
+  const [lightboxImg, setLightboxImg] = useState(null);
+
+  const handleDownloadClick = async (attObj, itemKey, e) => {
+    e?.stopPropagation?.();
+    e?.preventDefault?.();
+    if (downloadingKey === itemKey) return;
+    setDownloadingKey(itemKey);
+    try {
+      await downloadAttachment(attObj);
+    } catch (err) {
+      toast.error(err?.message || tr("task_att_download_err", "Gagal mengunduh file lampiran."));
+    } finally {
+      setDownloadingKey((curr) => (curr === itemKey ? null : curr));
+    }
+  };
+
   return (
-    <div className="flex flex-wrap gap-2">
-      {items.map((a, idx) => {
-        const isImg = Boolean(
-          a.id &&
-            (a.content_type?.startsWith("image/") ||
-              (!a.content_type && /\.(png|jpe?g|gif|webp|svg)$/i.test(a.name || "")))
-        );
-        const href = a.id ? fileUrl(a.id) : undefined;
-        return isImg ? (
-          <div
-            key={a.id || a.key || idx}
-            className="relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border bg-surface2"
-            title={a.name}
-          >
-            <a
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              className="block h-full w-full"
-              data-testid={`attachment-${a.id || idx}`}
-            >
-              <img src={fileUrl(a.id)} alt={a.name} className="h-full w-full object-cover" />
-            </a>
-            {onRemove && (
-              <button
-                type="button"
-                onClick={() => onRemove(a)}
-                className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
-                aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")}
-                data-testid={`remove-attachment-${a.id || idx}`}
-              >
-                <X size={11} />
-              </button>
-            )}
-          </div>
-        ) : (
-          (() => {
-            const badge = getDocBadgeMeta(a);
+    <>
+      <div className="flex flex-wrap gap-2">
+        {(Array.isArray(items) ? items : []).map((rawAtt, idx) => {
+          const a = typeof rawAtt === "string" ? { url: rawAtt, name: rawAtt.split("/").pop() || "Lampiran" } : rawAtt;
+          if (!a || typeof a !== "object") return null;
+          const fileId = extractAttachmentFileId(a);
+          const safeUrl = resolveAttachmentSafeUrl(a);
+          const itemKey = String(fileId || safeUrl || a.key || idx);
+          const normalizedAtt = {
+            ...a,
+            ...(fileId ? { id: fileId } : {}),
+            ...(safeUrl ? { url: safeUrl } : {}),
+            name: a.name || a.filename || a.original_name || (fileId ? `lampiran-${fileId}` : "Lampiran"),
+          };
+          const isImg = Boolean((fileId || safeUrl) && isImageFile(normalizedAtt));
+          const isDownloading = downloadingKey === itemKey;
+          const hasSource = Boolean(!a.uploading && (fileId || safeUrl));
+
+          if (isImg) {
             return (
               <div
-                key={a.id || a.key || idx}
-                className="flex h-14 items-center gap-2 rounded-xl border bg-surface2 px-2.5 text-xs hover:border-brand/40 transition-colors"
+                key={itemKey}
+                className="group relative h-16 w-16 shrink-0 overflow-hidden rounded-xl border bg-surface2"
+                title={normalizedAtt.name}
               >
                 <button
                   type="button"
-                  disabled={Boolean(a.uploading || !a.id)}
-                  onClick={() => a.id && openDocumentPreview(a)}
-                  className="flex min-w-0 items-center gap-2 text-left cursor-pointer disabled:cursor-default"
-                  data-testid={`attachment-${a.id || idx}`}
+                  onClick={() => setLightboxImg({ id: fileId || undefined, url: safeUrl, name: normalizedAtt.name })}
+                  className="block h-full w-full cursor-zoom-in"
+                  data-testid={`attachment-${fileId || idx}`}
                 >
-                  <span className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}>
-                    {badge.label}
-                  </span>
-                  <span className="max-w-[140px] truncate font-medium">
-                    {a.uploading ? tr("task_field_uploading", "Mengunggah…") : a.name}
-                  </span>
+                  <img src={safeUrl} alt={normalizedAtt.name} className="h-full w-full object-cover" />
+                </button>
+                <button
+                  type="button"
+                  disabled={isDownloading}
+                  onClick={(e) => handleDownloadClick(normalizedAtt, itemKey, e)}
+                  className="absolute bottom-1 right-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-brand disabled:opacity-60 cursor-pointer"
+                  title={tr("task_field_download_att_aria", "Unduh lampiran")}
+                  aria-label={tr("task_field_download_att_aria", "Unduh lampiran")}
+                  data-testid={`download-attachment-${fileId || idx}`}
+                >
+                  {isDownloading ? <Loader2 size={10} className="animate-spin" /> : <Download size={10} />}
                 </button>
                 {onRemove && (
                   <button
                     type="button"
-                    onClick={() => onRemove(a)}
-                    className="ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ink/10 text-ink transition hover:bg-rose-500 hover:text-white cursor-pointer"
+                    onClick={() => onRemove(rawAtt)}
+                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
                     aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")}
-                    data-testid={`remove-attachment-${a.id || idx}`}
+                    data-testid={`remove-attachment-${fileId || idx}`}
                   >
                     <X size={11} />
                   </button>
                 )}
               </div>
             );
-          })()
-        );
-      })}
-    </div>
+          }
+
+          const badge = getDocBadgeMeta(normalizedAtt);
+          const sizeStr = formatDocSize(a.size);
+          const canPreview = hasSource && isPreviewableDocument(normalizedAtt);
+          return (
+            <div
+              key={itemKey}
+              className="flex h-14 items-center gap-1.5 rounded-xl border bg-surface2 px-2.5 text-xs hover:border-brand/40 transition-colors"
+            >
+              <button
+                type="button"
+                disabled={!hasSource || isDownloading}
+                onClick={() => {
+                  if (!hasSource) return;
+                  if (canPreview) {
+                    openDocumentPreview(normalizedAtt);
+                  } else {
+                    void handleDownloadClick(normalizedAtt, itemKey);
+                  }
+                }}
+                className="flex min-w-0 items-center gap-2 text-left cursor-pointer disabled:cursor-default disabled:opacity-60"
+                title={canPreview ? `Pratinjau ${normalizedAtt.name}` : `Unduh ${normalizedAtt.name}`}
+                data-testid={`attachment-${fileId || idx}`}
+              >
+                <span className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}>
+                  {badge.label}
+                </span>
+                <div className="min-w-0">
+                  <span className="block max-w-[140px] truncate font-medium text-ink">
+                    {a.uploading ? tr("task_field_uploading", "Mengunggah…") : normalizedAtt.name}
+                  </span>
+                  {sizeStr && (
+                    <span className="block text-[10px] text-sub tabular-nums">{sizeStr}</span>
+                  )}
+                </div>
+              </button>
+              {hasSource && (
+                <button
+                  type="button"
+                  disabled={isDownloading}
+                  onClick={(e) => handleDownloadClick(normalizedAtt, itemKey, e)}
+                  className="ml-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub transition hover:bg-surface hover:text-brand disabled:opacity-60 cursor-pointer"
+                  title={tr("task_field_download_att_aria", "Unduh lampiran")}
+                  aria-label={tr("task_field_download_att_aria", "Unduh lampiran")}
+                  data-testid={`download-attachment-${fileId || idx}`}
+                >
+                  {isDownloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                </button>
+              )}
+              {onRemove && (
+                <button
+                  type="button"
+                  onClick={() => onRemove(rawAtt)}
+                  className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-ink/10 text-ink transition hover:bg-rose-500 hover:text-white cursor-pointer"
+                  aria-label={tr("task_field_remove_att_aria", "Hapus lampiran")}
+                  data-testid={`remove-attachment-${fileId || idx}`}
+                >
+                  <X size={11} />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
+      <ImageLightbox image={lightboxImg} onClose={() => setLightboxImg(null)} />
+    </>
   );
 }
 

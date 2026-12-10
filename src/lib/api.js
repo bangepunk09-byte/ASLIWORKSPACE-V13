@@ -590,15 +590,186 @@ api.get = function cachedApiGet(url, config) {
   return reqPromise;
 };
 
+export function extractAttachmentFileId(fileOrId) {
+  if (!fileOrId) return "";
+  if (typeof fileOrId === "object") {
+    const directId = String(fileOrId.id || fileOrId.file_id || "").trim();
+    if (directId) {
+      if (directId.startsWith("/api/files/")) {
+        const m = /^\/api\/files\/([^/?#]+)/.exec(directId);
+        return m ? decodeURIComponent(m[1]) : "";
+      }
+      if (!directId.includes("/") && !/^https?:/i.test(directId)) {
+        return directId;
+      }
+    }
+    const rawUrl = String(fileOrId.url || fileOrId.link_url || "").trim();
+    if (!rawUrl) return "";
+    return extractAttachmentFileId(rawUrl);
+  }
+  const str = String(fileOrId || "").trim();
+  if (!str) return "";
+  if (str.startsWith("/api/files/")) {
+    const m = /^\/api\/files\/([^/?#]+)/.exec(str);
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+  try {
+    if (/^https?:\/\//i.test(str) && typeof window !== "undefined") {
+      const parsed = new URL(str);
+      if (parsed.origin === window.location.origin && parsed.pathname.startsWith("/api/files/")) {
+        const m = /^\/api\/files\/([^/?#]+)/.exec(parsed.pathname);
+        return m ? decodeURIComponent(m[1]) : "";
+      }
+    }
+  } catch {}
+  if (!str.includes("/") && !/^https?:/i.test(str) && !str.startsWith("data:") && !str.startsWith("blob:")) {
+    return str;
+  }
+  return "";
+}
+
+export function resolveAttachmentSafeUrl(fileOrUrl) {
+  if (!fileOrUrl) return "";
+  const id = extractAttachmentFileId(fileOrUrl);
+  if (id) return fileUrl(id);
+  const raw =
+    typeof fileOrUrl === "string"
+      ? fileOrUrl.trim()
+      : String(fileOrUrl.url || fileOrUrl.link_url || "").trim();
+  if (!raw) return "";
+  if (raw.startsWith("/") && !raw.startsWith("//")) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (["http:", "https:"].includes(parsed.protocol)) return parsed.toString();
+  } catch {}
+  return "";
+}
+
 export const fileUrl = (id) => {
   if (!id) return "";
+  const raw = String(id).trim();
+  if (/^https?:\/\//i.test(raw) || raw.startsWith("blob:") || raw.startsWith("data:")) {
+    return raw;
+  }
+  const extracted = extractAttachmentFileId(raw);
   const slug = getActiveRoomSlug();
-  const base = `/api/files/${id}`;
-  if (slug && slug !== "asli-workspace") {
-    return `${base}?room=${encodeURIComponent(slug)}`;
+  const base = extracted
+    ? `/api/files/${encodeURIComponent(extracted)}`
+    : raw.startsWith("/")
+      ? raw
+      : `/api/files/${encodeURIComponent(raw)}`;
+  if (slug && slug !== "asli-workspace" && base.startsWith("/api/files/") && !/[?&]room=/.test(base)) {
+    return `${base}${base.includes("?") ? "&" : "?"}room=${encodeURIComponent(slug)}`;
   }
   return base;
 };
+
+export function buildFileDownloadUrl(fileOrId) {
+  const base = resolveAttachmentSafeUrl(fileOrId);
+  if (!base) return "";
+  if (/[?&](?:download|dl)=1\b/.test(base)) return base;
+  return `${base}${base.includes("?") ? "&" : "?"}download=1`;
+}
+
+export function triggerBlobDownload(blob, filename = "file") {
+  if (!blob) return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download =
+    String(filename || "file")
+      .replace(/[\x00-\x1f\x7f/\\]/g, "_")
+      .trim() || "file";
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export async function downloadAttachment(fileOrUrl, overrideName = "") {
+  const fileObj =
+    typeof fileOrUrl === "object" && fileOrUrl
+      ? fileOrUrl
+      : { url: String(fileOrUrl || "") };
+  const fileId = extractAttachmentFileId(fileObj);
+  const displayName =
+    String(overrideName || fileObj.name || fileObj.filename || fileObj.original_name || "").trim() ||
+    (fileId ? `lampiran-${fileId}` : "lampiran");
+
+  if (fileId) {
+    let res;
+    try {
+      res = await api.get(`/files/${encodeURIComponent(fileId)}`, {
+        params: { download: 1 },
+        responseType: "blob",
+        noCache: true,
+      });
+    } catch (err) {
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const parsed = JSON.parse(await err.response.data.text());
+          if (parsed?.detail) throw new Error(parsed.detail);
+        } catch (inner) {
+          if (inner instanceof Error && inner.message && !inner.message.startsWith("Unexpected")) {
+            throw inner;
+          }
+        }
+      }
+      throw new Error(errMsg(err, "Gagal mengunduh file lampiran."));
+    }
+    const contentType = String(res?.headers?.["content-type"] || res?.data?.type || "").toLowerCase();
+    if (contentType.includes("application/json") && res?.data instanceof Blob) {
+      let detail = "File lampiran tidak ditemukan di server.";
+      try {
+        const parsed = JSON.parse(await res.data.text());
+        if (parsed?.detail) detail = parsed.detail;
+      } catch {}
+      throw new Error(detail);
+    }
+    triggerBlobDownload(res.data, displayName);
+    return true;
+  }
+
+  const safeUrl = resolveAttachmentSafeUrl(fileObj);
+  if (!safeUrl) {
+    throw new Error("Sumber file lampiran tidak valid.");
+  }
+
+  if (safeUrl.startsWith("/")) {
+    const resp = await fetch(buildFileDownloadUrl(safeUrl), { credentials: "include" });
+    if (!resp.ok) {
+      let detail = `Gagal mengunduh file (${resp.status})`;
+      try {
+        const j = await resp.json();
+        if (j?.detail) detail = j.detail;
+      } catch {}
+      throw new Error(detail);
+    }
+    const blob = await resp.blob();
+    triggerBlobDownload(blob, displayName);
+    return true;
+  }
+
+  try {
+    const resp = await fetch(safeUrl, { mode: "cors" });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const blob = await resp.blob();
+    triggerBlobDownload(blob, displayName);
+    return true;
+  } catch {
+    const a = document.createElement("a");
+    a.href = safeUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    a.download = displayName;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    return true;
+  }
+}
 export const wsUrl = () => {
   const token = getAuthToken();
   const uid = getAuthUserId();
@@ -732,12 +903,7 @@ export async function uploadFile(file, opts = {}) {
 }
 
 export async function downloadFrom(path, params, filename) {
-  const res = await api.get(path, { params, responseType: "blob" });
-  const url = URL.createObjectURL(res.data);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+  const res = await api.get(path, { params, responseType: "blob", noCache: true });
+  triggerBlobDownload(res.data, filename);
   return res;
 }

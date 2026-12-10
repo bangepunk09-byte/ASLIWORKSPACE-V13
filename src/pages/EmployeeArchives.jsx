@@ -28,7 +28,7 @@ import { toast } from "sonner";
 import { format } from "date-fns";
 import { id as localeId } from "date-fns/locale";
 import { useApp } from "../context/AppContext";
-import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
+import { api, downloadAttachment, errMsg, fileUrl, uploadFile } from "../lib/api";
 import { playSound } from "../lib/sound";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 import { getDocBadgeMeta, openDocumentPreview } from "../lib/docPreview";
@@ -1104,14 +1104,18 @@ function ArchiveDetailDialog({ item, onClose, onDecisionDone, onDeleted, onPrevi
                           {att.size > 0 && <p className="text-[10px] text-sub">{formatFileSize(att.size)}</p>}
                         </button>
                       )}
-                      <a
-                        href={`${url}?download=1`}
-                        download={att.name}
-                        className="btn-ghost flex h-8 w-8 shrink-0 items-center justify-center text-sub hover:text-ink"
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void downloadAttachment(att).catch((err) =>
+                            toast.error(err?.message || "Gagal mengunduh lampiran.")
+                          )
+                        }
+                        className="btn-ghost flex h-8 w-8 shrink-0 items-center justify-center text-sub hover:text-ink cursor-pointer"
                         title={t("doc_archive_download_att_tooltip", "Unduh lampiran")}
                       >
                         <Download size={14} />
-                      </a>
+                      </button>
                     </div>
                   );
                 })}

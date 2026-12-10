@@ -4,8 +4,9 @@ import { Link } from "react-router-dom";
 import { format, formatDistanceToNowStrict, isToday, isPast, differenceInHours } from "date-fns";
 import { id as localeId } from "date-fns/locale";
 import { X, Download, ZoomIn, ZoomOut, Maximize2, Minimize2 } from "lucide-react";
+import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
-import { fileUrl } from "../lib/api";
+import { downloadAttachment, fileUrl, resolveAttachmentSafeUrl } from "../lib/api";
 import { getProfileCompletion } from "../lib/profileCompletion";
 import { isImageFailed, isImageLoaded, markImageFailed, markImageLoaded, optimizeAvatarUrl } from "../lib/imagePreloader";
 import SmartLinkChip from "./SmartLinkChip";
@@ -264,30 +265,15 @@ export function ImageLightbox({ image, onClose }) {
 
   if (!image) return null;
 
-  const src = image.url || fileUrl(image.id);
-  const downloadHref = image.id ? `${fileUrl(image.id)}?download=1` : src;
+  const src = resolveAttachmentSafeUrl(image) || fileUrl(image.id);
   const fileName = image.name || `photo-${image.id || Date.now()}.png`;
 
   const handleDownload = async (e) => {
     e.stopPropagation();
     try {
-      const response = await fetch(downloadHref);
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = blobUrl;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(blobUrl), 3000);
-    } catch {
-      const a = document.createElement("a");
-      a.href = downloadHref;
-      a.download = fileName;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
+      await downloadAttachment(image, fileName);
+    } catch (err) {
+      toast.error(err?.message || "Gagal mengunduh gambar.");
     }
   };
 

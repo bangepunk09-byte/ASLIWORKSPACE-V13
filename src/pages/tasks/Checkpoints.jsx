@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { MessageSquare, AlertTriangle, X, Plus, CheckCircle2, RotateCcw, Flag, Layers, Sparkles, Bell, BookmarkPlus, AtSign, Pencil, ImagePlus, Loader2, Download, Eye } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
+import { api, errMsg, fileUrl, uploadFile, extractAttachmentFileId, resolveAttachmentSafeUrl, downloadAttachment } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { Avatar, rel, MentionText } from "../../components/common";
 import { DatePicker } from "../../components/ui/date-picker";
@@ -65,7 +65,10 @@ export function isImageFileCandidate(file) {
 
 export function resolveCommentAttachmentUrl(att) {
   if (!att) return "";
-  if (att.id) return fileUrl(att.id);
+  const resolved = resolveAttachmentSafeUrl(att);
+  if (resolved) return resolved;
+  const fid = extractAttachmentFileId(att);
+  if (fid) return fileUrl(fid);
   return String(att.url || "");
 }
 
@@ -1738,32 +1741,51 @@ export function CommentItem({ c, t, reload, showCheckpoint }) {
                   const badge = getDocBadgeMeta(att);
                   const sizeStr = formatDocSize(att.size);
                   return (
-                    <button
+                    <div
                       key={att.id || att.url || idx}
-                      type="button"
-                      onClick={() => openDocumentPreview({ ...att, url: src })}
-                      className="group inline-flex max-w-full items-center gap-2 rounded-xl border border-border/80 bg-surface px-3 py-2 text-left text-xs shadow-2xs transition hover:border-brand/60 hover:bg-surface2/50 cursor-pointer"
+                      className="group inline-flex max-w-full items-center gap-1.5 rounded-xl border border-border/80 bg-surface pl-3 pr-1.5 py-1.5 text-xs shadow-2xs transition hover:border-brand/60 hover:bg-surface2/50"
                       title={att.name || "Pratinjau dokumen"}
-                      data-testid={`comment-doc-${c.id}-${idx}`}
                     >
-                      <span className={`inline-flex shrink-0 items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide ${badge.badgeClass}`}>
-                        {badge.label}
-                      </span>
-                      {att.sales_version && (
-                        <span className="shrink-0 text-[11px] font-extrabold text-indigo-600 dark:text-indigo-400">
-                          {att.sales_version}
+                      <button
+                        type="button"
+                        onClick={() => openDocumentPreview({ ...att, url: src })}
+                        className="inline-flex min-w-0 items-center gap-2 text-left cursor-pointer"
+                        data-testid={`comment-doc-${c.id}-${idx}`}
+                      >
+                        <span className={`inline-flex shrink-0 items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wide ${badge.badgeClass}`}>
+                          {badge.label}
                         </span>
-                      )}
-                      <span className="max-w-[220px] truncate font-semibold text-ink group-hover:text-brand">
-                        {att.name || "Dokumen"}
-                      </span>
-                      {sizeStr && (
-                        <span className="shrink-0 text-[11px] text-sub tabular-nums">
-                          {sizeStr}
+                        {att.sales_version && (
+                          <span className="shrink-0 text-[11px] font-extrabold text-indigo-600 dark:text-indigo-400">
+                            {att.sales_version}
+                          </span>
+                        )}
+                        <span className="max-w-[200px] truncate font-semibold text-ink group-hover:text-brand">
+                          {att.name || "Dokumen"}
                         </span>
-                      )}
-                      <Eye size={13} className="shrink-0 text-sub transition group-hover:text-brand" />
-                    </button>
+                        {sizeStr && (
+                          <span className="shrink-0 text-[11px] text-sub tabular-nums">
+                            {sizeStr}
+                          </span>
+                        )}
+                        <Eye size={13} className="shrink-0 text-sub transition group-hover:text-brand" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void downloadAttachment({ ...att, url: src }).catch((err) =>
+                            toast.error(err?.message || "Gagal mengunduh file lampiran.")
+                          );
+                        }}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-sub transition hover:bg-surface2 hover:text-brand cursor-pointer"
+                        title="Unduh lampiran"
+                        aria-label="Unduh lampiran"
+                        data-testid={`comment-doc-download-${c.id}-${idx}`}
+                      >
+                        <Download size={13} />
+                      </button>
+                    </div>
                   );
                 }
                 return (
@@ -1825,14 +1847,18 @@ export function CommentItem({ c, t, reload, showCheckpoint }) {
               <div className="flex w-full items-center justify-between gap-3 rounded-xl bg-slate-900/90 px-4 py-2 text-xs text-white">
                 <span className="truncate font-semibold">{previewImg.name}</span>
                 <div className="flex items-center gap-2 shrink-0">
-                  <a
-                    href={`${previewImg.src}${previewImg.src.includes("?") ? "&" : "?"}download=1`}
-                    download={previewImg.name}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-semibold hover:bg-white/25"
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void downloadAttachment({ url: previewImg.src, name: previewImg.name }, previewImg.name).catch((err) =>
+                        toast.error(err?.message || "Gagal mengunduh gambar.")
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-semibold hover:bg-white/25 cursor-pointer"
                   >
                     <Download size={13} />
                     <span>Unduh</span>
-                  </a>
+                  </button>
                   <button
                     type="button"
                     onClick={() => setPreviewImg(null)}

@@ -44,6 +44,8 @@ export interface SalesDailyTaskRecord {
   summary_sent_by: string | null;
   summary_send_count: number;
   summary_message_ids: string[];
+  midday_reminder_sent_at?: string | null;
+  midday_reminder_message_id?: string | null;
   items: SalesDailyTaskItem[];
   created_at: string;
   updated_at: string;
@@ -252,6 +254,78 @@ function ensureAsliAssistantDmConversation(db: Record<string, any>, recipientUse
   return conv;
 }
 
+function resolveHumanSenderUser(db: Record<string, any>, preferredIds: Array<string | null | undefined>) {
+  const users = Array.isArray(db.users) ? db.users : [];
+  for (const rawId of preferredIds) {
+    const uid = String(rawId || "").trim();
+    if (!uid || uid === CIRCLE_BOT_ID) continue;
+    const found = users.find(
+      (u: any) => u && u.user_id === uid && !u.is_bot && u.role !== "assistant" && u.status !== "deleted"
+    );
+    if (found) return found;
+  }
+  return null;
+}
+
+function ensureHumanDirectDmConversation(
+  deps: SalesPipelineDeps,
+  senderUserId: string | null | undefined,
+  recipientUserId: string
+): { conv: any; senderId: string; memberIds: string[] } {
+  const { db, ensureDirectDmConversation } = deps;
+  const cleanSender = String(senderUserId || "").trim();
+  const cleanRecipient = String(recipientUserId || "").trim();
+
+  if (cleanSender && cleanSender !== CIRCLE_BOT_ID && cleanRecipient) {
+    let conv: any = null;
+    if (typeof ensureDirectDmConversation === "function") {
+      conv = ensureDirectDmConversation(cleanSender, cleanRecipient);
+    }
+    if (!conv) {
+      if (!Array.isArray(db.conversations)) db.conversations = [];
+      if (!Array.isArray(db.messages)) db.messages = [];
+      const expectedPair = Array.from(new Set([cleanSender, cleanRecipient])).sort();
+      conv = db.conversations.find((x: any) => {
+        if (!x || x.type !== "dm" || String(x.id || "").startsWith("conv_circle_")) return false;
+        const rawMems = Array.isArray(x.member_ids) ? x.member_ids : Array.isArray(x.members) ? x.members : [];
+        const uniqueMems = Array.from(new Set(rawMems.filter(Boolean))).sort();
+        if (uniqueMems.length !== expectedPair.length) return false;
+        return uniqueMems.every((id, idx) => id === expectedPair[idx]);
+      });
+      if (!conv) {
+        const mems = Array.from(new Set([cleanSender, cleanRecipient]));
+        conv = {
+          id: `conv_dm_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+          type: "dm",
+          name: "",
+          admin_ids: [],
+          members: mems,
+          member_ids: mems,
+          ...(mems.length === 1 ? { is_self_dm: true } : {}),
+          unread: 0,
+          reads: {},
+          last_message_preview: "",
+          last_message_at: new Date().toISOString(),
+        };
+        db.conversations.unshift(conv);
+      }
+    }
+    const memberIds = Array.isArray(conv.member_ids)
+      ? conv.member_ids
+      : Array.isArray(conv.members)
+      ? conv.members
+      : Array.from(new Set([cleanSender, cleanRecipient]));
+    return { conv, senderId: cleanSender, memberIds };
+  }
+
+  const fallbackConv = ensureAsliAssistantDmConversation(db, cleanRecipient);
+  return {
+    conv: fallbackConv,
+    senderId: CIRCLE_BOT_ID,
+    memberIds: [CIRCLE_BOT_ID, cleanRecipient],
+  };
+}
+
 function findLinkedFollowupTaskForDeal(db: Record<string, any>, deal: any) {
   if (!deal || !Array.isArray(db.tasks)) return null;
   const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
@@ -407,11 +481,26 @@ function syncCreatorChatCardMessage(deps: SalesPipelineDeps, task: SalesDailyTas
   };
   msg.text = `Daily Task Follow-Up (${hydrated.task_date}) — ${stats.contacted}/${stats.total} klien dikontak (${stats.progress_percent}%)`;
 
+  const conv = Array.isArray(db.conversations)
+    ? db.conversations.find((c: any) => c && c.id === msg.conversation_id)
+    : null;
+  if (conv && conv.last_message_preview) {
+    const convMsgs = db.messages.filter((m: any) => m && m.conversation_id === conv.id && !m.deleted);
+    if (convMsgs.length > 0 && convMsgs[convMsgs.length - 1]?.id === msg.id) {
+      conv.last_message_preview = msg.text;
+    }
+  }
+  const memberIds = Array.isArray(conv?.member_ids)
+    ? conv.member_ids
+    : Array.isArray(conv?.members)
+    ? conv.members
+    : Array.from(new Set([msg.sender_id || task.created_by, task.created_by].filter(Boolean)));
+
   broadcast({
     type: "message:update",
     data: {
       ...msg,
-      member_ids: [CIRCLE_BOT_ID, task.created_by],
+      member_ids: memberIds,
       conversation_type: "dm",
     },
   });
@@ -566,21 +655,30 @@ export function dispatchSalesDailyTaskSummary(
   const sentTo: string[] = [];
   const createdMessageIds: string[] = [];
 
+  const senderUser = resolveHumanSenderUser(db, [opts.triggeredByUserId, task.created_by]);
+  const senderSafe =
+    senderUser && typeof deps.sanitizeUser === "function" ? deps.sanitizeUser(senderUser) : undefined;
+
   for (const recipientUid of recipientIds) {
     const recipientUser = (db.users || []).find(
       (u: any) => u && u.user_id === recipientUid && !u.is_bot && u.status !== "deleted"
     );
     if (!recipientUser) continue;
 
-    const conv = ensureAsliAssistantDmConversation(db, recipientUid);
+    const { conv, senderId, memberIds } = ensureHumanDirectDmConversation(
+      deps,
+      senderUser?.user_id || null,
+      recipientUid
+    );
+    if (!Array.isArray(db.messages)) db.messages = [];
     const msgId = `msg_sdt_sum_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
     const previewText = `Ringkasan Daily Task ${summaryPayload.sales_name} (${summaryPayload.stats.contacted}/${summaryPayload.stats.total} dikontak · ${summaryPayload.stats.responded_yes} merespon)`;
 
     const msg = {
       id: msgId,
       conversation_id: conv.id,
-      sender_id: CIRCLE_BOT_ID,
-      user_id: CIRCLE_BOT_ID,
+      sender_id: senderId,
+      user_id: senderId,
       type: "sales_daily_task_summary",
       text: previewText,
       sales_daily_task_summary: summaryPayload,
@@ -590,13 +688,16 @@ export function dispatchSalesDailyTaskSummary(
     db.messages.push(msg);
     conv.last_message_preview = previewText;
     conv.last_message_at = nowIso;
+    conv.reads = conv.reads && typeof conv.reads === "object" ? conv.reads : {};
+    conv.reads[senderId] = Date.now();
 
     broadcast({
       type: "message:new",
       data: {
         ...msg,
-        member_ids: [CIRCLE_BOT_ID, recipientUid],
+        member_ids: memberIds,
         conversation_type: "dm",
+        notified_user_ids: recipientUid !== senderId ? [recipientUid] : [],
       },
     });
 
@@ -606,7 +707,9 @@ export function dispatchSalesDailyTaskSummary(
       title: `Ringkasan Daily Task — ${summaryPayload.sales_name}`,
       body: summaryPayload.narrative,
       link: `/messages/${conv.id}`,
-      actor_id: task.created_by,
+      conversation_id: conv.id,
+      actor_id: senderId,
+      sender: senderSafe,
       created_at: nowIso,
     });
 
@@ -712,6 +815,178 @@ export function evaluateSalesDailyTaskEveningSummaries(deps: SalesPipelineDeps):
   return { dispatched_tasks: dispatchedTasks, messages_sent: messagesSent };
 }
 
+/**
+ * Periodic 13:30 WIB automatic reminder sweep across the active room DB.
+ * Idempotent: reminds the Daily Task creator once at >= 13:30 WIB (before 17:00 WIB)
+ * if the task was created at/before 13:30 WIB and zero clients have been contacted today.
+ */
+export function evaluateSalesDailyTaskMiddayReminders(
+  deps: SalesPipelineDeps,
+  opts: { now?: Date } = {}
+): {
+  reminded_tasks: number;
+  messages_sent: number;
+} {
+  const { db, broadcast, createNotification, saveDbToFile } = deps;
+  const list = ensureSalesDailyTaskCollection(db);
+  if (list.length === 0) return { reminded_tasks: 0, messages_sent: 0 };
+
+  const now = opts.now || new Date();
+  const jkt = getJakartaNowParts(now);
+  const currentMinutesWib = jkt.hour * 60 + jkt.minute;
+  const TARGET_MIDDAY_MINUTES = 13 * 60 + 30; // 13:30 WIB
+  const EVENING_CUTOFF_MINUTES = 17 * 60; // 17:00 WIB
+
+  if (currentMinutesWib < TARGET_MIDDAY_MINUTES || currentMinutesWib >= EVENING_CUTOFF_MINUTES) {
+    return { reminded_tasks: 0, messages_sent: 0 };
+  }
+
+  const activeDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
+  const nowIso = now.toISOString();
+  let remindedTasks = 0;
+  let messagesSent = 0;
+
+  for (const task of list) {
+    if (!task || task.task_date !== jkt.dateStr) continue;
+    if (task.midday_reminder_sent_at) continue;
+    if (task.summary_sent_at) continue;
+    if (!Array.isArray(task.items) || task.items.length === 0) continue;
+
+    // Skip tasks created after 13:30 WIB today so afternoon-created tasks don't trigger a past 13:30 alert immediately
+    if (task.created_at) {
+      const createdDt = new Date(task.created_at);
+      if (!Number.isNaN(createdDt.getTime())) {
+        const createdJkt = getJakartaNowParts(createdDt);
+        const createdMinutesWib = createdJkt.hour * 60 + createdJkt.minute;
+        if (createdJkt.dateStr === jkt.dateStr && createdMinutesWib > TARGET_MIDDAY_MINUTES) {
+          continue;
+        }
+      }
+    }
+
+    const hydrated = hydrateDailyTaskSnapshot(db, task);
+    const stats = computeDailyTaskStats(hydrated);
+    if (stats.total === 0 || stats.contacted > 0) continue;
+
+    // Also skip if any target deal already has a logged contact today on Sales Pipeline
+    const anyDealContactedToday = hydrated.items.some((it) => {
+      const liveDeal = activeDeals.find((d: any) => d && d.id === it.deal_id && !isSalesDealTrashed(d));
+      return Boolean(liveDeal && String(liveDeal.last_contact_at || "").slice(0, 10) === jkt.dateStr);
+    });
+    if (anyDealContactedToday) continue;
+
+    const creatorUser = resolveHumanSenderUser(db, [task.created_by]);
+    if (!creatorUser) continue;
+
+    const existingCreatorConv =
+      task.creator_conversation_id &&
+      !String(task.creator_conversation_id).startsWith("conv_circle_") &&
+      Array.isArray(db.conversations)
+        ? db.conversations.find((c: any) => c && c.id === task.creator_conversation_id)
+        : null;
+
+    const resolvedDm = existingCreatorConv
+      ? {
+          conv: existingCreatorConv,
+          senderId: creatorUser.user_id,
+          memberIds: Array.isArray(existingCreatorConv.member_ids)
+            ? existingCreatorConv.member_ids
+            : Array.isArray(existingCreatorConv.members)
+            ? existingCreatorConv.members
+            : [creatorUser.user_id],
+        }
+      : ensureHumanDirectDmConversation(deps, creatorUser.user_id, creatorUser.user_id);
+
+    const { conv, senderId, memberIds } = resolvedDm;
+    if (!Array.isArray(db.messages)) db.messages = [];
+
+    const clientNames = hydrated.items.map((it) => it.company_name).filter(Boolean);
+    const clientPreview =
+      clientNames.length <= 3
+        ? clientNames.join(", ")
+        : `${clientNames.slice(0, 3).join(", ")} (+${clientNames.length - 3} lainnya)`;
+
+    const reminderText =
+      `⏰ Pengingat Daily Task (13:30 WIB) — Belum ada klien yang dikontak hari ini ` +
+      `(${stats.total} klien masih menunggu follow-up: ${clientPreview}). ` +
+      `Yuk mulai hubungi klien sebelum laporan sore pukul 17:00 WIB.`;
+
+    const originalCardMsg =
+      task.creator_message_id &&
+      db.messages.find(
+        (m: any) => m && m.id === task.creator_message_id && m.conversation_id === conv.id && !m.deleted
+      );
+
+    const msgId = `msg_sdt_rem_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
+    const msg: Record<string, any> = {
+      id: msgId,
+      conversation_id: conv.id,
+      sender_id: senderId,
+      user_id: senderId,
+      type: "text",
+      text: reminderText,
+      attachments: [],
+      mention_ids: [],
+      ...(originalCardMsg
+        ? {
+            reply_to: {
+              id: originalCardMsg.id,
+              message_id: originalCardMsg.id,
+              sender_id: originalCardMsg.sender_id || senderId,
+              text: originalCardMsg.text || "Daily Task Follow-Up",
+            },
+          }
+        : {}),
+      created_at: nowIso,
+    };
+
+    db.messages.push(msg);
+    conv.last_message_preview = reminderText;
+    conv.last_message_at = nowIso;
+    conv.reads = conv.reads && typeof conv.reads === "object" ? conv.reads : {};
+    conv.reads[senderId] = Date.now();
+
+    broadcast({
+      type: "message:new",
+      data: {
+        ...msg,
+        member_ids: memberIds,
+        conversation_type: "dm",
+      },
+    });
+
+    const creatorSafe =
+      typeof deps.sanitizeUser === "function" ? deps.sanitizeUser(creatorUser) : undefined;
+    createNotification?.({
+      user_id: task.created_by,
+      type: "sales_daily_task_midday_reminder",
+      category: "sales",
+      title: `Pengingat Daily Task 13:30 WIB`,
+      body: `Belum ada klien yang dikontak di Daily Task hari ini (${stats.total} klien: ${clientPreview}). Yuk mulai follow-up sebelum pukul 17:00 WIB.`,
+      link: `/messages/${conv.id}`,
+      actor_id: senderId,
+      sender: creatorSafe,
+      created_at: nowIso,
+    });
+
+    task.midday_reminder_sent_at = nowIso;
+    task.midday_reminder_message_id = msgId;
+    task.updated_at = nowIso;
+
+    syncCreatorChatCardMessage(deps, task);
+    broadcast({ type: "sales:daily_tasks:changed", task_id: task.id });
+
+    remindedTasks++;
+    messagesSent++;
+  }
+
+  if (remindedTasks > 0) {
+    broadcast({ type: "conversations:changed" });
+    saveDbToFile(false);
+  }
+  return { reminded_tasks: remindedTasks, messages_sent: messagesSent };
+}
+
 function syncWeeklyRecapPicCardMessage(deps: SalesPipelineDeps, recap: SalesWeeklyRecapRecord) {
   const { db, broadcast } = deps;
   if (!recap.pic_message_id || !Array.isArray(db.messages)) return;
@@ -722,11 +997,19 @@ function syncWeeklyRecapPicCardMessage(deps: SalesPipelineDeps, recap: SalesWeek
     ...recap,
     reported_time_wib: recap.reported_at ? formatJakartaTime(recap.reported_at) : null,
   };
+  const conv = Array.isArray(db.conversations)
+    ? db.conversations.find((c: any) => c && c.id === msg.conversation_id)
+    : null;
+  const memberIds = Array.isArray(conv?.member_ids)
+    ? conv.member_ids
+    : Array.isArray(conv?.members)
+    ? conv.members
+    : [CIRCLE_BOT_ID, recap.pic_user_id];
   broadcast({
     type: "message:update",
     data: {
       ...msg,
-      member_ids: [CIRCLE_BOT_ID, recap.pic_user_id],
+      member_ids: memberIds,
       conversation_type: "dm",
     },
   });
@@ -948,17 +1231,26 @@ export function dispatchSalesWeeklyRecapReport(
     items: recap.items,
   };
 
+  const senderUser = resolveHumanSenderUser(db, [opts.actorUserId, recap.pic_user_id]);
+  const senderSafe =
+    senderUser && typeof deps.sanitizeUser === "function" ? deps.sanitizeUser(senderUser) : undefined;
+
   const createdMsgIds: string[] = [];
   for (const uid of validRecipientIds) {
-    const conv = ensureAsliAssistantDmConversation(db, uid);
+    const { conv, senderId, memberIds } = ensureHumanDirectDmConversation(
+      deps,
+      senderUser?.user_id || null,
+      uid
+    );
+    if (!Array.isArray(db.messages)) db.messages = [];
     const msgId = `msg_sdwr_rpt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
     const previewText = `Laporan Mingguan Follow-Up ${recap.pic_name} (${st.unique_clients} klien Senin–Kamis · ${st.responded_yes} merespon)`;
 
     const msg = {
       id: msgId,
       conversation_id: conv.id,
-      sender_id: CIRCLE_BOT_ID,
-      user_id: CIRCLE_BOT_ID,
+      sender_id: senderId,
+      user_id: senderId,
       type: "sales_weekly_recap_report",
       text: previewText,
       sales_weekly_recap_report: reportPayload,
@@ -967,13 +1259,16 @@ export function dispatchSalesWeeklyRecapReport(
     db.messages.push(msg);
     conv.last_message_preview = previewText;
     conv.last_message_at = nowIso;
+    conv.reads = conv.reads && typeof conv.reads === "object" ? conv.reads : {};
+    conv.reads[senderId] = Date.now();
 
     broadcast({
       type: "message:new",
       data: {
         ...msg,
-        member_ids: [CIRCLE_BOT_ID, uid],
+        member_ids: memberIds,
         conversation_type: "dm",
+        notified_user_ids: uid !== senderId ? [uid] : [],
       },
     });
 
@@ -983,7 +1278,9 @@ export function dispatchSalesWeeklyRecapReport(
       title: `Laporan Mingguan Sales — ${recap.pic_name}`,
       body: narrative,
       link: `/messages/${conv.id}`,
-      actor_id: opts.actorUserId || recap.pic_user_id,
+      conversation_id: conv.id,
+      actor_id: senderId,
+      sender: senderSafe,
       created_at: nowIso,
     });
 
@@ -1285,7 +1582,12 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
     });
 
     const taskId = `sdt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
-    const conv = ensureAsliAssistantDmConversation(db, reqUser.user_id);
+    const { conv, senderId, memberIds } = ensureHumanDirectDmConversation(
+      deps,
+      reqUser.user_id,
+      reqUser.user_id
+    );
+    if (!Array.isArray(db.messages)) db.messages = [];
     const msgId = `msg_sdt_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`;
 
     const newTask: SalesDailyTaskRecord = {
@@ -1304,6 +1606,8 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
       summary_sent_by: null,
       summary_send_count: 0,
       summary_message_ids: [],
+      midday_reminder_sent_at: null,
+      midday_reminder_message_id: null,
       items,
       created_at: nowIso,
       updated_at: nowIso,
@@ -1318,8 +1622,8 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
     const msg = {
       id: msgId,
       conversation_id: conv.id,
-      sender_id: CIRCLE_BOT_ID,
-      user_id: CIRCLE_BOT_ID,
+      sender_id: senderId,
+      user_id: senderId,
       type: "sales_daily_task",
       text: previewText,
       sales_daily_task: {
@@ -1333,25 +1637,31 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
     db.messages.push(msg);
     conv.last_message_preview = previewText;
     conv.last_message_at = nowIso;
+    conv.reads = conv.reads && typeof conv.reads === "object" ? conv.reads : {};
+    conv.reads[senderId] = Date.now();
 
     broadcast({
       type: "message:new",
       data: {
         ...msg,
-        member_ids: [CIRCLE_BOT_ID, reqUser.user_id],
+        member_ids: memberIds,
         conversation_type: "dm",
       },
     });
     broadcast({ type: "conversations:changed" });
     broadcast({ type: "sales:daily_tasks:changed", task_id: newTask.id });
 
+    const creatorSafe =
+      typeof deps.sanitizeUser === "function" ? deps.sanitizeUser(reqUser) : undefined;
     createNotification?.({
       user_id: reqUser.user_id,
       type: "sales_daily_task",
       title: `Daily Task Follow-Up (${stats.total} Klien)`,
-      body: `Daftar follow-up hari ini sudah dikirim Asli Assistant. Ringkasan otomatis akan dikirim ke ${recipientNames.join(", ")} pukul 17:00 WIB.`,
+      body: `Daftar follow-up hari ini sudah tersimpan di chat pribadi Anda. Ringkasan otomatis akan dikirim atas nama Anda ke ${recipientNames.join(", ")} pukul 17:00 WIB.`,
       link: `/messages/${conv.id}`,
-      actor_id: CIRCLE_BOT_ID,
+      conversation_id: conv.id,
+      actor_id: senderId,
+      sender: creatorSafe,
       created_at: nowIso,
     });
 

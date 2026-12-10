@@ -1,18 +1,13 @@
 import { useMemo, useRef } from "react";
-import { ArrowUpRight, FileText, RotateCcw, Send } from "lucide-react";
+import { ArrowUpRight, Download, FileText, RotateCcw, Send } from "lucide-react";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { fileUrl } from "../../lib/api";
+import { downloadAttachment } from "../../lib/api";
 import { Avatar } from "../../components/common";
 import { isPreviewableDocument, openDocumentPreview } from "../../lib/docPreview";
 import { useDraftText } from "../../hooks/useDraft";
 import { formatShortDateId } from "../../lib/salesUtils";
-
-function resolveDocAttachmentHref(att) {
-  if (!att) return "";
-  if (att.id) return fileUrl(att.id);
-  return String(att.url || "");
-}
 
 export function formatFeedbackTimestamp(iso) {
   if (!iso) return "";
@@ -190,32 +185,53 @@ export function ReviewFeedbackComposer({
                             </p>
                           )}
                           {atts.map((a, idx) => {
-                            const canPreview = isPreviewableDocument(a) && Boolean(a.id || a.url);
+                            const canPreview = isPreviewableDocument(a) && Boolean(a?.id || a?.file_id || a?.url || typeof a === "string");
+                            const fileName = (typeof a === "object" && a ? a.name : "") || "Lampiran";
+                            const triggerDownload = (e) => {
+                              e?.stopPropagation?.();
+                              void downloadAttachment(a).catch((err) =>
+                                toast.error(err?.message || "Gagal mengunduh lampiran.")
+                              );
+                            };
                             if (canPreview) {
                               return (
-                                <button
-                                  key={a.id || `${item.id}-att-${idx}`}
-                                  type="button"
-                                  onClick={() => openDocumentPreview(a)}
-                                  className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface2/40 px-2 py-0.5 text-xs font-medium text-ink hover:border-brand hover:text-brand cursor-pointer"
-                                  title="Klik untuk pratinjau dokumen"
+                                <div
+                                  key={(typeof a === "object" && a?.id) || `${item.id}-att-${idx}`}
+                                  className="inline-flex items-center overflow-hidden rounded-md border border-border/80 bg-surface2/40 text-xs font-medium text-ink"
                                 >
-                                  <FileText className="h-3.5 w-3.5 shrink-0 text-sub" />
-                                  <span className="max-w-[200px] truncate">{a.name || "Lampiran"}</span>
-                                </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => openDocumentPreview(a)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 hover:text-brand cursor-pointer"
+                                    title="Klik untuk pratinjau dokumen"
+                                  >
+                                    <FileText className="h-3.5 w-3.5 shrink-0 text-sub" />
+                                    <span className="max-w-[180px] truncate">{fileName}</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={triggerDownload}
+                                    className="inline-flex items-center justify-center border-l border-border/70 px-1.5 py-1 text-sub hover:bg-brand/10 hover:text-brand cursor-pointer"
+                                    title={`Download ${fileName}`}
+                                    aria-label={`Download ${fileName}`}
+                                  >
+                                    <Download className="h-3 w-3" />
+                                  </button>
+                                </div>
                               );
                             }
                             return (
-                              <a
-                                key={a.id || `${item.id}-att-${idx}`}
-                                href={resolveDocAttachmentHref(a)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface2/40 px-2 py-0.5 text-xs font-medium text-ink hover:border-brand hover:text-brand"
+                              <button
+                                key={(typeof a === "object" && a?.id) || `${item.id}-att-${idx}`}
+                                type="button"
+                                onClick={triggerDownload}
+                                className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-surface2/40 px-2 py-0.5 text-xs font-medium text-ink hover:border-brand hover:text-brand cursor-pointer"
+                                title={`Download ${fileName}`}
                               >
                                 <FileText className="h-3.5 w-3.5 shrink-0 text-sub" />
-                                <span className="max-w-[200px] truncate">{a.name || "Lampiran"}</span>
-                              </a>
+                                <span className="max-w-[180px] truncate">{fileName}</span>
+                                <Download className="h-3 w-3 shrink-0 text-sub" />
+                              </button>
                             );
                           })}
                         </div>

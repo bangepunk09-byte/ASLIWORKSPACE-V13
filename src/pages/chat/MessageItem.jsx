@@ -1,8 +1,8 @@
 import { memo, useMemo, useState, useEffect, useRef } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Reply, Smile, Pencil, Trash2, Pin, CheckSquare, FileText, MoreHorizontal, Check, CheckCheck, StickyNote, CheckCircle2, Clock, Eye, Paperclip } from "lucide-react";
+import { Reply, Smile, Pencil, Trash2, Pin, CheckSquare, FileText, MoreHorizontal, Check, CheckCheck, StickyNote, CheckCircle2, Clock, Eye, Paperclip, Download } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg, fileUrl } from "../../lib/api";
+import { api, downloadAttachment, errMsg, fileUrl } from "../../lib/api";
 import { playSound } from "../../lib/sound";
 import { triggerReactionEffect } from "../../lib/reactionBurst";
 import { updateMessageInCache } from "../../lib/workspaceCaches";
@@ -505,44 +505,64 @@ const TaskPreview = memo(function TaskPreview({ m }) {
                 const badge = getDocBadgeMeta(att);
                 const sizeText = formatDocSize(att.size);
                 return (
-                  <button
+                  <div
                     key={att.id || att.url || `${att.name}-${idx}`}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (isImageFile(att)) {
-                        setLightboxImg({
-                          src: att.id ? fileUrl(att.id) : att.url,
-                          name: att.name || "Lampiran",
-                        });
-                      } else {
-                        openDocumentPreview(att);
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 rounded-lg border border-border/80 bg-surface2/50 px-2.5 py-1.5 text-left text-xs text-ink transition hover:border-brand/50 hover:bg-surface2 cursor-pointer"
-                    title={tr("chat_doc_preview_tip", "Klik untuk pratinjau dokumen")}
-                    data-testid={`task-preview-attachment-${t.id}-${idx}`}
+                    className="flex w-full items-center gap-1 rounded-lg border border-border/80 bg-surface2/50 pl-2.5 pr-1 py-1 text-xs text-ink transition hover:border-brand/50 hover:bg-surface2"
                   >
-                    <span
-                      className={`inline-flex items-center justify-center rounded border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (isImageFile(att)) {
+                          setLightboxImg({
+                            id: att.id,
+                            url: att.url,
+                            src: att.id ? fileUrl(att.id) : att.url,
+                            name: att.name || "Lampiran",
+                          });
+                        } else {
+                          openDocumentPreview(att);
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer py-0.5"
+                      title={tr("chat_doc_preview_tip", "Klik untuk pratinjau dokumen")}
+                      data-testid={`task-preview-attachment-${t.id}-${idx}`}
                     >
-                      {badge.label}
-                    </span>
-                    {(att.sales_version || m.shared_version) && (
-                      <span className="shrink-0 text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
-                        {att.sales_version || m.shared_version}
+                      <span
+                        className={`inline-flex items-center justify-center rounded border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}
+                      >
+                        {badge.label}
                       </span>
-                    )}
-                    <span className="min-w-0 flex-1 truncate font-semibold">
-                      {att.name || "Dokumen"}
-                    </span>
-                    {sizeText && (
-                      <span className="shrink-0 text-[10.5px] text-sub tabular-nums">
-                        {sizeText}
+                      {(att.sales_version || m.shared_version) && (
+                        <span className="shrink-0 text-[10px] font-bold text-indigo-600 dark:text-indigo-400">
+                          {att.sales_version || m.shared_version}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate font-semibold">
+                        {att.name || "Dokumen"}
                       </span>
-                    )}
-                    <Eye className="h-3.5 w-3.5 shrink-0 text-brand" />
-                  </button>
+                      {sizeText && (
+                        <span className="shrink-0 text-[10.5px] text-sub tabular-nums">
+                          {sizeText}
+                        </span>
+                      )}
+                      <Eye className="h-3.5 w-3.5 shrink-0 text-brand" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void downloadAttachment(att).catch((err) =>
+                          toast.error(err?.message || "Gagal mengunduh lampiran.")
+                        );
+                      }}
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-sub transition hover:bg-surface hover:text-brand cursor-pointer"
+                      title="Unduh file"
+                      aria-label="Unduh file"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 );
               })}
               {taskAttachments.length > 4 && (
@@ -1470,20 +1490,38 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
                 const badge = getDocBadgeMeta(a);
                 const sizeText = formatDocSize(a.size) || `${Math.ceil((a.size || 1024) / 1024)} KB`;
                 return (
-                  <button
+                  <div
                     key={a.id}
-                    type="button"
-                    onClick={() => openDocumentPreview(a)}
-                    className="mt-1 flex items-center gap-2 rounded-xl border bg-surface px-3 py-2 text-left text-sm text-ink max-w-full hover:bg-surface2 hover:border-brand/40 transition-colors cursor-pointer"
-                    title={tr("chat_doc_preview_tip", "Klik untuk pratinjau dokumen")}
-                    data-testid={`message-file-${a.id}`}
+                    className="mt-1 flex items-center gap-1 rounded-xl border bg-surface pl-3 pr-1.5 py-1.5 text-sm text-ink max-w-full hover:bg-surface2 hover:border-brand/40 transition-colors"
                   >
-                    <span className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}>
-                      {badge.label}
-                    </span>
-                    <span className="max-w-[160px] sm:max-w-[200px] truncate font-medium">{a.name}</span>
-                    <span className="text-[10px] text-sub shrink-0">{sizeText}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => openDocumentPreview(a)}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer py-0.5"
+                      title={tr("chat_doc_preview_tip", "Klik untuk pratinjau dokumen")}
+                      data-testid={`message-file-${a.id}`}
+                    >
+                      <span className={`inline-flex items-center justify-center rounded-md border px-1.5 py-0.5 text-[9.5px] font-extrabold shrink-0 ${badge.badgeClass}`}>
+                        {badge.label}
+                      </span>
+                      <span className="max-w-[160px] sm:max-w-[200px] truncate font-medium">{a.name}</span>
+                      <span className="text-[10px] text-sub shrink-0">{sizeText}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void downloadAttachment(a).catch((err) =>
+                          toast.error(err?.message || "Gagal mengunduh file.")
+                        );
+                      }}
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sub transition hover:bg-surface2 hover:text-brand cursor-pointer"
+                      title="Unduh file"
+                      aria-label="Unduh file"
+                    >
+                      <Download size={14} />
+                    </button>
+                  </div>
                 );
               })}
             </>)}

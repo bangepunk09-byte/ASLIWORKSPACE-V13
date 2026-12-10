@@ -197,12 +197,12 @@ export default function SalesDailyTaskModal({
       toast.success(
         tr(
           "sales_dt_created_toast",
-          `Daily Task (${selectedDealIds.length} klien) terkirim ke chat Asli Assistant Anda.`
+          `Daily Task (${selectedDealIds.length} klien) tersimpan di chat pribadi Anda.`
         ),
         {
           description: tr(
             "sales_dt_created_desc",
-            "Ringkasan otomatis akan dikirim ke atasan pukul 17:00 WIB."
+            "Ringkasan otomatis akan dikirim langsung atas nama Anda ke atasan pukul 17:00 WIB."
           ),
           action: data?.conversation_id
             ? {
@@ -244,7 +244,7 @@ export default function SalesDailyTaskModal({
               <DialogDescription className="text-xs text-sub mt-0.5">
                 {tr(
                   "sales_dt_modal_desc",
-                  "Pilih klien target follow-up hari ini dan atasan penerima laporan. Asli Assistant akan mengirim kartu interaktif ke chat Anda serta ringkasan otomatis pukul 17:00 WIB."
+                  "Pilih klien target follow-up hari ini dan atasan penerima laporan. Kartu interaktif tersimpan di chat pribadi Anda, pengingat otomatis dikirim pukul 13:30 WIB jika belum ada yang dikontak, lalu ringkasan dikirim langsung atas nama Anda ke atasan pukul 17:00 WIB."
                 )}
               </DialogDescription>
             </div>
