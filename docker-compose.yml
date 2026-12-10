@@ -1,0 +1,53 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aslispace-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${SQL_DB_NAME:-aslispace}
+      POSTGRES_USER: ${SQL_ADMIN_USER:-aslispace_admin}
+      POSTGRES_PASSWORD: ${SQL_ADMIN_PASSWORD:-change_me_strong_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${SQL_ADMIN_USER:-aslispace_admin} -d ${SQL_DB_NAME:-aslispace}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_OWNER_CONSOLE_PATH: ${VITE_OWNER_CONSOLE_PATH:-/asli-console}
+    container_name: aslispace-app
+    # IMPORTANT: Keep a single replica (in-memory room state, local WebSocket hub, and schedulers)
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      SQL_HOST: ${SQL_HOST:-postgres}
+      SQL_DB_NAME: ${SQL_DB_NAME:-aslispace}
+      SQL_USER: ${SQL_USER:-aslispace_admin}
+      SQL_PASSWORD: ${SQL_PASSWORD:-change_me_strong_password}
+      SQL_ADMIN_USER: ${SQL_ADMIN_USER:-aslispace_admin}
+      SQL_ADMIN_PASSWORD: ${SQL_ADMIN_PASSWORD:-change_me_strong_password}
+    ports:
+      # Bind to localhost so Nginx/Caddy terminates HTTPS in front
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - app_uploads:/app/uploads
+      - app_backups:/app/backups
+      # Optional: persist platform state & fallback JSON files on host
+      # - ./data/.circle_platform_state.json:/app/.circle_platform_state.json
+
+volumes:
+  postgres_data:
+  app_uploads:
+  app_backups:

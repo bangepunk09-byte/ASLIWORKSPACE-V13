@@ -150,7 +150,7 @@ export default function SmartLinkChip({
           e.stopPropagation();
           onClick?.(e);
         }}
-        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[12px] font-semibold leading-snug transition-colors no-underline max-w-[250px] sm:max-w-[300px] ${chipStyle}`}
+        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[12px] font-semibold leading-snug transition-colors no-underline max-w-full truncate ${chipStyle}`}
       >
         <Icon size={13} className={`shrink-0 ${variant === "mine" ? "text-current opacity-90" : iconCls}`} />
         <span className="truncate">{displayLabel}</span>

@@ -1935,7 +1935,17 @@ export async function syncWorkspaceMirror(
 
       let currentEnvelope: PersistentMirrorEnvelope | null = idbEnv;
       if (rev !== lastSyncedRevision || !currentEnvelope?.snapshot || manualForce) {
-        const { data } = await api.get('/workspace/persistent-snapshot');
+        let snapRes: any = null;
+        try {
+          snapRes = await api.get('/workspace/persistent-snapshot');
+        } catch (err: any) {
+          if (err?.response?.status === 403 || err?.response?.status === 401) {
+            lastSyncedRevision = rev;
+            return { pulledNewFromShared: false };
+          }
+          throw err;
+        }
+        const data = snapRes?.data;
         if (!data?.snapshot) return { pulledNewFromShared: false };
 
         currentEnvelope = {

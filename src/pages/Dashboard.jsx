@@ -77,11 +77,12 @@ const DEFAULT_WIDGET_CONFIG = {
     performance: true,
     bottleneck: true,
     personnel: true,
-    instagram_tracker: true,
+    instagram_tracker: false,
     drive_directory: true
   },
   gridStyle: "3col", // '3col' | '2col' | 'focus'
-  density: "spacious" // 'spacious' | 'normal' | 'compact'
+  density: "spacious", // 'spacious' | 'normal' | 'compact'
+  _igDefaultHiddenV1: true
 };
 
 const getWidgetLabels = (tr) => ({
@@ -312,13 +313,28 @@ export default function Dashboard() {
   // Widget Layout Configuration
   const [widgetLayout, setWidgetLayout] = useState(() => {
     try {
-      const saved = localStorage.getItem(roomStorageKey("circle_dashboard_layout_v2"));
+      const storageKey = roomStorageKey("circle_dashboard_layout_v2");
+      const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
+        const mergedVisible = { ...DEFAULT_WIDGET_CONFIG.visible, ...(parsed.visible || {}) };
+        // One-time migration: hide Instagram Tracker by default unless user explicitly enables it after this update
+        if (!parsed._igDefaultHiddenV1) {
+          mergedVisible.instagram_tracker = false;
+          const migrated = {
+            ...DEFAULT_WIDGET_CONFIG,
+            ...parsed,
+            visible: mergedVisible,
+            _igDefaultHiddenV1: true,
+          };
+          scheduleJsonStorageWrite(storageKey, migrated);
+          return migrated;
+        }
         return {
           ...DEFAULT_WIDGET_CONFIG,
           ...parsed,
-          visible: { ...DEFAULT_WIDGET_CONFIG.visible, ...(parsed.visible || {}) }
+          visible: mergedVisible,
+          _igDefaultHiddenV1: true,
         };
       }
     } catch (e) {
@@ -329,7 +345,8 @@ export default function Dashboard() {
 
   const updateLayout = (updater) => {
     setWidgetLayout((prev) => {
-      const next = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+      const rawNext = typeof updater === "function" ? updater(prev) : { ...prev, ...updater };
+      const next = { ...rawNext, _igDefaultHiddenV1: true };
       scheduleJsonStorageWrite(roomStorageKey("circle_dashboard_layout_v2"), next);
       return next;
     });
@@ -1173,7 +1190,7 @@ export default function Dashboard() {
         {/* ============================================================ */}
         {/* INSTAGRAM LATEST POST TRACKER (LIVE CONTENT MONITOR)         */}
         {/* ============================================================ */}
-        {widgetLayout.visible.instagram_tracker !== false && (
+        {Boolean(widgetLayout.visible.instagram_tracker) && (
           <InstagramTrackerWidget densityStyles={densityStyles} />
         )}
 
@@ -1719,7 +1736,10 @@ export default function Dashboard() {
                 }
               ].map((item) => {
                 const Icon = item.icon;
-                const isVisible = widgetLayout.visible[item.key] !== false;
+                const isVisible =
+                  item.key === "instagram_tracker"
+                    ? Boolean(widgetLayout.visible[item.key])
+                    : widgetLayout.visible[item.key] !== false;
                 return (
                   <div
                     key={item.key}

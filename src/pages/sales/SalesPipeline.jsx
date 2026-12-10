@@ -24,6 +24,7 @@ import {
   Flame,
   Trash2,
   X,
+  ClipboardCheck,
 } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -53,6 +54,7 @@ import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 import SalesDealDrawer from "./SalesDealDrawer";
 import SalesReminderSettingsModal from "./SalesReminderSettingsModal";
 import SalesTrashModal from "./SalesTrashModal";
+import SalesDailyTaskModal from "./SalesDailyTaskModal";
 import { useDraftPersistence } from "../../hooks/useDraft";
 import { readDraft } from "../../lib/draftStorage";
 import {
@@ -207,6 +209,7 @@ export default function SalesPipeline() {
   const [createDrawerOpen, setCreateDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState("jadwal");
+  const [dailyTaskModalOpen, setDailyTaskModalOpen] = useState(false);
   const [trashModalOpen, setTrashModalOpen] = useState(false);
   const [trashRefreshNonce, setTrashRefreshNonce] = useState(0);
   const importInputRef = useRef(null);
@@ -691,16 +694,11 @@ export default function SalesPipeline() {
         (kind === "legal_nda" && Boolean(dealObj?.nda_assigned || dealObj?.nda_task_id)) ||
         (kind === "legal_pks" && Boolean(dealObj?.pks_assigned || dealObj?.pks_task_id)) ||
         (kind === "finance_invoice" && Boolean(dealObj?.invoice_assigned || dealObj?.invoice_task_id));
-      setSelectedDealInitialTab(targetTab);
-      setSelectedDealId(dealId);
-      if (!alreadyAssigned) {
-        toast.info(
-          kind === "finance_invoice"
-            ? "Tentukan target deadline Invoice terlebih dahulu sebelum mengirim task ke Tim Finance."
-            : "Tentukan target deadline dokumen terlebih dahulu sebelum mengirim task ke Tim Legal."
-        );
+      if (alreadyAssigned) {
+        setSelectedDealInitialTab(targetTab);
+        setSelectedDealId(dealId);
+        return;
       }
-      return;
     }
     setCreatingTaskForDealId(`${dealId}:${kind}`);
     try {
@@ -1124,11 +1122,11 @@ export default function SalesPipeline() {
         subtitle={t("sales_page_subtitle", "Pantau proses deal B2B, jadwal follow-up otomatis Asli Assistant, progres NDA & PKS di Legal, penagihan invoice Finance, serta laporan otomatis ke Pimpinan.")}
         wideActions
         actions={
-          <div className="grid grid-cols-2 gap-2 w-full xl:w-auto sm:flex sm:flex-wrap xl:shrink-0 xl:flex-nowrap sm:items-center sm:gap-2.5 xl:gap-3 whitespace-nowrap">
+          <div className="flex flex-wrap w-full xl:w-auto xl:shrink-0 xl:flex-nowrap items-center gap-2 sm:gap-2.5 whitespace-nowrap">
             <button
               type="button"
               onClick={() => openSettingsModal("report")}
-              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
               title={t("sales_btn_report_title", "Kirim laporan Sales Pipeline ke Pimpinan atau atur jadwal laporan otomatis")}
             >
               <Send className="h-3.5 w-3.5 text-brand shrink-0" />
@@ -1138,38 +1136,51 @@ export default function SalesPipeline() {
             <button
               type="button"
               onClick={() => openSettingsModal("jadwal")}
-              className="inline-flex h-10 shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
               title={t("sales_btn_reminder_title", "Atur jadwal follow-up & batas hari tiap proses")}
+              aria-label={t("sales_btn_reminder", "Atur Reminder")}
             >
-              <Settings2 className="h-3.5 w-3.5 text-brand shrink-0" />
-              <span className="truncate">{t("sales_btn_reminder", "Atur Reminder")}</span>
+              <Settings2 className="h-4 w-4 text-brand shrink-0" />
             </button>
 
-            <div className="col-span-2 sm:col-span-1 flex items-center gap-2 sm:contents">
-              <button
-                type="button"
-                onClick={handleRunRemindersNow}
-                disabled={runningReminders}
-                className="inline-flex h-10 flex-1 sm:flex-initial shrink-0 items-center justify-center sm:justify-start gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
-                title={t("sales_btn_remind_now_title", "Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang")}
-              >
-                <Bell
-                  className={`h-3.5 w-3.5 text-amber-500 shrink-0 ${runningReminders ? "animate-bounce" : ""}`}
-                />
-                <span>{runningReminders ? t("common_sending", "Mengirim...") : t("sales_btn_remind_now", "Ingatkan Sekarang")}</span>
-              </button>
-
-              <ExpandWidthButton
-                wideLayout={wideLayout}
-                onToggle={toggleWideLayout}
-                testid="sales-expand-width-btn"
+            <button
+              type="button"
+              onClick={handleRunRemindersNow}
+              disabled={runningReminders}
+              className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-ink shadow-xs transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
+              title={
+                runningReminders
+                  ? t("common_sending", "Mengirim...")
+                  : t("sales_btn_remind_now_title", "Kirim pengingat follow-up ke Asli Assistant & Notifikasi sekarang")
+              }
+              aria-label={t("sales_btn_remind_now", "Ingatkan Sekarang")}
+            >
+              <Bell
+                className={`h-4 w-4 text-amber-500 shrink-0 ${runningReminders ? "animate-bounce" : ""}`}
               />
-            </div>
+            </button>
+
+            <ExpandWidthButton
+              wideLayout={wideLayout}
+              onToggle={toggleWideLayout}
+              testid="sales-expand-width-btn"
+            />
+
+            <button
+              type="button"
+              onClick={() => setDailyTaskModalOpen(true)}
+              data-testid="sales-daily-task-btn"
+              className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+              title={t("sales_btn_daily_task_title", "Pilih klien untuk di-follow up hari ini & kirim daftar interaktif ke Asli Assistant")}
+            >
+              <ClipboardCheck className="h-4 w-4 text-brand shrink-0" />
+              <span>{t("sales_btn_daily_task", "Daily Task")}</span>
+            </button>
 
             <button
               type="button"
               onClick={() => setCreateDrawerOpen(true)}
-              className="btn-accent col-span-2 sm:col-span-1 order-first sm:order-none inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-4 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
+              className="btn-accent order-first sm:order-none inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap px-4 text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>{t("sales_btn_add_deal", "Tambah Deal")}</span>
@@ -3330,6 +3341,20 @@ export default function SalesPipeline() {
         onPermanentlyDeleted={() => {
           loadOverview({ silent: true, bypassCache: true });
           reloadTasks?.();
+        }}
+      />
+
+      {/* Sales Daily Task Modal */}
+      <SalesDailyTaskModal
+        open={dailyTaskModalOpen}
+        onOpenChange={setDailyTaskModalOpen}
+        deals={overview?.deals || []}
+        users={users || []}
+        currentUser={me}
+        defaultRecipientIds={overview?.settings?.auto_report_schedule?.recipient_ids || []}
+        t={t}
+        onCreated={() => {
+          loadOverview({ silent: true, bypassCache: true });
         }}
       />
 

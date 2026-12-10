@@ -1,0 +1,81 @@
+# Production Nginx Reverse Proxy Template for aslispace (ASLI Workspace)
+# Place at: /etc/nginx/sites-available/aslispace
+# Replace "workspace.domainanda.com" with your real production domain.
+
+map $http_upgrade $connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+upstream aslispace_backend {
+    server 127.0.0.1:3000;
+    keepalive 32;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name workspace.domainanda.com;
+
+    # Redirect all HTTP traffic to HTTPS (Certbot will manage ACME challenges automatically)
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name workspace.domainanda.com;
+
+    # SSL certificates (generated via `certbot --nginx -d workspace.domainanda.com`)
+    ssl_certificate     /etc/letsencrypt/live/workspace.domainanda.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/workspace.domainanda.com/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout 1d;
+    ssl_session_cache   shared:SSL:10m;
+
+    # Security headers
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+
+    # Allow large document uploads (NDA/PKS/Invoice PDF, DOCX, XLSX, media, backup restore)
+    client_max_body_size 50M;
+
+    # Disable buffering for real-time streams / large downloads
+    proxy_buffering off;
+
+    # Immutable hashed Vite static bundles
+    location /assets/ {
+        proxy_pass http://aslispace_backend;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        expires 365d;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # Main app, REST API, and WebSocket traffic
+    location / {
+        proxy_pass http://aslispace_backend;
+        proxy_http_version 1.1;
+
+        # WebSocket upgrade headers (required for live chat, notifications, & board sync)
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+
+        # Forward real host/protocol/IP for Secure cookies, CORS/CSRF checks, and rate limiting
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+        # Generous timeouts for persistent WebSocket connections & backup exports
+        proxy_connect_timeout 60s;
+        proxy_send_timeout    3600s;
+        proxy_read_timeout    3600s;
+    }
+}

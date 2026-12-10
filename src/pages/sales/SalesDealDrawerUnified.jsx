@@ -1346,6 +1346,8 @@ export function UnifiedDocumentCard({
   canUpload = true,
   uploading = false,
   onUploadVersion,
+  onRemoveDocFile = null,
+  removingDocFileKey = null,
   onSendDocument,
   onOpenGmailModal,
   onShare,
@@ -1377,6 +1379,7 @@ export function UnifiedDocumentCard({
   const [isCommentsOpen, setIsCommentsOpen] = useState(false);
   const [savingCustomMeta, setSavingCustomMeta] = useState(false);
   const [confirmDeleteCustom, setConfirmDeleteCustom] = useState(false);
+  const [confirmRemoveFileKey, setConfirmRemoveFileKey] = useState(null);
 
   const isFinanceDoc = team === "finance" || target === "invoice";
   const isLegalDoc = !isFinanceDoc;
@@ -1803,12 +1806,12 @@ export function UnifiedDocumentCard({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
                 <div>
                   <label className="mb-1.5 block text-xs font-semibold text-sub">
-                    Target Deadline {docLabel} <span className="text-rose-500">*</span>
+                    Target Deadline {docLabel} <span className="font-normal text-sub/70">(Opsional)</span>
                   </label>
                   <DatePicker
                     value={draftDeadline}
                     onChange={(v) => setDraftDeadline(v)}
-                    placeholder="Pilih target deadline..."
+                    placeholder="Pilih target deadline (opsional)..."
                     className={dateCls}
                   />
                 </div>
@@ -1818,13 +1821,9 @@ export function UnifiedDocumentCard({
                   </label>
                   <button
                     type="button"
-                    disabled={creatingTask || !draftDeadline}
-                    onClick={() => onCreateTask?.(draftDeadline)}
-                    title={
-                      !draftDeadline
-                        ? `Pilih target deadline ${docLabel} terlebih dahulu`
-                        : `Kirim task ${docLabel} ke ${teamLabel}`
-                    }
+                    disabled={creatingTask}
+                    onClick={() => onCreateTask?.(draftDeadline || "")}
+                    title={`Kirim task ${docLabel} ke ${teamLabel}`}
                     className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white shadow-2xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                   >
                     <ListTodo className="h-3.5 w-3.5 shrink-0" />
@@ -1834,11 +1833,6 @@ export function UnifiedDocumentCard({
                   </button>
                 </div>
               </div>
-              {!draftDeadline && (
-                <p className="text-[11px] text-sub">
-                  Tentukan target deadline terlebih dahulu sebelum mengirim task ke {teamLabel}.
-                </p>
-              )}
             </div>
           ) : (
             <>
@@ -2198,9 +2192,9 @@ export function UnifiedDocumentCard({
                         </a>
                       );
                     })}
-                    {v.link_url && (
+                    {normalizeSafeHttpUrl(v.link_url) && (
                       <a
-                        href={v.link_url}
+                        href={normalizeSafeHttpUrl(v.link_url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 text-xs font-semibold text-brand hover:underline"
@@ -2239,12 +2233,17 @@ export function UnifiedDocumentCard({
                   const href = resolveAbsoluteDocHref(att);
                   const sz = formatFileBytes(att.size);
                   const canPreview = isPreviewableDocument(att) && Boolean(att.id || att.url);
-                  if (canPreview) {
-                    return (
-                      <div
-                        key={att.id || `${att.url}-${idx}`}
-                        className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-surface2/40 px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand"
-                      >
+                  const fileKey = `${target}::${att.id || att.url || att.name}`;
+                  const isConfirmingRemove = confirmRemoveFileKey === fileKey;
+                  const isRemovingThis = removingDocFileKey === fileKey;
+                  const canRetract = Boolean(!isCreate && canUpload && onRemoveDocFile);
+
+                  return (
+                    <div
+                      key={att.id || `${att.url}-${idx}`}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/80 bg-surface2/40 pl-3 pr-1.5 py-1 text-xs font-semibold text-ink transition hover:border-brand/60"
+                    >
+                      {canPreview ? (
                         <button
                           type="button"
                           onClick={() => openDocumentPreview(att)}
@@ -2257,42 +2256,98 @@ export function UnifiedDocumentCard({
                               {att.sales_version}
                             </span>
                           )}
-                          <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
+                          <span className="max-w-[190px] truncate">{att.name || "Dokumen"}</span>
                           {sz && <span className="shrink-0 text-xs text-sub tabular-nums">{sz}</span>}
                         </button>
+                      ) : (
                         <a
                           href={href}
                           target="_blank"
                           rel="noopener noreferrer"
-                          download={att.name || undefined}
-                          onClick={(e) => e.stopPropagation()}
-                          className="shrink-0 text-sub hover:text-brand"
-                          title="Unduh file"
+                          className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-brand"
+                          title={att.name}
                         >
-                          <Download className="h-3.5 w-3.5" />
+                          <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
+                          {att.sales_version && (
+                            <span className="shrink-0 font-extrabold text-indigo-600 dark:text-indigo-400">
+                              {att.sales_version}
+                            </span>
+                          )}
+                          <span className="max-w-[190px] truncate">{att.name || "Dokumen"}</span>
+                          {sz && <span className="shrink-0 text-xs text-sub tabular-nums">{sz}</span>}
                         </a>
-                      </div>
-                    );
-                  }
-                  return (
-                    <a
-                      key={att.id || `${att.url}-${idx}`}
-                      href={href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-border/80 bg-surface2/40 px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-brand hover:text-brand"
-                      title={att.name}
-                    >
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-brand" />
-                      {att.sales_version && (
-                        <span className="shrink-0 font-extrabold text-indigo-600 dark:text-indigo-400">
-                          {att.sales_version}
-                        </span>
                       )}
-                      <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
-                      {sz && <span className="shrink-0 text-xs text-sub tabular-nums">{sz}</span>}
-                      <Download className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                    </a>
+
+                      <span className="mx-0.5 h-3.5 w-px shrink-0 bg-border/80" aria-hidden="true" />
+
+                      <div className="inline-flex shrink-0 items-center gap-0.5">
+                        {isConfirmingRemove ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isRemovingThis}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                const ok = await onRemoveDocFile(att);
+                                if (ok) setConfirmRemoveFileKey(null);
+                              }}
+                              className="inline-flex h-6 shrink-0 whitespace-nowrap items-center gap-1 rounded-full bg-rose-600 px-2 text-[11px] font-bold text-white transition hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+                              title="Konfirmasi tarik file dari dokumen"
+                            >
+                              {isRemovingThis ? (
+                                <RefreshCw className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <span>Tarik</span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isRemovingThis}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmRemoveFileKey(null);
+                              }}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sub transition hover:bg-surface hover:text-ink cursor-pointer"
+                              title="Batal"
+                              aria-label="Batal tarik file"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <a
+                              href={href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              download={att.name || undefined}
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sub transition hover:bg-surface hover:text-brand"
+                              title="Unduh file"
+                              aria-label="Unduh file"
+                            >
+                              <Download className="h-3.5 w-3.5" />
+                            </a>
+                            {canRetract && (
+                              <button
+                                type="button"
+                                disabled={isRemovingThis}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmRemoveFileKey(fileKey);
+                                }}
+                                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-sub transition hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/50 dark:hover:text-rose-400 cursor-pointer"
+                                title="Tarik file dari dokumen"
+                                aria-label="Tarik file"
+                                data-testid={`sales-retract-file-${target}-${idx}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </div>
                   );
                 })}
               </div>
@@ -2512,11 +2567,11 @@ export function CustomDocumentRequestCard({
 
   const handleSubmit = async () => {
     const cleanTitle = title.trim();
-    if (!cleanTitle || !deadline || creating || isCreate) return;
+    if (!cleanTitle || creating || isCreate) return;
     const ok = await onCreateCustomDoc?.({
       team,
       title: cleanTitle,
-      deadline,
+      deadline: deadline || "",
       note: note.trim(),
     });
     if (ok) {
@@ -2597,12 +2652,12 @@ export function CustomDocumentRequestCard({
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-semibold text-sub">
-                  Target Deadline <span className="text-rose-500">*</span>
+                  Target Deadline <span className="font-normal text-sub/70">(Opsional)</span>
                 </label>
                 <DatePicker
                   value={deadline}
                   onChange={setDeadline}
-                  placeholder="Pilih target deadline..."
+                  placeholder="Pilih target deadline (opsional)..."
                   className={dateCls}
                 />
               </div>
@@ -2626,7 +2681,7 @@ export function CustomDocumentRequestCard({
               </p>
               <button
                 type="button"
-                disabled={creating || !title.trim() || !deadline}
+                disabled={creating || !title.trim()}
                 onClick={handleSubmit}
                 className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-2xs transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
               >

@@ -21,6 +21,7 @@ export const routeLoaders = {
   "/archives": () => import("../pages/EmployeeArchives"),
   "/hr": () => import("../pages/hr/HRHub"),
   "/sales": () => import("../pages/sales/SalesPipeline"),
+  "/marketing": () => import("../pages/marketing/MarketingHub"),
   "/settings": () => import("../pages/Settings"),
   "/onboarding": () => import("../pages/Onboarding"),
   "/setup": () => import("../pages/RoomSetupWizard"),
@@ -120,6 +121,9 @@ export function prefetchRouteData(path) {
     case "/sales":
       warm("/sales/overview");
       break;
+    case "/marketing":
+      warm("/marketing/overview", { range: "4w", brand: "all" });
+      break;
     case "/org":
       warm("/org/units");
       break;
@@ -153,6 +157,7 @@ export function preloadAllRoutes() {
   const allTargets = [
     "/",
     "/sales",
+    "/marketing",
     "/settings",
     "/tasks",
     "/hr",

@@ -14,6 +14,7 @@ import {
   Archive,
   UserCheck,
   TrendingUp,
+  Megaphone,
 } from "lucide-react";
 
 export const DEFAULT_SIDEBAR_NAV = [
@@ -27,6 +28,7 @@ export const DEFAULT_SIDEBAR_NAV = [
   { to: "/employee", icon: Users, label: "Employee", id: "employee", group: "org" },
   { to: "/hr", icon: UserCheck, label: "HR & Karyawan", id: "hr", group: "org", requiresHrAccess: true },
   { to: "/sales", icon: TrendingUp, label: "Sales Pipeline", id: "sales", group: "org", requiresSalesAccess: true },
+  { to: "/marketing", icon: Megaphone, label: "Marketing Hub", id: "marketing", group: "org", requiresSuperAdmin: true },
   { to: "/org", icon: Network, label: "Struktur Organisasi", id: "org", group: "org" },
   { to: "/tasks", icon: CheckSquare, label: "Tugas", id: "tasks", group: "main" },
   { to: "/projects", icon: FolderKanban, label: "Proyek", id: "projects", group: "org" },

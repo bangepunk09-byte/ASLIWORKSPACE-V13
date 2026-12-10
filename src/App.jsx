@@ -82,6 +82,7 @@ const Projects = lazyWithRetry(routeLoaders["/projects"], "projects");
 const EmployeeArchives = lazyWithRetry(routeLoaders["/archives"], "archives");
 const HRHub = lazyWithRetry(routeLoaders["/hr"], "hr");
 const SalesPipeline = lazyWithRetry(routeLoaders["/sales"], "sales");
+const MarketingHub = lazyWithRetry(routeLoaders["/marketing"], "marketing");
 
 const PlatformOwnerConsole = lazyWithRetry(routeLoaders[OWNER_CONSOLE_PATH], "platform_owner");
 const Groups = lazyWithRetry(routeLoaders["/groups"], "groups");
@@ -283,6 +284,7 @@ const workspaceChildRoutes = (
     <Route path="employee" element={<LazyPage><Employees /></LazyPage>} />
     <Route path="hr" element={<LazyPage><HRHub /></LazyPage>} />
     <Route path="sales" element={<LazyPage><SalesPipeline /></LazyPage>} />
+    <Route path="marketing" element={<LazyPage><MarketingHub /></LazyPage>} />
     <Route path="people" element={<LazyPage><Employees /></LazyPage>} />
     <Route path="people/:uid" element={<LazyPage><Profile /></LazyPage>} />
     <Route path="org" element={<LazyPage><Org /></LazyPage>} />

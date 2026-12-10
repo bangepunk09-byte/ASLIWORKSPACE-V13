@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { TrendingUp, LineChart as LineIcon, BarChart3, Users, Filter, MessageSquare, ArrowRight, CheckCircle2, AlertTriangle, Target, GitBranch, ChevronDown, Check } from "lucide-react";
+import { TrendingUp, Users, Filter, MessageSquare, ArrowRight, CheckCircle2, AlertTriangle, Target, GitBranch, ChevronDown, Check } from "lucide-react";
 import { toast } from "sonner";
 
 import TeamChart from "./TeamChart";
@@ -19,6 +19,7 @@ import {
 } from "../../lib/bootstrapCaches";
 import { Avatar, AvatarStack, LabelChip } from "../../components/common";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../../components/ui/dropdown-menu";
+import { AppSelect } from "../../components/ui/select";
 import { analyzeTaskFlow, toDayDate } from "../tasks/timelineFlow";
 
 const WD = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
@@ -27,7 +28,7 @@ const MON = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt
 const GREEN = "#4CB782";
 const RED = "#FF5364";
 const STATUS = { optimal: ["😄", "Optimal", "border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10"], stabil: ["😐", "Stabil", "border-sky-200 bg-sky-50 text-sky-700 dark:bg-sky-500/10"], pressure: ["😰", "Under Pressure", "border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-500/10"] };
-const seg = (on) => `h-9 rounded-xl px-2.5 sm:px-3.5 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap ${on ? "bg-surface text-ink shadow-sm" : "text-sub hover:text-ink"}`;
+const TEAM_STATS_RANGES = ["7d", "4w", "3m", "1y"];
 
 const INITIAL_DATA = {
   today: new Date().toISOString().slice(0, 10),
@@ -273,14 +274,40 @@ function computeInstantClientStats(
   const wibTodayStr = wibNow.toISOString().slice(0, 10);
   const todayWibIdx = Math.floor((nowMs + WIB_OFFSET_MS) / 86400000);
 
-  let week = [];
+  let buckets = [];
   if (rRange === "4w") {
-    week = Array.from({ length: 30 }, (_, i) => new Date(wibNow.getTime() - (29 - i) * 86400000).toISOString().slice(0, 10));
+    buckets = Array.from({ length: 30 }, (_, i) => {
+      const dStr = new Date(wibNow.getTime() - (29 - i) * 86400000).toISOString().slice(0, 10);
+      return { start: dStr, end: dStr, name: dStr.slice(5) };
+    });
+  } else if (rRange === "3m") {
+    buckets = Array.from({ length: 13 }, (_, i) => {
+      const endMs = wibNow.getTime() - (12 - i) * 7 * 86400000;
+      const startMs = endMs - 6 * 86400000;
+      const startStr = new Date(startMs).toISOString().slice(0, 10);
+      const endStr = new Date(endMs).toISOString().slice(0, 10);
+      return { start: startStr, end: endStr, name: startStr.slice(5) };
+    });
+  } else if (rRange === "1y") {
+    const curYear = wibNow.getUTCFullYear();
+    const curMonth = wibNow.getUTCMonth();
+    buckets = Array.from({ length: 12 }, (_, i) => {
+      const offset = i - 11;
+      const firstDay = new Date(Date.UTC(curYear, curMonth + offset, 1));
+      const lastDay = new Date(Date.UTC(curYear, curMonth + offset + 1, 0));
+      const startStr = firstDay.toISOString().slice(0, 10);
+      const endStr = offset === 0 ? wibTodayStr : lastDay.toISOString().slice(0, 10);
+      return { start: startStr, end: endStr, name: startStr.slice(0, 7) };
+    });
   } else {
     const dayOfWeek = (wibNow.getUTCDay() + 6) % 7;
     const mondayMs = wibNow.getTime() - dayOfWeek * 86400000;
-    week = Array.from({ length: 7 }, (_, i) => new Date(mondayMs + i * 86400000).toISOString().slice(0, 10));
+    buckets = Array.from({ length: 7 }, (_, i) => {
+      const dStr = new Date(mondayMs + i * 86400000).toISOString().slice(0, 10);
+      return { start: dStr, end: dStr, name: WD_FULL[i] || dStr.slice(5) };
+    });
   }
+  const week = buckets.map((b) => b.start);
 
   const toWibDateStr = (val) => {
     if (!val) return "";
@@ -339,19 +366,19 @@ function computeInstantClientStats(
   const dueCount = doneCount + activeOverdue;
   const onTimeRate = dueCount > 0 ? Math.round((doneOnTime / dueCount) * 100) : 0;
 
-  const series = week.map((d, idx) => {
+  const series = buckets.map((bucket) => {
     const matchedDone = scopedTasks.filter((t) => {
       const isDone = t.status === "done" || Boolean(t.archived);
       if (!isDone) return false;
       const compDate = toWibDateStr(t.completed_at || t.submit_date || t.archived_at || t.updated_at);
-      return compDate === d;
+      return Boolean(compDate) && compDate >= bucket.start && compDate <= bucket.end;
     }).length;
 
     const matchedOverdue = scopedTasks.filter((t) => {
       const dlMs = parseDlMs(t.deadline);
       if (dlMs === null) return false;
       const deadDate = toWibDateStr(t.deadline);
-      if (deadDate !== d) return false;
+      if (!deadDate || deadDate < bucket.start || deadDate > bucket.end) return false;
       const isDone = t.status === "done" || Boolean(t.archived);
       if (!isDone) return nowMs > dlMs;
       const compMs = parseCompMs(t, nowMs);
@@ -359,8 +386,9 @@ function computeInstantClientStats(
     }).length;
 
     return {
-      start: d,
-      name: rRange === "4w" ? d.slice(5) : (WD_FULL[idx] || d.slice(5)),
+      start: bucket.start,
+      end: bucket.end,
+      name: bucket.name,
       done: matchedDone,
       Selesai: matchedDone,
       overdue: matchedOverdue,
@@ -562,17 +590,24 @@ function getCachedStats(
     }
   }
 
-  // 3. Check if we have authoritative server stats for the same board in the alternate range ("7d" vs "4w")
-  // Summary & people are board-level and identical across 7d and 4w, preventing any number jump on range toggle
-  const altRange = rRange === "7d" ? "4w" : "7d";
-  const altRangeStored =
-    readStoredStatsEntry(makeStatsCacheKey(uid, scopeKey, altRange)) ||
-    (scopeKey !== "default"
-      ? (() => {
-          const defAlt = readStoredStatsEntry(makeStatsCacheKey(uid, "default", altRange));
-          return defAlt && defAlt.scope?.board_id === scopeKey ? defAlt : null;
-        })()
-      : null);
+  // 3. Check if we have authoritative server stats for the same board in any alternate range ("7d", "4w", "3m", "1y")
+  // Summary & people are board-level and identical across ranges, preventing any number jump on range change
+  let altRangeStored = null;
+  for (const altRange of TEAM_STATS_RANGES) {
+    if (altRange === rRange) continue;
+    const hit =
+      readStoredStatsEntry(makeStatsCacheKey(uid, scopeKey, altRange)) ||
+      (scopeKey !== "default"
+        ? (() => {
+            const defAlt = readStoredStatsEntry(makeStatsCacheKey(uid, "default", altRange));
+            return defAlt && defAlt.scope?.board_id === scopeKey ? defAlt : null;
+          })()
+        : null);
+    if (hit) {
+      altRangeStored = hit;
+      break;
+    }
+  }
 
   if ((Array.isArray(fallbackTasks) && fallbackTasks.length > 0) || (Array.isArray(fallbackUsers) && fallbackUsers.length > 0) || (Array.isArray(fallbackScopes) && fallbackScopes.length > 0) || altRangeStored) {
     const computed = computeInstantClientStats(fallbackTasks, fallbackUsers, me, rRange, scopeKey, fallbackBoards, fallbackScopes);
@@ -587,6 +622,7 @@ function getCachedStats(
         summary: altRangeStored.summary,
         people: altRangeStored.people,
         __serverAuthoritative: true,
+        __seriesEstimated: true,
       });
     }
     return preserveScopes(computed);
@@ -717,7 +753,6 @@ function BoardScopeDropdown({ scopeLabel, boardColor, activeMode, availableScope
 
 function TeamPerformance({ data, anchor, setAnchor, range, setRange, scopeLabel, availableScopes = [], activeBoardId, canSwitchBoards, isAdmin, onSelectBoard }) {
   const { t: tr } = useApp();
-  const [type, setType] = useState("line");
   const s = data?.summary || INITIAL_DATA.summary;
   const boardColor = data?.scope?.color;
   const activeMode = data?.scope?.mode || "board";
@@ -729,6 +764,16 @@ function TeamPerformance({ data, anchor, setAnchor, range, setRange, scopeLabel,
   const headingTitle = !showDropdown && scopeLabel && activeMode !== "all"
     ? `${baseTitle} ${scopeLabel}`
     : baseTitle;
+
+  const rangeOptions = useMemo(
+    () => [
+      { value: "7d", label: tr("stats_range_7d_long", "7 Hari Terakhir") },
+      { value: "4w", label: tr("stats_range_4w_long", "1 Bulan Terakhir") },
+      { value: "3m", label: tr("stats_range_3m_long", "3 Bulan Terakhir") },
+      { value: "1y", label: tr("stats_range_1y_long", "1 Tahun Terakhir") },
+    ],
+    [tr]
+  );
 
   return (
     <section className="card w-full min-w-0 overflow-hidden p-4 sm:p-6 md:col-span-2 xl:col-span-3" data-testid="widget-stats">
@@ -752,11 +797,16 @@ function TeamPerformance({ data, anchor, setAnchor, range, setRange, scopeLabel,
             />
           )}
         </div>
-        <div className="flex w-full flex-col items-stretch gap-2.5 lg:w-auto lg:items-end shrink-0">
-          <div className="flex w-full sm:w-auto flex-wrap items-center justify-between sm:justify-end gap-2">
-            <div className="flex rounded-2xl bg-surface2 p-1"><button onClick={() => setRange("7d")} className={seg(range === "7d")} data-testid="team-range-7d">{tr("stats_range_7d", "7 Hari")}</button><button onClick={() => setRange("4w")} className={seg(range === "4w")} data-testid="team-range-4w"><span className="sm:hidden">{tr("stats_range_4w_short", "1 Bulan")}</span><span className="hidden sm:inline">{tr("stats_range_4w_long", "1 Bulan Terakhir")}</span></button></div>
-            <div className="flex rounded-2xl bg-surface2 p-1"><button onClick={() => setType("line")} className={`${seg(type === "line")} px-2.5`} aria-label="Grafik garis" data-testid="team-chart-line"><LineIcon size={16} /></button><button onClick={() => setType("bar")} className={`${seg(type === "bar")} px-2.5`} aria-label="Grafik batang" data-testid="team-chart-bar"><BarChart3 size={16} /></button></div>
-          </div>
+        <div className="flex w-full items-center justify-end lg:w-auto shrink-0">
+          <AppSelect
+            value={range}
+            onValueChange={setRange}
+            align="end"
+            className="h-9 w-full sm:w-48 shrink-0 text-xs sm:text-sm"
+            aria-label={tr("stats_range_label", "Rentang waktu grafik")}
+            data-testid="team-range-select"
+            options={rangeOptions}
+          />
         </div>
       </div>
       <div ref={contentRef}>
@@ -808,7 +858,7 @@ function TeamPerformance({ data, anchor, setAnchor, range, setRange, scopeLabel,
           />
         </div>
         <div className="mt-4 sm:mt-5 w-full min-w-0">
-          <TeamChart data={data} type={type} />
+          <TeamChart data={data} />
         </div>
         <div className="mt-3 sm:mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3 sm:pt-4"><div className="flex flex-wrap gap-4 sm:gap-5"><Dot c={GREEN} label={tr("dash_perf_done", "Tugas Selesai")} /><Dot c={RED} label={tr("dash_perf_overdue", "Overdue")} /></div><span className="text-xs sm:text-sm text-sub">{scopeLabel ? `${tr("stats_updated_from_board", "Diperbarui otomatis dari board")} ${scopeLabel}` : tr("dash_perf_updated_note", "Diperbarui otomatis dari papan tugas")}</span></div>
       </div>
@@ -1324,7 +1374,7 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
           Boolean(prev?.scope?.board_id) &&
           (prev.scope.board_id === bId || (!bId && prev.scope.board_id === cached?.scope?.board_id));
         // Never overwrite an authoritative server payload for the same board with a partial non-archived client estimate
-        if (sameBoard && prev?.__serverAuthoritative && !cached.__serverAuthoritative) {
+        if (sameBoard && prev?.__serverAuthoritative && (!cached.__serverAuthoritative || cached.__seriesEstimated)) {
           return prev;
         }
         return statsSignature(prev) === statsSignature(cached) ? prev : cached;
@@ -1359,7 +1409,12 @@ export default function MonthlyStats({ showPerformance = true, showBottleneck = 
           setData((prev) => (statsSignature(prev) === statsSignature(authoritativeData) ? prev : authoritativeData));
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (seq !== requestSeqRef.current) return;
+        if (cached && cached.__seriesEstimated) {
+          setData((prev) => (statsSignature(prev) === statsSignature(cached) ? prev : cached));
+        }
+      });
   }, [anchor, range, selectedBoardId, me?.user_id]);
 
   const isInitialMountStatsRef = useRef(true);

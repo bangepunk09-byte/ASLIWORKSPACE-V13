@@ -1765,10 +1765,10 @@ function SyncedTaskPreviewField({
                   ))}
                 </div>
               )}
-              {v.link_url && (
+              {normalizeSafeHttpUrl(v.link_url) && (
                 <div className="mt-1">
                   <a
-                    href={v.link_url}
+                    href={normalizeSafeHttpUrl(v.link_url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[10px] font-semibold text-brand hover:underline"
@@ -2120,6 +2120,7 @@ export default function SalesDealDrawer({
   const [shareLoading, setShareLoading] = useState(false);
   const [sharingTarget, setSharingTarget] = useState(null);
   const [uploadingTarget, setUploadingTarget] = useState(null);
+  const [removingDocFileKey, setRemovingDocFileKey] = useState(null);
   const [localDocOverrides, setLocalDocOverrides] = useState({ nda: null, pks: null, invoice: null });
   const [localDeadlines, setLocalDeadlines] = useState({});
   const [localCustomDocs, setLocalCustomDocs] = useState(null);
@@ -3099,10 +3100,6 @@ export default function SalesDealDrawer({
     const isDeptBroadcast =
       kind === "legal_nda" || kind === "legal_pks" || kind === "finance_invoice";
     const cleanDeadline = String(opts?.deadline || "").trim().slice(0, 10);
-    if (isDeptBroadcast && !cleanDeadline) {
-      toast.error("Tentukan target deadline terlebih dahulu sebelum mengirim task.");
-      return;
-    }
     setCreatingTaskKind(kind);
     try {
       const extraPayload =
@@ -3500,8 +3497,9 @@ export default function SalesDealDrawer({
       reloadTasks?.();
       const teamLabel = team === "finance" ? "Tim Finance" : "Tim Legal";
       const keyStr = data?.task?.key ? ` (${data.task.key})` : "";
+      const dlSuffix = deadline ? ` · Deadline ${formatShortDateId(deadline)}` : "";
       toast.success(
-        `Request "${title}"${keyStr} berhasil dikirim ke ${teamLabel} · Deadline ${formatShortDateId(deadline)}`
+        `Request "${title}"${keyStr} berhasil dikirim ke ${teamLabel}${dlSuffix}`
       );
       return true;
     } catch (err) {
@@ -3732,6 +3730,83 @@ export default function SalesDealDrawer({
       return false;
     } finally {
       setUploadingTarget(null);
+    }
+  };
+
+  const handleRemoveDocFile = async (target, att) => {
+    if (!deal?.id || !att) return false;
+    const fileKey = `${target}::${att.id || att.url || att.name}`;
+    setRemovingDocFileKey(fileKey);
+    try {
+      const { data } = await api.post(`/sales/deals/${deal.id}/documents/${target}/remove-file`, {
+        file_id: att.id || "",
+        file_url: att.url || "",
+        file_name: att.name || "",
+      });
+
+      invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/tasks");
+      clearCachedSalesOverview(me?.user_id);
+
+      const info = resolveDocDisplayInfo(target);
+      if (data?.deal) {
+        if (info.isCustom) {
+          const updatedCustom = (data.deal.custom_documents || []).find((c) => c && c.id === target);
+          if (updatedCustom) {
+            if (Array.isArray(updatedCustom.feedback_log)) {
+              setLocalFeedbackLogs((prev) => ({ ...prev, [target]: updatedCustom.feedback_log }));
+            }
+            setLocalDocOverrides((prev) => ({
+              ...prev,
+              [target]: {
+                approval: updatedCustom.approval || prev[target]?.approval || null,
+                versions: Array.isArray(updatedCustom.versions) ? updatedCustom.versions : [],
+                attachments: Array.isArray(updatedCustom.attachments) ? updatedCustom.attachments : [],
+                preview_url: updatedCustom.preview_link || "",
+                draft_version: updatedCustom.draft_version || "v1.0",
+              },
+            }));
+          }
+        } else {
+          const logKey = `${target}_feedback_log`;
+          const versionsKey = `${target}_versions`;
+          const attKey = `${target}_attachments`;
+          const approvalKey = `${target}_approval`;
+          const draftKey = target === "nda" ? "nda_draft_version" : target === "pks" ? "pks_draft_version" : "";
+
+          if (Array.isArray(data.deal[logKey])) {
+            setLocalFeedbackLogs((prev) => ({ ...prev, [target]: data.deal[logKey] }));
+          }
+          setLocalDocOverrides((prev) => ({
+            ...prev,
+            [target]: {
+              approval: data.deal[approvalKey] || prev[target]?.approval || null,
+              versions: Array.isArray(data.deal[versionsKey]) ? data.deal[versionsKey] : [],
+              attachments: Array.isArray(data.deal[attKey]) ? data.deal[attKey] : [],
+              preview_url: data.deal[`${target}_preview_link`] || "",
+              draft_version: data.deal[`${target}_draft_version`] || "v1.0",
+            },
+          }));
+          if (draftKey) {
+            setForm((prev) => ({ ...prev, [draftKey]: data.deal[draftKey] || "v1.0" }));
+            dirtyFieldsRef.current.delete(draftKey);
+          }
+        }
+        syncDealDocStateFromServer(data.deal);
+      }
+      reloadTasks?.();
+
+      toast.success(`File "${data?.removed_name || att.name || "Dokumen"}" berhasil ditarik dari ${info.docLabel}`);
+      return true;
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.detail ||
+          err?.message ||
+          "Gagal menarik file lampiran dokumen"
+      );
+      return false;
+    } finally {
+      setRemovingDocFileKey((cur) => (cur === fileKey ? null : cur));
     }
   };
 
@@ -5819,6 +5894,8 @@ export default function SalesDealDrawer({
                 canUpload={canUploadLegalDoc}
                 uploading={uploadingTarget === "nda"}
                 onUploadVersion={(payload) => handleUploadDocVersion("nda", payload)}
+                onRemoveDocFile={(att) => handleRemoveDocFile("nda", att)}
+                removingDocFileKey={removingDocFileKey}
                 onSendDocument={(channel) => handleSendDocumentToClient("nda", channel)}
                 onOpenGmailModal={(resolvedUrl) => openGmailModal("nda", resolvedUrl)}
                 onShare={() => toggleSharePicker("nda")}
@@ -5876,6 +5953,8 @@ export default function SalesDealDrawer({
                 canUpload={canUploadLegalDoc}
                 uploading={uploadingTarget === "pks"}
                 onUploadVersion={(payload) => handleUploadDocVersion("pks", payload)}
+                onRemoveDocFile={(att) => handleRemoveDocFile("pks", att)}
+                removingDocFileKey={removingDocFileKey}
                 onSendDocument={(channel) => handleSendDocumentToClient("pks", channel)}
                 onOpenGmailModal={(resolvedUrl) => openGmailModal("pks", resolvedUrl)}
                 onShare={() => toggleSharePicker("pks")}
@@ -5945,6 +6024,8 @@ export default function SalesDealDrawer({
                     canUpload={canUploadLegalDoc}
                     uploading={uploadingTarget === cdoc.id}
                     onUploadVersion={(payload) => handleUploadDocVersion(cdoc.id, payload)}
+                    onRemoveDocFile={(att) => handleRemoveDocFile(cdoc.id, att)}
+                    removingDocFileKey={removingDocFileKey}
                     onSendDocument={(channel) => handleSendDocumentToClient(cdoc.id, channel)}
                     onOpenGmailModal={(resolvedUrl) => openGmailModal(cdoc.id, resolvedUrl)}
                     onShare={() => toggleSharePicker(cdoc.id)}
@@ -6044,6 +6125,8 @@ export default function SalesDealDrawer({
                 canUpload={canUploadFinanceDoc}
                 uploading={uploadingTarget === "invoice"}
                 onUploadVersion={(payload) => handleUploadDocVersion("invoice", payload)}
+                onRemoveDocFile={(att) => handleRemoveDocFile("invoice", att)}
+                removingDocFileKey={removingDocFileKey}
                 onSendDocument={(channel) => handleSendDocumentToClient("invoice", channel)}
                 onOpenGmailModal={(resolvedUrl) => openGmailModal("invoice", resolvedUrl)}
                 onShare={() => toggleSharePicker("invoice")}
@@ -6193,6 +6276,8 @@ export default function SalesDealDrawer({
                     canUpload={canUploadFinanceDoc}
                     uploading={uploadingTarget === cdoc.id}
                     onUploadVersion={(payload) => handleUploadDocVersion(cdoc.id, payload)}
+                    onRemoveDocFile={(att) => handleRemoveDocFile(cdoc.id, att)}
+                    removingDocFileKey={removingDocFileKey}
                     onSendDocument={(channel) => handleSendDocumentToClient(cdoc.id, channel)}
                     onOpenGmailModal={(resolvedUrl) => openGmailModal(cdoc.id, resolvedUrl)}
                     onShare={() => toggleSharePicker(cdoc.id)}

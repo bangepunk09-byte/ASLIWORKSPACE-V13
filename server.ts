@@ -46,6 +46,12 @@ import {
   syncSalesDealOnChatApprovalReply,
 } from './src/server/salesPipeline.js';
 import {
+  registerSalesDailyTaskRoutes,
+  evaluateSalesDailyTaskEveningSummaries,
+  evaluateSalesDailyTaskWeeklyRecaps,
+} from './src/server/salesDailyTask.js';
+import { registerMarketingHubRoutes } from './src/server/marketingHub.js';
+import {
   makeMeetingKey,
   extractCanonicalGcalId,
   extractCanonicalIcalUid,
@@ -488,7 +494,7 @@ async function startServer() {
         if (reqHost && host === reqHost) return true;
         if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
         if (
-          hostname.endsWith('.run.app') ||
+          /^ais-(?:dev|pre)-[a-z0-9-]+\.run\.app$/i.test(hostname) ||
           hostname.endsWith('.aistudio.google.com') ||
           hostname.endsWith('.asliri.id') ||
           hostname.endsWith('.asliworkspace.id') ||
@@ -506,6 +512,14 @@ async function startServer() {
       }
       return false;
     })();
+    const methodUpper = String(req.method || 'GET').toUpperCase();
+    const isMutatingApi =
+      req.path.startsWith('/api/') &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(methodUpper) &&
+      !req.path.includes('/webhook');
+    if (isMutatingApi && reqOrigin && !isAllowedOrigin) {
+      return res.status(403).json({ detail: 'Cross-origin request blocked.' });
+    }
     return cors({
       origin: isAllowedOrigin ? (reqOrigin || true) : false,
       credentials: isAllowedOrigin && Boolean(reqOrigin),
@@ -565,9 +579,10 @@ async function startServer() {
 
   const getApiRateLimitKey = (req: any): string => {
     const ipKey = getClientRateLimitIp(req);
-    const uidHeader = typeof req.headers?.['x-user-id'] === 'string' ? req.headers['x-user-id'].trim() : '';
-    if (uidHeader) {
-      return `user:${uidHeader.slice(0, 80)}:${ipKey}`;
+    const verifiedToken = extractAuthToken(req);
+    const payload = verifiedToken ? verifySessionToken(verifiedToken, MASTER_KEY) : null;
+    if (payload?.uid) {
+      return `user:${String(payload.uid).slice(0, 80)}:${ipKey}`;
     }
     return `ip:${ipKey}`;
   };
@@ -722,6 +737,8 @@ async function startServer() {
     hr_leave_records: [],
     hr_contract_reminders: [],
     sales_deals: [],
+    sales_daily_tasks: [],
+    sales_daily_weekly_recaps: [],
     deleted_user_ids: [],
     deleted_user_emails: [],
     deleted_task_ids: [],
@@ -4577,26 +4594,20 @@ async function startServer() {
     return null;
   }
 
-  function verifyAuthenticatedUserFromToken(token: string | null, req?: any): any {
+  function verifyAuthenticatedUserFromToken(token: string | null, _req?: any): any {
     const payload = verifySessionToken(token, MASTER_KEY);
     if (!payload?.uid) return null;
 
-    const headerProfile = req ? decodeUserProfileHeader(req) : null;
     const tokenEmail = payload.email ? String(payload.email).toLowerCase().trim() : "";
-    const headerEmail =
-      headerProfile?.email
-        ? String(headerProfile.email).toLowerCase().trim()
-        : "";
-    const candidateEmail = tokenEmail || (headerProfile?.user_id === payload.uid ? headerEmail : "") || headerEmail;
-    if (isUserExplicitlyDeleted(payload.uid, candidateEmail)) {
+    if (isUserExplicitlyDeleted(payload.uid, tokenEmail)) {
       return null;
     }
-    let found = (db.users || []).find(
-      (u: any) =>
-        u &&
-        (u.user_id === payload.uid ||
-          (candidateEmail && String(u.email || "").toLowerCase().trim() === candidateEmail))
-    );
+    let found = (db.users || []).find((u: any) => u && u.user_id === payload.uid);
+    if (!found && tokenEmail) {
+      found = (db.users || []).find(
+        (u: any) => u && String(u.email || "").toLowerCase().trim() === tokenEmail
+      );
+    }
     if (!found || found.is_bot) return null;
     if (found.status === "inactive" || found.status === "rejected" || found.status === "pending" || found.status === "deleted") {
       return null;
@@ -5230,6 +5241,8 @@ async function startServer() {
       "marketplace_carts",
       "marketplace_wishlists",
       "sales_deals",
+      "sales_daily_tasks",
+      "sales_daily_weekly_recaps",
       "sales_settings",
       "deleted_user_ids",
       "deleted_user_emails",
@@ -5663,7 +5676,8 @@ async function startServer() {
     if (!pgSnap) return res.status(404).json({ detail: "Snapshot backup tidak ditemukan." });
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     if (req.query.download === "1" || req.query.download === "true") {
-      res.setHeader("Content-Disposition", `attachment; filename="${req.params.id}.json"`);
+      const safeSnapName = String(req.params.id || "snapshot").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 120);
+      res.setHeader("Content-Disposition", `attachment; filename="${safeSnapName}.json"`);
     }
     return res.send(JSON.stringify(pgSnap.payload, null, 2));
   });
@@ -5768,6 +5782,8 @@ async function startServer() {
       "marketplace_reviews",
       "marketplace_vouchers",
       "sales_deals",
+      "sales_daily_tasks",
+      "sales_daily_weekly_recaps",
     ];
 
     const tombstoneArrayKeys = [
@@ -6685,6 +6701,8 @@ async function startServer() {
       "marketplace_reviews",
       "marketplace_vouchers",
       "sales_deals",
+      "sales_daily_tasks",
+      "sales_daily_weekly_recaps",
     ];
     const deletedConvIdsDuringMerge = new Set<string>();
     for (const key of idCollections) {
@@ -6858,12 +6876,26 @@ async function startServer() {
     return anyChanged;
   }
 
-  app.get("/api/workspace/persistence-status", (_req, res) => {
+  app.get("/api/workspace/persistence-status", (req, res) => {
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const isDefaultRoom = activeSlug === DEFAULT_ROOM_SLUG;
-    const summary = buildBackupSummary();
     const isFreshSeedState = Boolean(isDefaultRoom && serverBootedFreshSeed && isDatabaseInEmptySeedState());
+    const basePayload = {
+      room_slug: activeSlug,
+      booted_fresh_seed: isFreshSeedState,
+      revision: isDefaultRoom && isDatabaseInEmptySeedState() ? 0 : Number(db.revision || 1),
+      firestore_quota_paused_until:
+        Number(db.workspace?.firestore_quota_paused_until || 0) > Date.now()
+          ? Number(db.workspace.firestore_quota_paused_until)
+          : 0,
+    };
 
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) {
+      return res.json(basePayload);
+    }
+
+    const summary = buildBackupSummary();
     const userEmails = (db.users || [])
       .filter((u: any) => u && !u.is_bot && u.role !== "assistant")
       .map((u: any) => String(u.email || "").toLowerCase().trim())
@@ -6881,9 +6913,7 @@ async function startServer() {
     const templateIds = (db.workspace?.checkpoint_templates || []).map((t: any) => t?.id).filter(Boolean);
 
     res.json({
-      room_slug: activeSlug,
-      booted_fresh_seed: isFreshSeedState,
-      revision: isDefaultRoom && isDatabaseInEmptySeedState() ? 0 : Number(db.revision || 1),
+      ...basePayload,
       last_mutated_at: db.last_mutated_at || null,
       user_emails: userEmails,
       task_ids: taskIds,
@@ -6905,10 +6935,6 @@ async function startServer() {
       deleted_entity_ids: Array.isArray(db.deleted_entity_ids) ? db.deleted_entity_ids : [],
       deleted_note_ids: Array.isArray(db.deleted_note_ids) ? db.deleted_note_ids : [],
       deleted_meeting_ids: Array.isArray(db.deleted_meeting_ids) ? db.deleted_meeting_ids : [],
-      firestore_quota_paused_until:
-        Number(db.workspace?.firestore_quota_paused_until || 0) > Date.now()
-          ? Number(db.workspace.firestore_quota_paused_until)
-          : 0,
       counts: {
         users: summary.users,
         tasks: summary.tasks,
@@ -6944,6 +6970,9 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser) {
       return res.status(401).json({ detail: "Autentikasi diperlukan." });
+    }
+    if (!["super_admin", "workspace_admin"].includes(reqUser.role)) {
+      return res.status(403).json({ detail: "Hanya Admin / Super Admin yang dapat mengakses snapshot workspace penuh." });
     }
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const includeFiles = req.query.include_files === "1" || req.query.include_files === "true";
@@ -7001,12 +7030,12 @@ async function startServer() {
       .trim()
       .toLowerCase();
 
-    // STRICT MULTI-TENANT GUARD:
-    // Non-default rooms must NEVER be hydrated from unscoped/default-room snapshots or unauthenticated clients.
-    // Even if signed, the snapshot's room_slug MUST strictly match activeSlug.
+    // STRICT MULTI-TENANT & INTEGRITY GUARD:
+    // Non-default rooms require an authenticated admin AND a validly signed snapshot matching activeSlug.
+    // Default room requires either a validly signed server snapshot (for pre-auth container recovery) OR an authenticated admin.
     if (!isDefaultRoom) {
       if (!reqUser || !isAdmin || !isSignedSnapshot || declaredSnapSlug !== activeSlug) {
-        return res.json({
+        return res.status(403).json({
           restored: false,
           skipped: "room_isolation_guard",
           room_slug: activeSlug,
@@ -7015,9 +7044,17 @@ async function startServer() {
         });
       }
     } else if (declaredSnapSlug && declaredSnapSlug !== DEFAULT_ROOM_SLUG) {
-      return res.json({
+      return res.status(403).json({
         restored: false,
         skipped: "room_mismatch",
+        room_slug: activeSlug,
+        revision: Number(db.revision || 1),
+        summary: buildBackupSummary(),
+      });
+    } else if (!isSignedSnapshot && !isAdmin) {
+      return res.status(403).json({
+        restored: false,
+        skipped: "auth_or_signature_required",
         room_slug: activeSlug,
         revision: Number(db.revision || 1),
         summary: buildBackupSummary(),
@@ -7113,21 +7150,7 @@ async function startServer() {
       return res.status(401).json({ detail: "Token sesi tidak valid atau sudah kedaluwarsa." });
     }
 
-    const headerProfile = decodeUserProfileHeader(req);
-    const knownMatch = Array.isArray(known_accounts)
-      ? known_accounts.find((a: any) => a && a.user_id === tokenPayload.uid && a.email)
-      : null;
-    const candidateEmail = String(
-      tokenPayload.email ||
-        (user?.user_id === tokenPayload.uid && user?.email) ||
-        knownMatch?.email ||
-        (headerProfile?.user_id === tokenPayload.uid && headerProfile?.email) ||
-        user?.email ||
-        headerProfile?.email ||
-        ""
-    )
-      .toLowerCase()
-      .trim();
+    const candidateEmail = String(tokenPayload.email || "").toLowerCase().trim();
 
     if (isUserExplicitlyDeleted(tokenPayload.uid, candidateEmail)) {
       return res.status(401).json({
@@ -7137,12 +7160,12 @@ async function startServer() {
       });
     }
 
-    let reqUser = (db.users || []).find(
-      (u: any) =>
-        u &&
-        (u.user_id === tokenPayload.uid ||
-          (candidateEmail && String(u.email || "").toLowerCase().trim() === candidateEmail))
-    );
+    let reqUser = (db.users || []).find((u: any) => u && u.user_id === tokenPayload.uid);
+    if (!reqUser && candidateEmail) {
+      reqUser = (db.users || []).find(
+        (u: any) => u && String(u.email || "").toLowerCase().trim() === candidateEmail
+      );
+    }
     if (!reqUser && serverBootedFreshSeed && Array.isArray(known_accounts) && known_accounts.length > 0) {
       const matchingKnown = known_accounts.filter(
         (a: any) =>
@@ -7152,12 +7175,12 @@ async function startServer() {
       );
       if (matchingKnown.length > 0) {
         mergeKnownAccountsIntoDb(matchingKnown, tokenPayload.uid, { allowCreateUsers: true });
-        reqUser = (db.users || []).find(
-          (u: any) =>
-            u &&
-            (u.user_id === tokenPayload.uid ||
-              (candidateEmail && String(u.email || "").toLowerCase().trim() === candidateEmail))
-        );
+        reqUser = (db.users || []).find((u: any) => u && u.user_id === tokenPayload.uid);
+        if (!reqUser && candidateEmail) {
+          reqUser = (db.users || []).find(
+            (u: any) => u && String(u.email || "").toLowerCase().trim() === candidateEmail
+          );
+        }
       }
     }
 
@@ -10083,6 +10106,8 @@ async function startServer() {
   });
 
   app.get("/api/labels", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     res.json(db.labels);
   });
 
@@ -10110,10 +10135,21 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const l = db.labels.find((x: any) => x.id === req.params.id);
-    if (l) Object.assign(l, req.body);
+    if (!l) return res.status(404).json({ detail: "Label tidak ditemukan" });
+    const body = req.body || {};
+    if (body.name !== undefined) {
+      const cleanName = String(body.name || "").trim();
+      if (cleanName) l.name = cleanName.slice(0, 120);
+    }
+    if (body.color !== undefined) l.color = String(body.color || "#3B82F6").trim().slice(0, 32);
+    if (body.description !== undefined) l.description = String(body.description || "").trim().slice(0, 500);
+    if (body.department !== undefined) l.department = String(body.department || "").trim().slice(0, 120);
+    if (Array.isArray(body.hidden_departments)) {
+      l.hidden_departments = body.hidden_departments.map((d: any) => String(d || "").trim().toLowerCase()).filter(Boolean);
+    }
     saveDbToFile();
     broadcast({ type: "labels:changed" });
-    res.json(l || { success: true });
+    res.json(l);
   });
 
   app.delete("/api/labels/:id", (req, res) => {
@@ -12728,8 +12764,22 @@ async function startServer() {
       req.body.description = externalizeInlineImagesInHtml(req.body.description);
     }
 
-    req.body.updated_at = new Date().toISOString();
-    Object.assign(t, req.body);
+    const blockedTaskKeys = new Set([
+      "id",
+      "key",
+      "created_by",
+      "created_at",
+      "room_slug",
+      "__proto__",
+      "constructor",
+      "prototype",
+    ]);
+    const safeTaskPatch: Record<string, any> = {};
+    for (const [k, v] of Object.entries(req.body || {})) {
+      if (!blockedTaskKeys.has(k)) safeTaskPatch[k] = v;
+    }
+    safeTaskPatch.updated_at = new Date().toISOString();
+    Object.assign(t, safeTaskPatch);
     if (!Array.isArray(req.body.checkpoints) && req.body.assignee_id && Array.isArray(t.checkpoints) && t.checkpoints.length > 0) {
       t.checkpoints = t.checkpoints.map((c: any) =>
         c && !c.assignee_id && !c.unassigned ? { ...c, assignee_id: req.body.assignee_id } : c
@@ -13716,7 +13766,23 @@ async function startServer() {
     if (!c) return res.status(404).json({ detail: "Comment not found" });
 
     const actorId = actor.user_id;
-    Object.assign(c, req.body);
+    const isAdminActor = ["super_admin", "workspace_admin"].includes(actor.role);
+    const isCommentAuthor = String(c.author_id || c.user_id || "") === String(actorId);
+    const body = req.body || {};
+    if (body.resolved !== undefined) {
+      c.resolved = Boolean(body.resolved);
+      c.resolved_by = c.resolved ? actorId : null;
+      c.resolved_at = c.resolved ? new Date().toISOString() : null;
+    }
+    if (body.text !== undefined || body.attachments !== undefined || body.is_issue !== undefined) {
+      if (!isCommentAuthor && !isAdminActor) {
+        return res.status(403).json({ detail: "Hanya penulis komentar atau admin yang dapat mengubah isi komentar." });
+      }
+      if (body.text !== undefined) c.text = String(body.text || "").slice(0, 10000);
+      if (Array.isArray(body.attachments)) c.attachments = body.attachments;
+      if (body.is_issue !== undefined) c.is_issue = Boolean(body.is_issue);
+      c.updated_at = new Date().toISOString();
+    }
 
     const cp = c.checkpoint_id ? (t.checkpoints || []).find((x: any) => x.id === c.checkpoint_id) : null;
     if (req.body.resolved !== undefined) {
@@ -14927,20 +14993,43 @@ async function startServer() {
     const wibNow = new Date(nowMs + WIB_OFFSET_MS);
     const wibTodayStr = wibNow.toISOString().slice(0, 10);
 
-    let week: string[] = [];
+    type StatsBucket = { start: string; end: string; name: string };
+    let buckets: StatsBucket[] = [];
     if (range === "4w") {
-      week = Array.from({ length: 30 }, (_, i) => {
-        const d = new Date(wibNow.getTime() - (29 - i) * 86400000);
-        return d.toISOString().slice(0, 10);
+      buckets = Array.from({ length: 30 }, (_, i) => {
+        const dStr = new Date(wibNow.getTime() - (29 - i) * 86400000).toISOString().slice(0, 10);
+        return { start: dStr, end: dStr, name: dStr.slice(5) };
+      });
+    } else if (range === "3m") {
+      // 13 weekly buckets covering the last 91 days ending today (WIB)
+      buckets = Array.from({ length: 13 }, (_, i) => {
+        const endMs = wibNow.getTime() - (12 - i) * 7 * 86400000;
+        const startMs = endMs - 6 * 86400000;
+        const startStr = new Date(startMs).toISOString().slice(0, 10);
+        const endStr = new Date(endMs).toISOString().slice(0, 10);
+        return { start: startStr, end: endStr, name: startStr.slice(5) };
+      });
+    } else if (range === "1y") {
+      // 12 monthly buckets covering the last 12 months ending in the current month (WIB)
+      const curYear = wibNow.getUTCFullYear();
+      const curMonth = wibNow.getUTCMonth();
+      buckets = Array.from({ length: 12 }, (_, i) => {
+        const offset = i - 11;
+        const firstDay = new Date(Date.UTC(curYear, curMonth + offset, 1));
+        const lastDay = new Date(Date.UTC(curYear, curMonth + offset + 1, 0));
+        const startStr = firstDay.toISOString().slice(0, 10);
+        const endStr = offset === 0 ? wibTodayStr : lastDay.toISOString().slice(0, 10);
+        return { start: startStr, end: endStr, name: startStr.slice(0, 7) };
       });
     } else {
       const dayOfWeek = (wibNow.getUTCDay() + 6) % 7; // 0 for Monday, 6 for Sunday in WIB
       const mondayMs = wibNow.getTime() - dayOfWeek * 86400000;
-      week = Array.from({ length: 7 }, (_, i) => {
-        const d = new Date(mondayMs + i * 86400000);
-        return d.toISOString().slice(0, 10);
+      buckets = Array.from({ length: 7 }, (_, i) => {
+        const dStr = new Date(mondayMs + i * 86400000).toISOString().slice(0, 10);
+        return { start: dStr, end: dStr, name: dStr.slice(5) };
       });
     }
+    const week: string[] = buckets.map((b) => b.start);
 
     // Dynamic task stats scoped strictly to active division / board
     // Classify every task into 4 mutually exclusive buckets:
@@ -14991,19 +15080,19 @@ async function startServer() {
     const onTimeCount = doneOnTimeTasks.length;
     const onTimeRate = evaluatedDueCount > 0 ? Math.round((onTimeCount / evaluatedDueCount) * 100) : 0;
 
-    const series = week.map((d) => {
+    const series = buckets.map((bucket) => {
       const matchedDone = scopedTasks.filter((t: any) => {
         const isDone = t.status === "done" || Boolean(t.archived);
         if (!isDone) return false;
         const compDate = toWibDateStr(t.completed_at || t.submit_date || t.archived_at || t.updated_at);
-        return compDate === d;
+        return Boolean(compDate) && compDate >= bucket.start && compDate <= bucket.end;
       }).length;
 
       const matchedOverdue = scopedTasks.filter((t: any) => {
         const dlMs = parseDeadlineEndMs(t.deadline);
         if (dlMs === null) return false;
         const deadDate = toWibDateStr(t.deadline);
-        if (deadDate !== d) return false;
+        if (!deadDate || deadDate < bucket.start || deadDate > bucket.end) return false;
         const isDone = t.status === "done" || Boolean(t.archived);
         if (!isDone) return nowMs > dlMs;
         const compMs = parseTaskCompletedMs(t, nowMs);
@@ -15011,8 +15100,9 @@ async function startServer() {
       }).length;
 
       return {
-        start: d,
-        name: d.slice(5),
+        start: bucket.start,
+        end: bucket.end,
+        name: bucket.name,
         done: matchedDone,
         Selesai: matchedDone,
         overdue: matchedOverdue,
@@ -15117,13 +15207,30 @@ async function startServer() {
   app.get("/api/reminders", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    res.json(db.reminders);
+    const isAdmin = ["super_admin", "workspace_admin"].includes(reqUser.role);
+    const visible = (db.reminders || []).filter(
+      (r: any) => isAdmin || !r?.user_id || String(r.user_id) === String(reqUser.user_id)
+    );
+    res.json(visible);
   });
 
   app.post("/api/reminders", (req, res) => {
     const actor = getReqUser(req);
     if (!actor?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const r = { id: `rem_${Date.now()}`, user_id: actor.user_id, done: false, ...req.body };
+    const body = req.body || {};
+    const r: any = {
+      id: `rem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      user_id: actor.user_id,
+      done: Boolean(body.done),
+      title: String(body.title || body.text || "").trim().slice(0, 300),
+      text: String(body.text || body.title || "").trim().slice(0, 1000),
+      due_at: body.due_at ? String(body.due_at).slice(0, 64) : null,
+      date: body.date ? String(body.date).slice(0, 32) : null,
+      time: body.time ? String(body.time).slice(0, 16) : null,
+      task_id: body.task_id ? String(body.task_id).slice(0, 80) : null,
+      priority: body.priority ? String(body.priority).slice(0, 32) : "normal",
+      created_at: new Date().toISOString(),
+    };
     db.reminders.push(r);
     saveDbToFile();
     res.json(r);
@@ -15133,15 +15240,34 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const r = db.reminders.find((x: any) => x.id === req.params.id);
-    if (r) Object.assign(r, req.body);
+    if (!r) return res.status(404).json({ detail: "Reminder tidak ditemukan" });
+    const isAdmin = ["super_admin", "workspace_admin"].includes(reqUser.role);
+    if (r.user_id && String(r.user_id) !== String(reqUser.user_id) && !isAdmin) {
+      return res.status(403).json({ detail: "Tidak diizinkan mengubah reminder milik pengguna lain." });
+    }
+    const body = req.body || {};
+    if (body.title !== undefined) r.title = String(body.title || "").trim().slice(0, 300);
+    if (body.text !== undefined) r.text = String(body.text || "").trim().slice(0, 1000);
+    if (body.done !== undefined) r.done = Boolean(body.done);
+    if (body.due_at !== undefined) r.due_at = body.due_at ? String(body.due_at).slice(0, 64) : null;
+    if (body.date !== undefined) r.date = body.date ? String(body.date).slice(0, 32) : null;
+    if (body.time !== undefined) r.time = body.time ? String(body.time).slice(0, 16) : null;
+    if (body.priority !== undefined) r.priority = String(body.priority || "normal").slice(0, 32);
+    r.updated_at = new Date().toISOString();
     saveDbToFile();
-    res.json(r || { success: true });
+    res.json(r);
   });
 
   app.delete("/api/reminders/:id", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    db.reminders = db.reminders.filter((r: any) => r.id !== req.params.id);
+    const r = (db.reminders || []).find((x: any) => x.id === req.params.id);
+    if (!r) return res.status(404).json({ detail: "Reminder tidak ditemukan" });
+    const isAdmin = ["super_admin", "workspace_admin"].includes(reqUser.role);
+    if (r.user_id && String(r.user_id) !== String(reqUser.user_id) && !isAdmin) {
+      return res.status(403).json({ detail: "Tidak diizinkan menghapus reminder milik pengguna lain." });
+    }
+    db.reminders = db.reminders.filter((item: any) => item.id !== req.params.id);
     recordServerDeletedIds([req.params.id]);
     saveDbToFile();
     res.json({ success: true });
@@ -16963,9 +17089,14 @@ async function startServer() {
       return res.json({ id: fileId, name: "upload.png", url: `/api/files/${fileId}` });
     }
     const fileId = `file_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-    const ext = path.extname(req.file.originalname) || ".png";
+    const rawExt = path.extname(path.basename(String(req.file.originalname || ""))).toLowerCase();
+    const ext = /^\.[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : ".bin";
     const filename = `${fileId}${ext}`;
-    const diskPath = path.join(UPLOADS_DIR, filename);
+    const uploadsRoot = path.resolve(UPLOADS_DIR);
+    const diskPath = path.resolve(uploadsRoot, filename);
+    if (!diskPath.startsWith(uploadsRoot + path.sep)) {
+      return res.status(400).json({ detail: "Nama file tidak valid." });
+    }
 
     // Warm RAM LRU cache immediately so the uploaded avatar/photo loads in <0.5ms right away
     putHotFileCache(fileId, req.file.buffer, req.file.mimetype || "image/png", req.file.originalname);
@@ -17073,38 +17204,100 @@ async function startServer() {
     res.redirect("/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg");
   });
 
+  const SAFE_PUBLIC_IMAGE_MIMES = new Set([
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/webp",
+    "image/gif",
+    "image/avif",
+    "image/x-icon",
+    "image/vnd.microsoft.icon",
+  ]);
+
+  function isAuthorizedPublicBrandingId(safeId: string): boolean {
+    if (!safeId) return false;
+    if (/^brand_[a-zA-Z0-9_-]{6,80}$/.test(safeId)) return true;
+    if (isPublicAssetFileId(safeId)) return true;
+    // Also check multi-room workspace branding logos/login images across rooms
+    try {
+      for (const meta of Object.values(saas.roomsMeta || {}) as any[]) {
+        if (!meta) continue;
+        if (
+          extractLocalFileId(meta.logo_file_id) === safeId ||
+          meta.logo_file_id === safeId ||
+          extractLocalFileId(meta.login_image_file_id) === safeId ||
+          meta.login_image_file_id === safeId
+        ) {
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
   app.get("/api/public/logo/:id", async (req, res) => {
-    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-    if (req.params.id === "default_workspace_logo") {
+    const safeId = path.basename(String(req.params.id || "").trim());
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (!safeId || safeId === "default_workspace_logo") {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
       return res.redirect("/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png");
     }
-    const resolved: any = await resolveAndCacheFileBuffer(req.params.id, "image/png");
+    if (!isAuthorizedPublicBrandingId(safeId)) {
+      return res.status(403).json({ detail: "Akses ditolak: aset bukan logo publik." });
+    }
+    const resolved: any = await resolveAndCacheFileBuffer(safeId, "image/png");
+    const mimeLower = String(resolved?.mimetype || "").toLowerCase();
+    if (resolved && !SAFE_PUBLIC_IMAGE_MIMES.has(mimeLower)) {
+      return res.status(403).json({ detail: "Tipe file tidak diizinkan untuk logo publik." });
+    }
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     if (resolved?.buffer) {
       return sendCachedBufferResponse(req, res, resolved, {
         cacheControl: "public, max-age=31536000, immutable",
       });
     }
     if (resolved?.diskPath) {
-      res.setHeader("Content-Type", resolved.mimetype || "image/png");
-      return res.sendFile(resolved.diskPath);
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const resolvedPath = path.resolve(resolved.diskPath);
+      if (!resolvedPath.startsWith(uploadsRoot + path.sep)) {
+        return res.status(403).json({ detail: "Forbidden" });
+      }
+      res.setHeader("Content-Type", mimeLower || "image/png");
+      return res.sendFile(resolvedPath);
     }
     res.redirect("/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png");
   });
 
   app.get("/api/public/login-image/:id", async (req, res) => {
-    res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=2592000");
-    if (req.params.id === "default_login_bg") {
+    const safeId = path.basename(String(req.params.id || "").trim());
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    if (!safeId || safeId === "default_login_bg") {
+      res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=2592000");
       return res.redirect("/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg");
     }
-    const resolved: any = await resolveAndCacheFileBuffer(req.params.id, "image/png");
+    if (!isAuthorizedPublicBrandingId(safeId)) {
+      return res.status(403).json({ detail: "Akses ditolak: aset bukan gambar login publik." });
+    }
+    const resolved: any = await resolveAndCacheFileBuffer(safeId, "image/png");
+    const mimeLower = String(resolved?.mimetype || "").toLowerCase();
+    if (resolved && !SAFE_PUBLIC_IMAGE_MIMES.has(mimeLower)) {
+      return res.status(403).json({ detail: "Tipe file tidak diizinkan untuk gambar login publik." });
+    }
+    res.setHeader("Cache-Control", "public, max-age=604800, stale-while-revalidate=2592000");
     if (resolved?.buffer) {
       return sendCachedBufferResponse(req, res, resolved, {
         cacheControl: "public, max-age=604800, stale-while-revalidate=2592000",
       });
     }
     if (resolved?.diskPath) {
-      res.setHeader("Content-Type", resolved.mimetype || "image/png");
-      return res.sendFile(resolved.diskPath);
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const resolvedPath = path.resolve(resolved.diskPath);
+      if (!resolvedPath.startsWith(uploadsRoot + path.sep)) {
+        return res.status(403).json({ detail: "Forbidden" });
+      }
+      res.setHeader("Content-Type", mimeLower || "image/png");
+      return res.sendFile(resolvedPath);
     }
     res.redirect("/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg");
   });
@@ -20334,14 +20527,17 @@ async function startServer() {
   });
 
   app.get("/api/sticker-packs", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     res.json(db.sticker_packs || DEFAULT_PACKS);
   });
 
   app.post("/api/stickers", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const { name, emoji, bg, file_id, category, pack_id } = req.body || {};
     const rawCat = String(category || "").trim();
     const resolvedCategory = (!rawCat || rawCat.toLowerCase() === "kustom" || rawCat.toLowerCase() === "custom") ? "Custom" : rawCat;
-    const reqUser = getReqUser(req);
     const newSticker = {
       id: `stk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       pack_id: pack_id || (resolvedCategory === "Custom" ? "pk_custom" : "pk_work"),
@@ -20350,7 +20546,7 @@ async function startServer() {
       bg: bg || "#E0F2FE",
       file_id: file_id || null,
       category: resolvedCategory,
-      created_by: reqUser?.user_id || null,
+      created_by: reqUser.user_id,
       created_at: new Date().toISOString()
     };
     db.stickers = db.stickers || [];
@@ -20365,6 +20561,14 @@ async function startServer() {
   });
 
   app.delete("/api/stickers/:id", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
+    const target = (db.stickers || []).find((s: any) => s?.id === req.params.id);
+    if (!target) return res.status(404).json({ detail: "Stiker tidak ditemukan." });
+    const isAdmin = ["super_admin", "workspace_admin"].includes(String(reqUser.role || ""));
+    if (!isAdmin && target.created_by && target.created_by !== reqUser.user_id) {
+      return res.status(403).json({ detail: "Hanya pembuat stiker atau Admin yang dapat menghapus stiker ini." });
+    }
     db.stickers = (db.stickers || []).filter((s: any) => s.id !== req.params.id);
     recordServerDeletedIds([req.params.id]);
     saveDbToFile(true);
@@ -20373,11 +20577,14 @@ async function startServer() {
   });
 
   app.post("/api/sticker-packs", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const newPack = {
       id: `pk_${Date.now()}`,
       name: req.body.name || "Sticker Pack",
       category: req.body.category || req.body.name || "Custom",
-      workspace_id: "user"
+      workspace_id: "user",
+      created_by: reqUser.user_id
     };
     db.sticker_packs = db.sticker_packs || [];
     db.sticker_packs.push(newPack);
@@ -23869,6 +24076,8 @@ async function startServer() {
     },
   };
   registerSalesPipelineRoutes(app, salesPipelineDepsRef);
+  registerSalesDailyTaskRoutes(app, salesPipelineDepsRef);
+  registerMarketingHubRoutes(app, salesPipelineDepsRef);
 
   // Periodic HR contract/probation expiry & Sales pipeline reminder sweep
   setTimeout(() => {
@@ -23907,6 +24116,24 @@ async function startServer() {
           if (res.sentCount > 0) {
             console.log(
               `[Asli Daily Briefing 09:00 WIB] Room "${slug}": terkirim ke ${res.sentCount} user (dilewati kosong: ${res.skippedEmptyCount}) untuk ${res.date}`
+            );
+          }
+          const eveningRes = evaluateSalesDailyTaskEveningSummaries({
+            ...salesPipelineDepsRef,
+            db: roomDb,
+          });
+          if (eveningRes.dispatched_tasks > 0) {
+            console.log(
+              `[Sales Daily Task 17:00 WIB] Room "${slug}": ${eveningRes.dispatched_tasks} ringkasan terkirim (${eveningRes.messages_sent} pesan atasan)`
+            );
+          }
+          const weeklyRes = evaluateSalesDailyTaskWeeklyRecaps({
+            ...salesPipelineDepsRef,
+            db: roomDb,
+          });
+          if (weeklyRes.dispatched_recaps > 0) {
+            console.log(
+              `[Sales Weekly Recap Jumat 10:00 WIB] Room "${slug}": ${weeklyRes.dispatched_recaps} rekap Senin–Kamis terkirim ke PIC`
             );
           }
         });
@@ -24345,6 +24572,41 @@ async function startServer() {
     }
   }
 
+  async function safeInstagramImageFetch(rawUrl: string, timeoutMs = 8000): Promise<{ contentType: string; buf: Buffer } | null> {
+    let currentUrl = rawUrl;
+    for (let hop = 0; hop <= 3; hop++) {
+      if (!isAllowedInstagramMediaUrl(currentUrl)) return null;
+      await assertSafeExternalUrl(currentUrl);
+      const upstream = await fetch(currentUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+          Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (upstream.status >= 300 && upstream.status < 400) {
+        const loc = upstream.headers.get("location");
+        if (!loc || hop === 3) return null;
+        try {
+          currentUrl = new URL(loc, currentUrl).toString();
+        } catch {
+          return null;
+        }
+        continue;
+      }
+      const contentType = String(upstream.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!upstream.ok || !contentType.startsWith("image/") || contentType.includes("svg")) return null;
+      const contentLen = Number(upstream.headers.get("content-length") || 0);
+      if (Number.isFinite(contentLen) && contentLen > 5 * 1024 * 1024) return null;
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      if (buf.length < 150 || buf.length > 5 * 1024 * 1024) return null;
+      return { contentType, buf };
+    }
+    return null;
+  }
+
   async function cacheIgAvatarToDisk(
     username: string,
     imageUrl: string
@@ -24355,19 +24617,9 @@ async function startServer() {
       if (!fs.existsSync(IG_AVATARS_DIR)) {
         fs.mkdirSync(IG_AVATARS_DIR, { recursive: true });
       }
-      const upstream = await fetch(imageUrl, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-          Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-        },
-        redirect: "follow",
-        signal: AbortSignal.timeout(7000),
-      });
-      const contentType = upstream.headers.get("content-type") || "";
-      if (!upstream.ok || !contentType.startsWith("image/")) return null;
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      if (buf.length < 150 || buf.length > 5 * 1024 * 1024) return null;
+      const fetched = await safeInstagramImageFetch(imageUrl, 7000);
+      if (!fetched) return null;
+      const { contentType, buf } = fetched;
       const cachedAt = Date.now();
       await fs.promises.writeFile(paths.dataPath, buf);
       await fs.promises.writeFile(
@@ -24897,8 +25149,11 @@ async function startServer() {
 
   const igHydrationAttempts = new Map<string, number>();
 
-  // Domain-allowlisted Instagram media proxy + persistent profile avatar disk cache
+  // Domain-allowlisted Instagram media proxy + persistent profile avatar disk cache (authenticated)
   app.get("/api/instagram-tracker/media", async (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) return res.status(401).end();
+
     const shortcode = String(req.query.shortcode || "").replace(/[^A-Za-z0-9_-]/g, "");
     const username = sanitizeIgUsername(String(req.query.username || ""));
     const rawUrl = String(req.query.url || "").trim();
@@ -24909,7 +25164,8 @@ async function startServer() {
       const cache = readCachedIgAvatarMeta(username);
       if (!cache?.exists) return false;
       res.setHeader("Content-Type", cache.contentType);
-      res.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, max-age=300, stale-while-revalidate=86400");
       res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
       res.sendFile(cache.dataPath);
       return true;
@@ -24940,7 +25196,8 @@ async function startServer() {
         const saved = await cacheIgAvatarToDisk(username, targetUrl);
         if (saved) {
           res.setHeader("Content-Type", saved.contentType);
-          res.setHeader("Cache-Control", "public, max-age=300, stale-while-revalidate=86400");
+          res.setHeader("X-Content-Type-Options", "nosniff");
+          res.setHeader("Cache-Control", "private, max-age=300, stale-while-revalidate=86400");
           res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
           return res.send(saved.buf);
         }
@@ -24948,25 +25205,16 @@ async function startServer() {
         return res.status(404).end();
       }
 
-      const upstream = await fetch(targetUrl, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-          Accept: "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-        },
-        redirect: "follow",
-        signal: AbortSignal.timeout(8000),
-      });
-      const contentType = upstream.headers.get("content-type") || "";
-      if (!upstream.ok || !contentType.startsWith("image/")) {
+      const fetched = await safeInstagramImageFetch(targetUrl, 8000);
+      if (!fetched) {
         if (sendCachedAvatar()) return;
         return res.status(404).end();
       }
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      res.setHeader("Content-Type", contentType);
-      res.setHeader("Cache-Control", "public, max-age=1800, stale-while-revalidate=86400");
+      res.setHeader("Content-Type", fetched.contentType);
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.setHeader("Cache-Control", "private, max-age=1800, stale-while-revalidate=86400");
       res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
-      return res.send(buf);
+      return res.send(fetched.buf);
     } catch {
       if (sendCachedAvatar()) return;
       return res.status(502).end();
@@ -25777,29 +26025,46 @@ async function startServer() {
     });
   };
 
+  const SAAS_BRANDING_MIME_EXT: Record<string, string> = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+    "image/avif": ".avif",
+    "image/x-icon": ".ico",
+    "image/vnd.microsoft.icon": ".ico",
+  };
+
   app.post("/api/saas/upload-branding", uploadSingleFile, async (req: any, res) => {
     try {
+      const reqUser = getReqUser(req);
+      const idTokenHeader = String(req.headers?.["x-firebase-id-token"] || req.body?.idToken || "").trim();
+      const verifiedFirebase = !reqUser && idTokenHeader ? await verifyFirebaseIdTokenSafe(idTokenHeader) : null;
+      if (!reqUser?.user_id && (!verifiedFirebase?.email || verifiedFirebase.email_verified === false)) {
+        return res.status(401).json({ detail: "Verifikasi sesi atau akun Google diperlukan untuk mengunggah aset branding." });
+      }
       if (!req.file) {
         return res.status(400).json({ detail: "File gambar wajib dipilih." });
       }
       const mime = String(req.file.mimetype || "").toLowerCase();
-      if (!mime.startsWith("image/")) {
-        return res.status(400).json({ detail: "Hanya file gambar (PNG, JPG, WebP, SVG) yang diperbolehkan." });
+      const ext = SAAS_BRANDING_MIME_EXT[mime];
+      if (!ext) {
+        return res.status(400).json({ detail: "Hanya file gambar raster (PNG, JPG, WebP, GIF, AVIF, ICO) yang diperbolehkan." });
       }
       const fileId = `brand_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const ext = path.extname(path.basename(req.file.originalname || "logo.png")) || ".png";
       const filename = `${fileId}${ext}`;
       const diskPath = path.resolve(UPLOADS_DIR, filename);
       if (!diskPath.startsWith(path.resolve(UPLOADS_DIR) + path.sep)) {
         return res.status(400).json({ detail: "Nama file tidak valid." });
       }
-      putHotFileCache(fileId, req.file.buffer, req.file.mimetype || "image/png", req.file.originalname);
+      putHotFileCache(fileId, req.file.buffer, mime, req.file.originalname);
       await fs.promises.writeFile(diskPath, req.file.buffer);
       defaultDb.files[fileId] = {
         id: fileId,
         name: req.file.originalname,
         filename,
-        mimetype: req.file.mimetype || "image/png",
+        mimetype: mime,
         size: req.file.size,
       };
       invalidateUploadedFilesCache();
@@ -25807,7 +26072,7 @@ async function startServer() {
         id: fileId,
         filename,
         originalName: req.file.originalname,
-        mimetype: req.file.mimetype || "image/png",
+        mimetype: mime,
         sizeBytes: req.file.size,
         buffer: req.file.buffer,
       }).catch((e) => {
@@ -25963,9 +26228,22 @@ async function startServer() {
   app.post("/api/saas/rooms", async (req, res) => {
     const body = req.body || {};
     const verifiedFirebase = body.idToken ? await verifyFirebaseIdTokenSafe(body.idToken) : null;
-    const superAdminEmail = String(verifiedFirebase?.email || body.super_admin_email || "").toLowerCase().trim();
-    const superAdminName = String(body.super_admin_name || verifiedFirebase?.name || "").trim();
-    const superAdminPicture = String(body.super_admin_picture || verifiedFirebase?.picture || "").trim();
+    const sessionUser = getReqUser(req);
+    const verifiedEmail =
+      verifiedFirebase?.email && verifiedFirebase.email_verified !== false
+        ? String(verifiedFirebase.email).toLowerCase().trim()
+        : sessionUser?.email
+        ? String(sessionUser.email).toLowerCase().trim()
+        : "";
+    if (!verifiedEmail) {
+      return res.status(401).json({
+        code: "GOOGLE_VERIFICATION_REQUIRED",
+        detail: "Verifikasi akun Google atau sesi aktif diperlukan sebelum membuat workspace room baru.",
+      });
+    }
+    const superAdminEmail = verifiedEmail;
+    const superAdminName = String(body.super_admin_name || verifiedFirebase?.name || sessionUser?.name || "").trim();
+    const superAdminPicture = String(body.super_admin_picture || verifiedFirebase?.picture || sessionUser?.picture || "").trim();
 
     const existingBinding = saas.findAccountExistingRoom(superAdminEmail);
     if (existingBinding) {

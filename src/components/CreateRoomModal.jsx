@@ -59,8 +59,12 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
     const file = e.target.files?.[0];
     e.target.value = "";
     if (!file) return;
-    if (!file.type.startsWith("image/") && !/\.(png|jpg|jpeg|webp|svg|ico)$/i.test(file.name || "")) {
-      toast.error(tr("admin_room_err_img_type", "Pilih file gambar (PNG, JPG, WebP, SVG, atau ICO)."));
+    if (
+      file.type === "image/svg+xml" ||
+      /\.svg$/i.test(file.name || "") ||
+      (!file.type.startsWith("image/") && !/\.(png|jpg|jpeg|webp|gif|avif|ico)$/i.test(file.name || ""))
+    ) {
+      toast.error(tr("admin_room_err_img_type", "Pilih file gambar raster (PNG, JPG, WebP, GIF, AVIF, atau ICO)."));
       return;
     }
     setUploadingSlot(slot);
@@ -83,7 +87,8 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
           : file;
       const fd = new FormData();
       fd.append("file", prepared);
-      const { data } = await api.post("/saas/upload-branding", fd);
+      const headers = prefillGoogle?.idToken ? { "x-firebase-id-token": prefillGoogle.idToken } : undefined;
+      const { data } = await api.post("/saas/upload-branding", fd, headers ? { headers } : undefined);
       if (data?.id) {
         if (slot === "logo") setLogoFileId(data.id);
         if (slot === "login") setLoginImageFileId(data.id);

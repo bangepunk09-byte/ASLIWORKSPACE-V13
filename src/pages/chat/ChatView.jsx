@@ -1085,6 +1085,107 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     } catch {}
   };
 
+  const [highlightedMsgId, setHighlightedMsgId] = useState(null);
+  const highlightTimerRef = useRef(null);
+  const msgsRef = useRef(msgs);
+  msgsRef.current = msgs;
+  const moreRef = useRef(more);
+  moreRef.current = more;
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const jumpToMessage = useCallback(async (targetId) => {
+    const cleanId = String(targetId || "").trim();
+    if (!cleanId) return;
+
+    const findMessageElement = (id) => {
+      const container = scroller.current;
+      if (!container) return null;
+      const nodes = container.querySelectorAll("[data-message-id]");
+      for (let i = 0; i < nodes.length; i += 1) {
+        if (nodes[i].getAttribute("data-message-id") === id) return nodes[i];
+      }
+      return null;
+    };
+
+    const focusAndHighlight = (el, id) => {
+      shouldPinBottomRef.current = false;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      setHighlightedMsgId(null);
+      requestAnimationFrame(() => {
+        setHighlightedMsgId(id);
+        highlightTimerRef.current = setTimeout(() => {
+          setHighlightedMsgId((cur) => (cur === id ? null : cur));
+        }, 1800);
+      });
+    };
+
+    const existingEl = findMessageElement(cleanId);
+    if (existingEl) {
+      focusAndHighlight(existingEl, cleanId);
+      return;
+    }
+
+    // Target message may be in older history — fetch older pages until found
+    let curList = Array.isArray(msgsRef.current) ? [...msgsRef.current] : [];
+    let hasMore = Boolean(moreRef.current);
+    let found = curList.some((item) => item && item.id === cleanId);
+    const fetchedChunks = [];
+    let pages = 0;
+
+    while (!found && hasMore && pages < 8 && curList.length > 0) {
+      pages += 1;
+      const oldestCreatedAt = curList[0]?.created_at;
+      if (!oldestCreatedAt) break;
+      try {
+        const { data } = await api.get(`/conversations/${cid}/messages`, {
+          params: { before: oldestCreatedAt },
+        });
+        const arr = Array.isArray(data) ? data : [];
+        if (!arr.length) {
+          hasMore = false;
+          break;
+        }
+        fetchedChunks.unshift(arr);
+        curList = [...arr, ...curList];
+        hasMore = arr.length >= 50;
+        if (arr.some((item) => item && item.id === cleanId)) {
+          found = true;
+          break;
+        }
+      } catch {
+        break;
+      }
+    }
+
+    if (fetchedChunks.length > 0) {
+      shouldPinBottomRef.current = false;
+      const prepended = fetchedChunks.flat();
+      setMore(hasMore);
+      setMsgs((prev) => {
+        const base = Array.isArray(prev) ? prev : [];
+        const seen = new Set(base.map((x) => x?.id).filter(Boolean));
+        const uniqueOlder = prepended.filter((x) => x && (!x.id || !seen.has(x.id)));
+        return [...uniqueOlder, ...base];
+      });
+    }
+
+    if (found) {
+      // Wait for React to commit the newly prepended messages to the DOM
+      setTimeout(() => {
+        const targetEl = findMessageElement(cleanId);
+        if (targetEl) focusAndHighlight(targetEl, cleanId);
+      }, 60);
+    } else {
+      toast.info(tr("chat_reply_not_found", "Pesan asli tidak ditemukan di riwayat obrolan ini"));
+    }
+  }, [cid, tr]);
+
   const activeConv = useMemo(() => conv || getInitialConv(cid, me), [conv, cid, me]);
 
   useEffect(() => {
@@ -1403,7 +1504,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
         {search !== null && (
           <div className="shrink-0 border-b bg-surface p-2.5 sm:p-3">
             <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr("chat_search_input_ph", "Cari pesan di obrolan ini…")} className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none" data-testid="chat-search-input" />
-            {results.length > 0 && <div className="mt-2 max-h-48 overflow-y-auto">{results.map((m, i) => <div key={m.id || i} className="rounded-lg p-2 text-sm hover:bg-surface2"><b>{userMap[m.sender_id]?.name}</b> <span className="text-xs text-sub">{fmtDate(m.created_at, "d MMM HH:mm")}</span><p className="truncate">{m.text}</p></div>)}</div>}
+            {results.length > 0 && <div className="mt-2 max-h-48 overflow-y-auto">{results.map((m, i) => <button type="button" key={m.id || i} onClick={() => { if (m.id) { jumpToMessage(m.id); setSearch(null); } }} className="block w-full rounded-lg p-2 text-left text-sm hover:bg-surface2 cursor-pointer"><b>{userMap[m.sender_id]?.name}</b> <span className="text-xs text-sub">{fmtDate(m.created_at, "d MMM HH:mm")}</span><p className="truncate">{m.text}</p></button>)}</div>}
           </div>
         )}
         <div
@@ -1448,6 +1549,8 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
                       conv={activeConv}
                       onReply={handleReply}
                       onCreateTask={setTaskFrom}
+                      onJumpToMessage={jumpToMessage}
+                      highlighted={Boolean(highlightedMsgId && m.id === highlightedMsgId)}
                       readBy={m.id === lastMine ? lastMineReadBy : undefined}
                       readByUsers={m.id === lastMine ? lastMineReaders : undefined}
                     />

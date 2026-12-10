@@ -148,24 +148,90 @@ function niceYAxis(maxVal) {
   return { max: top, ticks };
 }
 
-function buildTopRoundedBarPath(x, baselineY, width, height, radius = 6) {
-  const r = Math.max(0, Math.min(radius, width / 2, height));
-  const topY = baselineY - height;
-  if (r <= 0.5) {
-    return `M ${x} ${baselineY} L ${x} ${topY} L ${x + width} ${topY} L ${x + width} ${baselineY} Z`;
+const MORPH_SAMPLES = 56;
+const MORPH_DURATION_MS = 380;
+
+function sampleSeriesValues(values, sampleCount = MORPH_SAMPLES) {
+  const n = values.length;
+  const valid = [];
+  for (let i = 0; i < n; i += 1) {
+    const v = values[i];
+    if (typeof v === "number" && Number.isFinite(v)) {
+      valid.push({ u: n <= 1 ? 0 : i / (n - 1), v: Math.max(0, v) });
+    }
   }
-  return [
-    `M ${x} ${baselineY}`,
-    `L ${x} ${topY + r}`,
-    `Q ${x} ${topY} ${x + r} ${topY}`,
-    `L ${x + width - r} ${topY}`,
-    `Q ${x + width} ${topY} ${x + width} ${topY + r}`,
-    `L ${x + width} ${baselineY}`,
-    "Z",
-  ].join(" ");
+  if (valid.length === 0) {
+    return { samples: new Array(sampleCount).fill(0), minU: 0, maxU: 0, hasData: false };
+  }
+  if (valid.length === 1) {
+    return {
+      samples: new Array(sampleCount).fill(valid[0].v),
+      minU: valid[0].u,
+      maxU: valid[0].u,
+      hasData: true,
+    };
+  }
+  const minU = valid[0].u;
+  const maxU = valid[valid.length - 1].u;
+  const spanU = Math.max(1e-6, maxU - minU);
+  const samples = new Array(sampleCount);
+  let segIdx = 0;
+  for (let k = 0; k < sampleCount; k += 1) {
+    const u = minU + (spanU * k) / (sampleCount - 1);
+    while (segIdx < valid.length - 2 && valid[segIdx + 1].u < u) {
+      segIdx += 1;
+    }
+    const a = valid[segIdx];
+    const b = valid[segIdx + 1];
+    const dU = b.u - a.u;
+    const localT = dU > 1e-6 ? Math.min(1, Math.max(0, (u - a.u) / dU)) : 0;
+    // Smoothstep blend within segment for organic wave continuity during morph
+    const sT = localT * localT * (3 - 2 * localT);
+    samples[k] = a.v + (b.v - a.v) * sT;
+  }
+  return { samples, minU, maxU, hasData: true };
 }
 
-const TeamChart = memo(function TeamChart({ data, type }) {
+function interpolateCurveSnap(fromC, toC, ease) {
+  if (!fromC.hasData && !toC.hasData) return toC;
+  const effectiveFrom = fromC.hasData
+    ? fromC
+    : { samples: new Array(toC.samples.length).fill(0), minU: toC.minU, maxU: toC.maxU, hasData: true };
+  const effectiveTo = toC.hasData
+    ? toC
+    : { samples: new Array(fromC.samples.length).fill(0), minU: fromC.minU, maxU: fromC.maxU, hasData: true };
+  const len = effectiveTo.samples.length;
+  const samples = new Array(len);
+  for (let i = 0; i < len; i += 1) {
+    samples[i] = effectiveFrom.samples[i] + (effectiveTo.samples[i] - effectiveFrom.samples[i]) * ease;
+  }
+  return {
+    samples,
+    minU: effectiveFrom.minU + (effectiveTo.minU - effectiveFrom.minU) * ease,
+    maxU: effectiveFrom.maxU + (effectiveTo.maxU - effectiveFrom.maxU) * ease,
+    hasData: true,
+  };
+}
+
+function buildPolylinePath(points) {
+  if (!points || points.length === 0) return "";
+  let d = `M ${points[0].x.toFixed(1)} ${points[0].y.toFixed(1)}`;
+  for (let i = 1; i < points.length; i += 1) {
+    d += ` L ${points[i].x.toFixed(1)} ${points[i].y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function buildPolylineAreaPath(points, baselineY) {
+  if (!points || points.length < 2) return "";
+  const hasElevation = points.some((p) => baselineY - p.y > 0.5);
+  if (!hasElevation) return "";
+  const first = points[0];
+  const last = points[points.length - 1];
+  return `${buildPolylinePath(points)} L ${last.x.toFixed(1)} ${baselineY.toFixed(1)} L ${first.x.toFixed(1)} ${baselineY.toFixed(1)} Z`;
+}
+
+const TeamChart = memo(function TeamChart({ data }) {
   const { t: tr } = useApp();
   const uid = useId().replace(/:/g, "");
   const doneGradId = `team-area-done-${uid}`;
@@ -212,16 +278,41 @@ const TeamChart = memo(function TeamChart({ data, type }) {
     () =>
       (safeData.series || []).map((s, i) => {
         const d = new Date(`${s.start}T00:00:00`);
+        const dEnd = s.end ? new Date(`${s.end}T00:00:00`) : d;
         const future = s.start > safeData.today;
+        const fmtDayMon = (dt) => `${dt.getDate()} ${monLabels[dt.getMonth()]}`;
+
+        let name;
+        let shortName;
+        let tooltipName;
+
+        if (safeData.range === "1y") {
+          const mon = monLabels[d.getMonth()] || "";
+          const yrShort = String(d.getFullYear()).slice(-2);
+          name = i === 0 || d.getMonth() === 0 ? `${mon} '${yrShort}` : mon;
+          shortName = mon;
+          tooltipName = `${mon} ${d.getFullYear()}`;
+        } else if (safeData.range === "3m") {
+          name = fmtDayMon(d);
+          shortName = name;
+          tooltipName =
+            s.end && s.end !== s.start
+              ? `${fmtDayMon(d)} – ${fmtDayMon(dEnd)}`
+              : name;
+        } else if (safeData.range === "4w") {
+          name = fmtDayMon(d);
+          shortName = name;
+          tooltipName = name;
+        } else {
+          name = wdFull[i] || s.name || s.start;
+          shortName = name.slice(0, 3);
+          tooltipName = name;
+        }
+
         return {
-          name:
-            safeData.range === "4w"
-              ? `${d.getDate()} ${monLabels[d.getMonth()]}`
-              : wdFull[i] || s.name || s.start,
-          shortName:
-            safeData.range === "4w"
-              ? `${d.getDate()} ${monLabels[d.getMonth()]}`
-              : (wdFull[i] || s.name || s.start).slice(0, 3),
+          name,
+          shortName,
+          tooltipName,
           Selesai: future ? null : (s.done ?? s.Selesai ?? 0),
           Overdue: future ? null : (s.overdue ?? s.Overdue ?? 0),
         };
@@ -250,21 +341,16 @@ const TeamChart = memo(function TeamChart({ data, type }) {
   const plotH = Math.max(120, H - padT - padB);
   const baselineY = padT + plotH;
   const count = Math.max(1, rows.length);
-  const slotW = plotW / count;
-  const isDense = safeData.range === "4w" || count > 10;
+  const isDense = safeData.range === "4w" || safeData.range === "3m" || (safeData.range === "1y" && W < 620) || count > 12;
   const isCompact = W < 520;
-  const isLine = type === "line";
 
-  // Edge-to-edge wave alignment for line/area mode; centered slots for grouped bars
+  // Edge-to-edge wave alignment for smooth area/line graph
   const lineEdgePad = isCompact ? 14 : isDense ? 18 : 26;
   const lineSpanW = Math.max(40, plotW - lineEdgePad * 2);
   const yPos = (val) => baselineY - (Math.max(0, val) / maxVal) * plotH;
   const xCenter = (i) => {
-    if (isLine) {
-      if (count <= 1) return padL + plotW / 2;
-      return padL + lineEdgePad + (lineSpanW * i) / (count - 1);
-    }
-    return padL + slotW * i + slotW / 2;
+    if (count <= 1) return padL + plotW / 2;
+    return padL + lineEdgePad + (lineSpanW * i) / (count - 1);
   };
 
   const donePoints = useMemo(
@@ -274,7 +360,7 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           ? null
           : { x: xCenter(i), y: baselineY - (Math.max(0, r.Selesai) / maxVal) * plotH }
       ),
-    [rows, maxVal, slotW, padL, baselineY, plotH, isLine, lineEdgePad, lineSpanW, count]
+    [rows, maxVal, padL, baselineY, plotH, lineEdgePad, lineSpanW, count]
   );
   const overduePoints = useMemo(
     () =>
@@ -283,18 +369,119 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           ? null
           : { x: xCenter(i), y: baselineY - (Math.max(0, r.Overdue) / maxVal) * plotH }
       ),
-    [rows, maxVal, slotW, padL, baselineY, plotH, isLine, lineEdgePad, lineSpanW, count]
+    [rows, maxVal, padL, baselineY, plotH, lineEdgePad, lineSpanW, count]
   );
 
   const doneSegments = useMemo(() => splitContinuousSegments(donePoints), [donePoints]);
   const overdueSegments = useMemo(() => splitContinuousSegments(overduePoints), [overduePoints]);
 
-  const barW = isDense
-    ? Math.round(Math.min(12, Math.max(4, slotW * 0.34)))
-    : Math.round(Math.min(26, Math.max(10, slotW * 0.22)));
-  const barGap = isDense
-    ? Math.max(2, Math.round(barW * 0.25))
-    : Math.max(4, Math.round(barW * 0.25));
+  const seriesSig = useMemo(() => {
+    const pts = rows.map((r) => `${r.Selesai ?? "x"}:${r.Overdue ?? "x"}`).join(",");
+    return `${safeData.range || "7d"}|${maxVal}|${pts}`;
+  }, [rows, safeData.range, maxVal]);
+
+  const targetMorphSnap = useMemo(
+    () => ({
+      done: sampleSeriesValues(rows.map((r) => r.Selesai)),
+      overdue: sampleSeriesValues(rows.map((r) => r.Overdue)),
+      maxVal,
+    }),
+    [rows, maxVal]
+  );
+
+  const animRef = useRef({ current: null, sig: null, rafId: null });
+  const [morphFrame, setMorphFrame] = useState(null);
+
+  useLayoutEffect(() => {
+    if (animRef.current.sig === seriesSig) return undefined;
+
+    setHoverIdx(null);
+
+    const prevSnap = animRef.current.current;
+    animRef.current.sig = seriesSig;
+
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    if (!prevSnap || prefersReducedMotion) {
+      animRef.current.current = targetMorphSnap;
+      setMorphFrame(null);
+      return undefined;
+    }
+
+    if (animRef.current.rafId) {
+      cancelAnimationFrame(animRef.current.rafId);
+      animRef.current.rafId = null;
+    }
+
+    const fromSnap = prevSnap;
+    const toSnap = targetMorphSnap;
+    const startTs = performance.now();
+
+    // Paint exact starting curve on frame 0 before browser paint to eliminate any 1-frame snap
+    setMorphFrame({ ...fromSnap, progress: 0 });
+
+    const step = (nowTs) => {
+      const rawT = Math.min(1, Math.max(0, (nowTs - startTs) / MORPH_DURATION_MS));
+      // Cubic ease-out for silky deceleration into the final curve
+      const ease = 1 - Math.pow(1 - rawT, 3);
+      const curSnap = {
+        done: interpolateCurveSnap(fromSnap.done, toSnap.done, ease),
+        overdue: interpolateCurveSnap(fromSnap.overdue, toSnap.overdue, ease),
+        maxVal: fromSnap.maxVal + (toSnap.maxVal - fromSnap.maxVal) * ease,
+      };
+      animRef.current.current = curSnap;
+      if (rawT < 1) {
+        setMorphFrame({ ...curSnap, progress: ease });
+        animRef.current.rafId = requestAnimationFrame(step);
+      } else {
+        animRef.current.current = toSnap;
+        animRef.current.rafId = null;
+        setMorphFrame(null);
+      }
+    };
+
+    animRef.current.rafId = requestAnimationFrame(step);
+
+    return () => {
+      if (animRef.current.rafId) {
+        cancelAnimationFrame(animRef.current.rafId);
+        animRef.current.rafId = null;
+      }
+    };
+  }, [seriesSig, targetMorphSnap]);
+
+  const morphRendered = useMemo(() => {
+    if (!morphFrame) return null;
+    const curMax = Math.max(1, morphFrame.maxVal || maxVal);
+    const toPts = (curve) => {
+      if (!curve?.hasData) return [];
+      const len = curve.samples.length;
+      const spanU = curve.maxU - curve.minU;
+      if (spanU <= 1e-5) {
+        const x = padL + lineEdgePad + lineSpanW * curve.minU;
+        const y = baselineY - (Math.max(0, curve.samples[0] || 0) / curMax) * plotH;
+        return [{ x, y }];
+      }
+      const pts = new Array(len);
+      for (let i = 0; i < len; i += 1) {
+        const u = curve.minU + (spanU * i) / (len - 1);
+        pts[i] = {
+          x: padL + lineEdgePad + lineSpanW * u,
+          y: baselineY - (Math.max(0, curve.samples[i]) / curMax) * plotH,
+        };
+      }
+      return pts;
+    };
+    return {
+      donePts: toPts(morphFrame.done),
+      overduePts: toPts(morphFrame.overdue),
+      progress: morphFrame.progress,
+    };
+  }, [morphFrame, maxVal, padL, lineEdgePad, lineSpanW, baselineY, plotH]);
+
   const hoveredRow = hoverIdx !== null && rows[hoverIdx] ? rows[hoverIdx] : null;
   const tooltipLeftPct = hoverIdx !== null ? (xCenter(hoverIdx) / W) * 100 : 50;
 
@@ -354,36 +541,58 @@ const TeamChart = memo(function TeamChart({ data, type }) {
           );
         })}
 
-        {/* Hover indicator: crisp crosshair line in wave/area mode, soft column in bar mode */}
+        {/* Crisp hover crosshair line */}
         {hoverIdx !== null && rows[hoverIdx] && (
-          isLine ? (
-            <line
-              x1={xCenter(hoverIdx)}
-              x2={xCenter(hoverIdx)}
-              y1={padT}
-              y2={baselineY}
-              stroke="var(--c-sub, #94A3B8)"
-              strokeOpacity="0.38"
-              strokeDasharray="3 3"
-              strokeWidth="1"
-            />
-          ) : (
-            <rect
-              x={padL + slotW * hoverIdx + Math.min(4, slotW * 0.06)}
-              y={padT}
-              width={Math.max(4, slotW - Math.min(8, slotW * 0.12))}
-              height={plotH}
-              rx={8}
-              fill="currentColor"
-              className="text-slate-900/[0.04] dark:text-white/[0.05]"
-            />
-          )
+          <line
+            x1={xCenter(hoverIdx)}
+            x2={xCenter(hoverIdx)}
+            y1={padT}
+            y2={baselineY}
+            stroke="var(--c-sub, #94A3B8)"
+            strokeOpacity="0.38"
+            strokeDasharray="3 3"
+            strokeWidth="1"
+          />
         )}
 
-        {/* Data Series */}
-        {isLine ? (
+        {/* Soft translucent area fills & smooth strokes (morphed during range transition, exact monotone splines at rest) */}
+        {morphRendered ? (
           <>
-            {/* Soft translucent area fills under curves */}
+            {morphRendered.donePts.length >= 2 && (() => {
+              const areaD = buildPolylineAreaPath(morphRendered.donePts, baselineY);
+              return areaD ? <path d={areaD} fill={`url(#${doneGradId})`} stroke="none" /> : null;
+            })()}
+            {morphRendered.overduePts.length >= 2 && (() => {
+              const areaD = buildPolylineAreaPath(morphRendered.overduePts, baselineY);
+              return areaD ? <path d={areaD} fill={`url(#${overdueGradId})`} stroke="none" /> : null;
+            })()}
+            {morphRendered.donePts.length === 1 ? (
+              <circle cx={morphRendered.donePts[0].x} cy={morphRendered.donePts[0].y} r={3.5} fill={GREEN} stroke="#fff" strokeWidth={1.5} />
+            ) : morphRendered.donePts.length > 1 ? (
+              <path
+                d={buildPolylinePath(morphRendered.donePts)}
+                fill="none"
+                stroke={GREEN}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null}
+            {morphRendered.overduePts.length === 1 ? (
+              <circle cx={morphRendered.overduePts[0].x} cy={morphRendered.overduePts[0].y} r={3.5} fill={RED} stroke="#fff" strokeWidth={1.5} />
+            ) : morphRendered.overduePts.length > 1 ? (
+              <path
+                d={buildPolylinePath(morphRendered.overduePts)}
+                fill="none"
+                stroke={RED}
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            ) : null}
+          </>
+        ) : (
+          <>
             {doneSegments.map((seg, idx) => {
               const areaD = buildMonotoneAreaPath(seg, baselineY);
               return areaD ? (
@@ -407,7 +616,6 @@ const TeamChart = memo(function TeamChart({ data, type }) {
               ) : null;
             })}
 
-            {/* Crisp smooth monotone strokes */}
             {doneSegments.map((seg, idx) =>
               seg.length === 1 ? (
                 <circle
@@ -454,105 +662,76 @@ const TeamChart = memo(function TeamChart({ data, type }) {
                 />
               )
             )}
-
-            {/* Hover-only focus markers (clean continuous waves when idle) */}
-            {hoverIdx !== null && donePoints[hoverIdx] && (
-              <g pointerEvents="none">
-                <circle
-                  cx={donePoints[hoverIdx].x}
-                  cy={donePoints[hoverIdx].y}
-                  r={8}
-                  fill={GREEN}
-                  fillOpacity="0.18"
-                />
-                <circle
-                  cx={donePoints[hoverIdx].x}
-                  cy={donePoints[hoverIdx].y}
-                  r={4.5}
-                  fill={GREEN}
-                  stroke="#fff"
-                  strokeWidth={2}
-                />
-              </g>
-            )}
-            {hoverIdx !== null && overduePoints[hoverIdx] && (
-              <g pointerEvents="none">
-                <circle
-                  cx={overduePoints[hoverIdx].x}
-                  cy={overduePoints[hoverIdx].y}
-                  r={8}
-                  fill={RED}
-                  fillOpacity="0.18"
-                />
-                <circle
-                  cx={overduePoints[hoverIdx].x}
-                  cy={overduePoints[hoverIdx].y}
-                  r={4.5}
-                  fill={RED}
-                  stroke="#fff"
-                  strokeWidth={2}
-                />
-              </g>
-            )}
           </>
-        ) : (
-          rows.map((r, i) => {
-            const cx = xCenter(i);
-            const rawDoneH =
-              r.Selesai == null || r.Selesai <= 0 ? 0 : (r.Selesai / maxVal) * plotH;
-            const rawOverH =
-              r.Overdue == null || r.Overdue <= 0 ? 0 : (r.Overdue / maxVal) * plotH;
-            const doneH = rawDoneH > 0 ? Math.min(plotH, Math.max(4, rawDoneH)) : 0;
-            const overH = rawOverH > 0 ? Math.min(plotH, Math.max(4, rawOverH)) : 0;
-            const doneX = cx - barW - barGap / 2;
-            const overX = cx + barGap / 2;
-            const rTop = Math.min(6, barW / 2);
-            return (
-              <g key={`bar-${i}`}>
-                {doneH > 0 && (
-                  <path
-                    d={buildTopRoundedBarPath(doneX, baselineY, barW, doneH, rTop)}
-                    fill={GREEN}
-                    opacity={hoverIdx === null || hoverIdx === i ? 1 : 0.72}
-                  />
-                )}
-                {overH > 0 && (
-                  <path
-                    d={buildTopRoundedBarPath(overX, baselineY, barW, overH, rTop)}
-                    fill={RED}
-                    opacity={hoverIdx === null || hoverIdx === i ? 1 : 0.72}
-                  />
-                )}
-              </g>
-            );
-          })
+        )}
+
+        {/* Hover-only focus markers (clean continuous waves when idle) */}
+        {hoverIdx !== null && donePoints[hoverIdx] && (
+          <g pointerEvents="none">
+            <circle
+              cx={donePoints[hoverIdx].x}
+              cy={donePoints[hoverIdx].y}
+              r={8}
+              fill={GREEN}
+              fillOpacity="0.18"
+            />
+            <circle
+              cx={donePoints[hoverIdx].x}
+              cy={donePoints[hoverIdx].y}
+              r={4.5}
+              fill={GREEN}
+              stroke="#fff"
+              strokeWidth={2}
+            />
+          </g>
+        )}
+        {hoverIdx !== null && overduePoints[hoverIdx] && (
+          <g pointerEvents="none">
+            <circle
+              cx={overduePoints[hoverIdx].x}
+              cy={overduePoints[hoverIdx].y}
+              r={8}
+              fill={RED}
+              fillOpacity="0.18"
+            />
+            <circle
+              cx={overduePoints[hoverIdx].x}
+              cy={overduePoints[hoverIdx].y}
+              r={4.5}
+              fill={RED}
+              stroke="#fff"
+              strokeWidth={2}
+            />
+          </g>
         )}
 
         {/* X-Axis Labels */}
-        {rows.map((r, i) => {
-          const maxLabels = isCompact ? 5 : 8;
-          const skipLabel =
-            isDense && count > maxLabels && i % Math.ceil(count / maxLabels) !== 0 && i !== count - 1;
-          if (skipLabel) return null;
-          return (
-            <text
-              key={`xl-${i}`}
-              x={xCenter(i)}
-              y={H - 10}
-              textAnchor="middle"
-              fontSize="12"
-              fill="var(--c-sub, #7A8194)"
-            >
-              {isCompact && !isDense ? r.shortName : r.name}
-            </text>
-          );
-        })}
+        <g style={{ opacity: morphRendered ? 0.3 + morphRendered.progress * 0.7 : 1 }}>
+          {rows.map((r, i) => {
+            const maxLabels = isCompact ? 5 : safeData.range === "1y" ? 12 : 8;
+            const skipLabel =
+              isDense && count > maxLabels && i % Math.ceil(count / maxLabels) !== 0 && i !== count - 1;
+            if (skipLabel) return null;
+            return (
+              <text
+                key={`xl-${i}`}
+                x={xCenter(i)}
+                y={H - 10}
+                textAnchor="middle"
+                fontSize="12"
+                fill="var(--c-sub, #7A8194)"
+              >
+                {isCompact && !isDense ? r.shortName : r.name}
+              </text>
+            );
+          })}
+        </g>
 
         {/* Invisible interactive hit zones */}
         {rows.map((r, i) => {
-          let hitX = padL + slotW * i;
-          let hitW = slotW;
-          if (isLine && count > 1) {
+          let hitX = padL;
+          let hitW = plotW;
+          if (count > 1) {
             const cx = xCenter(i);
             const prevX = i > 0 ? xCenter(i - 1) : padL;
             const nextX = i < count - 1 ? xCenter(i + 1) : W - padR;
@@ -576,16 +755,16 @@ const TeamChart = memo(function TeamChart({ data, type }) {
         })}
       </svg>
 
-      {/* Crisp floating tooltip matching previous Recharts tooltip */}
+      {/* Crisp floating tooltip */}
       {hoveredRow && (
         <div
-          className="pointer-events-none absolute top-2 z-20 min-w-[126px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm transition-transform duration-75"
+          className="pointer-events-none absolute top-2 z-20 min-w-[132px] rounded-xl border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3 py-2 text-xs shadow-lg backdrop-blur-sm transition-transform duration-75"
           style={{
             left: `${Math.min(82, Math.max(18, tooltipLeftPct))}%`,
             transform: "translateX(-50%)",
           }}
         >
-          <p className="font-bold text-ink mb-1">{hoveredRow.name}</p>
+          <p className="font-bold text-ink mb-1 whitespace-nowrap">{hoveredRow.tooltipName || hoveredRow.name}</p>
           <div className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-sub">
               <span className="h-2 w-2 rounded-full" style={{ backgroundColor: GREEN }} />

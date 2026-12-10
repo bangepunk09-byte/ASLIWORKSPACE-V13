@@ -1,0 +1,17 @@
+node_modules
+dist
+dev-dist
+.git
+.aistudio
+.env
+.env.*
+!.env.example
+.circle_key
+.circle_db.json
+.circle_db.json.*
+.circle_platform_state.json
+uploads
+backups
+*.log
+npm-debug.log*
+.DS_Store

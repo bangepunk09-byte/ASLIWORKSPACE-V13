@@ -719,6 +719,9 @@ export default function DocumentPreviewModal({ file, onClose }) {
             setLegacyParagraphs(extracted);
           }
         } else if (kind === "xlsx" || kind === "csv") {
+          if (bytes.byteLength > 15 * 1024 * 1024) {
+            throw new Error("Ukuran spreadsheet terlalu besar untuk pratinjau langsung (maks. 15 MB). Silakan unduh file.");
+          }
           const XLSX = await import("xlsx");
           if (cancelled) return;
           const wb =

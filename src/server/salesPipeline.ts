@@ -2,6 +2,7 @@ import crypto from "crypto";
 import type { Express, Request, Response } from "express";
 import { buildSummaryReportPayload } from "./assistantReports";
 import { resolveAssistantAccessScope, isSameDivision } from "./assistantAccess";
+import { syncSalesDailyTaskFromQuickFollowup } from "./salesDailyTask";
 
 export interface SalesPipelineDeps {
   db: Record<string, any>;
@@ -2491,7 +2492,7 @@ function buildDepartmentTaskBriefHtml(
   db: Record<string, any>,
   deal: any,
   canonicalKind: "next_action" | "legal_nda" | "legal_pks" | "finance" | "escalation",
-  deadline: string,
+  deadline: string | null,
   extraNote?: string
 ): string {
   const users = Array.isArray(db.users) ? db.users : [];
@@ -2646,7 +2647,7 @@ function buildDepartmentTaskCheckpoints(
   deal: any,
   canonicalKind: "next_action" | "legal_nda" | "legal_pks" | "finance" | "escalation",
   targetStatus: string,
-  deadline: string
+  deadline: string | null
 ) {
   const doneFlag = targetStatus === "done";
   const ts = Date.now();
@@ -2673,11 +2674,12 @@ function buildDepartmentTaskCheckpoints(
 
   if (canonicalKind === "finance") {
     const invAmt = formatRupiahNatural(deal.invoice_tracker?.amount || deal.deal_value);
-    const dueStr = formatShortDateNatural(deal.invoice_tracker?.due_date || deadline);
+    const rawDue = deal.invoice_tracker?.due_date || deadline;
+    const dueLabel = rawDue ? ` (jatuh tempo ${formatShortDateNatural(rawDue)})` : "";
     return [
       { id: `cp_1_${ts}`, title: `Terbitkan & verifikasi dokumen Invoice (${invAmt}) beserta faktur pajak / lampiran`, done: doneFlag },
       { id: `cp_2_${ts}`, title: `Kirim Invoice ke PIC penagihan ${deal.company_name} (${deal.client_pic_name || "PIC"})`, done: doneFlag },
-      { id: `cp_3_${ts}`, title: `Konfirmasi penerimaan Invoice & jadwal pembayaran (jatuh tempo ${dueStr})`, done: doneFlag },
+      { id: `cp_3_${ts}`, title: `Konfirmasi penerimaan Invoice & jadwal pembayaran${dueLabel}`, done: doneFlag },
       { id: `cp_4_${ts}`, title: "Verifikasi dana masuk & tandai tagihan Lunas", done: doneFlag },
     ];
   }
@@ -2706,6 +2708,7 @@ export function upsertSalesDealTask(
     quickFollowupOnSameStage?: boolean;
     leaveUnassignedForBroadcast?: boolean;
     preserveExistingAssignees?: boolean;
+    allowEmptyDeadline?: boolean;
   } = {}
 ): { task: any; created: boolean; prevAssigneeIds: string[]; canonicalKind: "next_action" | "legal_nda" | "legal_pks" | "finance" | "escalation"; board: any } {
   const { db, broadcast } = deps;
@@ -2772,17 +2775,18 @@ export function upsertSalesDealTask(
   const pickValidDate = (v?: any) =>
     v && ISO_DATE_RE.test(String(v).slice(0, 10)) ? String(v).slice(0, 10) : null;
 
-  const deadline =
-    pickValidDate(opts.deadline) ||
-    (canonicalKind === "legal_nda"
-      ? pickValidDate(deal.legal_tracker?.nda?.custom_followup_date) || addDaysIso(todayIso(), 3)
-      : canonicalKind === "legal_pks"
-      ? pickValidDate(deal.legal_tracker?.pks?.custom_followup_date) || addDaysIso(todayIso(), 5)
-      : canonicalKind === "finance"
-      ? pickValidDate(deal.invoice_tracker?.due_date) ||
-        pickValidDate(deal.invoice_tracker?.custom_followup_date) ||
-        addDaysIso(todayIso(), 14)
-      : pickValidDate(deal.next_action_date) || todayIso());
+  const deadline: string | null = opts.allowEmptyDeadline
+    ? pickValidDate(opts.deadline)
+    : pickValidDate(opts.deadline) ||
+      (canonicalKind === "legal_nda"
+        ? pickValidDate(deal.legal_tracker?.nda?.custom_followup_date) || addDaysIso(todayIso(), 3)
+        : canonicalKind === "legal_pks"
+        ? pickValidDate(deal.legal_tracker?.pks?.custom_followup_date) || addDaysIso(todayIso(), 5)
+        : canonicalKind === "finance"
+        ? pickValidDate(deal.invoice_tracker?.due_date) ||
+          pickValidDate(deal.invoice_tracker?.custom_followup_date) ||
+          addDaysIso(todayIso(), 14)
+        : pickValidDate(deal.next_action_date) || todayIso());
 
   const isBroadcastDeptTask =
     Boolean(opts.leaveUnassignedForBroadcast) &&
@@ -8622,6 +8626,15 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
 
     deal.updated_at = nowIso;
+    try {
+      syncSalesDailyTaskFromQuickFollowup(deps, {
+        deal,
+        actorUser: reqUser,
+        outcomeNote,
+        completedAction,
+        nowIso,
+      });
+    } catch {}
     createAuditLog?.(
       reqUser.user_id,
       `mencatat hasil follow-up & menjadwalkan langkah berikutnya untuk ${deal.company_name}`
@@ -9215,15 +9228,11 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         });
       }
 
-      // Mandatory deadline before Sales can dispatch a Legal or Finance task
-      const rawDeadlineVal = String(body.deadline || "").trim().slice(0, 10);
-      if (!rawDeadlineVal || !ISO_DATE_RE.test(rawDeadlineVal)) {
-        const teamName = canonicalKind === "finance" ? "Tim Finance" : "Tim Legal";
-        return res.status(400).json({
-          detail: `Tentukan target deadline terlebih dahulu sebelum mengirim task ke ${teamName}.`,
-        });
-      }
+      // Deadline is optional when dispatching Legal (NDA/PKS) or Finance (Invoice) tasks
     }
+
+    const rawDeadlineVal = String(body.deadline || "").trim().slice(0, 10);
+    const validOptionalDeadline = rawDeadlineVal && ISO_DATE_RE.test(rawDeadlineVal) ? rawDeadlineVal : null;
 
     const allowedPriorities = new Set(["urgent", "high", "medium", "low"]);
     const rawPriority = String(body.priority || "").trim().toLowerCase();
@@ -9260,7 +9269,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     const result = upsertSalesDealTask(deps, deal, canonicalKind, {
       title: typeof body.title === "string" ? body.title.trim().slice(0, 200) : undefined,
-      deadline: body.deadline,
+      deadline: isTeamBroadcastKind ? validOptionalDeadline : body.deadline,
       assigneeIds: isTeamBroadcastKind ? [] : explicitIds,
       priority: safePriority,
       note: safeNote,
@@ -9268,25 +9277,27 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       docType,
       reopenIfDone: canonicalKind === "escalation",
       leaveUnassignedForBroadcast: isTeamBroadcastKind,
+      allowEmptyDeadline: isTeamBroadcastKind,
     });
 
-    if (isTeamBroadcastKind && result.task?.deadline) {
+    if (isTeamBroadcastKind) {
       const targetKey =
         canonicalKind === "legal_nda" ? "nda" : canonicalKind === "legal_pks" ? "pks" : "invoice";
       const docObj = getSalesDocObject(deal, targetKey, true);
       if (docObj) {
-        docObj.deadline = result.task.deadline;
-        docObj.deadline_requested_by = reqUser.user_id;
-        docObj.deadline_requested_at = new Date().toISOString();
+        const finalDl = result.task?.deadline || "";
+        docObj.deadline = finalDl;
+        docObj.deadline_requested_by = finalDl ? reqUser.user_id : "";
+        docObj.deadline_requested_at = finalDl ? new Date().toISOString() : "";
         docObj.deadline_negotiation = normalizeDeadlineNegotiation(
           {
             status: "none",
-            original_deadline: result.task.deadline,
+            original_deadline: finalDl,
             proposed_deadline: "",
             reason: "",
             history: [],
           },
-          result.task.deadline
+          finalDl
         );
       }
     }
@@ -10016,6 +10027,196 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     res.json({
       version: versionEntry,
+      deal: decorateSalesDeal(deal, db),
+      task: targetTask || null,
+    });
+  });
+
+  // POST /api/sales/deals/:id/documents/:target/remove-file — Retract/remove an attached NDA/PKS/Invoice/Custom file and sync 2-way with linked Task Card
+  app.post("/api/sales/deals/:id/documents/:target/remove-file", (req, res) => {
+    const auth = requireSalesAccess(req, res);
+    if (!auth) return;
+    ensureSalesCollections(db);
+
+    const { reqUser } = auth;
+    const deal = (db.sales_deals || []).find((d: any) => d && d.id === req.params.id && !isSalesDealTrashed(d));
+    if (!deal) return res.status(404).json({ detail: "Data deal tidak ditemukan." });
+
+    const rawTarget = String(req.params.target || "").trim();
+    const targetMeta = resolveSalesDocTargetMeta(deal, rawTarget, true);
+    if (!targetMeta || !targetMeta.docObj) {
+      return res.status(400).json({ detail: "Target dokumen tidak ditemukan." });
+    }
+    const target = targetMeta.target;
+
+    const userRole = String(reqUser.role || "").trim().toLowerCase();
+    const isAdmin = userRole === "super_admin" || userRole === "workspace_admin";
+    const userBucket = resolveSalesTeamBucket(reqUser);
+    const isAuthorized =
+      isAdmin ||
+      userBucket === "sales" ||
+      deal.sales_owner_id === reqUser.user_id ||
+      (targetMeta.team === "finance" ? userBucket === "finance" : userBucket === "legal");
+
+    if (!isAuthorized) {
+      return res.status(403).json({
+        detail:
+          targetMeta.team === "finance"
+            ? `Menarik file ${targetMeta.label} khusus untuk Tim Sales, Finance, atau Admin.`
+            : `Menarik file ${targetMeta.label} khusus untuk Tim Sales, Legal, atau Admin.`,
+      });
+    }
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const fileId = String(body.file_id || "").trim();
+    const fileUrlStr = String(body.file_url || "").trim();
+    const fallbackName = String(body.file_name || "").trim();
+
+    if (!fileId && !fileUrlStr) {
+      return res.status(400).json({ detail: "Parameter file yang akan ditarik tidak valid." });
+    }
+
+    const matchesFile = (f: any) => {
+      if (!f || typeof f !== "object") return false;
+      if (fileId && f.id && String(f.id) === fileId) return true;
+      if (fileUrlStr && f.url && String(f.url) === fileUrlStr) return true;
+      return false;
+    };
+
+    const nowIso = new Date().toISOString();
+    const today = todayIso();
+    const docObj = targetMeta.docObj;
+    const docLabel = targetMeta.label;
+    const actorName = reqUser.name || "Tim";
+    const targetTask = findLinkedTaskForSalesDoc(db, deal, target, false);
+    const taskKey = targetTask ? targetTask.key || targetTask.number_str || "Task" : null;
+
+    let removedCount = 0;
+    let removedFileName = fallbackName;
+
+    // 1. Remove from docObj.versions[].files & clean empty versions
+    if (Array.isArray(docObj.versions)) {
+      const nextVersions: any[] = [];
+      for (const v of docObj.versions) {
+        if (!v || typeof v !== "object") continue;
+        const origFiles = Array.isArray(v.files) ? v.files : [];
+        const keptFiles = origFiles.filter((f: any) => {
+          if (matchesFile(f)) {
+            removedCount++;
+            if (!removedFileName && f?.name) removedFileName = String(f.name);
+            return false;
+          }
+          return true;
+        });
+        const hasLink = Boolean(String(v.link_url || "").trim());
+        if (keptFiles.length > 0 || hasLink) {
+          nextVersions.push({ ...v, files: keptFiles });
+        }
+      }
+      docObj.versions = nextVersions;
+    }
+
+    // 2. Remove from legacy deal.<target>_attachments if present
+    const legacyAttKey = !targetMeta.isCustom ? `${target}_attachments` : "";
+    if (legacyAttKey && Array.isArray(deal[legacyAttKey])) {
+      deal[legacyAttKey] = deal[legacyAttKey].filter((f: any) => {
+        if (matchesFile(f)) {
+          removedCount++;
+          if (!removedFileName && f?.name) removedFileName = String(f.name);
+          return false;
+        }
+        return true;
+      });
+    }
+
+    // 3. Remove from linked Legal/Finance Task Card attachments (2-way sync)
+    if (targetTask && Array.isArray(targetTask.attachments)) {
+      const beforeLen = targetTask.attachments.length;
+      targetTask.attachments = targetTask.attachments.filter((f: any) => {
+        if (matchesFile(f)) {
+          if (!removedFileName && f?.name) removedFileName = String(f.name);
+          return false;
+        }
+        return true;
+      });
+      if (targetTask.attachments.length < beforeLen) {
+        removedCount += beforeLen - targetTask.attachments.length;
+        targetTask.updated_at = nowIso;
+
+        const taskAct = {
+          id: `act_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+          type: "attachment",
+          user_id: reqUser.user_id,
+          actor_id: reqUser.user_id,
+          task_id: targetTask.id,
+          task_key: taskKey || "",
+          task_title: targetTask.title || "",
+          action: `menarik file "${removedFileName || "Dokumen"}" dari ${docLabel} melalui Sales Pipeline`,
+          created_at: nowIso,
+        };
+        if (!Array.isArray(targetTask.activity)) targetTask.activity = [];
+        targetTask.activity.unshift(taskAct);
+        if (!Array.isArray(db.activity)) db.activity = [];
+        db.activity.unshift(taskAct);
+
+        if (Array.isArray(db.messages)) {
+          db.messages.forEach((m: any) => {
+            if (m && m.task_id === targetTask.id && (m.type === "approval_card" || m.type === "task")) {
+              m.task = deps.slimEmbeddedTaskSnapshot ? deps.slimEmbeddedTaskSnapshot(targetTask, m) : { ...targetTask };
+              if (targetTask.approvals) m.approvals = { ...targetTask.approvals };
+              broadcast({ type: "message:update", data: m });
+            }
+          });
+        }
+        broadcast({ type: "tasks:changed", task: targetTask });
+      }
+    }
+
+    if (removedCount === 0) {
+      return res.status(404).json({ detail: "File lampiran tidak ditemukan atau sudah ditarik." });
+    }
+
+    // Refresh latest draft_version from remaining versions
+    const latestVer = Array.isArray(docObj.versions) && docObj.versions[0]?.version ? docObj.versions[0].version : "v1.0";
+    docObj.draft_version = latestVer;
+    docObj.updated_at = today;
+    if (target === "nda") deal.nda_draft_version = latestVer;
+    else if (target === "pks") deal.pks_draft_version = latestVer;
+
+    const cleanFileName = removedFileName || "Dokumen";
+    if (!Array.isArray(docObj.feedback_log)) docObj.feedback_log = [];
+    docObj.feedback_log.push({
+      id: `sfb_rm_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      target,
+      mode: "comment",
+      text: `Menarik file lampiran "${cleanFileName}" dari dokumen ${docLabel}.`,
+      author_id: reqUser.user_id,
+      author_name: actorName,
+      author_avatar: reqUser.avatar || reqUser.picture || "",
+      created_at: nowIso,
+      task_id: targetTask?.id || null,
+      task_key: taskKey,
+    });
+
+    if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
+    deal.activity_logs.unshift({
+      id: `act_srm_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+      type: "doc_file_removed",
+      text: `${actorName} menarik file "${cleanFileName}" dari ${docLabel}${taskKey ? ` (tersinkron ke ${taskKey})` : ""}.`,
+      task_id: targetTask?.id || undefined,
+      task_key: taskKey || undefined,
+      actor_id: reqUser.user_id,
+      actor_name: actorName,
+      created_at: nowIso,
+    });
+    deal.updated_at = nowIso;
+
+    saveDbToFile(true);
+    broadcast({ type: "sales:changed", deal_id: deal.id });
+
+    res.json({
+      success: true,
+      removed_name: cleanFileName,
       deal: decorateSalesDeal(deal, db),
       task: targetTask || null,
     });
@@ -10860,11 +11061,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       return res.status(400).json({ detail: "Masukkan nama dokumen yang ingin direquest (minimal 2 karakter)." });
     }
     const deadlineRaw = String(body.deadline || "").trim().slice(0, 10);
-    if (!deadlineRaw || !ISO_DATE_RE.test(deadlineRaw)) {
-      return res.status(400).json({
-        detail: `Tentukan target deadline terlebih dahulu sebelum mengirim request ke ${team === "finance" ? "Tim Finance" : "Tim Legal"}.`,
-      });
-    }
+    const validDeadline = deadlineRaw && ISO_DATE_RE.test(deadlineRaw) ? deadlineRaw : "";
     const note = typeof body.note === "string" ? body.note.trim().slice(0, 1200) : "";
     const allowedPriorities = new Set(["urgent", "high", "medium", "low"]);
     const safePriority = allowedPriorities.has(String(body.priority || "").toLowerCase())
@@ -10884,10 +11081,13 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const titleEsc = escapeHtml(title);
     const clientPicEsc = escapeHtml(deal.client_pic_name || "-");
     const noteEsc = note ? escapeHtml(note) : "";
+    const deadlineBriefStr = validDeadline
+      ? `Target Deadline: <strong>${escapeHtml(formatShortDateNatural(validDeadline))}</strong> · `
+      : "";
     const descHtml = [
       `<p><strong>Permintaan Dokumen ${team === "finance" ? "Finance" : "Legal"} Custom: ${titleEsc} — ${companyEsc}</strong></p>`,
       `<p>Perusahaan Klien: <strong>${companyEsc}</strong> · PIC Klien: <strong>${clientPicEsc}</strong></p>`,
-      `<p>Target Deadline: <strong>${escapeHtml(formatShortDateNatural(deadlineRaw))}</strong> · PIC Sales: <strong>${escapeHtml(reqUser.name || "Tim Sales")}</strong></p>`,
+      `<p>${deadlineBriefStr}PIC Sales: <strong>${escapeHtml(reqUser.name || "Tim Sales")}</strong></p>`,
       noteEsc ? `<p><strong>Instruksi / Catatan Request:</strong> ${noteEsc}</p>` : "",
     ]
       .filter(Boolean)
@@ -10916,7 +11116,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       description: descHtml,
       status: resolveBoardStatusKey(db, board, "todo"),
       priority: safePriority,
-      deadline: deadlineRaw,
+      deadline: validDeadline || null,
       assignee_ids: [],
       assignee_id: null,
       requestor_id: requestorId,
@@ -10928,7 +11128,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       progress: 0,
       completed_at: null,
       completed_by: null,
-      deadline_compliance: new Date() > new Date(deadlineRaw) ? "Overdue" : "In Progress",
+      deadline_compliance: validDeadline && new Date() > new Date(validDeadline) ? "Overdue" : "In Progress",
       sales_deal_id: deal.id,
       sales_task_kind: canonicalKind,
       sales_custom_doc_id: customId,
@@ -10950,18 +11150,18 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       draft_version: "v1.0",
       position: "internal",
       notes: note,
-      deadline: deadlineRaw,
-      deadline_requested_by: reqUser.user_id,
-      deadline_requested_at: nowIso,
+      deadline: validDeadline,
+      deadline_requested_by: validDeadline ? reqUser.user_id : "",
+      deadline_requested_at: validDeadline ? nowIso : "",
       deadline_negotiation: normalizeDeadlineNegotiation(
         {
           status: "none",
-          original_deadline: deadlineRaw,
+          original_deadline: validDeadline,
           proposed_deadline: "",
           reason: "",
           history: [],
         },
-        deadlineRaw
+        validDeadline
       ),
       preview_url: "",
       versions: [],
@@ -11016,11 +11216,12 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       }
     }
 
+    const dlActSuffix = validDeadline ? ` · Deadline: ${formatShortDateNatural(validDeadline)}` : "";
     if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
     deal.activity_logs.unshift({
       id: `act_cdoc_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       type: "custom_doc_requested",
-      text: `${reqUser.name || "Tim Sales"} mengirim request dokumen ${title} (${newTask.key} · Deadline: ${formatShortDateNatural(deadlineRaw)}) ke ${teamLabel}${sentInvites.length > 0 ? ` (${sentInvites.length} anggota menerima kartu konfirmasi)` : ""}.`,
+      text: `${reqUser.name || "Tim Sales"} mengirim request dokumen ${title} (${newTask.key}${dlActSuffix}) ke ${teamLabel}${sentInvites.length > 0 ? ` (${sentInvites.length} anggota menerima kartu konfirmasi)` : ""}.`,
       task_id: newTask.id,
       task_key: newTask.key,
       actor_id: reqUser.user_id,

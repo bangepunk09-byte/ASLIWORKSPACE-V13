@@ -1465,9 +1465,9 @@ export default function Schedule() {
                           ? t("schedule_card_creating_meet", "Menyiapkan Meet...")
                           : t("schedule_card_join_meet", "Gabung Google Meet")}
                       </button>
-                    ) : !isOfflineMeeting && m.html_link ? (
+                    ) : !isOfflineMeeting && /^https?:\/\//i.test(String(m.html_link || "").trim()) ? (
                       <a
-                        href={m.html_link}
+                        href={String(m.html_link).trim()}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex-1 flex items-center justify-center gap-2 h-10 rounded-full border bg-surface2 px-4 text-sm font-semibold text-ink hover:bg-border/60 transition-colors"
@@ -1491,7 +1491,11 @@ export default function Schedule() {
                       </div>
                     )}
                     <a
-                      href={m.html_link || buildGoogleCalendarTemplateUrl(m, userMap)}
+                      href={
+                        /^https?:\/\//i.test(String(m.html_link || "").trim())
+                          ? String(m.html_link).trim()
+                          : buildGoogleCalendarTemplateUrl(m, userMap)
+                      }
                       target="_blank"
                       rel="noopener noreferrer"
                       title="Buka atau Tambahkan ke Google Calendar Anda"

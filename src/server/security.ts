@@ -36,21 +36,14 @@ export function getMasterKey(baseDir: string): Buffer {
     console.warn('Warning reading .circle_key:', err);
   }
 
-  // Derive a stable deterministic key from workspace Firebase config (or stable workspace seed)
-  // so active sessions and encrypted recovery/VAPID secrets survive container restarts when .circle_key is ephemeral.
-  let seedMaterial = 'circle-workspace-asliri-enterprise-default-seed-2026';
-  try {
-    const fbPath = path.join(baseDir, 'firebase-applet-config.json');
-    if (fs.existsSync(fbPath)) {
-      const fb = JSON.parse(fs.readFileSync(fbPath, 'utf-8'));
-      const fbSeed = [fb.projectId, fb.firestoreDatabaseId, fb.appId, fb.messagingSenderId]
-        .filter(Boolean)
-        .join(':');
-      if (fbSeed) seedMaterial = fbSeed;
-    }
-  } catch {}
-
-  const persistentKey = crypto.scryptSync(seedMaterial, 'circle-workspace-persistent-master-v1', 32);
+  // Generate a cryptographically strong random 32-byte key if neither env secret nor .circle_key exists.
+  // Production deployments should always set APP_ENCRYPTION_SECRET via environment variables.
+  if (process.env.NODE_ENV === 'production') {
+    console.warn(
+      '[security] APP_ENCRYPTION_SECRET is not set. Generating a random local .circle_key — configure APP_ENCRYPTION_SECRET in your environment for persistent cross-deploy sessions.'
+    );
+  }
+  const persistentKey = crypto.randomBytes(32);
 
   try {
     fs.writeFileSync(keyFile, persistentKey.toString('hex'), { mode: 0o600 });

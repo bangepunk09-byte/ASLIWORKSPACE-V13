@@ -15,6 +15,12 @@ import PollCard from "./PollCard";
 import ApprovalRequestCard from "./ApprovalRequestCard";
 import AssistantReportCard, { detectAssistantReport } from "./AssistantReportCard";
 import TaskAssignmentApprovalCard from "./TaskAssignmentApprovalCard";
+import {
+  SalesDailyTaskCard,
+  SalesDailyTaskSummaryCard,
+  SalesWeeklyRecapCard,
+  SalesWeeklyRecapReportCard,
+} from "./SalesDailyTaskCards";
 import { StickerTile } from "./Composer";
 import SmartLinkChip from "../../components/SmartLinkChip";
 import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken, normalizeExplicitLinkInput } from "../../lib/smartLinks";
@@ -484,11 +490,13 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           data-testid={`task-preview-link-chip-${t.id}`}
         >
           {previewHref && (
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 min-w-0">
               <span className="shrink-0 text-xs font-medium text-sub">
                 {tr("task_field_link_url", "Preview")}
               </span>
-              <SmartLinkChip href={previewHref} autoResolve className="min-w-0 max-w-[220px]" />
+              <div className="min-w-0 flex-1 flex justify-end">
+                <SmartLinkChip href={previewHref} autoResolve className="min-w-0 max-w-full" />
+              </div>
             </div>
           )}
           {taskAttachments.length > 0 && (
@@ -1265,7 +1273,7 @@ function ReadReceiptStatus({ readBy, readByUsers, conv, userMap, tr }) {
   );
 }
 
-function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCreateTask, readBy, readByUsers }) {
+function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCreateTask, onJumpToMessage, highlighted = false, readBy, readByUsers }) {
   const { userMap, me, t: tr } = useApp();
   const [editing, setEditing] = useState(false);
   const [val, setVal, clearEditDraft] = useDraftText(`chat-edit:${m.id}`, m.text || "", {
@@ -1329,29 +1337,53 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
   const isStickyNote = m.type === "sticky_note" || Boolean(m.sticky_note);
   const isFormApproval = m.type === "form_approval" || Boolean(m.form_approval);
   const isTaskAssignApproval = m.type === "task_assignment_approval" || Boolean(m.task_assignment);
-  const isAssistantReport = useMemo(() => detectAssistantReport(m), [m]);
+  const isSalesDailyTask = m.type === "sales_daily_task" || Boolean(m.sales_daily_task);
+  const isSalesDailyTaskSummary = m.type === "sales_daily_task_summary" || Boolean(m.sales_daily_task_summary);
+  const isSalesWeeklyRecap = m.type === "sales_weekly_recap" || Boolean(m.sales_weekly_recap);
+  const isSalesWeeklyRecapReport = m.type === "sales_weekly_recap_report" || Boolean(m.sales_weekly_recap_report);
+  const isAnySalesCard = isSalesDailyTask || isSalesDailyTaskSummary || isSalesWeeklyRecap || isSalesWeeklyRecapReport;
+  const isAssistantReport = useMemo(
+    () => !isAnySalesCard && detectAssistantReport(m),
+    [m, isAnySalesCard]
+  );
   const isTaskPreviewCard = (m.type === "task" || m.type === "approval_card") && Boolean(m.task);
-  const isCardMessage = isPoll || isStickyNote || isFormApproval || isTaskAssignApproval || isAssistantReport || isTaskPreviewCard || m.type === "access_request_card";
+  const isCardMessage = isPoll || isStickyNote || isFormApproval || isTaskAssignApproval || isAnySalesCard || isAssistantReport || isTaskPreviewCard || m.type === "access_request_card";
   const plain = m.type === "sticker" || isCardMessage;
   const renderedBody = useMemo(
-    () => (m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card"
+    () => (m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAnySalesCard && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card"
       ? renderText(m.text, userMap, isMine && !plain, m.mention_ids)
       : null),
-    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAssistantReport, isTaskPreviewCard, userMap, isMine, plain, m.mention_ids]
+    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAnySalesCard, isAssistantReport, isTaskPreviewCard, userMap, isMine, plain, m.mention_ids]
   );
   const topSpacingClass = (isCardMessage || prevIsCard)
     ? "mt-4 sm:mt-5"
     : grouped
     ? "mt-0.5"
     : "mt-3.5 sm:mt-4";
+  const replyTargetId =
+    typeof m.reply_to === "object" && m.reply_to
+      ? (m.reply_to.id || m.reply_to.message_id || null)
+      : typeof m.reply_to === "string" && m.reply_to.startsWith("msg_")
+      ? m.reply_to
+      : null;
+  const replyPreviewText =
+    typeof m.reply_to === "object" && m.reply_to
+      ? `${userMap[m.reply_to.sender_id]?.name || tr("chat_msg_member_fallback", "Anggota")}: ${String(m.reply_to.text || "")}`
+      : String(m.reply_to || "");
   return (
-    <div className={`group flex w-full gap-2 sm:gap-2.5 ${isMine ? "flex-row-reverse justify-start" : "flex-row justify-start"} ${topSpacingClass}`} data-testid={`message-${m.id}`}>
+    <div
+      className={`group flex w-full gap-2 sm:gap-2.5 rounded-2xl transition-colors duration-500 ${
+        highlighted ? "bg-brand/12 ring-1 ring-brand/30 px-2 py-1.5 -mx-2" : ""
+      } ${isMine ? "flex-row-reverse justify-start" : "flex-row justify-start"} ${topSpacingClass}`}
+      data-testid={`message-${m.id}`}
+      data-message-id={m.id}
+    >
       {!isMine && (
         <div className="w-7 sm:w-8 shrink-0">
           {!grouped && senderId && <Link to={`/people/${senderId}`} className="block w-fit rounded-full"><Avatar user={sender} size={28} /></Link>}
         </div>
       )}
-      <div className={`flex min-w-0 ${isFormApproval || isAssistantReport || isTaskAssignApproval ? "max-w-[92%] sm:max-w-[84%] lg:max-w-[78%]" : "max-w-[86%] sm:max-w-[70%]"} flex-col ${isMine ? "items-end" : "items-start"}`}>
+      <div className={`flex min-w-0 ${isFormApproval || isAssistantReport || isTaskAssignApproval || isAnySalesCard ? "max-w-[92%] sm:max-w-[84%] lg:max-w-[78%]" : "max-w-[86%] sm:max-w-[70%]"} flex-col ${isMine ? "items-end" : "items-start"}`}>
         {!grouped && (
           <p className={`mb-1 px-1 text-[11px] text-sub ${isMine ? "text-right" : "text-left"}`}>
             {isMine ? (
@@ -1368,11 +1400,21 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
           </p>
         )}
         {m.reply_to && (
-          <div className="mb-1 max-w-full truncate rounded-xl border-l-4 border-[var(--c-accent)] bg-surface2 px-2.5 py-1 text-xs text-sub">
-            {typeof m.reply_to === "object"
-              ? `${userMap[m.reply_to.sender_id]?.name || tr("chat_msg_member_fallback", "Anggota")}: ${String(m.reply_to.text || "")}`
-              : String(m.reply_to)}
-          </div>
+          replyTargetId && onJumpToMessage ? (
+            <button
+              type="button"
+              onClick={() => onJumpToMessage(replyTargetId)}
+              title={tr("chat_jump_to_reply", "Lihat pesan asli")}
+              className="mb-1 block max-w-full truncate rounded-xl border-l-4 border-[var(--c-accent)] bg-surface2 px-2.5 py-1 text-left text-xs text-sub transition-colors hover:bg-surface2/80 hover:text-ink cursor-pointer"
+              data-testid={`reply-quote-${m.id}`}
+            >
+              {replyPreviewText}
+            </button>
+          ) : (
+            <div className="mb-1 max-w-full truncate rounded-xl border-l-4 border-[var(--c-accent)] bg-surface2 px-2.5 py-1 text-xs text-sub">
+              {replyPreviewText}
+            </div>
+          )
         )}
         <div className="flex items-center gap-1">
           <div className={`min-w-0 ${isMine ? "order-2" : ""}`}>
@@ -1382,10 +1424,14 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
               {isStickyNote && m.sticky_note && <StickyNoteMessageCard m={m} />}
               {isFormApproval && m.form_approval && <ApprovalRequestCard m={m} />}
               {isTaskAssignApproval && m.task_assignment && <TaskAssignmentApprovalCard m={m} />}
+              {isSalesDailyTask && m.sales_daily_task && <SalesDailyTaskCard m={m} />}
+              {isSalesDailyTaskSummary && m.sales_daily_task_summary && <SalesDailyTaskSummaryCard m={m} />}
+              {isSalesWeeklyRecap && m.sales_weekly_recap && <SalesWeeklyRecapCard m={m} />}
+              {isSalesWeeklyRecapReport && m.sales_weekly_recap_report && <SalesWeeklyRecapReportCard m={m} />}
               {isAssistantReport && <AssistantReportCard m={m} />}
               {isTaskPreviewCard && <TaskPreview m={m} />}
               {m.type === "access_request_card" && (m.access_request || m.data) && <AccessRequestCard m={m} />}
-              {(m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card") && (editing ? (
+              {(m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAnySalesCard && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card") && (editing ? (
                 <div className="flex flex-col gap-1"><textarea value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); clearEditDraft(); setVal(m.text || ""); setEditing(false); } }} className="w-72 max-w-full rounded-xl border bg-surface p-2 text-sm text-ink" data-testid="edit-message-input" />
                   <div className="flex gap-2 text-xs"><button onClick={save} className="font-semibold text-brand" data-testid="save-edit-btn">{tr("chat_msg_save_edit", "Simpan")}</button><button onClick={() => { clearEditDraft(); setVal(m.text || ""); setEditing(false); }} className="text-sub">{tr("chat_msg_cancel_edit", "Batal")}</button></div></div>
               ) : <div className={`${plain ? "mt-1 text-sm" : `rounded-2xl px-3.5 py-2 text-[14.5px] leading-relaxed ${bubble}`} whitespace-pre-wrap break-words`}>{renderedBody}{m.edited && <span className="ml-1 text-[10px] opacity-70">{tr("chat_msg_edited", "· diedit")}</span>}</div>)}

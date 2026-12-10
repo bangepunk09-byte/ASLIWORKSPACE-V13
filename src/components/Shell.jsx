@@ -238,7 +238,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         </button>
       </div>
       <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3 scroll-thin">
-        {orderedNav.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales)).map((n) => (
+        {orderedNav.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales) && (!n.requiresSuperAdmin || isSuperAdmin)).map((n) => (
           <NavItem key={n.id} item={n} toPath={withRoom(n.to)} compact={compact} unread={unread} />
         ))}
       </nav>
@@ -470,11 +470,12 @@ function MobileNav({ openSearch }) {
   const currentNav = orderedNav.find((n) => (n.to === "/" ? strippedPath === "/" : strippedPath.startsWith(n.to)));
   const activeTitle = currentNav ? t(`nav_${currentNav.id}`, currentNav.label) : (ws?.brand_name || ws?.name || "ASLI");
 
+  const isSuperAdmin = me?.role === "super_admin";
   const marketplaceOn = ws?.marketplace_enabled !== false;
   const collabItems = orderedNav.filter(
     (n) => ["schedule", "directory", "groups", "marketplace"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
   );
-  const orgItems = orderedNav.filter((n) => ["employee", "hr", "sales", "org", "projects"].includes(n.id) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales));
+  const orgItems = orderedNav.filter((n) => ["employee", "hr", "sales", "marketing", "org", "projects"].includes(n.id) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales) && (!n.requiresSuperAdmin || isSuperAdmin));
   const sysItems = orderedNav.filter((n) => ["archives", "settings"].includes(n.id) && (!n.requiresArchiveAccess || canAccessArchives));
 
   return (
