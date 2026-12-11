@@ -503,7 +503,46 @@ export function formatRelativeDayLabel(daysFromToday, t = null) {
   return `${tr("sales_rel_overdue_prefix", "Terlewat")} ${Math.abs(delta)} ${tr("common_day_unit", "hari")}`;
 }
 
-export function resolveDealFollowUpTarget(deal, { liveTasks = [], directory = [] } = {}) {
+export function buildSalesFollowUpIndex({ liveTasks = [], directory = [] } = {}) {
+  const taskByIdMap = new Map();
+  const taskByDealKindMap = new Map();
+  const userByIdMap = new Map();
+
+  if (Array.isArray(liveTasks)) {
+    for (let i = 0; i < liveTasks.length; i += 1) {
+      const t = liveTasks[i];
+      if (!t) continue;
+      if (t.id) taskByIdMap.set(t.id, t);
+      if (t.sales_deal_id && t.sales_task_kind) {
+        const kk = `${t.sales_deal_id}:${t.sales_task_kind}`;
+        if (!taskByDealKindMap.has(kk)) taskByDealKindMap.set(kk, t);
+      }
+    }
+  }
+
+  if (Array.isArray(directory)) {
+    for (let i = 0; i < directory.length; i += 1) {
+      const u = directory[i];
+      if (u && u.user_id !== undefined && u.user_id !== null) {
+        userByIdMap.set(String(u.user_id), u);
+      }
+    }
+  }
+
+  return { taskByIdMap, taskByDealKindMap, userByIdMap };
+}
+
+export function resolveDealFollowUpTarget(
+  deal,
+  {
+    liveTasks = [],
+    directory = [],
+    followUpIndex = null,
+    taskByIdMap = null,
+    taskByDealKindMap = null,
+    userByIdMap = null,
+  } = {}
+) {
   if (!deal) {
     return {
       mode: "client",
@@ -535,6 +574,9 @@ export function resolveDealFollowUpTarget(deal, { liveTasks = [], directory = []
     };
   }
 
+  const idxTaskById = followUpIndex?.taskByIdMap || taskByIdMap;
+  const idxTaskByDealKind = followUpIndex?.taskByDealKindMap || taskByDealKindMap;
+  const idxUserById = followUpIndex?.userByIdMap || userByIdMap;
   const taskArr = Array.isArray(liveTasks) ? liveTasks : [];
   const dirArr = Array.isArray(directory) ? directory : [];
   const lt = deal.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
@@ -542,7 +584,9 @@ export function resolveDealFollowUpTarget(deal, { liveTasks = [], directory = []
   const resolveUserObj = (uid, fallbackPics = []) => {
     const cleanId = String(uid || "").trim();
     if (!cleanId) return null;
-    const fromDir = dirArr.find((u) => u && String(u.user_id) === cleanId);
+    const fromDir = idxUserById
+      ? idxUserById.get(cleanId)
+      : dirArr.find((u) => u && String(u.user_id) === cleanId);
     if (fromDir) {
       return {
         user_id: fromDir.user_id,
@@ -577,12 +621,15 @@ export function resolveDealFollowUpTarget(deal, { liveTasks = [], directory = []
       ? deal.nda_task_key || lt.legal_nda_task_key || null
       : deal.pks_task_key || lt.legal_pks_task_key || null;
 
-    let liveTask = baseTaskId ? taskArr.find((t) => t && t.id === baseTaskId) : null;
+    let liveTask = baseTaskId
+      ? idxTaskById
+        ? idxTaskById.get(baseTaskId) || null
+        : taskArr.find((t) => t && t.id === baseTaskId) || null
+      : null;
     if (!liveTask && deal.id) {
-      liveTask =
-        taskArr.find(
-          (t) => t && t.sales_deal_id === deal.id && t.sales_task_kind === kind
-        ) || null;
+      liveTask = idxTaskByDealKind
+        ? idxTaskByDealKind.get(`${deal.id}:${kind}`) || null
+        : taskArr.find((t) => t && t.sales_deal_id === deal.id && t.sales_task_kind === kind) || null;
     }
 
     const taskId = liveTask?.id || baseTaskId || null;

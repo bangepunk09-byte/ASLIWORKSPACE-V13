@@ -1011,12 +1011,51 @@ function findLinkedTaskForSalesDoc(
   db: Record<string, any>,
   deal: any,
   target: string,
-  includeArchived = false
+  includeArchived = false,
+  ctx?: SalesLookupContext
 ): any | null {
   const meta = resolveSalesDocTargetMeta(deal, target, false);
   if (!meta) return null;
-  const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
   const matchesArchive = (t: any) => (includeArchived ? true : !t.archived);
+
+  if (ctx) {
+    if (meta.isCustom) {
+      const cTaskId = meta.customDoc?.task_id;
+      if (cTaskId) {
+        const byId = ctx.taskById.get(String(cTaskId));
+        if (byId && matchesArchive(byId)) return byId;
+      }
+      const key = `${deal.id}:${meta.target}`;
+      const matched = includeArchived
+        ? ctx.taskByDealAndCustomDocAny.get(key)
+        : ctx.taskByDealAndCustomDocActive.get(key);
+      return matched || null;
+    }
+
+    const lt = deal?.linked_tasks && typeof deal.linked_tasks === "object" ? deal.linked_tasks : {};
+    const idField = `${meta.canonicalKind}_task_id`;
+    const primaryTaskId = lt[idField];
+    if (primaryTaskId) {
+      const byId = ctx.taskById.get(String(primaryTaskId));
+      if (byId && matchesArchive(byId)) return byId;
+    }
+    const kindKey = `${deal.id}:${meta.canonicalKind}`;
+    let found =
+      (includeArchived ? ctx.taskByDealAndKindAny.get(kindKey) : ctx.taskByDealAndKindActive.get(kindKey)) ||
+      null;
+
+    if (!found && (meta.target === "nda" || meta.target === "pks") && lt.legal_task_id) {
+      const legacyTask = ctx.taskById.get(String(lt.legal_task_id));
+      if (legacyTask && matchesArchive(legacyTask)) {
+        const matchesDoc =
+          meta.target === "pks" ? legacyTask.sales_doc_type === "pks" : legacyTask.sales_doc_type !== "pks";
+        if (matchesDoc) found = legacyTask;
+      }
+    }
+    return found;
+  }
+
+  const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
 
   if (meta.isCustom) {
     const cTaskId = meta.customDoc?.task_id;
@@ -1144,11 +1183,16 @@ export function evaluateSalesDocApproval(
   deal: any,
   target: string,
   linkedTask?: any,
-  db?: Record<string, any>
+  db?: Record<string, any>,
+  ctx?: SalesLookupContext
 ) {
   const users = Array.isArray(db?.users) ? db!.users : [];
   const findUser = (uid?: string | null) =>
-    uid ? users.find((u: any) => u && u.user_id === uid) || null : null;
+    uid
+      ? ctx
+        ? ctx.userById.get(String(uid)) || null
+        : users.find((u: any) => u && u.user_id === uid) || null
+      : null;
   const meta = resolveSalesDocTargetMeta(deal, target, false);
   const docObj = meta?.docObj || getSalesDocObject(deal, target, false) || {};
   const isFinanceTarget = meta ? meta.team === "finance" : target === "invoice";
@@ -4969,14 +5013,117 @@ function sendNaturalAssistantDm(
   broadcast({ type: "conversations:changed" });
 }
 
-export function decorateSalesDeal(deal: any, db: Record<string, any>) {
+export interface SalesLookupContext {
+  userById: Map<string, any>;
+  boardById: Map<string, any>;
+  taskById: Map<string, any>;
+  activeTaskById: Map<string, any>;
+  activeTasksByDealId: Map<string, any[]>;
+  taskByDealAndKindActive: Map<string, any>;
+  taskByDealAndKindAny: Map<string, any>;
+  taskByDealAndCustomDocActive: Map<string, any>;
+  taskByDealAndCustomDocAny: Map<string, any>;
+  settingsByPipeline: Map<string, any>;
+  boardStatusLabelCache: Map<string, string>;
+}
+
+export function buildSalesLookupContext(db: Record<string, any>): SalesLookupContext {
   ensureSalesCollections(db);
-  const settings = getSalesSettingsForPipeline(db, getDealPipelineId(deal));
+  const userById = new Map<string, any>();
+  for (const u of Array.isArray(db.users) ? db.users : []) {
+    if (u?.user_id) userById.set(String(u.user_id), u);
+  }
+  const boardById = new Map<string, any>();
+  for (const b of Array.isArray(db.boards) ? db.boards : []) {
+    if (b?.id) boardById.set(String(b.id), b);
+  }
+  const taskById = new Map<string, any>();
+  const activeTaskById = new Map<string, any>();
+  const activeTasksByDealId = new Map<string, any[]>();
+  const taskByDealAndKindActive = new Map<string, any>();
+  const taskByDealAndKindAny = new Map<string, any>();
+  const taskByDealAndCustomDocActive = new Map<string, any>();
+  const taskByDealAndCustomDocAny = new Map<string, any>();
+
+  for (const t of Array.isArray(db.tasks) ? db.tasks : []) {
+    if (!t || !t.id || isTaskSalesTrashed(t)) continue;
+    const tid = String(t.id);
+    taskById.set(tid, t);
+    const isActive = !t.archived;
+    if (isActive) {
+      activeTaskById.set(tid, t);
+    }
+    const dealId = t.sales_deal_id ? String(t.sales_deal_id) : "";
+    if (dealId) {
+      if (isActive) {
+        let list = activeTasksByDealId.get(dealId);
+        if (!list) {
+          list = [];
+          activeTasksByDealId.set(dealId, list);
+        }
+        list.push(t);
+      }
+      if (t.sales_task_kind) {
+        const kk = `${dealId}:${t.sales_task_kind}`;
+        if (!taskByDealAndKindAny.has(kk) || (isActive && taskByDealAndKindAny.get(kk)?.archived)) {
+          taskByDealAndKindAny.set(kk, t);
+        }
+        if (isActive && !taskByDealAndKindActive.has(kk)) {
+          taskByDealAndKindActive.set(kk, t);
+        }
+      }
+      if (t.sales_custom_doc_id) {
+        const ck = `${dealId}:${t.sales_custom_doc_id}`;
+        if (!taskByDealAndCustomDocAny.has(ck) || (isActive && taskByDealAndCustomDocAny.get(ck)?.archived)) {
+          taskByDealAndCustomDocAny.set(ck, t);
+        }
+        if (isActive && !taskByDealAndCustomDocActive.has(ck)) {
+          taskByDealAndCustomDocActive.set(ck, t);
+        }
+      }
+    }
+  }
+
+  return {
+    userById,
+    boardById,
+    taskById,
+    activeTaskById,
+    activeTasksByDealId,
+    taskByDealAndKindActive,
+    taskByDealAndKindAny,
+    taskByDealAndCustomDocActive,
+    taskByDealAndCustomDocAny,
+    settingsByPipeline: new Map<string, any>(),
+    boardStatusLabelCache: new Map<string, string>(),
+  };
+}
+
+const salesOverviewMemo = new WeakMap<object, Map<string, { sig: string; payload: any }>>();
+let salesMemoEpoch = 0;
+export function bumpSalesOverviewCache() {
+  salesMemoEpoch += 1;
+}
+
+export function decorateSalesDeal(deal: any, db: Record<string, any>, ctx?: SalesLookupContext) {
+  if (!ctx) ensureSalesCollections(db);
+  const pipeId = getDealPipelineId(deal);
+  let settings = ctx?.settingsByPipeline.get(pipeId);
+  if (!settings) {
+    settings = getSalesSettingsForPipeline(db, pipeId);
+    ctx?.settingsByPipeline.set(pipeId, settings);
+  }
   const users = Array.isArray(db.users) ? db.users : [];
-  const owner = users.find((u: any) => u && u.user_id === deal.sales_owner_id);
-  const legalNdaPic = users.find((u: any) => u && u.user_id === deal.legal_tracker?.nda?.pic_user_id);
-  const legalPksPic = users.find((u: any) => u && u.user_id === deal.legal_tracker?.pks?.pic_user_id);
-  const financePic = users.find((u: any) => u && u.user_id === deal.invoice_tracker?.pic_finance_id);
+  const getUserById = (uid: any) =>
+    uid
+      ? ctx
+        ? ctx.userById.get(String(uid))
+        : users.find((u: any) => u && u.user_id === uid)
+      : undefined;
+  const owner = getUserById(deal.sales_owner_id);
+  const legalNdaPic = getUserById(deal.legal_tracker?.nda?.pic_user_id);
+  const legalPksPic = getUserById(deal.legal_tracker?.pks?.pic_user_id);
+  const financePic = getUserById(deal.invoice_tracker?.pic_finance_id);
 
   const daysInStage = daysElapsedSince(deal.stage_entered_at || deal.created_at);
   const stageMaxDays = Number(settings.stage_max_days?.[deal.stage] ?? 7);
@@ -5072,11 +5219,28 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   const CANONICAL_KINDS = new Set(["next_action", "legal_nda", "legal_pks", "legal", "finance", "escalation"]);
   const boards = Array.isArray(db.boards) ? db.boards : [];
   const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
+  const getBoardById = (bid: any) =>
+    bid
+      ? ctx
+        ? ctx.boardById.get(String(bid))
+        : boards.find((b: any) => b && b.id === bid)
+      : undefined;
+  const getCachedBoardStatusLabel = (taskBoard: any, statusKey: string) => {
+    const bid = taskBoard?.id ? String(taskBoard.id) : "";
+    const cacheKey = `${bid}:${statusKey || ""}`;
+    if (ctx) {
+      const cached = ctx.boardStatusLabelCache.get(cacheKey);
+      if (cached !== undefined) return cached;
+    }
+    const label = getBoardStatusLabel(db, taskBoard, statusKey);
+    ctx?.boardStatusLabelCache.set(cacheKey, label);
+    return label;
+  };
   const pushLinkedTask = (found: any, kind: string) => {
     const keyStr = found.key || found.number_str || "Task";
-    const taskBoard = boards.find((b: any) => b && b.id === found.board_id);
+    const taskBoard = getBoardById(found.board_id);
     const boardName = taskBoard?.name || taskBoard?.department || found.department || "";
-    const statusLabel = getBoardStatusLabel(db, taskBoard, found.status);
+    const statusLabel = getCachedBoardStatusLabel(taskBoard, found.status);
     if (!seenLinkedIds.has(found.id)) {
       seenLinkedIds.add(found.id);
       if (keyStr) seenLinkedKeys.add(`${found.board_id || ""}:${keyStr}`);
@@ -5102,7 +5266,9 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   for (const k of ["next_action", "legal_nda", "legal_pks", "legal", "finance", "escalation"]) {
     const tid = rawLinked[`${k}_task_id`];
     if (tid) {
-      const found = allTasks.find((t: any) => t && t.id === tid && !t.archived && !isTaskSalesTrashed(t));
+      const found = ctx
+        ? ctx.activeTaskById.get(String(tid))
+        : allTasks.find((t: any) => t && t.id === tid && !t.archived && !isTaskSalesTrashed(t));
       if (!found) {
         rawLinked[`${k}_task_id`] = null;
         rawLinked[`${k}_task_key`] = null;
@@ -5118,9 +5284,11 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     }
   }
   // Also include any unique extra tasks across any board that reference this deal via sales_deal_id
-  for (const t of allTasks) {
-    if (!t || t.archived || isTaskSalesTrashed(t)) continue;
-    if (t.sales_deal_id !== deal.id || seenLinkedIds.has(t.id)) continue;
+  const dealActiveTasks = ctx
+    ? ctx.activeTasksByDealId.get(String(deal.id)) || []
+    : allTasks.filter((t: any) => t && !t.archived && !isTaskSalesTrashed(t) && t.sales_deal_id === deal.id);
+  for (const t of dealActiveTasks) {
+    if (!t || seenLinkedIds.has(t.id)) continue;
     const tKind = String(t.sales_task_kind || "board_task");
     const tKey = t.key || t.number_str || "";
     if (CANONICAL_KINDS.has(tKind) && seenCanonicalKinds.has(tKind)) continue;
@@ -5131,8 +5299,15 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
   // Resolve live Preview attachment links & accepted/pending PICs from linked Legal (NDA / PKS) & Finance (Invoice) tasks
   // Include archived tasks as fallback so completed/archived task links remain visible on the deal.
   const findTaskAny = (tid?: string | null) =>
-    tid ? allTasks.find((t: any) => t && t.id === tid && !isTaskSalesTrashed(t)) || null : null;
+    tid
+      ? ctx
+        ? ctx.taskById.get(String(tid)) || null
+        : allTasks.find((t: any) => t && t.id === tid && !isTaskSalesTrashed(t)) || null
+      : null;
   const findTaskByDealKind = (kind: string) => {
+    if (ctx) {
+      return ctx.taskByDealAndKindAny.get(`${deal.id}:${kind}`) || null;
+    }
     const matches = allTasks.filter(
       (t: any) => t && t.sales_deal_id === deal.id && t.sales_task_kind === kind && !isTaskSalesTrashed(t)
     );
@@ -5184,7 +5359,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     );
     const acceptedPics = rawIds
       .map((uid) => {
-        const u = users.find((x: any) => x && x.user_id === uid);
+        const u = getUserById(uid);
         if (!u) return null;
         return {
           user_id: u.user_id,
@@ -5203,7 +5378,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
       const uid = String(p.user_id);
       if (seenPending.has(uid) || rawIds.includes(uid)) continue;
       seenPending.add(uid);
-      const u = users.find((x: any) => x && x.user_id === uid);
+      const u = getUserById(uid);
       pendingPics.push({ user_id: uid, name: u?.name || p.name || "Anggota Tim" });
     }
     return {
@@ -5267,9 +5442,9 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
       ? "Menunggu Tim Finance"
       : financePic?.name || "Tim Finance";
 
-  const ndaApproval = evaluateSalesDocApproval(deal, "nda", ndaTask, db);
-  const pksApproval = evaluateSalesDocApproval(deal, "pks", pksTask, db);
-  const invoiceApproval = evaluateSalesDocApproval(deal, "invoice", financeTask, db);
+  const ndaApproval = evaluateSalesDocApproval(deal, "nda", ndaTask, db, ctx);
+  const pksApproval = evaluateSalesDocApproval(deal, "pks", pksTask, db, ctx);
+  const invoiceApproval = evaluateSalesDocApproval(deal, "invoice", financeTask, db, ctx);
 
   const buildDocAttachments = (docObjArg: any, taskObj: any) => {
     const out: any[] = [];
@@ -5321,7 +5496,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
         continue;
       }
       const uid = c.user_id || c.author_id || "";
-      const author = users.find((u: any) => u && u.user_id === uid);
+      const author = getUserById(uid);
       baseLog.push({
         id: `sfb_tc_${c.id}`,
         target: targetKey,
@@ -5341,7 +5516,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     return baseLog
       .map((entry: any) => {
         if (!entry) return null;
-        const author = entry.author_id ? users.find((u: any) => u && u.user_id === entry.author_id) : null;
+        const author = entry.author_id ? getUserById(entry.author_id) : null;
         const bucket = author ? resolveSalesTeamBucket(author) : "other";
         const derivedRole =
           entry.author_role_label ||
@@ -5452,10 +5627,10 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     nda_task_key: ndaTask ? ndaTask.key || ndaTask.number_str || "Task" : rawLinked.legal_nda_task_key || null,
     nda_task_status: ndaTask?.status || null,
     nda_task_status_label: ndaTask
-      ? getBoardStatusLabel(db, boards.find((b: any) => b && b.id === ndaTask.board_id), ndaTask.status)
+      ? getCachedBoardStatusLabel(getBoardById(ndaTask.board_id), ndaTask.status)
       : null,
     nda_task_board_name: ndaTask
-      ? boards.find((b: any) => b && b.id === ndaTask.board_id)?.name || ndaTask.department || "Legal"
+      ? getBoardById(ndaTask.board_id)?.name || ndaTask.department || "Legal"
       : null,
     nda_deadline: ndaObj.deadline || ndaTask?.deadline || "",
     nda_deadline_negotiation: normalizeDeadlineNegotiation(
@@ -5481,10 +5656,10 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     pks_task_key: pksTask ? pksTask.key || pksTask.number_str || "Task" : rawLinked.legal_pks_task_key || null,
     pks_task_status: pksTask?.status || null,
     pks_task_status_label: pksTask
-      ? getBoardStatusLabel(db, boards.find((b: any) => b && b.id === pksTask.board_id), pksTask.status)
+      ? getCachedBoardStatusLabel(getBoardById(pksTask.board_id), pksTask.status)
       : null,
     pks_task_board_name: pksTask
-      ? boards.find((b: any) => b && b.id === pksTask.board_id)?.name || pksTask.department || "Legal"
+      ? getBoardById(pksTask.board_id)?.name || pksTask.department || "Legal"
       : null,
     pks_deadline: pksObj.deadline || pksTask?.deadline || "",
     pks_deadline_negotiation: normalizeDeadlineNegotiation(
@@ -5515,10 +5690,10 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     invoice_task_key: financeTask ? financeTask.key || financeTask.number_str || "Task" : rawLinked.finance_task_key || null,
     invoice_task_status: financeTask?.status || null,
     invoice_task_status_label: financeTask
-      ? getBoardStatusLabel(db, boards.find((b: any) => b && b.id === financeTask.board_id), financeTask.status)
+      ? getCachedBoardStatusLabel(getBoardById(financeTask.board_id), financeTask.status)
       : null,
     invoice_task_board_name: financeTask
-      ? boards.find((b: any) => b && b.id === financeTask.board_id)?.name || financeTask.department || "Finance"
+      ? getBoardById(financeTask.board_id)?.name || financeTask.department || "Finance"
       : null,
     invoice_deadline: invObj.deadline || financeTask?.deadline || "",
     invoice_deadline_negotiation: normalizeDeadlineNegotiation(
@@ -5528,13 +5703,13 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
     invoice_review_approved: invoiceApproval.is_fully_approved,
     // Custom Legal & Finance document requests (full feature parity with NDA/PKS/Invoice)
     custom_documents: (Array.isArray(deal.custom_documents) ? deal.custom_documents : []).map((cd: any) => {
-      const cTask = findLinkedTaskForSalesDoc(db, deal, cd.id, true);
+      const cTask = findLinkedTaskForSalesDoc(db, deal, cd.id, true, ctx);
       const cPicMeta = extractTaskPicMeta(cTask);
-      const cApproval = evaluateSalesDocApproval(deal, cd.id, cTask, db);
+      const cApproval = evaluateSalesDocApproval(deal, cd.id, cTask, db, ctx);
       const cVersions = Array.isArray(cd.versions) ? cd.versions : [];
       const cAttachments = buildDocAttachments(cd, cTask);
       const cFeedback = buildDocFeedbackLog(cd, cTask, cd.id);
-      const cBoard = cTask ? boards.find((b: any) => b && b.id === cTask.board_id) : null;
+      const cBoard = cTask ? getBoardById(cTask.board_id) : null;
       const cTeam: "legal" | "finance" = cd.team === "finance" ? "finance" : "legal";
       const cStatus = String(cd.status || (cTeam === "finance" ? "not_sent" : "not_started"));
       const cDeadline = cd.deadline || cTask?.deadline || "";
@@ -5560,7 +5735,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>) {
         task_id: cTask?.id || cd.task_id || null,
         task_key: cTask ? cTask.key || cTask.number_str || "Task" : cd.task_key || null,
         task_status: cTask?.status || cd.task_status || null,
-        task_status_label: cTask ? getBoardStatusLabel(db, cBoard, cTask.status) : cd.task_status_label || null,
+        task_status_label: cTask ? getCachedBoardStatusLabel(cBoard, cTask.status) : cd.task_status_label || null,
         task_board_name: cTask ? cBoard?.name || cTask.department || (cTeam === "finance" ? "Finance" : "Legal") : null,
         deadline: cDeadline,
         deadline_negotiation: normalizeDeadlineNegotiation(cd.deadline_negotiation, cDeadline),
@@ -5821,10 +5996,18 @@ function buildSalesMimeEmail(opts: {
 
 export function evaluateSalesPipelineReminders(
   deps: SalesPipelineDeps,
-  options: { forceSendForToday?: boolean; targetDealId?: string; collectAlertsOnly?: boolean; pipelineId?: string } = {}
+  options: {
+    forceSendForToday?: boolean;
+    targetDealId?: string;
+    collectAlertsOnly?: boolean;
+    pipelineId?: string;
+    ctx?: SalesLookupContext;
+    preDecoratedById?: Map<string, any>;
+  } = {}
 ) {
   const { db, createNotification, saveDbToFile } = deps;
   ensureSalesCollections(db);
+  const ctx = options.ctx || buildSalesLookupContext(db);
   const requestedPipeId = options.pipelineId ? String(options.pipelineId).trim() : "";
   const defaultSettings = getSalesSettingsForPipeline(db, requestedPipeId || "default");
   const today = todayIso();
@@ -5832,6 +6015,10 @@ export function evaluateSalesPipelineReminders(
   const humanUsers = (db.users || []).filter(
     (u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "suspended" && u.status !== "deleted"
   );
+  const humanUserById = new Map<string, any>();
+  for (const u of humanUsers) {
+    if (u?.user_id) humanUserById.set(String(u.user_id), u);
+  }
   const legalUsers = humanUsers.filter((u: any) => resolveSalesTeamBucket(u) === "legal");
   const financeUsers = humanUsers.filter((u: any) => resolveSalesTeamBucket(u) === "finance");
   const leaderUsers = humanUsers.filter((u: any) => {
@@ -5844,20 +6031,15 @@ export function evaluateSalesPipelineReminders(
     preferredKind: "legal_nda" | "legal_pks" | "finance" | "next_action" | "escalation" | undefined,
     recUser: any
   ) => {
-    const allTasks = Array.isArray(db.tasks) ? db.tasks : [];
     const lt = deal?.linked_tasks || {};
     const findActiveTask = (tid?: string | null) =>
-      tid
-        ? allTasks.find((t: any) => t && t.id === tid && !t.archived && !isTaskSalesTrashed(t)) || null
-        : null;
+      tid ? ctx.activeTaskById.get(String(tid)) || null : null;
 
     if (preferredKind === "legal_nda") {
       return (
         findActiveTask(lt.legal_nda_task_id) ||
         findActiveTask(lt.legal_task_id) ||
-        allTasks.find(
-          (t: any) => t && t.sales_deal_id === deal?.id && t.sales_task_kind === "legal_nda" && !t.archived && !isTaskSalesTrashed(t)
-        ) ||
+        ctx.taskByDealAndKindActive.get(`${deal?.id}:legal_nda`) ||
         null
       );
     }
@@ -5865,18 +6047,14 @@ export function evaluateSalesPipelineReminders(
       return (
         findActiveTask(lt.legal_pks_task_id) ||
         findActiveTask(lt.legal_task_id) ||
-        allTasks.find(
-          (t: any) => t && t.sales_deal_id === deal?.id && t.sales_task_kind === "legal_pks" && !t.archived && !isTaskSalesTrashed(t)
-        ) ||
+        ctx.taskByDealAndKindActive.get(`${deal?.id}:legal_pks`) ||
         null
       );
     }
     if (preferredKind === "finance") {
       return (
         findActiveTask(lt.finance_task_id) ||
-        allTasks.find(
-          (t: any) => t && t.sales_deal_id === deal?.id && t.sales_task_kind === "finance" && !t.archived && !isTaskSalesTrashed(t)
-        ) ||
+        ctx.taskByDealAndKindActive.get(`${deal?.id}:finance`) ||
         null
       );
     }
@@ -5896,14 +6074,11 @@ export function evaluateSalesPipelineReminders(
       return findActiveTask(lt.finance_task_id);
     }
     if (recUser?.user_id) {
-      const assignedForDeal = allTasks.find(
+      const dealTasks = ctx.activeTasksByDealId.get(String(deal?.id)) || [];
+      const assignedForDeal = dealTasks.find(
         (t: any) =>
-          t &&
-          t.sales_deal_id === deal?.id &&
-          !t.archived &&
-          !isTaskSalesTrashed(t) &&
-          (t.assignee_id === recUser.user_id ||
-            (Array.isArray(t.assignee_ids) && t.assignee_ids.includes(recUser.user_id)))
+          t.assignee_id === recUser.user_id ||
+          (Array.isArray(t.assignee_ids) && t.assignee_ids.includes(recUser.user_id))
       );
       if (assignedForDeal) return assignedForDeal;
     }
@@ -5914,12 +6089,20 @@ export function evaluateSalesPipelineReminders(
   let mutated = false;
   let notificationsSent = 0;
 
+  const sentTodayKeys = new Set<string>();
+  if (!options.forceSendForToday && !options.collectAlertsOnly) {
+    for (const l of db.sales_reminder_logs || []) {
+      if (l && l.date === today && l.key) sentTodayKeys.add(String(l.key));
+    }
+  }
+
   const hasSentToday = (key: string): boolean => {
     if (options.forceSendForToday) return false;
-    return (db.sales_reminder_logs || []).some((l: any) => l && l.key === key && l.date === today);
+    return sentTodayKeys.has(key);
   };
 
   const markSentToday = (key: string, dealId: string, title: string, body: string) => {
+    sentTodayKeys.add(key);
     db.sales_reminder_logs.unshift({
       id: `srlog_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
       key,
@@ -5957,7 +6140,7 @@ export function evaluateSalesPipelineReminders(
     markSentToday(dedupKey, params.deal.id, params.title, params.naturalBody);
 
     for (const uid of uniqueRecipients) {
-      const recUser = humanUsers.find((u: any) => u.user_id === uid);
+      const recUser = humanUserById.get(String(uid));
       const recFirstName = String(recUser?.name || "").trim().split(/\s+/)[0];
       const recHasSalesAccess = canAccessSalesPipelineServer(recUser);
       const linkedTask = resolveReminderTaskForUser(params.deal, params.preferredTaskKind, recUser);
@@ -6020,10 +6203,14 @@ export function evaluateSalesPipelineReminders(
     if (options.targetDealId && rawDeal.id !== options.targetDealId) continue;
     const dealPipeId = getDealPipelineId(rawDeal);
     if (requestedPipeId && dealPipeId !== requestedPipeId) continue;
-    const settings = getSalesSettingsForPipeline(db, dealPipeId) || defaultSettings;
+    let settings = ctx.settingsByPipeline.get(dealPipeId);
+    if (!settings) {
+      settings = getSalesSettingsForPipeline(db, dealPipeId) || defaultSettings;
+      ctx.settingsByPipeline.set(dealPipeId, settings);
+    }
 
-    const dec = decorateSalesDeal(rawDeal, db);
-    const ownerUser = humanUsers.find((u: any) => u.user_id === rawDeal.sales_owner_id);
+    const dec = options.preDecoratedById?.get(rawDeal.id) || decorateSalesDeal(rawDeal, db, ctx);
+    const ownerUser = rawDeal.sales_owner_id ? humanUserById.get(String(rawDeal.sales_owner_id)) : undefined;
     const ownerFirstName = String(ownerUser?.name || "Rekan Sales").split(" ")[0];
     const picName = rawDeal.client_pic_name || "PIC Klien";
     const company = rawDeal.company_name || "Klien";
@@ -6517,6 +6704,8 @@ export function buildExecutiveSalesReportData(
     recipientName?: string;
     isScheduled?: boolean;
     pipelineId?: string;
+    ctx?: SalesLookupContext;
+    preDecoratedDeals?: any[];
   } = {}
 ) {
   ensureSalesCollections(db);
@@ -6526,9 +6715,12 @@ export function buildExecutiveSalesReportData(
     ? allPipelinesList.find((p) => p.id === targetPipelineId)
     : null;
   const showPipelineLabel = allPipelinesList.length >= 2 && matchedPipeline && !matchedPipeline.is_default;
-  const allDecorated = (db.sales_deals || [])
-    .filter((d: any) => d && !isSalesDealTrashed(d) && (!targetPipelineId || getDealPipelineId(d) === targetPipelineId))
-    .map((d: any) => decorateSalesDeal(d, db));
+  const ctx = opts.ctx || (opts.preDecoratedDeals ? undefined : buildSalesLookupContext(db));
+  const allDecorated = Array.isArray(opts.preDecoratedDeals)
+    ? opts.preDecoratedDeals
+    : (db.sales_deals || [])
+        .filter((d: any) => d && !isSalesDealTrashed(d) && (!targetPipelineId || getDealPipelineId(d) === targetPipelineId))
+        .map((d: any) => decorateSalesDeal(d, db, ctx));
   const activeDeals = allDecorated.filter((d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost");
   const wonDeals = allDecorated.filter((d: any) => d.stage === "closed_won");
   const stalledDeals = allDecorated.filter((d: any) => d.is_stalled);
@@ -6828,9 +7020,10 @@ export function buildExecutiveSalesReportData(
 
 export function getSalesPipelineSnapshotForAssistant(db: Record<string, any>) {
   ensureSalesCollections(db);
+  const ctx = buildSalesLookupContext(db);
   const allDecorated = (db.sales_deals || [])
     .filter((d: any) => d && !isSalesDealTrashed(d))
-    .map((d: any) => decorateSalesDeal(d, db));
+    .map((d: any) => decorateSalesDeal(d, db, ctx));
   const activeDeals = allDecorated.filter((d: any) => d.stage !== "closed_won" && d.stage !== "closed_lost");
   const wonDeals = allDecorated.filter((d: any) => d.stage === "closed_won");
   const lostDeals = allDecorated.filter((d: any) => d.stage === "closed_lost");
@@ -6914,9 +7107,10 @@ export function answerSalesPipelineQuery(
     .trim();
   if (!norm) return { handled: false, text: "", report: null };
 
+  const ctx = buildSalesLookupContext(db);
   const allDecorated = (db.sales_deals || [])
     .filter((d: any) => d && !isSalesDealTrashed(d))
-    .map((d: any) => decorateSalesDeal(d, db));
+    .map((d: any) => decorateSalesDeal(d, db, ctx));
   if (allDecorated.length === 0) return { handled: false, text: "", report: null };
 
   const stageProgressFor = (stage: string) =>
@@ -7677,12 +7871,28 @@ export function buildSalesOverviewForUser(
   requestedPipelineId?: string
 ) {
   ensureSalesCollections(db);
+  const memoKey = `${String(reqUser?.user_id || "anon")}::${String(requestedPipelineId || "")}`;
+  const rawDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
+  const rawTasks = Array.isArray(db.tasks) ? db.tasks : [];
+  const rawUsers = Array.isArray(db.users) ? db.users : [];
+  const rawBoards = Array.isArray(db.boards) ? db.boards : [];
+  const sig = `${Number(db.revision || 0)}:${salesMemoEpoch}:${rawDeals.length}:${rawTasks.length}:${rawUsers.length}:${rawBoards.length}:${todayIso()}`;
+  let dbCache = salesOverviewMemo.get(db);
+  if (!dbCache) {
+    dbCache = new Map();
+    salesOverviewMemo.set(db, dbCache);
+  }
+  const hit = dbCache.get(memoKey);
+  if (hit && hit.sig === sig) {
+    return hit.payload;
+  }
+
+  const ctx = buildSalesLookupContext(db);
   const roleInfo = classifyUserSalesRole(reqUser, db);
   const allPipelines = ensureSalesPipelines(db);
   const accessiblePipelines = getAccessibleSalesPipelines(db, reqUser);
   const { pipeline: activePipeline } = resolveAuthorizedPipelineId(db, reqUser, requestedPipelineId);
 
-  const rawDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
   const activeCountByPipeline = new Map<string, number>();
   const totalCountByPipeline = new Map<string, number>();
   for (const d of rawDeals) {
@@ -7701,7 +7911,11 @@ export function buildSalesOverviewForUser(
 
   const allDecorated = rawDeals
     .filter((d: any) => d && !isSalesDealTrashed(d) && getDealPipelineId(d) === activePipeline.id)
-    .map((d: any) => decorateSalesDeal(d, db));
+    .map((d: any) => decorateSalesDeal(d, db, ctx));
+  const allDecoratedById = new Map<string, any>();
+  for (const d of allDecorated) {
+    if (d?.id) allDecoratedById.set(String(d.id), d);
+  }
 
   const visibleDeals = allDecorated
     .filter((d: any) => canViewDealInSales(d, reqUser, roleInfo, db))
@@ -7735,7 +7949,12 @@ export function buildSalesOverviewForUser(
         createNotification: () => null,
         normalizeEmployeeOrgLevel: (lvl: any) => (lvl ? String(lvl) : null),
       },
-      { collectAlertsOnly: true, pipelineId: activePipeline.id }
+      {
+        collectAlertsOnly: true,
+        pipelineId: activePipeline.id,
+        ctx,
+        preDecoratedById: allDecoratedById,
+      }
     );
     allAlerts = Array.isArray(evalRes?.alerts) ? evalRes.alerts : [];
   } catch {
@@ -7808,7 +8027,7 @@ export function buildSalesOverviewForUser(
     scheduled_upsell_renewal_count: scheduledUpsellRenewalCount,
   };
 
-  const humanUsers = (db.users || [])
+  const humanUsers = rawUsers
     .filter(
       (u: any) => u && !u.is_bot && u.role !== "assistant" && u.status !== "deleted"
     )
@@ -7818,18 +8037,20 @@ export function buildSalesOverviewForUser(
       sales_persona: classifyUserSalesRole(u, db).persona,
     }));
 
-  const activeSettings = getSalesSettingsForPipeline(db, activePipeline.id);
+  const activeSettings = ctx.settingsByPipeline.get(activePipeline.id) || getSalesSettingsForPipeline(db, activePipeline.id);
   const reportPreview = buildExecutiveSalesReportData(db, {
     includeSections: activeSettings?.auto_report_schedule?.include_sections,
     customNote: activeSettings?.auto_report_schedule?.custom_note || "",
     pipelineId: activePipeline.id,
+    ctx,
+    preDecoratedDeals: allDecorated,
   });
 
   const accessibleEnriched = accessiblePipelines.map(enrichPipelineMeta);
   const allEnriched = allPipelines.map(enrichPipelineMeta);
   const activeEnriched = enrichPipelineMeta(activePipeline);
 
-  return {
+  const payload = {
     deals: visibleDeals,
     metrics,
     alerts: visibleAlerts,
@@ -7847,6 +8068,9 @@ export function buildSalesOverviewForUser(
     active_pipeline_id: activePipeline.id,
     active_pipeline: activeEnriched,
   };
+  if (dbCache.size > 40) dbCache.clear();
+  dbCache.set(memoKey, { sig, payload });
+  return payload;
 }
 
 export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDeps) {

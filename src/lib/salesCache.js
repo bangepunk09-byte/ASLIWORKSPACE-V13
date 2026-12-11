@@ -2,6 +2,19 @@ import { getActiveRoomSlug, roomStorageKey } from "./roomContext";
 
 export const SALES_OVERVIEW_CACHE_KEY = "asli_sales_overview_cache_v5";
 const SALES_OVERVIEW_SHARED_MEM = new Map();
+const PENDING_PERSIST_HANDLES = new Map();
+let cleanedLegacyV3 = false;
+
+function cancelPendingPersist(memKey) {
+  const handle = PENDING_PERSIST_HANDLES.get(memKey);
+  if (!handle) return;
+  PENDING_PERSIST_HANDLES.delete(memKey);
+  if (handle.kind === "idle" && typeof cancelIdleCallback === "function") {
+    cancelIdleCallback(handle.id);
+  } else {
+    clearTimeout(handle.id);
+  }
+}
 
 function normalizePipelineKey(pipelineId = "default") {
   const clean = String(pipelineId || "default").trim();
@@ -23,12 +36,16 @@ export function clearCachedSalesOverview(uid = null, pipelineId = null) {
     if (!userScope || entry?.uid === userScope) {
       if (!pipeScope || entry?.pipelineId === pipeScope) {
         SALES_OVERVIEW_SHARED_MEM.delete(key);
+        cancelPendingPersist(key);
       }
     }
   }
   if (typeof localStorage === "undefined") return;
   try {
-    localStorage.removeItem("asli_sales_overview_cache_v3");
+    if (!cleanedLegacyV3) {
+      localStorage.removeItem("asli_sales_overview_cache_v3");
+      cleanedLegacyV3 = true;
+    }
     if (uid && pipeScope) {
       localStorage.removeItem(getSalesOverviewStorageKey(uid, pipeScope));
       return;
@@ -58,8 +75,12 @@ export function readCachedSalesOverview(uid = null, pipelineId = "default") {
   if (mem?.data) {
     return mem.data;
   }
+  if (typeof localStorage === "undefined") return null;
   try {
-    localStorage.removeItem("asli_sales_overview_cache_v3");
+    if (!cleanedLegacyV3) {
+      localStorage.removeItem("asli_sales_overview_cache_v3");
+      cleanedLegacyV3 = true;
+    }
     const raw = localStorage.getItem(getSalesOverviewStorageKey(uid, pipeScope));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
@@ -90,11 +111,31 @@ export function writeCachedSalesOverview(data, uid = null, pipelineId = null) {
     pipelineId: pipeScope,
     data,
   });
-  try {
-    localStorage.removeItem("asli_sales_overview_cache_v3");
-    localStorage.setItem(getSalesOverviewStorageKey(uid, pipeScope), JSON.stringify(data));
-  } catch {
-    // ignore storage errors
+
+  if (typeof localStorage === "undefined") return;
+  cancelPendingPersist(memKey);
+  const storageKey = roomStorageKey(`${SALES_OVERVIEW_CACHE_KEY}_${userScope}_${pipeScope}`, rid);
+  const flush = () => {
+    PENDING_PERSIST_HANDLES.delete(memKey);
+    const latest = SALES_OVERVIEW_SHARED_MEM.get(memKey)?.data;
+    if (!latest) return;
+    try {
+      if (!cleanedLegacyV3) {
+        localStorage.removeItem("asli_sales_overview_cache_v3");
+        cleanedLegacyV3 = true;
+      }
+      localStorage.setItem(storageKey, JSON.stringify(latest));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  if (typeof requestIdleCallback === "function") {
+    const id = requestIdleCallback(flush, { timeout: 1200 });
+    PENDING_PERSIST_HANDLES.set(memKey, { kind: "idle", id });
+  } else {
+    const id = setTimeout(flush, 60);
+    PENDING_PERSIST_HANDLES.set(memKey, { kind: "timeout", id });
   }
 }
 
