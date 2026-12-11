@@ -48,6 +48,9 @@ import {
 import { isImageLoaded, markImageLoaded, prewarmImages } from "../lib/imagePreloader";
 import { useDraftPersistence } from "../hooks/useDraft";
 import SidebarAdPlacement from "../components/SidebarAdPlacement";
+import { requestImageCrop } from "../components/GlobalImageCropper";
+
+const POST_IMAGE_RATIO_CACHE = new Map();
 
 export { hydratePostsCache };
 
@@ -561,10 +564,46 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
   const send = () => submit().catch((er) => toast.error(errMsg(er)));
   const ta = useRef(null);
   const activePlaceholder = placeholder || (parentId ? t("beranda_reply_btn") : t("beranda_composer_placeholder"));
+  const handleComposerPaste = async (e) => {
+    const dt = e.clipboardData;
+    const directFiles = Array.from(dt?.files || []).filter((f) => f?.type?.startsWith("image/"));
+    const itemFiles =
+      directFiles.length > 0
+        ? directFiles
+        : Array.from(dt?.items || [])
+            .filter((it) => it.kind === "file" && it.type?.startsWith("image/"))
+            .map((it) => it.getAsFile())
+            .filter(Boolean);
+    if (itemFiles.length > 0) {
+      e.preventDefault();
+      const cropped = await requestImageCrop(itemFiles);
+      if (cropped && cropped.length > 0) {
+        addFiles(cropped);
+      }
+      return;
+    }
+    smartLinkPrompt.handlePasteText(e);
+  };
+
+  const handleComposerDrop = async (e) => {
+    const dropped = Array.from(e.dataTransfer?.files || []).filter((f) => f?.type?.startsWith("image/"));
+    if (dropped.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const cropped = await requestImageCrop(dropped);
+    if (cropped && cropped.length > 0) {
+      addFiles(cropped);
+    }
+  };
+
   return (
     <div
       className={compact ? "relative rounded-2xl border bg-surface p-3 shadow-xs" : "card relative p-4"}
       data-testid={parentId ? "reply-composer" : "post-composer"}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes?.("Files")) e.preventDefault();
+      }}
+      onDrop={handleComposerDrop}
     >
       <div className="flex gap-2.5 sm:gap-3">
         <Avatar user={me} size={compact ? 32 : 38} showStatus={false} />
@@ -620,7 +659,7 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
             ref={ta}
             value={text}
             onChange={onChange}
-            onPaste={smartLinkPrompt.handlePasteText}
+            onPaste={handleComposerPaste}
             onKeyDown={(e) => {
               if (sugg.length > 0) {
                 if (e.key === "ArrowDown") {
@@ -721,17 +760,34 @@ function Composer({ parentId, onPosted, placeholder, compact = false, defaultTop
             </div>
           )}
           {files.length > 0 && (
-            <div className="mt-2 flex flex-wrap gap-2">
+            <div className={`mt-2 ${files.length === 1 && !compact ? "w-full" : "flex flex-wrap gap-2"}`}>
               {files.map((f) => (
-                <div key={f.id} className={`relative overflow-hidden rounded-xl border ${compact ? "h-16 w-16" : "h-20 w-20"}`}>
-                  <img src={fileUrl(f.id)} alt={f.name} className="h-full w-full object-cover" />
+                <div
+                  key={f.id}
+                  className={`relative overflow-hidden rounded-2xl border border-border/70 bg-surface2/50 ${
+                    files.length === 1 && !compact
+                      ? "w-full max-h-72"
+                      : compact
+                        ? "h-16 w-16 rounded-xl"
+                        : "h-24 w-24 rounded-xl"
+                  }`}
+                >
+                  <img
+                    src={fileUrl(f.id)}
+                    alt={f.name}
+                    className={
+                      files.length === 1 && !compact
+                        ? "block w-full h-auto max-h-72 object-cover"
+                        : "h-full w-full object-cover"
+                    }
+                  />
                   <button
                     type="button"
                     onClick={() => setFiles(files.filter((x) => x.id !== f.id))}
-                    className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
+                    className="absolute right-1.5 top-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-slate-900/75 text-white shadow-xs backdrop-blur-[2px] transition hover:bg-rose-600 cursor-pointer"
                     aria-label="Hapus foto"
                   >
-                    <X size={11} />
+                    <X size={12} />
                   </button>
                 </div>
               ))}
@@ -947,38 +1003,77 @@ function PostAttachmentImage({ attachment, isMulti, priority = false, onOpen }) 
   const src = fileUrl(attachment?.id);
   const imgRef = useRef(null);
   const [loaded, setLoaded] = useState(() => isImageLoaded(src));
+  const [ratio, setRatio] = useState(() => POST_IMAGE_RATIO_CACHE.get(src) || null);
 
   useLayoutEffect(() => {
     if (!src) return;
+    const cachedRatio = POST_IMAGE_RATIO_CACHE.get(src);
+    if (cachedRatio) setRatio(cachedRatio);
     if (isImageLoaded(src)) {
       setLoaded(true);
+      const el = imgRef.current;
+      if (!cachedRatio && el && el.naturalWidth > 0 && el.naturalHeight > 0) {
+        const nextR = el.naturalWidth / el.naturalHeight;
+        POST_IMAGE_RATIO_CACHE.set(src, nextR);
+        setRatio(nextR);
+      }
       return;
     }
     const el = imgRef.current;
     if (el && el.complete && el.naturalWidth > 0) {
       markImageLoaded(src);
+      if (el.naturalHeight > 0) {
+        const nextR = el.naturalWidth / el.naturalHeight;
+        POST_IMAGE_RATIO_CACHE.set(src, nextR);
+        setRatio(nextR);
+      }
       setLoaded(true);
     } else {
       setLoaded(false);
     }
   }, [src]);
 
-  const handleLoad = () => {
+  const handleLoad = (e) => {
+    const el = e?.currentTarget || imgRef.current;
+    if (el && el.naturalWidth > 0 && el.naturalHeight > 0) {
+      const nextR = el.naturalWidth / el.naturalHeight;
+      POST_IMAGE_RATIO_CACHE.set(src, nextR);
+      setRatio(nextR);
+    }
     markImageLoaded(src);
     setLoaded(true);
   };
+
+  // Single image sizing:
+  // - Landscape (4:3, 16:9, 3:2, etc.) & near-square (ratio >= 0.95): full width (100%) edge-to-edge of post column
+  // - Moderate portrait (4:5, 3:4): wide clean framing capped to avoid overly tall scroll
+  // - Tall portrait (9:16): tidy height-constrained framing
+  const isLandscapeOrSquare = !isMulti && (ratio === null || ratio >= 0.95);
+  const isModeratePortrait = !isMulti && ratio !== null && ratio >= 0.72 && ratio < 0.95;
+
+  const buttonClass = isMulti
+    ? "aspect-square w-full min-w-0"
+    : !loaded
+      ? "w-full aspect-[16/10]"
+      : isLandscapeOrSquare
+        ? "w-full"
+        : isModeratePortrait
+          ? "w-full max-w-[440px]"
+          : "w-fit max-w-full";
+
+  const imgClass = isMulti
+    ? "h-full w-full object-cover"
+    : isLandscapeOrSquare
+      ? "w-full h-auto max-h-[640px] object-cover"
+      : isModeratePortrait
+        ? "w-full h-auto max-h-[540px] object-cover"
+        : "h-auto max-h-[520px] w-auto max-w-full object-contain";
 
   return (
     <button
       type="button"
       onClick={() => onOpen?.(attachment)}
-      className={`group/post-img isolate relative block overflow-hidden rounded-2xl border border-border/70 bg-surface2/60 text-left leading-none focus:outline-none cursor-zoom-in ${
-        isMulti
-          ? "aspect-square w-full min-w-0"
-          : loaded
-            ? "w-fit max-w-full"
-            : "w-fit max-w-full min-w-[260px] sm:min-w-[340px] min-h-[190px] sm:min-h-[220px]"
-      }`}
+      className={`group/post-img isolate relative block overflow-hidden rounded-2xl border border-border/70 bg-surface2/60 text-left leading-none focus:outline-none cursor-zoom-in ${buttonClass}`}
       data-testid={`post-image-${attachment.id}`}
     >
       <div
@@ -996,11 +1091,9 @@ function PostAttachmentImage({ attachment, isMulti, priority = false, onOpen }) 
         decoding="async"
         onLoad={handleLoad}
         onError={() => setLoaded(true)}
-        className={`block transition-[transform,opacity] duration-300 ease-out will-change-transform group-hover/post-img:scale-[1.025] motion-reduce:transition-opacity motion-reduce:group-hover/post-img:scale-100 ${
-          isMulti
-            ? "h-full w-full object-cover"
-            : "h-auto max-h-[420px] w-auto max-w-full object-contain"
-        } ${loaded ? "opacity-100" : "opacity-0"}`}
+        className={`block transition-[transform,opacity] duration-300 ease-out will-change-transform group-hover/post-img:scale-[1.015] motion-reduce:transition-opacity motion-reduce:group-hover/post-img:scale-100 ${imgClass} ${
+          loaded ? "opacity-100" : "opacity-0"
+        }`}
       />
     </button>
   );
@@ -1383,7 +1476,7 @@ const PostCard = memo(function PostCard({ p, onChange, onDelete, reply, priority
           <>
             {p.text && <p className="mt-1 whitespace-pre-wrap break-words text-[15px] leading-relaxed" data-testid={`post-text-${p.id}`}><RichText text={p.text} mentionIds={p.mention_ids} /></p>}
             {p.attachments?.length > 0 && (
-              <div className={`mt-2.5 grid min-w-0 gap-1.5 ${p.attachments.length > 1 ? "w-full grid-cols-2" : "w-fit max-w-full grid-cols-1"}`}>
+              <div className={`mt-2.5 grid w-full min-w-0 gap-1.5 ${p.attachments.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>
                 {p.attachments.map((a) => (
                   <PostAttachmentImage
                     key={a.id}

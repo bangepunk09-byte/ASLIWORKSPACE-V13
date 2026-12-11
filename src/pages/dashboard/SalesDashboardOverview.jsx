@@ -989,7 +989,10 @@ export default function SalesDashboardOverview({
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
           {computed.followupDeals.slice(0, 6).map((d) => {
             const waUrl = buildSalesWhatsAppUrl(d, me?.name || "Tim Sales");
-            const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim Sales");
+            const mailUrl = buildSalesMailtoUrl(d, me?.name || "Tim Sales", t, {
+              currentUserEmail: me?.email || "",
+              currentUserId: me?.user_id || "",
+            });
             const urgent = d.is_next_action_overdue || d.is_missing_next_action;
             const today = d.is_next_action_today;
 
@@ -1052,6 +1055,8 @@ export default function SalesDashboardOverview({
                     </a>
                     <a
                       href={mailUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
                       title={t("sales_btn_send_email", "Kirim Email")}
                       className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 text-sky-600 hover:bg-sky-50 dark:hover:bg-sky-950/40"
                     >

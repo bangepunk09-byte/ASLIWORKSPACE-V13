@@ -16,6 +16,11 @@ export interface HrHubDeps {
   normalizeEmployeeOrgLevel: (lvl: any) => string | null;
   computeProfileCompletion: (user: any) => { isVerified: boolean; percent: number };
   createAuditLog?: (actorId: string, action: string, meta?: any) => void;
+  getActiveRoomSlug?: () => string;
+  findAccountExistingRoom?: (email: string, excludeSlug?: string) => any;
+  checkRoomMemberQuota?: (slug: string) => any;
+  unmarkUserDeleted?: (userId?: string, email?: string) => void;
+  autoApprovePendingAccessRequestsForEmail?: (email: string) => boolean;
 }
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -1017,7 +1022,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     });
   });
 
-  // POST /api/hr/employees — Add a new active employee directly from HR Sheet
+  // POST /api/hr/employees — Add a new active employee directly from HR Sheet (also acts as automatic pre-filled workspace invite)
   app.post("/api/hr/employees", (req, res) => {
     const reqUser = requireHr(req, res);
     if (!reqUser) return;
@@ -1027,11 +1032,43 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     const name = String(body.name || "").trim();
     const email = String(body.email || "").trim().toLowerCase();
     if (!name) return res.status(400).json({ detail: "Nama lengkap karyawan wajib diisi." });
-    if (!email || !email.includes("@")) {
+    const emailParts = email.split("@");
+    if (!email || emailParts.length !== 2 || !emailParts[0] || !emailParts[1].includes(".")) {
       return res.status(400).json({ detail: "Alamat email karyawan yang valid wajib diisi." });
     }
-    if ((db.users || []).some((u: any) => u && String(u.email || "").toLowerCase() === email)) {
-      return res.status(409).json({ detail: "Email tersebut sudah terdaftar sebagai karyawan di workspace." });
+
+    const activeSlug = deps.getActiveRoomSlug ? deps.getActiveRoomSlug() : "asli-workspace";
+    if (deps.findAccountExistingRoom) {
+      const existingBinding = deps.findAccountExistingRoom(email, activeSlug);
+      if (existingBinding) {
+        return res.status(409).json({
+          code: "ACCOUNT_ALREADY_IN_WORKSPACE",
+          detail: `Email ${email} sudah terdaftar di workspace "${existingBinding.meta?.name || existingBinding.slug}". 1 akun Google hanya dapat masuk ke 1 workspace.`,
+        });
+      }
+    }
+
+    const existingSameRoom = (db.users || []).find(
+      (u: any) => u && String(u.email || "").toLowerCase().trim() === email
+    );
+    if (existingSameRoom && existingSameRoom.status === "active") {
+      return res.status(409).json({ detail: "Email tersebut sudah terdaftar sebagai karyawan aktif di workspace." });
+    }
+    if (existingSameRoom && (existingSameRoom.status === "inactive" || existingSameRoom.status === "rejected")) {
+      return res.status(409).json({
+        detail: "Email tersebut sudah ada di workspace dengan status nonaktif/ditolak. Aktifkan kembali dari daftar anggota jika ingin menggunakannya lagi.",
+      });
+    }
+
+    if (deps.checkRoomMemberQuota) {
+      const qCheck = deps.checkRoomMemberQuota(activeSlug);
+      if (qCheck?.exceeded) {
+        return res.status(402).json({
+          code: "QUOTA_EXCEEDED",
+          detail: `Kuota anggota paket ${qCheck.plan?.name || ""} (maks. ${qCheck.max} anggota aktif) sudah penuh (${qCheck.current}/${qCheck.max}). Upgrade paket di Pengaturan -> Langganan & Kuota terlebih dahulu.`,
+          quota: qCheck,
+        });
+      }
     }
 
     const ALLOWED_HR_ROLES = new Set([
@@ -1065,89 +1102,156 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     const annualLeaveQuota = Number.isFinite(quotaNum) && quotaNum >= 0 ? Math.min(60, Math.round(quotaNum)) : 12;
 
     const nowIso = new Date().toISOString();
-    const newUserId = `user_hr_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
-    const newUser: any = {
-      user_id: newUserId,
-      email,
-      name,
-      nickname: String(body.nickname || name.split(" ")[0] || name).trim(),
-      role: assignedRole,
-      status: "active",
-      job_title: String(body.job_title || "Staff Member").trim(),
-      department,
-      division: department,
-      team: String(body.team || "").trim(),
-      org_level: cleanLevel,
-      manager_id: body.manager_id ? String(body.manager_id).trim() : null,
-      employee_id: String(body.employee_id || "").trim(),
-      employment_status: employmentStatus,
-      contract_start: contractCheck.contract_start,
-      contract_end: contractCheck.contract_end,
-      join_date: String(body.join_date || nowIso.slice(0, 10)).slice(0, 10),
-      phone: String(body.phone || "").trim(),
-      work_mode: String(body.work_mode || "On-site").trim(),
-      office: String(body.office || "").trim(),
-      city: String(body.city || "").trim(),
-      custom_location: String(body.custom_location || "").trim(),
-      skills: Array.isArray(body.skills)
-        ? body.skills.map((s: any) => String(s).trim()).filter(Boolean)
-        : String(body.skills || "")
-            .split(",")
-            .map((s) => s.trim())
-            .filter(Boolean),
-      annual_leave_quota: annualLeaveQuota,
-      annual_leave_adjustment: 0,
-      hr_notes: String(body.hr_notes || "").trim(),
-      availability_status: "online",
-      online: false,
-      onboarded: true,
-      onboarding_completed: true,
-      created_at: nowIso,
-      updated_at: nowIso,
-      created_by_hr: reqUser.user_id,
-      can_access_hr: assignedRole === "super_admin",
-      can_access_sales: assignedRole === "super_admin",
-      can_access_marketing: assignedRole === "super_admin",
-    };
+    const parsedSkills = Array.isArray(body.skills)
+      ? body.skills.map((s: any) => String(s).trim()).filter(Boolean)
+      : String(body.skills || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
 
-    const comp = computeProfileCompletion(newUser);
-    newUser.is_verified = comp.isVerified;
-    newUser.profile_completion = comp.percent;
+    let targetUser: any;
+    if (existingSameRoom && existingSameRoom.status === "pending") {
+      // Promote existing pending access-request account using HR's authoritative data
+      Object.assign(existingSameRoom, {
+        name,
+        nickname: String(body.nickname || name.split(" ")[0] || name).trim(),
+        role: assignedRole,
+        status: "active",
+        job_title: String(body.job_title || existingSameRoom.job_title || "Staff Member").trim(),
+        department,
+        division: department,
+        team: String(body.team || "").trim(),
+        org_level: cleanLevel,
+        manager_id: body.manager_id ? String(body.manager_id).trim() : null,
+        employee_id: String(body.employee_id || "").trim(),
+        employment_status: employmentStatus,
+        contract_start: contractCheck.contract_start,
+        contract_end: contractCheck.contract_end,
+        join_date: String(body.join_date || existingSameRoom.join_date || nowIso.slice(0, 10)).slice(0, 10),
+        phone: String(body.phone || existingSameRoom.phone || "").trim(),
+        work_mode: String(body.work_mode || existingSameRoom.work_mode || "On-site").trim(),
+        office: String(body.office || "").trim(),
+        city: String(body.city || "").trim(),
+        custom_location: String(body.custom_location || "").trim(),
+        skills: parsedSkills,
+        annual_leave_quota: annualLeaveQuota,
+        annual_leave_adjustment: existingSameRoom.annual_leave_adjustment || 0,
+        hr_notes: String(body.hr_notes || "").trim(),
+        availability_status: existingSameRoom.availability_status || "online",
+        token_version: existingSameRoom.token_version || 1,
+        onboarded: true,
+        onboarding_completed: true,
+        personal_setup_pending: false,
+        hr_pre_registered: true,
+        created_by_hr: reqUser.user_id,
+        updated_at: nowIso,
+      });
+      targetUser = existingSameRoom;
+    } else {
+      const newUserId = `user_hr_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
+      targetUser = {
+        user_id: newUserId,
+        email,
+        name,
+        nickname: String(body.nickname || name.split(" ")[0] || name).trim(),
+        role: assignedRole,
+        status: "active",
+        job_title: String(body.job_title || "Staff Member").trim(),
+        department,
+        division: department,
+        team: String(body.team || "").trim(),
+        org_level: cleanLevel,
+        manager_id: body.manager_id ? String(body.manager_id).trim() : null,
+        employee_id: String(body.employee_id || "").trim(),
+        employment_status: employmentStatus,
+        contract_start: contractCheck.contract_start,
+        contract_end: contractCheck.contract_end,
+        join_date: String(body.join_date || nowIso.slice(0, 10)).slice(0, 10),
+        phone: String(body.phone || "").trim(),
+        work_mode: String(body.work_mode || "On-site").trim(),
+        office: String(body.office || "").trim(),
+        city: String(body.city || "").trim(),
+        custom_location: String(body.custom_location || "").trim(),
+        skills: parsedSkills,
+        annual_leave_quota: annualLeaveQuota,
+        annual_leave_adjustment: 0,
+        hr_notes: String(body.hr_notes || "").trim(),
+        availability_status: "online",
+        online: false,
+        token_version: 1,
+        onboarded: true,
+        onboarding_completed: true,
+        personal_setup_pending: false,
+        hr_pre_registered: true,
+        created_at: nowIso,
+        updated_at: nowIso,
+        created_by_hr: reqUser.user_id,
+        can_access_hr: assignedRole === "super_admin" || assignedRole === "hr",
+        can_access_sales: assignedRole === "super_admin",
+        can_access_marketing: assignedRole === "super_admin",
+      };
+      db.users.push(targetUser);
+    }
 
-    db.users.push(newUser);
-    syncUserOrgAndDepartment(newUser, { department });
+    const comp = computeProfileCompletion(targetUser);
+    targetUser.is_verified = comp.isVerified;
+    targetUser.profile_completion = comp.percent;
 
-    // Also add invitation entry so the new employee can sign in cleanly via email/Google if not yet signed in
+    // Clear any deleted-user tombstone so this HR-invited email never triggers re-onboarding
+    deps.unmarkUserDeleted?.(targetUser.user_id, email);
+    syncUserOrgAndDepartment(targetUser, { department });
+
+    // Auto-approve any pending access requests for this email
+    if (deps.autoApprovePendingAccessRequestsForEmail?.(email)) {
+      broadcast({ type: "access_requests:changed" });
+    }
+
+    // Sync workspace invitation entry so HR creation acts identically to an invite (flips to used:true on first login)
     if (body.send_workspace_invite !== false) {
       if (!Array.isArray(db.invitations)) db.invitations = [];
-      if (!db.invitations.some((inv: any) => inv && String(inv.email || "").toLowerCase() === email)) {
+      const existingInv = db.invitations.find(
+        (inv: any) => inv && String(inv.email || "").toLowerCase().trim() === email
+      );
+      if (existingInv) {
+        existingInv.role = assignedRole;
+        existingInv.department = department;
+        existingInv.invited_by = reqUser.user_id;
+        existingInv.invited_by_name = reqUser.name || "HR";
+        existingInv.source = "hr";
+        existingInv.used = Boolean(targetUser.firebase_uid || targetUser.last_login_at);
+        existingInv.status = existingInv.used ? "accepted" : "invited";
+      } else {
         db.invitations.unshift({
           id: `inv_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
           email,
           role: assignedRole,
           department,
           invited_by: reqUser.user_id,
-          status: "accepted",
+          invited_by_name: reqUser.name || "HR",
+          source: "hr",
+          used: false,
+          status: "invited",
           created_at: nowIso,
         });
       }
     }
 
-    createAuditLog?.(reqUser.user_id, `menambahkan karyawan baru ${name} (${department}) melalui HR Sheet`);
+    createAuditLog?.(reqUser.user_id, `menambahkan & mengundang karyawan baru ${name} (${email} · ${department}) melalui HR Hub`);
     evaluateContractReminders(deps);
     saveDbToFile(true);
-    broadcast({ type: "users:changed", user: sanitizeUser(newUser) });
+    broadcast({ type: "users:changed", user: sanitizeUser(targetUser) });
+    broadcast({ type: "invitations:changed" });
     broadcast({ type: "org:changed", units: db.org_units });
     broadcast({ type: "groups:changed" });
     broadcast({ type: "conversations:changed" });
-    broadcast({ type: "hr:changed", user_id: newUser.user_id });
+    broadcast({ type: "hr:changed", user_id: targetUser.user_id });
 
     res.status(201).json({
-      ...sanitizeUser(newUser),
-      contract_start: newUser.contract_start,
-      contract_end: newUser.contract_end,
-      annual_leave_quota: newUser.annual_leave_quota,
-      leave_stats: computeEmployeeLeaveStats(db, newUser),
+      ...sanitizeUser(targetUser),
+      contract_start: targetUser.contract_start,
+      contract_end: targetUser.contract_end,
+      annual_leave_quota: targetUser.annual_leave_quota,
+      leave_stats: computeEmployeeLeaveStats(db, targetUser),
     });
   });
 
@@ -1636,6 +1740,257 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     res.json({ success: true });
   });
 
+  // POST /api/hr/candidates/:id/onboarding-task — Schedule onboarding date & auto-create HR PIC task card with 3 checkpoints
+  app.post("/api/hr/candidates/:id/onboarding-task", (req, res) => {
+    const reqUser = requireHr(req, res);
+    if (!reqUser) return;
+    ensureHrCollections(db);
+
+    const cand = (db.hr_candidates || []).find((c: any) => c && c.id === req.params.id);
+    if (!cand) return res.status(404).json({ detail: "Data kandidat tidak ditemukan." });
+
+    const body = req.body && typeof req.body === "object" ? req.body : {};
+    const onboardingDate = String(body.onboarding_date || "").trim().slice(0, 10);
+    if (!ISO_DATE_RE.test(onboardingDate)) {
+      return res.status(400).json({ detail: "Tanggal onboarding wajib dipilih dengan format tanggal yang valid." });
+    }
+
+    const activeHumans = (db.users || []).filter(
+      (u: any) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.status === "active"
+    );
+    const requestedPicId = String(body.pic_hr_id || "").trim();
+    const matchedRequestedPic = requestedPicId
+      ? activeHumans.find((u: any) => u.user_id === requestedPicId)
+      : null;
+    const defaultHrPic =
+      activeHumans.find(
+        (u: any) =>
+          u.user_id === reqUser.user_id &&
+          (u.role === "hr" || u.can_access_hr === true || /hr|human\s*resource/i.test(String(u.department || "")))
+      ) ||
+      activeHumans.find(
+        (u: any) =>
+          u.role === "hr" || u.can_access_hr === true || /hr|human\s*resource/i.test(String(u.department || ""))
+      ) ||
+      activeHumans.find((u: any) => u.user_id === reqUser.user_id) ||
+      reqUser;
+    const picHrUser = matchedRequestedPic || defaultHrPic;
+    const picHrId = picHrUser?.user_id || reqUser.user_id;
+
+    const allBoards = Array.isArray(db.boards) ? db.boards : [];
+    const chosenBoard =
+      (body.board_id && allBoards.find((b: any) => b.id === body.board_id)) ||
+      allBoards.find((b: any) => /\b(hr|hrga|human\s*resource)\b/i.test(String(b.name || b.department || ""))) ||
+      (picHrUser?.department
+        ? allBoards.find((b: any) => String(b.department || "").toLowerCase() === String(picHrUser.department).toLowerCase())
+        : null) ||
+      (cand.department
+        ? allBoards.find((b: any) => String(b.department || "").toLowerCase() === String(cand.department).toLowerCase())
+        : null) ||
+      allBoards[0] ||
+      null;
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const resolvedDept = chosenBoard?.department || picHrUser?.department || cand.department || "HR";
+
+    // Resolve initial non-done column status for target board
+    const divStatusMap =
+      db.workspace?.division_task_statuses && typeof db.workspace.division_task_statuses === "object"
+        ? db.workspace.division_task_statuses
+        : {};
+    const matchedDivKey = Object.keys(divStatusMap).find(
+      (k) => String(k || "").trim().toLowerCase() === String(resolvedDept || "").trim().toLowerCase()
+    );
+    const effectiveStatuses =
+      matchedDivKey && Array.isArray(divStatusMap[matchedDivKey]) && divStatusMap[matchedDivKey].length > 0
+        ? divStatusMap[matchedDivKey]
+        : Array.isArray(db.workspace?.task_statuses) && db.workspace.task_statuses.length > 0
+        ? db.workspace.task_statuses
+        : [];
+    const firstNonDone = effectiveStatuses.find((s: any) => {
+      const k = typeof s === "string" ? s : s?.key;
+      const isDone = typeof s === "object" && s?.is_done;
+      return k && !isDone && String(k).toLowerCase() !== "done";
+    });
+    const initialStatus = firstNonDone ? (typeof firstNonDone === "string" ? firstNonDone : firstNonDone.key) : "todo";
+
+    const buildDescriptionHtml = () => {
+      const parts = [
+        `<p><strong>Persiapan Onboarding Karyawan Baru</strong></p>`,
+        `<p>Kandidat: <strong>${escapeHtml(cand.name)}</strong> — ${escapeHtml(cand.position || "Karyawan Baru")} (Divisi ${escapeHtml(cand.department || "Umum")})</p>`,
+        `<p>Tanggal Onboarding: <strong>${escapeHtml(onboardingDate)}</strong></p>`,
+        cand.email || cand.phone
+          ? `<p>Kontak: ${escapeHtml([cand.email, cand.phone].filter(Boolean).join(" · "))}</p>`
+          : "",
+        cand.mom?.summary ? `<p>Ringkasan MOM Interview: ${escapeHtml(cand.mom.summary)}</p>` : "",
+      ];
+      return parts.filter(Boolean).join("");
+    };
+
+    if (!Array.isArray(db.tasks)) db.tasks = [];
+
+    // Update existing active onboarding task if candidate already has one and caller did not request a duplicate
+    const existingTask =
+      cand.onboarding_task_id && body.force_new !== true
+        ? db.tasks.find((t: any) => t && t.id === cand.onboarding_task_id && !t.archived)
+        : null;
+
+    let savedTask: any;
+    let isUpdated = false;
+
+    if (existingTask) {
+      isUpdated = true;
+      existingTask.title = `Onboarding Karyawan Baru — ${cand.name}${cand.position ? ` (${cand.position})` : ""}`;
+      existingTask.description = buildDescriptionHtml();
+      existingTask.deadline = onboardingDate;
+      existingTask.due_date = onboardingDate;
+      existingTask.hr_onboarding_date = onboardingDate;
+      existingTask.assignee_id = picHrId;
+      existingTask.assignee_ids = [picHrId];
+      existingTask.collaborator_ids = Array.from(new Set([...(existingTask.collaborator_ids || []), picHrId]));
+      if (Array.isArray(existingTask.checkpoints)) {
+        existingTask.checkpoints = existingTask.checkpoints.map((cp: any) => ({
+          ...cp,
+          assignee_id: cp.assignee_id || picHrId,
+          deadline: onboardingDate,
+        }));
+      }
+      if (!Array.isArray(existingTask.activity)) existingTask.activity = [];
+      existingTask.activity.unshift({
+        id: `act_${nowMs}_${crypto.randomBytes(2).toString("hex")}`,
+        actor_id: reqUser.user_id,
+        action: `memperbarui jadwal onboarding ${cand.name} menjadi ${onboardingDate}`,
+        task_id: existingTask.id,
+        task_title: existingTask.title,
+        created_at: nowIso,
+      });
+      existingTask.updated_at = nowIso;
+      savedTask = existingTask;
+    } else {
+      const existingNums = db.tasks
+        .map((t: any) => {
+          const direct = Number(t?.number);
+          const matchStr = String(t?.number_str || t?.key || "").match(/TSK-(\d+)/i);
+          const parsed = matchStr ? Number(matchStr[1]) : 0;
+          return Math.max(Number.isFinite(direct) ? direct : 0, Number.isFinite(parsed) ? parsed : 0);
+        })
+        .filter((n: number) => Number.isFinite(n));
+      const nextNum = (existingNums.length ? Math.max(...existingNums) : 0) + 1;
+      const taskKey = `TSK-${String(nextNum).padStart(3, "0")}`;
+      const taskId = `tsk_hr_onb_${nowMs}_${crypto.randomBytes(2).toString("hex")}`;
+      const title = `Onboarding Karyawan Baru — ${cand.name}${cand.position ? ` (${cand.position})` : ""}`;
+
+      const checkpoints = [
+        {
+          id: `cp_${nowMs}_1`,
+          title: "Onboarding",
+          assignee_id: picHrId,
+          deadline: onboardingDate,
+          done: false,
+          started_at: nowIso,
+          notified_ready_for: picHrId,
+        },
+        {
+          id: `cp_${nowMs}_2`,
+          title: "Email Kantor",
+          assignee_id: picHrId,
+          deadline: onboardingDate,
+          done: false,
+        },
+        {
+          id: `cp_${nowMs}_3`,
+          title: "Akses Gedung",
+          assignee_id: picHrId,
+          deadline: onboardingDate,
+          done: false,
+        },
+      ];
+
+      savedTask = {
+        id: taskId,
+        number: nextNum,
+        number_str: taskKey,
+        key: taskKey,
+        title,
+        description: buildDescriptionHtml(),
+        status: initialStatus,
+        priority: "high",
+        board_id: chosenBoard?.id || null,
+        project_id: chosenBoard?.project_id || null,
+        department: resolvedDept,
+        item_type: "HR Onboarding",
+        start_date: nowIso.slice(0, 10),
+        deadline: onboardingDate,
+        due_date: onboardingDate,
+        deadline_compliance: new Date() > new Date(`${onboardingDate}T23:59:59`) ? "Overdue" : "In Progress",
+        assignee_id: picHrId,
+        assignee_ids: [picHrId],
+        pending_assignees: [],
+        requestor_id: reqUser.user_id,
+        requestor_ids: [reqUser.user_id],
+        reviewer_ids: [reqUser.user_id],
+        collaborator_ids: [picHrId],
+        created_by: reqUser.user_id,
+        creator_id: reqUser.user_id,
+        checkpoints,
+        progress: 0,
+        approvals: { needed: 2, approved_by: [], status: "pending" },
+        activity: [
+          {
+            id: `act_${nowMs}_${crypto.randomBytes(2).toString("hex")}`,
+            actor_id: reqUser.user_id,
+            action: `membuat tugas onboarding "${title}" untuk tanggal ${onboardingDate}`,
+            task_id: taskId,
+            task_title: title,
+            created_at: nowIso,
+          },
+        ],
+        subtasks: [],
+        attachments: [],
+        comments: [],
+        archived: false,
+        hr_onboarding_candidate_id: cand.id,
+        hr_onboarding_date: onboardingDate,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+
+      db.tasks.unshift(savedTask);
+    }
+
+    cand.onboarding_date = onboardingDate;
+    cand.onboarding_task_id = savedTask.id;
+    cand.onboarding_task_key = savedTask.number_str || savedTask.key || "";
+    cand.onboarding_pic_id = picHrId;
+    cand.updated_at = nowIso;
+
+    createNotification?.({
+      user_id: picHrId,
+      type: "task_assigned",
+      category: "tasks",
+      title: isUpdated ? "Jadwal Onboarding Diperbarui" : "Tugas Onboarding Karyawan Baru",
+      body: `${cand.name} (${cand.position || "Karyawan Baru"}) dijadwalkan onboarding pada ${onboardingDate} — Checkpoint: Onboarding, Email Kantor, Akses Gedung.`,
+      link: `/tasks?task=${savedTask.id}`,
+      task_id: savedTask.id,
+      actor_id: reqUser.user_id,
+    });
+
+    createAuditLog?.(
+      reqUser.user_id,
+      `${isUpdated ? "memperbarui" : "membuat"} tugas onboarding ${savedTask.number_str || savedTask.key} untuk ${cand.name} (${onboardingDate})`
+    );
+    saveDbToFile(true);
+    broadcast({ type: "tasks:changed", task: savedTask });
+    broadcast({ type: "hr:changed" });
+
+    res.status(isUpdated ? 200 : 201).json({
+      task: savedTask,
+      candidate: cand,
+      updated: isUpdated,
+    });
+  });
+
   // POST /api/hr/candidates/:id/convert — 1-click conversion from Hired candidate to Active Employee
   app.post("/api/hr/candidates/:id/convert", (req, res) => {
     const reqUser = requireHr(req, res);
@@ -1685,6 +2040,27 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     const nowIso = new Date().toISOString();
     const department = String(body.department || cand.department || "General").trim() || "General";
 
+    const activeSlug = deps.getActiveRoomSlug ? deps.getActiveRoomSlug() : "asli-workspace";
+    if (deps.findAccountExistingRoom) {
+      const existingBinding = deps.findAccountExistingRoom(email, activeSlug);
+      if (existingBinding) {
+        return res.status(409).json({
+          code: "ACCOUNT_ALREADY_IN_WORKSPACE",
+          detail: `Email ${email} sudah terdaftar di workspace "${existingBinding.meta?.name || existingBinding.slug}". 1 akun Google hanya dapat masuk ke 1 workspace.`,
+        });
+      }
+    }
+    if (deps.checkRoomMemberQuota) {
+      const qCheck = deps.checkRoomMemberQuota(activeSlug);
+      if (qCheck?.exceeded) {
+        return res.status(402).json({
+          code: "QUOTA_EXCEEDED",
+          detail: `Kuota anggota paket ${qCheck.plan?.name || ""} (maks. ${qCheck.max} anggota aktif) sudah penuh (${qCheck.current}/${qCheck.max}). Upgrade paket terlebih dahulu.`,
+          quota: qCheck,
+        });
+      }
+    }
+
     const newUserId = `user_hire_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
     const newUser: any = {
       user_id: newUserId,
@@ -1712,8 +2088,12 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       hr_notes: cand.mom?.summary ? `Hasil Rekrutmen: ${cand.mom.summary}` : "",
       availability_status: "online",
       online: false,
+      token_version: 1,
       onboarded: true,
       onboarding_completed: true,
+      personal_setup_pending: false,
+      hr_pre_registered: true,
+      created_by_hr: reqUser.user_id,
       created_at: nowIso,
       updated_at: nowIso,
       converted_from_candidate_id: cand.id,
@@ -1727,17 +2107,38 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     newUser.profile_completion = comp.percent;
 
     db.users.push(newUser);
+    deps.unmarkUserDeleted?.(newUser.user_id, email);
     syncUserOrgAndDepartment(newUser, { department });
+    if (deps.autoApprovePendingAccessRequestsForEmail?.(email)) {
+      broadcast({ type: "access_requests:changed" });
+    }
+
+    if (!Array.isArray(db.invitations)) db.invitations = [];
+    if (!db.invitations.some((inv: any) => inv && String(inv.email || "").toLowerCase().trim() === email)) {
+      db.invitations.unshift({
+        id: `inv_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
+        email,
+        role: "employee",
+        department,
+        invited_by: reqUser.user_id,
+        invited_by_name: reqUser.name || "HR",
+        source: "hr",
+        used: false,
+        status: "invited",
+        created_at: nowIso,
+      });
+    }
 
     cand.stage = "hired";
     cand.converted_user_id = newUserId;
     cand.converted_at = nowIso;
     cand.updated_at = nowIso;
 
-    createAuditLog?.(reqUser.user_id, `mengonversi kandidat ${cand.name} menjadi karyawan aktif (${department})`);
+    createAuditLog?.(reqUser.user_id, `mengonversi kandidat ${cand.name} (${email}) menjadi karyawan aktif (${department})`);
     evaluateContractReminders(deps);
     saveDbToFile(true);
     broadcast({ type: "users:changed", user: sanitizeUser(newUser) });
+    broadcast({ type: "invitations:changed" });
     broadcast({ type: "hr:changed" });
 
     res.status(201).json({

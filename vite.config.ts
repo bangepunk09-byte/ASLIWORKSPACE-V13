@@ -70,10 +70,10 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'html-nav-cache',
-                networkTimeoutSeconds: 4,
+                networkTimeoutSeconds: 10,
                 expiration: {
-                  maxEntries: 10,
-                  maxAgeSeconds: 60 * 60 * 24,
+                  maxEntries: 6,
+                  maxAgeSeconds: 60 * 5,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

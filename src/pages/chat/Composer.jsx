@@ -9,6 +9,7 @@ import { playSound } from "../../lib/sound";
 import { fetchCircleCatalog } from "./CircleFeatureHub";
 import { DraftSmartChipsBar, SmartLinkTabPrompt, useSmartLinkPrompt } from "../../components/SmartLinkPrompt";
 import { useDraftPersistence } from "../../hooks/useDraft";
+import { requestImageCrop } from "../../components/GlobalImageCropper";
 
 export const EMOJIS = "😀 😄 😂 🥹 😊 😍 🤩 😎 🤔 😅 😴 😭 😡 👍 👎 👏 🙌 🙏 💪 👀 🔥 ✨ 🎉 💯 ✅ ❌ ❤️ 💙 💜 💚 💛 🧡 ☕ 🍜 🚀 💡 📌 📎 📅 ⏰ 🎨 🎬 📸 📣 🤝 🌿 ⭕".split(" ");
 
@@ -835,7 +836,7 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
     setFiles((prev) => prev.filter((x) => x.key !== target.key));
   };
 
-  const handlePaste = (e) => {
+  const handlePaste = async (e) => {
     if (conv?.archived || conv?.is_member === false) return;
     const directFiles = Array.from(e.clipboardData?.files || []).filter(Boolean);
     const fallbackFiles = directFiles.length > 0
@@ -846,7 +847,10 @@ const Composer = forwardRef(function Composer({ conv, reply, onCancelReply, onRe
           .filter(Boolean);
     if (fallbackFiles.length > 0) {
       e.preventDefault();
-      addFiles(fallbackFiles);
+      const processed = await requestImageCrop(fallbackFiles);
+      if (processed && processed.length > 0) {
+        addFiles(processed);
+      }
       return;
     }
     smartLinkPrompt.handlePasteText(e);

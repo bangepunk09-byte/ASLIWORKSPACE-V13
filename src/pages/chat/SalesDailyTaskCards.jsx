@@ -358,6 +358,8 @@ export const SalesDailyTaskCard = memo(function SalesDailyTaskCard({ m }) {
 
                 <a
                   href={mailUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
                   onClick={() => handleContactChannel(item, "email")}
                   className={`inline-flex h-7 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-semibold transition ${
                     item.contact_channel === "email"

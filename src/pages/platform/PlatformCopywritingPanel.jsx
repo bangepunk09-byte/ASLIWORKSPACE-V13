@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Download,
@@ -19,6 +19,28 @@ import {
   generateCopywritingCsv,
   parseCopywritingCsv,
 } from "../../lib/i18n";
+
+let cachedPlatformCopywriting = null;
+let prefetchCopywritingPromise = null;
+
+export function prefetchPlatformCopywriting(headers) {
+  if (cachedPlatformCopywriting) return Promise.resolve(cachedPlatformCopywriting);
+  if (prefetchCopywritingPromise) return prefetchCopywritingPromise;
+  prefetchCopywritingPromise = api
+    .get("/platform-owner/copywriting", { headers })
+    .then((res) => {
+      const cleaned = cleanCopywritingMap(res.data?.copywriting || {});
+      cachedPlatformCopywriting = cleaned;
+      return cleaned;
+    })
+    .catch(() => null)
+    .finally(() => {
+      prefetchCopywritingPromise = null;
+    });
+  return prefetchCopywritingPromise;
+}
+
+const INITIAL_VISIBLE_LIMIT = 40;
 
 const CopywritingRow = memo(function CopywritingRow({
   itemKey,
@@ -88,43 +110,53 @@ const CopywritingRow = memo(function CopywritingRow({
 });
 
 export default function PlatformCopywritingPanel({ ownerHeaders }) {
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => cachedPlatformCopywriting === null);
   const [saving, setSaving] = useState(false);
   const [resetting, setResetting] = useState(false);
-  const [serverMap, setServerMap] = useState({});
-  const [draft, setDraft] = useState({});
+  const [serverMap, setServerMap] = useState(() => cachedPlatformCopywriting || {});
+  const [draft, setDraft] = useState(() => cachedPlatformCopywriting || {});
   const [searchTerm, setSearchTerm] = useState("");
+  const deferredSearchTerm = useDeferredValue(searchTerm);
   const [category, setCategory] = useState("all");
   const [onlyModified, setOnlyModified] = useState(false);
-  const [visibleLimit, setVisibleLimit] = useState(120);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_LIMIT);
   const [showAddKey, setShowAddKey] = useState(false);
   const [newKey, setNewKey] = useState("");
   const [newVal, setNewVal] = useState("");
   const [confirmReset, setConfirmReset] = useState(false);
+  const dirtyRef = useRef(false);
 
-  const loadCopywriting = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.get("/platform-owner/copywriting", {
-        headers: ownerHeaders(),
-      });
-      const cleaned = cleanCopywritingMap(res.data?.copywriting || {});
-      setServerMap(cleaned);
-      setDraft(cleaned);
-    } catch (err) {
-      toast.error(errMsg(err, "Gagal memuat konfigurasi copywriting platform."));
-    } finally {
-      setLoading(false);
-    }
-  }, [ownerHeaders]);
+  const loadCopywriting = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!silent) setLoading(true);
+      try {
+        const res = await api.get("/platform-owner/copywriting", {
+          headers: ownerHeaders(),
+        });
+        const cleaned = cleanCopywritingMap(res.data?.copywriting || {});
+        cachedPlatformCopywriting = cleaned;
+        setServerMap(cleaned);
+        if (!silent || !dirtyRef.current) {
+          setDraft(cleaned);
+        }
+      } catch (err) {
+        if (!silent) {
+          toast.error(errMsg(err, "Gagal memuat konfigurasi copywriting platform."));
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [ownerHeaders]
+  );
 
   useEffect(() => {
-    loadCopywriting();
+    loadCopywriting({ silent: cachedPlatformCopywriting !== null });
   }, [loadCopywriting]);
 
   useEffect(() => {
-    setVisibleLimit(120);
-  }, [category, searchTerm, onlyModified]);
+    setVisibleLimit(INITIAL_VISIBLE_LIMIT);
+  }, [category, deferredSearchTerm, onlyModified]);
 
   const handleRowUpdate = useCallback((key, val) => {
     setDraft((prev) => ({ ...prev, [key]: val }));
@@ -170,7 +202,7 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
 
   const filteredKeys = useMemo(() => {
     const activeGroup = COPYWRITING_GROUPS.find((g) => g.id === category);
-    const q = searchTerm.trim().toLowerCase();
+    const q = deferredSearchTerm.trim().toLowerCase();
     return allKeys.filter((k) => {
       if (activeGroup?.match && !activeGroup.match(k)) return false;
       if (onlyModified && !String(draft[k] || "").trim()) return false;
@@ -182,7 +214,7 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
         (keyGroupMap[k] || "").toLowerCase().includes(q)
       );
     });
-  }, [allKeys, category, searchTerm, onlyModified, draft, keyGroupMap]);
+  }, [allKeys, category, deferredSearchTerm, onlyModified, draft, keyGroupMap]);
 
   const customCount = useMemo(
     () => Object.keys(draft).filter((k) => String(draft[k] || "").trim()).length,
@@ -197,6 +229,10 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
     return aKeys.some((k) => cleanDraft[k] !== serverMap[k]);
   }, [draft, serverMap]);
 
+  useEffect(() => {
+    dirtyRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
+
   const handleSave = async () => {
     setSaving(true);
     try {
@@ -207,6 +243,7 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
         { headers: ownerHeaders() }
       );
       const saved = cleanCopywritingMap(res.data?.copywriting || cleaned);
+      cachedPlatformCopywriting = saved;
       setServerMap(saved);
       setDraft(saved);
       toast.success(
@@ -227,6 +264,7 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
         {},
         { headers: ownerHeaders() }
       );
+      cachedPlatformCopywriting = {};
       setServerMap({});
       setDraft({});
       setConfirmReset(false);
@@ -358,7 +396,7 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
             <button
               type="button"
               disabled={loading}
-              onClick={loadCopywriting}
+              onClick={() => loadCopywriting()}
               className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-surface hover:bg-surface2 px-3 text-xs font-semibold text-sub hover:text-ink transition-colors cursor-pointer disabled:opacity-50"
               title="Muat ulang data terbaru"
             >
@@ -551,10 +589,10 @@ export default function PlatformCopywritingPanel({ ownerHeaders }) {
                 <div className="p-3.5 flex flex-wrap items-center justify-center gap-2 bg-surface2/30">
                   <button
                     type="button"
-                    onClick={() => setVisibleLimit((n) => n + 120)}
+                    onClick={() => setVisibleLimit((n) => n + 60)}
                     className="h-8 rounded-lg border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer tabular-nums"
                   >
-                    Tampilkan 120 lagi (
+                    Tampilkan 60 lagi (
                     {(filteredKeys.length - visibleLimit).toLocaleString(
                       "id-ID"
                     )}{" "}

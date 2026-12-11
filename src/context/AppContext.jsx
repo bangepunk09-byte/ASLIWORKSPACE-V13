@@ -127,11 +127,16 @@ export function AppProvider({ children }) {
       const cached = tabCached || localStorage.getItem(roomStorageKey("circle_session_cache", rid));
       if (cached) {
         const parsed = JSON.parse(cached);
-        if (parsed && parsed.user?.user_id) {
-          setAuthUserId(parsed.user.user_id);
-          setDraftActiveUserId(parsed.user.user_id);
-          setAuthToken(parsed.token || null);
-          return parsed;
+        if (parsed && typeof parsed === "object" && parsed.user && typeof parsed.user === "object" && parsed.user.user_id) {
+          const normalized = {
+            ...parsed,
+            workspace: parsed.workspace && typeof parsed.workspace === "object" ? parsed.workspace : {},
+            prefs: parsed.prefs && typeof parsed.prefs === "object" ? parsed.prefs : {},
+          };
+          setAuthUserId(normalized.user.user_id);
+          setDraftActiveUserId(normalized.user.user_id);
+          setAuthToken(normalized.token || null);
+          return normalized;
         }
       }
     } catch {}

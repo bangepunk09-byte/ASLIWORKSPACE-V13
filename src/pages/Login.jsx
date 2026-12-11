@@ -101,9 +101,13 @@ function GoogleLogoIcon({ size = 20 }) {
   );
 }
 
-function Floating({ image, t }) {
-  const src =
-    image && image !== "default_login_bg" ? `/api/public/login-image/${image}` : DEFAULT_LOGIN_IMG;
+function Floating({ image, globalImageUrl, isRoomScoped, t }) {
+  const roomCustomSrc =
+    image && image !== "default_login_bg" ? `/api/public/login-image/${image}` : "";
+  const globalSrc = typeof globalImageUrl === "string" ? globalImageUrl.trim() : "";
+  const src = isRoomScoped
+    ? roomCustomSrc || globalSrc || DEFAULT_LOGIN_IMG
+    : globalSrc || roomCustomSrc || DEFAULT_LOGIN_IMG;
   const heroCards = [
     [MessageCircle, t("auth_hero_card_1", "Pesan & Panggilan")],
     [CheckSquare, t("auth_hero_card_2", "Tugas & Proyek")],
@@ -498,7 +502,7 @@ export default function Login({ roomSlugOverride = null }) {
         liveToken =
           (await Promise.race([
             fbCurrentUser.getIdToken(false).catch(() => ""),
-            new Promise((resolve) => setTimeout(() => resolve(""), 500)),
+            new Promise((resolve) => setTimeout(() => resolve(""), 3500)),
           ])) || "";
       }
       if (!liveToken) {
@@ -522,21 +526,35 @@ export default function Login({ roomSlugOverride = null }) {
         idToken: liveToken,
       });
     } catch (err) {
-      const code = err?.code || "";
+      const hasHttpResponse = Boolean(err?.response);
+      const code = String(err?.code || "");
       const rawMsg = String(err?.message || "").toLowerCase();
-      if (
-        code === "auth/popup-blocked" ||
-        code === "auth/popup-closed-by-user" ||
-        code === "auth/cancelled-popup-request" ||
-        rawMsg.includes("popup")
-      ) {
+      const isPopupBlocked =
+        !hasHttpResponse &&
+        (code === "auth/popup-blocked" ||
+          code === "auth/unauthorized-domain" ||
+          code === "auth/operation-not-supported-in-this-environment");
+      const isPopupCancelled =
+        !hasHttpResponse &&
+        (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request");
+
+      if (isPopupBlocked) {
         setFallbackEmail(acc.email);
         setFallbackPassword("");
         setFallbackError("");
         setFallbackEmailModalOpen(true);
         toast.info(t("auth_info_popup_blocked_pw", "Popup Google dibatasi browser. Silakan masuk menggunakan Email & Password Anda."));
+      } else if (isPopupCancelled) {
+        const cancelMsg = t("auth_info_popup_closed", "Jendela login Google ditutup sebelum selesai. Klik lagi untuk mencoba masuk.");
+        setLoginAlert({ type: "error", message: cancelMsg });
+        toast.info(cancelMsg);
       } else {
-        const message = errMsg(err, t("auth_err_check_rooms", "Gagal memverifikasi akun Google. Silakan coba lagi atau gunakan Email & Password."));
+        const message = errMsg(
+          err,
+          rawMsg.includes("network")
+            ? t("auth_err_network", "Koneksi ke server bermasalah. Periksa jaringan Anda lalu coba lagi.")
+            : t("auth_err_check_rooms", "Gagal memverifikasi akun Google. Silakan coba lagi atau gunakan Email & Password.")
+        );
         setLoginAlert({ type: "error", message });
         toast.error(message);
       }
@@ -566,21 +584,26 @@ export default function Login({ roomSlugOverride = null }) {
         idToken,
       });
     } catch (err) {
-      const code = err?.code || "";
-      const msg = String(err?.message || "").toLowerCase();
-      if (
-        code === "auth/popup-blocked" ||
-        code === "auth/popup-closed-by-user" ||
-        code === "auth/cancelled-popup-request" ||
-        code === "auth/unauthorized-domain" ||
-        msg.includes("403") ||
-        msg.includes("popup") ||
-        msg.includes("blocked")
-      ) {
+      const hasHttpResponse = Boolean(err?.response);
+      const code = String(err?.code || "");
+      const isPopupBlocked =
+        !hasHttpResponse &&
+        (code === "auth/popup-blocked" ||
+          code === "auth/unauthorized-domain" ||
+          code === "auth/operation-not-supported-in-this-environment");
+      const isPopupCancelled =
+        !hasHttpResponse &&
+        (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request");
+
+      if (isPopupBlocked) {
         toast.info(t("auth_info_popup_blocked_pw", "Popup Google dibatasi browser. Silakan masuk menggunakan Email & Password Anda."));
         setFallbackPassword("");
         setFallbackError("");
         setFallbackEmailModalOpen(true);
+      } else if (isPopupCancelled) {
+        const cancelMsg = t("auth_info_popup_closed", "Jendela login Google ditutup sebelum selesai. Klik tombol Login Google untuk mencoba lagi.");
+        setLoginAlert({ type: "error", message: cancelMsg });
+        toast.info(cancelMsg);
       } else {
         const message = errMsg(err, t("auth_err_google_failed", "Autentikasi Google gagal. Silakan coba lagi atau masuk dengan Email & Password."));
         setLoginAlert({ type: "error", message });
@@ -828,7 +851,16 @@ export default function Login({ roomSlugOverride = null }) {
       data-testid="login-page"
     >
       {/* Left Showcase Panel */}
-      <Floating image={brand?.login_image_file_id} t={t} />
+      <Floating
+        image={brand?.login_image_file_id}
+        globalImageUrl={
+          brand?.login_branding?.hero_image_url ||
+          platformNotices?.login_branding?.hero_image_url ||
+          ""
+        }
+        isRoomScoped={Boolean(targetRoomSlug)}
+        t={t}
+      />
 
       {/* Right Auth / Room Picker Panel */}
       <div className="animate-login-card-enter flex w-full flex-col items-center justify-center px-3 py-6 sm:px-8 lg:w-[540px] lg:shrink-0 lg:overflow-y-auto scroll-thin">

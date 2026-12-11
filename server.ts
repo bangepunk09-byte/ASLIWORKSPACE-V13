@@ -122,6 +122,7 @@ import {
   syncWorkspaceIdentityRecord,
   DEFAULT_PLATFORM_LOGIN_LOGO,
   DEFAULT_PLATFORM_FAVICON,
+  DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
   DEFAULT_PLATFORM_LOGIN_BRANDING,
   sanitizePlatformLoginBrandingUrl,
   normalizePlatformLoginBranding,
@@ -495,16 +496,32 @@ async function startServer() {
     .split(',')
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
+  const normalizeHostPort = (rawHost: string) =>
+    String(rawHost || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase()
+      .replace(/:(443|80)$/, '');
+  const appUrlHost = (() => {
+    try {
+      const raw = String(process.env.APP_URL || '').trim();
+      return raw ? normalizeHostPort(new URL(raw).host) : '';
+    } catch {
+      return '';
+    }
+  })();
   app.use((req, res, next) => {
     const reqOrigin = String(req.headers.origin || '').trim();
-    const reqHost = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+    const forwardedHost = normalizeHostPort(String(req.headers['x-forwarded-host'] || ''));
+    const directHost = normalizeHostPort(String(req.headers.host || ''));
     const isAllowedOrigin = (() => {
       if (!reqOrigin) return true;
       try {
         const parsed = new URL(reqOrigin);
-        const host = parsed.host.toLowerCase();
+        const host = normalizeHostPort(parsed.host);
         const hostname = parsed.hostname.toLowerCase();
-        if (reqHost && host === reqHost) return true;
+        if ((forwardedHost && host === forwardedHost) || (directHost && host === directHost)) return true;
+        if (appUrlHost && host === appUrlHost) return true;
         if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
         if (
           /^ais-(?:dev|pre)-[a-z0-9-]+\.run\.app$/i.test(hostname) ||
@@ -1103,6 +1120,8 @@ async function startServer() {
 
   let pgHydrated = false;
   let pgHydrateInFlight: Promise<void> | null = null;
+  let pgHydrateFailedAt = 0;
+  let pgHydrateAttempts = 0;
   let pgSaveChain: Promise<void> = Promise.resolve();
   let pgSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let pgSavePendingOptions: { allowEmptyOverwrite?: boolean } = {};
@@ -1242,6 +1261,10 @@ async function startServer() {
       return;
     }
     if (pgHydrateInFlight) return pgHydrateInFlight;
+    if (pgHydrateFailedAt > 0 && Date.now() - pgHydrateFailedAt < 3000) {
+      return;
+    }
+    pgHydrateAttempts += 1;
     pgHydrateInFlight = (async () => {
       try {
         const loaded = await loadWorkspaceFromPostgres(UPLOADS_DIR);
@@ -1328,8 +1351,16 @@ async function startServer() {
         }
 
         pgHydrated = true;
-      } catch {
-        pgHydrated = true;
+        pgHydrateFailedAt = 0;
+      } catch (err: any) {
+        pgHydrateFailedAt = Date.now();
+        console.warn(
+          `[PostgreSQL] Hydration attempt #${pgHydrateAttempts} failed:`,
+          err?.message || err
+        );
+        if (pgHydrateAttempts >= 5) {
+          pgHydrated = true;
+        }
       } finally {
         pgHydrateInFlight = null;
       }
@@ -4262,7 +4293,9 @@ async function startServer() {
   // and bind AsyncLocalStorage multi-room database context for complete tenant isolation.
   app.use('/api', async (req, res, next) => {
     if (!pgHydrated) {
-      const maxWaitMs = hasLocalDbSnapshot ? 2500 : 8000;
+      // If local DB only contains the initial empty seed (3 default users), wait up to 10s so Cloud SQL users hydrate before auth runs.
+      const hasRichLocalSnapshot = hasLocalDbSnapshot && !isDatabaseInEmptySeedState();
+      const maxWaitMs = hasRichLocalSnapshot ? 2500 : 10000;
       await Promise.race([
         ensurePostgresHydrated(),
         new Promise((resolve) => setTimeout(resolve, maxWaitMs)),
@@ -7439,7 +7472,7 @@ async function startServer() {
       });
     }
 
-    const user = db.users.find((u: any) => u.email?.toLowerCase() === cleanEmail);
+    const user = (db.users || []).find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
 
     if (!user) {
       if (isUserExplicitlyDeleted(undefined, cleanEmail)) {
@@ -7479,6 +7512,11 @@ async function startServer() {
         user.password_updated_at = new Date().toISOString();
         delete user.password;
       }
+    } else {
+      return res.status(401).json({
+        code: "GOOGLE_LOGIN_REQUIRED",
+        detail: "Akun ini terdaftar tanpa password lokal. Silakan masuk langsung menggunakan tombol Login Google dengan email tersebut."
+      });
     }
 
     const canAutoJoinLoginDomain =
@@ -7771,7 +7809,7 @@ async function startServer() {
     const cleanEmail = emailCheck.email;
     const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
     // Keep deleted tombstones intact during lookup so a user removed by Super Admin is NEVER resurrected from browser known_accounts cache and MUST complete onboarding again.
-    let user = db.users.find((u: any) => u.email?.toLowerCase() === cleanEmail);
+    let user = (db.users || []).find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
     if (user && verifiedFirebase?.uid && !user.firebase_uid) {
       user.firebase_uid = verifiedFirebase.uid;
     }
@@ -8102,13 +8140,20 @@ async function startServer() {
       });
     }
 
-    if (resolvedPicture && !user.avatar) {
+    if (invitation && !invitation.used) {
+      invitation.used = true;
+      invitation.status = "accepted";
+      invitation.accepted_at = new Date().toISOString();
+    }
+    const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
+    if (resolvedPicture && hasPlaceholderAvatar) {
       user.avatar = resolvedPicture;
       user.picture = resolvedPicture;
     }
     if (user.status === "active" && user.onboarding_completed !== true) {
       user.onboarding_completed = true;
     }
+    user.last_login_at = new Date().toISOString();
 
     unmarkUserDeleted(user.user_id, cleanEmail);
     setUserOnlineStatus(user.user_id, true);
@@ -18888,45 +18933,66 @@ async function startServer() {
     });
     const visibleBoards = enrichedBoards.filter((b: any) => b.is_accessible);
 
+    const safeBoot = <T>(label: string, fn: () => T, fallback: T): T => {
+      try {
+        return fn();
+      } catch (err: any) {
+        console.warn(`[bootstrap] ${label} failed for user ${uid}:`, err?.message || err);
+        return fallback;
+      }
+    };
+
     let payloadObj: Record<string, any>;
 
     if (stage === "core") {
-      const userNotes = (Array.isArray(db.circle_notes) ? db.circle_notes : [])
-        .filter((n: any) => n && n.user_id === uid)
-        .map(normalizeStickyNote)
-        .sort((a: any, b: any) => {
-          if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-          return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
-        });
+      const userNotes = safeBoot(
+        "notes",
+        () =>
+          (Array.isArray(db.circle_notes) ? db.circle_notes : [])
+            .filter((n: any) => n && n.user_id === uid)
+            .map(normalizeStickyNote)
+            .sort((a: any, b: any) => {
+              if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+              return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
+            }),
+        []
+      );
       const sortedOrgUnits = [...(db.org_units || [])].sort((a: any, b: any) => (a.order ?? 999) - (b.order ?? 999));
-      const coreTopPosts = (db.posts || [])
-        .filter((p: any) => !p.parent_id)
-        .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-        .slice(0, 25)
-        .map((p: any) => hydratePostForUser(p, uid, true));
+      const coreTopPosts = safeBoot(
+        "coreTopPosts",
+        () =>
+          (db.posts || [])
+            .filter((p: any) => p && !p.parent_id)
+            .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+            .slice(0, 25)
+            .map((p: any) => hydratePostForUser(p, uid, true)),
+        []
+      );
       payloadObj = {
         rev,
         stage: "core",
         workspace: db.workspace,
-        prefs: db.prefs?.[uid] || { theme_mode: "light" },
-        users: sanitizeUsersList(db.users, reqUser),
+        prefs: db.prefs?.[uid] && typeof db.prefs[uid] === "object" ? db.prefs[uid] : { theme_mode: "light" },
+        users: safeBoot("users", () => sanitizeUsersList(db.users, reqUser), []),
         labels: db.labels || [],
         notifications: {
           items: myNotifs.slice(0, 25),
           unread: unreadNotifs,
         },
-        conversations: buildConversationsListForUser(reqUser, 0),
-        tasks: mapAccessibleTasks(true),
+        conversations: safeBoot("conversations_core", () => buildConversationsListForUser(reqUser, 0), []),
+        tasks: safeBoot("tasks_core", () => mapAccessibleTasks(true), []),
         boards: visibleBoards,
         org_units: sortedOrgUnits,
-        drive_shortcuts: db.drive_shortcuts,
-        meetings: buildActiveMeetings(3, 40),
+        drive_shortcuts: db.drive_shortcuts || [],
+        meetings: safeBoot("meetings_core", () => buildActiveMeetings(3, 40), []),
         notes: userNotes,
         posts: coreTopPosts,
-        trending: computeTrendingTags(),
-        sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
-        stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
-        can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
+        trending: safeBoot("trending", () => computeTrendingTags(), []),
+        sales_overview: hasSalesFeature
+          ? safeBoot("sales_overview", () => buildSalesOverviewForUser(db, reqUser, sanitizeUser), null)
+          : null,
+        stats_team: safeBoot("stats_team", () => computeTeamStatsForUser(reqUser, { range: "7d" }), null),
+        can_access_archives: safeBoot("can_access_archives", () => getEmployeeArchiveAccess(reqUser).allowed, false),
         platform_notices: {
           announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
           maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
@@ -18936,11 +19002,16 @@ async function startServer() {
         },
       };
     } else {
-      const topPosts = (db.posts || [])
-        .filter((p: any) => !p.parent_id)
-        .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-        .slice(0, 25)
-        .map((p: any) => hydratePostForUser(p, uid, true));
+      const topPosts = safeBoot(
+        "topPosts",
+        () =>
+          (db.posts || [])
+            .filter((p: any) => p && !p.parent_id)
+            .sort((a: any, b: any) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime())
+            .slice(0, 25)
+            .map((p: any) => hydratePostForUser(p, uid, true)),
+        []
+      );
 
       const stickersPayload = {
         recent: db.recent_stickers || [],
@@ -18952,15 +19023,15 @@ async function startServer() {
       const adminPayload = isManagerOrAdmin
         ? {
             admin_stats: {
-              total_employees: db.users.length,
-              active_employees: db.users.filter((u: any) => u.status === "active").length,
-              pending_employees: db.users.filter((u: any) => u.status === "pending").length,
-              departments: Array.isArray(db.workspace.divisions) ? db.workspace.divisions.length : 0,
-              groups: db.conversations.filter((c: any) => c.type === "group").length,
-              active_projects: db.projects.filter((p: any) => p.status === "active").length,
-              open_tasks: db.tasks.filter((t: any) => !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived).length,
-              overdue_tasks: db.tasks.filter(
-                (t: any) => !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline).getTime() < nowMs
+              total_employees: (db.users || []).length,
+              active_employees: (db.users || []).filter((u: any) => u?.status === "active").length,
+              pending_employees: (db.users || []).filter((u: any) => u?.status === "pending").length,
+              departments: Array.isArray(db.workspace?.divisions) ? db.workspace.divisions.length : 0,
+              groups: (db.conversations || []).filter((c: any) => c?.type === "group").length,
+              active_projects: (db.projects || []).filter((p: any) => p?.status === "active").length,
+              open_tasks: (db.tasks || []).filter((t: any) => t && !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived).length,
+              overdue_tasks: (db.tasks || []).filter(
+                (t: any) => t && !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline).getTime() < nowMs
               ).length,
             },
             audit_logs: (db.audit_logs || []).slice(0, 100).map((log: any) => ({
@@ -18982,52 +19053,59 @@ async function startServer() {
             items: myNotifs.slice(0, 60),
             unread: unreadNotifs,
           },
-          conversations: buildConversationsListForUser(reqUser, 30),
-          tasks: mapAccessibleTasks(false),
+          conversations: safeBoot("conversations_secondary", () => buildConversationsListForUser(reqUser, 30), []),
+          tasks: safeBoot("tasks_secondary", () => mapAccessibleTasks(false), []),
           all_boards: isSuper ? enrichedBoards : undefined,
           stickers: stickersPayload,
           posts: topPosts,
-          trending: computeTrendingTags(),
-          groups: buildGroupsBrowseList(reqUser),
-          meetings: buildActiveMeetings(14, 120),
-          projects: buildProjectsListForUser(reqUser),
+          trending: safeBoot("trending", () => computeTrendingTags(), []),
+          groups: safeBoot("groups", () => buildGroupsBrowseList(reqUser), []),
+          meetings: safeBoot("meetings_secondary", () => buildActiveMeetings(14, 120), []),
+          projects: safeBoot("projects", () => buildProjectsListForUser(reqUser), []),
           ...adminPayload,
         };
       } else {
-        const userNotes = (Array.isArray(db.circle_notes) ? db.circle_notes : [])
-          .filter((n: any) => n && n.user_id === uid)
-          .map(normalizeStickyNote)
-          .sort((a: any, b: any) => {
-            if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-            return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
-          });
+        const userNotes = safeBoot(
+          "notes",
+          () =>
+            (Array.isArray(db.circle_notes) ? db.circle_notes : [])
+              .filter((n: any) => n && n.user_id === uid)
+              .map(normalizeStickyNote)
+              .sort((a: any, b: any) => {
+                if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+                return String(b.updated_at || b.created_at || "").localeCompare(String(a.updated_at || a.created_at || ""));
+              }),
+          []
+        );
         const sortedOrgUnits = [...(db.org_units || [])].sort((a: any, b: any) => (a.order ?? 999) - (b.order ?? 999));
         payloadObj = {
           rev,
           workspace: db.workspace,
-          prefs: db.prefs?.[uid] || { theme_mode: "light" },
-          users: sanitizeUsersList(db.users, reqUser),
+          prefs: db.prefs?.[uid] && typeof db.prefs[uid] === "object" ? db.prefs[uid] : { theme_mode: "light" },
+          users: safeBoot("users", () => sanitizeUsersList(db.users, reqUser), []),
           labels: db.labels || [],
           notifications: {
             items: myNotifs.slice(0, 60),
             unread: unreadNotifs,
           },
-          conversations: buildConversationsListForUser(reqUser, 30),
-          tasks: mapAccessibleTasks(false),
+          conversations: safeBoot("conversations_full", () => buildConversationsListForUser(reqUser, 30), []),
+          tasks: safeBoot("tasks_full", () => mapAccessibleTasks(false), []),
           boards: visibleBoards,
           all_boards: isSuper ? enrichedBoards : undefined,
           org_units: sortedOrgUnits,
           stickers: stickersPayload,
-          drive_shortcuts: db.drive_shortcuts,
+          drive_shortcuts: db.drive_shortcuts || [],
           posts: topPosts,
-          trending: computeTrendingTags(),
-          groups: buildGroupsBrowseList(reqUser),
-          meetings: buildActiveMeetings(14, 120),
+          trending: safeBoot("trending", () => computeTrendingTags(), []),
+          groups: safeBoot("groups", () => buildGroupsBrowseList(reqUser), []),
+          meetings: safeBoot("meetings_full", () => buildActiveMeetings(14, 120), []),
           notes: userNotes,
-          projects: buildProjectsListForUser(reqUser),
-          sales_overview: hasSalesFeature ? buildSalesOverviewForUser(db, reqUser, sanitizeUser) : null,
-          stats_team: computeTeamStatsForUser(reqUser, { range: "7d" }),
-          can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
+          projects: safeBoot("projects", () => buildProjectsListForUser(reqUser), []),
+          sales_overview: hasSalesFeature
+            ? safeBoot("sales_overview", () => buildSalesOverviewForUser(db, reqUser, sanitizeUser), null)
+            : null,
+          stats_team: safeBoot("stats_team", () => computeTeamStatsForUser(reqUser, { range: "7d" }), null),
+          can_access_archives: safeBoot("can_access_archives", () => getEmployeeArchiveAccess(reqUser).allowed, false),
           platform_notices: {
             announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
             maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
@@ -24164,6 +24242,11 @@ async function startServer() {
     syncUserOrgAndDepartment,
     normalizeEmployeeOrgLevel,
     computeProfileCompletion,
+    getActiveRoomSlug: () => roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG,
+    findAccountExistingRoom: (email: string, excludeSlug?: string) => saas.findAccountExistingRoom(email, excludeSlug),
+    checkRoomMemberQuota: (slug: string) => saas.checkRoomMemberQuota(slug),
+    unmarkUserDeleted,
+    autoApprovePendingAccessRequestsForEmail,
   });
 
   salesPipelineDepsRef = {
@@ -26331,12 +26414,16 @@ async function startServer() {
             boundRoom.slug === DEFAULT_ROOM_SLUG &&
             ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
 
+          const isHrPreRegistered = Boolean(
+            user &&
+              !wasExplicitlyDeleted &&
+              (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
+          );
           const hasExistingProfileData = Boolean(
             user &&
               !wasExplicitlyDeleted &&
               String(user.name || "").trim() &&
-              (String(user.department || "").trim() || roomDivisions.length === 0 || isRoomOwner || user.role === "super_admin") &&
-              user.onboarding_completed !== false &&
+              (isHrPreRegistered || user.onboarding_completed !== false) &&
               user.status === "active"
           );
           const isAutoApproveEligible = Boolean(
@@ -26354,6 +26441,10 @@ async function startServer() {
 
           if (hasExistingProfileData && user) {
             let userMutated = false;
+            if (verifiedFirebase?.uid && !user.firebase_uid) {
+              user.firebase_uid = verifiedFirebase.uid;
+              userMutated = true;
+            }
             if (isDefaultSuperAdmin && user.role !== "super_admin") {
               user.role = "super_admin";
               userMutated = true;
@@ -26362,15 +26453,31 @@ async function startServer() {
               user.auth_provider = "google";
               userMutated = true;
             }
+            if (user.onboarding_completed !== true) {
+              user.onboarding_completed = true;
+              userMutated = true;
+            }
+            if (isHrPreRegistered && user.personal_setup_pending !== false) {
+              user.personal_setup_pending = false;
+              userMutated = true;
+            }
+            if (invitation && !invitation.used) {
+              invitation.used = true;
+              invitation.status = "accepted";
+              invitation.accepted_at = new Date().toISOString();
+              userMutated = true;
+            }
             const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
             if (cleanPic && hasPlaceholderAvatar && user.avatar !== cleanPic) {
               user.avatar = cleanPic;
               user.picture = cleanPic;
               userMutated = true;
             }
+            user.last_login_at = new Date().toISOString();
             const onlineChanged = setUserOnlineStatus(user.user_id, true);
             const token = issueUserSession(req, res, user);
             if (userMutated) {
+              syncUserDivisionAndGroupMembership(user);
               saveDbToFile(false);
             } else if (onlineChanged) {
               saas.scheduleSaveRoomDb(boundRoom.slug, false);
@@ -26634,12 +26741,16 @@ async function startServer() {
         ? roomDb.workspace.divisions
         : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
 
+      const isHrPreRegistered = Boolean(
+        user &&
+          !wasExplicitlyDeleted &&
+          (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
+      );
       const hasExistingProfileData = Boolean(
         user &&
           !wasExplicitlyDeleted &&
           String(user.name || "").trim() &&
-          (String(user.department || "").trim() || roomDivisions.length === 0 || isRoomOwner || user.role === "super_admin") &&
-          user.onboarding_completed !== false &&
+          (isHrPreRegistered || user.onboarding_completed !== false) &&
           user.status === "active"
       );
       const existingActiveMember = hasExistingProfileData;
@@ -26795,14 +26906,25 @@ async function startServer() {
           user.picture = resolvedPic;
           userMutated = true;
         }
+        if (verifiedFirebase?.uid && !user.firebase_uid) {
+          user.firebase_uid = verifiedFirebase.uid;
+          userMutated = true;
+        }
+        if (isHrPreRegistered && user.personal_setup_pending !== false) {
+          user.personal_setup_pending = false;
+          userMutated = true;
+        }
         if (user.onboarding_completed !== true) {
           user.onboarding_completed = true;
           userMutated = true;
         }
+        user.last_login_at = nowIso;
       }
 
       if (invitation && !invitation.used) {
         invitation.used = true;
+        invitation.status = "accepted";
+        invitation.accepted_at = nowIso;
         userMutated = true;
       }
       if (wasExplicitlyDeleted) {
@@ -26995,12 +27117,21 @@ async function startServer() {
         ? roomDb.workspace.divisions
         : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
 
+      const isHrPreRegistered = Boolean(
+        user &&
+          !wasExplicitlyDeleted &&
+          (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
+      );
       const hasExistingProfileData = Boolean(
         user &&
           !wasExplicitlyDeleted &&
           String(user.name || "").trim() &&
-          (String(user.department || "").trim() || roomDivisions.length === 0 || isRoomOwner || user.role === "super_admin") &&
-          user.onboarding_completed !== false &&
+          (isHrPreRegistered ||
+            String(user.department || "").trim() ||
+            roomDivisions.length === 0 ||
+            isRoomOwner ||
+            user.role === "super_admin") &&
+          (isHrPreRegistered || user.onboarding_completed !== false) &&
           user.status === "active"
       );
       const existingActiveMember = hasExistingProfileData;
@@ -27135,12 +27266,28 @@ async function startServer() {
           }
           if (cleanNote) user.bio = cleanNote;
         }
+        if (verifiedFirebase?.uid && !user.firebase_uid) {
+          user.firebase_uid = verifiedFirebase.uid;
+        }
+        if (isHrPreRegistered) {
+          user.personal_setup_pending = false;
+        }
         if (isDefaultSuperAdmin) user.role = "super_admin";
         user.status = isAutoApproveEligible ? "active" : "pending";
         user.onboarding_completed = true;
+        user.last_login_at = nowIso;
+        const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
+        if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
+          user.avatar = googlePic;
+          user.picture = googlePic;
+        }
       }
 
-      if (invitation) invitation.used = true;
+      if (invitation && !invitation.used) {
+        invitation.used = true;
+        invitation.status = "accepted";
+        invitation.accepted_at = nowIso;
+      }
       unmarkUserDeleted(user.user_id, cleanEmail);
       syncUserDivisionAndGroupMembership(user);
 
@@ -28008,6 +28155,8 @@ async function startServer() {
       storage_mb_override,
       expires_at,
       modules,
+      sidebar_order,
+      notification_sound_config,
       maintenance_mode,
       maintenance_message,
     } = req.body || {};
@@ -28162,6 +28311,41 @@ async function startServer() {
       if (typeof modules.asli_assistant_enabled === "boolean") {
         roomDb.workspace.asli_assistant_enabled = modules.asli_assistant_enabled;
         changes.push(`asli_assistant=${modules.asli_assistant_enabled}`);
+      }
+    }
+    if (sidebar_order !== undefined) {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      if (sidebar_order === null) {
+        roomDb.workspace.sidebar_order = [];
+        changes.push("sidebar_order=default");
+      } else if (Array.isArray(sidebar_order)) {
+        roomDb.workspace.sidebar_order = Array.from(
+          new Set(sidebar_order.map((x: any) => String(x || "").trim()).filter(Boolean))
+        ).slice(0, 30);
+        changes.push("sidebar_order");
+      }
+    }
+    if (notification_sound_config !== undefined) {
+      if (!roomDb.workspace || typeof roomDb.workspace !== "object") roomDb.workspace = {};
+      if (notification_sound_config === null) {
+        delete roomDb.workspace.notification_sound_config;
+        changes.push("notification_sound_config=default");
+      } else if (typeof notification_sound_config === "object") {
+        const prevSound =
+          roomDb.workspace.notification_sound_config && typeof roomDb.workspace.notification_sound_config === "object"
+            ? roomDb.workspace.notification_sound_config
+            : {};
+        roomDb.workspace.notification_sound_config = {
+          ...prevSound,
+          message_preset: String(notification_sound_config.message_preset || prevSound.message_preset || "bbm").slice(0, 40),
+          notif_preset: String(notification_sound_config.notif_preset || prevSound.notif_preset || "chime").slice(0, 40),
+          volume: Math.max(0.1, Math.min(1, Number(notification_sound_config.volume ?? prevSound.volume ?? 0.85) || 0.85)),
+          message_custom_file_id: notification_sound_config.message_custom_file_id ?? prevSound.message_custom_file_id ?? null,
+          message_custom_name: notification_sound_config.message_custom_name ?? prevSound.message_custom_name ?? null,
+          notif_custom_file_id: notification_sound_config.notif_custom_file_id ?? prevSound.notif_custom_file_id ?? null,
+          notif_custom_name: notification_sound_config.notif_custom_name ?? prevSound.notif_custom_name ?? null,
+        };
+        changes.push("notification_sound_config");
       }
     }
     if (typeof maintenance_mode === "boolean") {
@@ -28837,7 +29021,7 @@ async function startServer() {
 
   app.get("/api/platform-branding/file/:id", async (req, res) => {
     const rawId = String(req.params.id || "").trim();
-    if (!/^(loginlogo|favicon)_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
+    if (!/^(loginlogo|favicon|loginhero)_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
       return res.status(404).json({ detail: "Asset branding tidak ditemukan." });
     }
     try {
@@ -28863,7 +29047,13 @@ async function startServer() {
     if (!req.file || !req.file.buffer) {
       return res.status(400).json({ detail: "Pilih file gambar (PNG, JPG, WebP, AVIF, GIF, atau ICO)." });
     }
-    const slot = String(req.query?.slot || req.body?.slot || "logo").toLowerCase() === "favicon" ? "favicon" : "loginlogo";
+    const rawSlot = String(req.query?.slot || req.body?.slot || "logo").toLowerCase();
+    const slot =
+      rawSlot === "favicon"
+        ? "favicon"
+        : rawSlot === "hero_image" || rawSlot === "loginhero"
+        ? "loginhero"
+        : "loginlogo";
     const mime = String(req.file.mimetype || "").toLowerCase();
     const ext = ALLOWED_BRANDING_IMAGE_MIME[mime];
     if (!ext) {
@@ -28903,10 +29093,21 @@ async function startServer() {
 
     saas.recordAudit({
       actor_email: owner.email,
-      action: slot === "favicon" ? "UPLOAD_PLATFORM_FAVICON" : "UPLOAD_LOGIN_LOGO",
+      action:
+        slot === "favicon"
+          ? "UPLOAD_PLATFORM_FAVICON"
+          : slot === "loginhero"
+          ? "UPLOAD_LOGIN_HERO_IMAGE"
+          : "UPLOAD_LOGIN_LOGO",
       category: "system",
       target: fileId,
-      detail: `Mengunggah ${slot === "favicon" ? "icon browser platform (favicon)" : "logo header halaman login"} (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
+      detail: `Mengunggah ${
+        slot === "favicon"
+          ? "icon browser platform (favicon)"
+          : slot === "loginhero"
+          ? "gambar latar utama halaman login"
+          : "logo header halaman login"
+      } (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
     });
     saas.savePlatformState();
 
@@ -28931,6 +29132,8 @@ async function startServer() {
 
     const rawLogoUrl = req.body?.logo_url !== undefined ? req.body.logo_url : saas.loginBranding.logo_url;
     const rawFaviconUrl = req.body?.favicon_url !== undefined ? req.body.favicon_url : saas.loginBranding.favicon_url;
+    const rawHeroImageUrl =
+      req.body?.hero_image_url !== undefined ? req.body.hero_image_url : saas.loginBranding.hero_image_url;
     const safeLogoUrl = sanitizePlatformLoginBrandingUrl(rawLogoUrl, DEFAULT_PLATFORM_LOGIN_LOGO);
     if (!safeLogoUrl) {
       return res.status(400).json({ detail: "URL logo halaman login tidak valid." });
@@ -28938,6 +29141,10 @@ async function startServer() {
     const safeFaviconUrl = sanitizePlatformLoginBrandingUrl(rawFaviconUrl, DEFAULT_PLATFORM_FAVICON);
     if (!safeFaviconUrl) {
       return res.status(400).json({ detail: "URL icon browser (favicon) tidak valid." });
+    }
+    const safeHeroImageUrl = sanitizePlatformLoginBrandingUrl(rawHeroImageUrl, DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
+    if (!safeHeroImageUrl) {
+      return res.status(400).json({ detail: "URL gambar halaman login tidak valid." });
     }
 
     const heading =
@@ -28964,6 +29171,7 @@ async function startServer() {
     saas.loginBranding = normalizePlatformLoginBranding({
       logo_url: safeLogoUrl,
       favicon_url: safeFaviconUrl,
+      hero_image_url: safeHeroImageUrl,
       heading,
       subtitle,
       footer_note: footerNote,
@@ -28976,7 +29184,7 @@ async function startServer() {
       action: "UPDATE_PLATFORM_LOGIN_BRANDING",
       category: "system",
       target: "global_login_branding",
-      detail: `Memperbarui branding halaman login & icon browser (Heading: "${saas.loginBranding.heading}", Logo: ${saas.loginBranding.logo_url}, Favicon: ${saas.loginBranding.favicon_url}).`,
+      detail: `Memperbarui branding halaman login & icon browser (Heading: "${saas.loginBranding.heading}", Logo: ${saas.loginBranding.logo_url}, Hero: ${saas.loginBranding.hero_image_url}, Favicon: ${saas.loginBranding.favicon_url}).`,
     });
     saas.savePlatformState();
     bootstrapResponseCache.clear();

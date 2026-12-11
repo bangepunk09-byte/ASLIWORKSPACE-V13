@@ -23,6 +23,7 @@ import {
   formatNullablePercent,
   getSafeExternalHref,
 } from "./marketingUtils";
+import { requestImageCrop } from "../../components/GlobalImageCropper";
 
 export function AddSocialAccountModal({ onClose, onSaved }) {
   const [linkInput, setLinkInput] = useState("");
@@ -544,10 +545,12 @@ export function InsightImportModal({ account, onClose, onApplied }) {
         <div
           onClick={() => !extracting && fileInputRef.current?.click()}
           onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
+          onDrop={async (e) => {
             e.preventDefault();
             const f = e.dataTransfer.files?.[0];
-            if (f) processFile(f);
+            if (!f) return;
+            const processed = await requestImageCrop([f]);
+            if (processed?.[0]) processFile(processed[0]);
           }}
           className="rounded-xl border border-dashed border-border hover:border-brand bg-surface2/40 p-4 text-center cursor-pointer transition-colors"
         >

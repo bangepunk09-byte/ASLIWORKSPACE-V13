@@ -709,7 +709,7 @@ export default function HRHub() {
               onClick={() => navigate(withRoom("/settings?tab=features"))}
               className="btn-ghost h-10 border px-5 text-xs font-bold"
             >
-              {t("common_manage_modules_settings", "Kelola Modul di Pengaturan")}
+              {t("hr_manage_module_btn", "Kelola Modul di Pengaturan")}
             </button>
           )}
         </div>

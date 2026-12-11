@@ -15,6 +15,8 @@ import {
   Users,
   User,
   Search,
+  CalendarCheck,
+  ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
@@ -143,7 +145,7 @@ export default function CandidateMomDrawer({
   onOpenOffering,
   onOpenConvert,
 }) {
-  const { me, users = [], t } = useApp();
+  const { me, users = [], currentRoomSlug, reloadTasks, t } = useApp();
   const navigate = useNavigate();
   const isEdit = Boolean(candidate?.id);
   const [saving, setSaving] = useState(false);
@@ -161,6 +163,12 @@ export default function CandidateMomDrawer({
 
   const [form, setForm] = useState(() => baselineForm);
 
+  // Onboarding Task Scheduler modal state
+  const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [onboardingDate, setOnboardingDate] = useState("");
+  const [onboardingPicId, setOnboardingPicId] = useState("");
+  const [creatingOnboarding, setCreatingOnboarding] = useState(false);
+
   // Share MOM to Group / Personal modal state
   const [shareMomOpen, setShareMomOpen] = useState(false);
   const [shareTargetType, setShareTargetType] = useState("group"); // 'group' | 'personal'
@@ -170,6 +178,43 @@ export default function CandidateMomDrawer({
   const [shareSearch, setShareSearch] = useState("");
   const [shareExtraNote, setShareExtraNote] = useState("");
   const [sendingMom, setSendingMom] = useState(false);
+
+  const hrPicOptions = useMemo(() => {
+    const active = (Array.isArray(users) ? users : []).filter(
+      (u) =>
+        u &&
+        u.user_id &&
+        !u.is_bot &&
+        u.role !== "assistant" &&
+        u.user_id !== "user_circle_assistant" &&
+        u.status === "active"
+    );
+    const isHrMember = (u) =>
+      u.role === "hr" ||
+      u.can_access_hr === true ||
+      /hr|human\s*resource/i.test(String(u.department || u.job_title || ""));
+    return [...active].sort((a, b) => {
+      const ah = isHrMember(a) ? 0 : 1;
+      const bh = isHrMember(b) ? 0 : 1;
+      if (ah !== bh) return ah - bh;
+      return String(a.name || "").localeCompare(String(b.name || ""), "id", { sensitivity: "base" });
+    });
+  }, [users]);
+
+  const defaultHrPicId = useMemo(() => {
+    if (candidate?.onboarding_pic_id && hrPicOptions.some((u) => u.user_id === candidate.onboarding_pic_id)) {
+      return candidate.onboarding_pic_id;
+    }
+    if (me?.user_id && hrPicOptions.some((u) => u.user_id === me.user_id)) {
+      return me.user_id;
+    }
+    return hrPicOptions[0]?.user_id || me?.user_id || "";
+  }, [candidate?.onboarding_pic_id, hrPicOptions, me?.user_id]);
+
+  const withRoom = (path) => {
+    const slug = currentRoomSlug || "asli-workspace";
+    return `/w/${slug}${path.startsWith("/") ? path : `/${path}`}`;
+  };
 
   const personalUsers = useMemo(
     () =>
@@ -257,6 +302,28 @@ export default function CandidateMomDrawer({
     }
   };
 
+  const buildCandidatePayload = () => ({
+    name: form.name.trim(),
+    email: form.email.trim().toLowerCase(),
+    phone: form.phone.trim(),
+    position: form.position.trim(),
+    department: form.department || divisions[0] || "",
+    stage: form.stage,
+    source: form.source.trim(),
+    location: form.location.trim(),
+    experience_years: Number(form.experience_years) || 0,
+    notice_period: form.notice_period.trim(),
+    skills: form.skillsText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    previous_salary: Number(form.previous_salary) || 0,
+    expected_salary: Number(form.expected_salary) || 0,
+    cv_attachment: form.cv_attachment || null,
+    scores: form.scores,
+    mom: form.mom,
+  });
+
   const handleSave = async (e) => {
     if (e) e.preventDefault();
     if (!form.name.trim()) return toast.error(t("hr_cand_name_req", "Nama kandidat wajib diisi."));
@@ -264,27 +331,7 @@ export default function CandidateMomDrawer({
 
     setSaving(true);
     try {
-      const payload = {
-        name: form.name.trim(),
-        email: form.email.trim().toLowerCase(),
-        phone: form.phone.trim(),
-        position: form.position.trim(),
-        department: form.department || divisions[0] || "",
-        stage: form.stage,
-        source: form.source.trim(),
-        location: form.location.trim(),
-        experience_years: Number(form.experience_years) || 0,
-        notice_period: form.notice_period.trim(),
-        skills: form.skillsText
-          .split(",")
-          .map((s) => s.trim())
-          .filter(Boolean),
-        previous_salary: Number(form.previous_salary) || 0,
-        expected_salary: Number(form.expected_salary) || 0,
-        cv_attachment: form.cv_attachment || null,
-        scores: form.scores,
-        mom: form.mom,
-      };
+      const payload = buildCandidatePayload();
       if (isEdit) {
         await api.patch(`/hr/candidates/${candidate.id}`, payload);
         toast.success(t("hr_cand_saved_toast", "Profil kandidat & MOM interview berhasil disimpan."));
@@ -299,6 +346,64 @@ export default function CandidateMomDrawer({
       toast.error(errMsg(err, t("hr_cand_save_err", "Gagal menyimpan data kandidat.")));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleOpenOnboardingDialog = () => {
+    if (!form.name.trim()) return toast.error(t("hr_cand_name_req", "Nama kandidat wajib diisi."));
+    if (!form.position.trim()) return toast.error(t("hr_cand_pos_req", "Posisi yang dilamar wajib diisi."));
+    setOnboardingDate(candidate?.onboarding_date || "");
+    setOnboardingPicId(defaultHrPicId);
+    setOnboardingOpen(true);
+  };
+
+  const handleConfirmOnboardingTask = async (e) => {
+    e.preventDefault();
+    if (!onboardingDate) {
+      return toast.error(t("hr_cand_onboarding_date_req", "Pilih tanggal onboarding terlebih dahulu."));
+    }
+    setCreatingOnboarding(true);
+    try {
+      const payload = buildCandidatePayload();
+      let targetCandId = candidate?.id || "";
+      if (isEdit && targetCandId) {
+        await api.patch(`/hr/candidates/${targetCandId}`, payload);
+      } else {
+        const createdRes = await api.post("/hr/candidates", payload);
+        targetCandId = createdRes?.data?.id || "";
+      }
+      if (!targetCandId) throw new Error("Gagal menyimpan data kandidat.");
+
+      const { data } = await api.post(`/hr/candidates/${targetCandId}/onboarding-task`, {
+        onboarding_date: onboardingDate,
+        pic_hr_id: onboardingPicId || defaultHrPicId,
+      });
+
+      clearMomDraft();
+      onSaved?.();
+      reloadTasks?.().catch?.(() => {});
+      setOnboardingOpen(false);
+      onOpenChange(false);
+
+      const createdTask = data?.task;
+      const taskCode = createdTask?.number_str || createdTask?.key || "";
+      toast.success(
+        data?.updated
+          ? `${t("hr_cand_onboarding_updated_toast", "Jadwal tugas onboarding diperbarui")} (${taskCode})`
+          : `${t("hr_cand_onboarding_created_toast", "Card tugas onboarding otomatis dibuat")} (${taskCode})`,
+        createdTask?.id
+          ? {
+              action: {
+                label: t("hr_cand_open_task_btn", "Buka Tugas"),
+                onClick: () => navigate(withRoom(`/tasks?task=${createdTask.id}`)),
+              },
+            }
+          : undefined
+      );
+    } catch (err) {
+      toast.error(errMsg(err, t("hr_cand_onboarding_err", "Gagal membuat tugas onboarding.")));
+    } finally {
+      setCreatingOnboarding(false);
     }
   };
 
@@ -769,7 +874,7 @@ export default function CandidateMomDrawer({
             </section>
           </div>
 
-          <div className="border-t border-border bg-surface px-6 py-3.5 flex items-center justify-end gap-2 shrink-0">
+          <div className="border-t border-border bg-surface px-6 py-3.5 flex flex-wrap items-center justify-end gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onOpenChange(false)}
@@ -779,16 +884,153 @@ export default function CandidateMomDrawer({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || creatingOnboarding}
               className="btn-accent inline-flex h-10 items-center gap-1.5 px-5 text-xs font-bold whitespace-nowrap"
               data-testid="cand-save-btn"
             >
               {saving && <Loader2 size={14} className="animate-spin" />}
               <span>{isEdit ? t("hr_cand_save_edit_btn", "Simpan Perubahan MOM") : t("hr_cand_save_add_btn", "Simpan Kandidat & MOM")}</span>
             </button>
+            <button
+              type="button"
+              disabled={saving || creatingOnboarding}
+              onClick={handleOpenOnboardingDialog}
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-emerald-600/30 bg-emerald-600 px-4 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 transition-colors disabled:opacity-50 cursor-pointer whitespace-nowrap"
+              data-testid="cand-onboarding-btn"
+            >
+              <CalendarCheck size={14} />
+              <span>{t("hr_cand_onboarding_btn", "Onboarding")}</span>
+            </button>
           </div>
         </form>
       </SheetContent>
+
+      {/* Standardized Onboarding Date Picker & Task Generator Dialog */}
+      <Dialog open={onboardingOpen} onOpenChange={(v) => !creatingOnboarding && setOnboardingOpen(v)}>
+        <DialogContent
+          className="max-w-md p-0 bg-surface rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden"
+          data-testid="cand-onboarding-dialog"
+        >
+          <DialogHeader className="px-5 pt-5 pb-3 border-b text-left pr-10">
+            <DialogTitle className="text-base font-extrabold text-ink flex items-center gap-2">
+              <CalendarCheck size={17} className="text-emerald-600 shrink-0" />
+              <span>{t("hr_cand_onboarding_modal_title", "Jadwalkan Onboarding Kandidat")}</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-sub">
+              {t(
+                "hr_cand_onboarding_modal_desc",
+                "Pilih tanggal onboarding untuk otomatis membuat card tugas bagi PIC HR lengkap dengan checkpoint persiapan."
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleConfirmOnboardingTask} className="p-5 space-y-4">
+            <div className="rounded-xl border border-border bg-surface2/60 p-3 text-xs space-y-1">
+              <p className="font-bold text-ink truncate">{form.name.trim() || candidate?.name}</p>
+              <p className="text-[11px] text-sub truncate">
+                {form.position.trim() || candidate?.position || "-"}
+                {form.department ? ` · Divisi ${form.department}` : ""}
+              </p>
+            </div>
+
+            {candidate?.onboarding_task_id && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 dark:border-emerald-900/60 dark:bg-emerald-950/30 px-3 py-2 text-xs">
+                <span className="font-semibold text-emerald-800 dark:text-emerald-300 truncate">
+                  {t("hr_cand_onboarding_existing", "Tugas onboarding sudah dibuat")}
+                  {candidate.onboarding_task_key ? ` (${candidate.onboarding_task_key})` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnboardingOpen(false);
+                    onOpenChange(false);
+                    navigate(withRoom(`/tasks?task=${candidate.onboarding_task_id}`));
+                  }}
+                  className="inline-flex items-center gap-1 font-bold text-emerald-700 dark:text-emerald-300 hover:underline shrink-0 cursor-pointer"
+                >
+                  <span>{t("hr_cand_open_task_btn", "Buka Tugas")}</span>
+                  <ExternalLink size={12} />
+                </button>
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-ink">
+                {t("hr_cand_onboarding_date_lbl", "Tanggal Onboarding")} <span className="text-rose-500">*</span>
+              </label>
+              <DatePicker
+                value={onboardingDate}
+                onChange={(val) => setOnboardingDate(val)}
+                placeholder={t("hr_cand_onboarding_date_ph", "Pilih tanggal onboarding")}
+                showQuickPresets={true}
+                className={inp}
+                data-testid="cand-onboarding-date-picker"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-bold text-ink">
+                {t("hr_cand_onboarding_pic_lbl", "PIC HR Penanggung Jawab")}
+              </label>
+              <AppSelect
+                value={onboardingPicId}
+                onChange={(e) => setOnboardingPicId(e.target.value)}
+                className={inp}
+                data-testid="cand-onboarding-pic-select"
+              >
+                {hrPicOptions.map((u) => (
+                  <option key={u.user_id} value={u.user_id}>
+                    {u.name}
+                    {u.department ? ` (${u.department})` : ""}
+                  </option>
+                ))}
+              </AppSelect>
+            </div>
+
+            <div className="rounded-xl border border-border bg-surface2/40 p-3 space-y-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-sub">
+                {t("hr_cand_onboarding_cp_title", "Checkpoint Tugas Otomatis")}
+              </p>
+              <ul className="space-y-1.5 text-xs text-ink">
+                {["Onboarding", "Email Kantor", "Akses Gedung"].map((cp, idx) => (
+                  <li key={cp} className="flex items-center gap-2 font-medium">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand/10 text-[10px] font-bold text-brand tabular-nums">
+                      {idx + 1}
+                    </span>
+                    <span>{cp}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <DialogFooter className="flex gap-2 justify-end pt-1">
+              <button
+                type="button"
+                disabled={creatingOnboarding}
+                onClick={() => setOnboardingOpen(false)}
+                className="h-9 rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub hover:text-ink cursor-pointer"
+              >
+                {t("common_cancel", "Batal")}
+              </button>
+              <button
+                type="submit"
+                disabled={creatingOnboarding || !onboardingDate}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 text-xs font-bold text-white disabled:opacity-50 cursor-pointer"
+                data-testid="confirm-cand-onboarding-btn"
+              >
+                {creatingOnboarding ? <Loader2 size={13} className="animate-spin" /> : <CalendarCheck size={13} />}
+                <span>
+                  {creatingOnboarding
+                    ? t("hr_cand_onboarding_saving", "Membuat Tugas...")
+                    : candidate?.onboarding_task_id
+                    ? t("hr_cand_onboarding_update_btn", "Perbarui Jadwal Onboarding")
+                    : t("hr_cand_onboarding_submit_btn", "Buat Tugas Onboarding")}
+                </span>
+              </button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={shareMomOpen} onOpenChange={setShareMomOpen}>
         <DialogContent className="max-w-md p-0 bg-surface rounded-2xl sm:rounded-3xl border border-slate-200 dark:border-slate-800 overflow-hidden">

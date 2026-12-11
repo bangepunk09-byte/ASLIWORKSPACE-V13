@@ -1504,6 +1504,15 @@ export default function SalesPipeline() {
             >
               {t("common_back_to_dashboard", "Kembali ke Dashboard")}
             </button>
+            {moduleDisabled && me?.role === "super_admin" && (
+              <button
+                type="button"
+                onClick={() => navigate(`${roomPrefix}/settings?tab=features`)}
+                className="btn-ghost h-10 border px-5 text-xs font-bold"
+              >
+                {t("sales_manage_module_btn", "Kelola Modul di Pengaturan")}
+              </button>
+            )}
             {!moduleDisabled && (
               <button
                 type="button"
@@ -1511,15 +1520,6 @@ export default function SalesPipeline() {
                 className="btn-ghost h-10 border px-5 text-xs font-bold"
               >
                 {t("sales_btn_open_tasks_menu", "Buka Menu Tugas")}
-              </button>
-            )}
-            {moduleDisabled && me?.role === "super_admin" && (
-              <button
-                type="button"
-                onClick={() => navigate(`${roomPrefix}/settings?tab=features`)}
-                className="btn-ghost h-10 border px-5 text-xs font-bold"
-              >
-                {t("sales_btn_manage_module", "Kelola Modul di Pengaturan")}
               </button>
             )}
           </div>
@@ -1905,7 +1905,10 @@ export default function SalesPipeline() {
               }
 
               const waHref = buildSalesWhatsAppUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
-              const mailHref = buildSalesMailtoUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t);
+              const mailHref = buildSalesMailtoUrl(d, me?.name || t("sales_team_default_sender", "Tim ASLI RI"), t, {
+                currentUserEmail: me?.email || "",
+                currentUserId: me?.user_id || "",
+              });
 
               return (
                 <div
@@ -1954,6 +1957,8 @@ export default function SalesPipeline() {
                         </a>
                         <a
                           href={mailHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
                           title={t("sales_tooltip_send_email", "Kirim email follow-up ke Klien")}
                           className="rounded-md p-1 text-sky-600 transition hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-sky-950/60"
                         >

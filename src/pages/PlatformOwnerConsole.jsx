@@ -1,4 +1,4 @@
-import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { id as localeId } from "date-fns/locale";
@@ -6,7 +6,9 @@ import {
   Activity,
   AlertTriangle,
   ArchiveRestore,
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   CheckCircle2,
   Copy,
@@ -24,6 +26,7 @@ import {
   Megaphone,
   Package,
   Pencil,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -41,6 +44,7 @@ import {
   UserPlus,
   UserX,
   Users,
+  Volume2,
   Wallet,
   Wifi,
   Wrench,
@@ -63,6 +67,8 @@ import { api, errMsg } from "../lib/api";
 import { googleBasicSignIn, waitForFirebaseCurrentUser } from "../lib/auth";
 import { getPlatformOwnerCachedUser, getPlatformOwnerToken, setPlatformOwnerSession } from "../lib/roomContext";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
+import { DEFAULT_SIDEBAR_NAV, DEFAULT_SIDEBAR_ORDER, normalizeSidebarOrder } from "../lib/sidebarNav";
+import { DEFAULT_WS_SOUND_CONFIG, NOTIFICATION_SOUND_PRESETS, playSoundPreview } from "../lib/sound";
 import { IdrCurrencyInput } from "../components/ui/idr-currency-input";
 import { Switch } from "../components/ui/switch";
 import { AppSelect } from "../components/ui/select";
@@ -71,7 +77,8 @@ import { SidebarAdCard, resolveAdImageSrc } from "../components/SidebarAdPlaceme
 import { DEFAULT_BG, bgLayer } from "../lib/theme";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
 
-const PlatformCopywritingPanel = lazy(() => import("./platform/PlatformCopywritingPanel"));
+const loadPlatformCopywritingPanelModule = () => import("./platform/PlatformCopywritingPanel");
+const PlatformCopywritingPanel = lazy(loadPlatformCopywritingPanelModule);
 
 const SIDEBAR_GROUPS = [
   {
@@ -340,7 +347,7 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
       </div>
 
       <div className={compact ? "h-[240px] w-full" : "h-[290px] w-full"}>
-        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={compact ? 220 : 260}>
+        <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={compact ? 220 : 260} debounce={0}>
           {chartRange === "rooms" ? (
             <BarChart data={roomChartData} margin={{ top: 10, right: 16, left: -12, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
@@ -365,8 +372,8 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
                   fontFamily: '"Plus Jakarta Sans", sans-serif',
                 }}
               />
-              <Bar dataKey="requests" name={tr("admin_owner_chart_series_req24h", "Request 24j")} fill="#FF5364" radius={[8, 8, 0, 0]} maxBarSize={42} />
-              <Bar dataKey="members" name={tr("admin_owner_chart_series_members", "Anggota Aktif")} fill="#3B82F6" radius={[8, 8, 0, 0]} maxBarSize={42} />
+              <Bar dataKey="requests" name={tr("admin_owner_chart_series_req24h", "Request 24j")} fill="#FF5364" radius={[8, 8, 0, 0]} maxBarSize={42} isAnimationActive={false} />
+              <Bar dataKey="members" name={tr("admin_owner_chart_series_members", "Anggota Aktif")} fill="#3B82F6" radius={[8, 8, 0, 0]} maxBarSize={42} isAnimationActive={false} />
             </BarChart>
           ) : (
             <AreaChart data={activeSeries} margin={{ top: 10, right: 16, left: -12, bottom: 0 }}>
@@ -443,6 +450,11 @@ export default function PlatformOwnerConsole() {
 
   // Dashboard state
   const [activeTab, setActiveTab] = useState("rooms");
+  const [copywritingMounted, setCopywritingMounted] = useState(false);
+  const activeTabRef = useRef("rooms");
+  const usersLoadedRef = useRef(false);
+  const auditLoadedRef = useRef(false);
+  const sysHealthLoadedRef = useRef(false);
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState(null);
   const [plansDraft, setPlansDraft] = useState([]);
@@ -483,6 +495,8 @@ export default function PlatformOwnerConsole() {
     marketing_enabled: true,
     marketplace_enabled: true,
     asli_assistant_enabled: true,
+    sidebar_order: [...DEFAULT_SIDEBAR_ORDER],
+    notification_sound_config: { ...DEFAULT_WS_SOUND_CONFIG },
     maintenance_mode: false,
     maintenance_message: "",
   });
@@ -541,16 +555,20 @@ export default function PlatformOwnerConsole() {
   // Platform Login Branding & Global Browser Icon (Superpower Admin only)
   const DEFAULT_PLATFORM_LOGIN_LOGO = "/assets/aistudio/Asset_1_2x_7df3eec2.png";
   const DEFAULT_PLATFORM_FAVICON = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+  const DEFAULT_PLATFORM_LOGIN_HERO_IMAGE = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
   const [loginLogoUrl, setLoginLogoUrl] = useState(DEFAULT_PLATFORM_LOGIN_LOGO);
   const [loginLogoFileId, setLoginLogoFileId] = useState(null);
   const [globalFaviconUrl, setGlobalFaviconUrl] = useState(DEFAULT_PLATFORM_FAVICON);
   const [globalFaviconFileId, setGlobalFaviconFileId] = useState(null);
+  const [loginHeroImageUrl, setLoginHeroImageUrl] = useState(DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
+  const [loginHeroImageFileId, setLoginHeroImageFileId] = useState(null);
   const [loginHeading, setLoginHeading] = useState("Selamat Datang Kembali");
   const [loginSubtitle, setLoginSubtitle] = useState("");
   const [loginFooterNote, setLoginFooterNote] = useState("Autentikasi Google terisolasi aman per workspace room.");
   const [brandingUploadingSlot, setBrandingUploadingSlot] = useState("");
   const loginLogoInputRef = useRef(null);
   const globalFaviconInputRef = useRef(null);
+  const loginHeroInputRef = useRef(null);
 
   // Security & Audit Logs state
   const [auditCatFilter, setAuditCatFilter] = useState("all");
@@ -677,14 +695,24 @@ export default function PlatformOwnerConsole() {
   };
 
   const handleTabChange = useCallback((nextTab) => {
+    if (!nextTab || nextTab === activeTabRef.current) return;
+    activeTabRef.current = nextTab;
+    if (nextTab === "copywriting") {
+      setCopywritingMounted(true);
+    }
     setActiveTab(nextTab);
     setConfirmResetAction(null);
     setConfirmDeleteRoomSlug("");
     setConfirmDeleteSnapId("");
-    if (mainScrollRef.current) {
-      mainScrollRef.current.scrollTop = 0;
-    }
   }, []);
+
+  useLayoutEffect(() => {
+    activeTabRef.current = activeTab;
+    const scroller = mainScrollRef.current;
+    if (scroller && scroller.scrollTop > 0) {
+      scroller.scrollTop = 0;
+    }
+  }, [activeTab]);
 
   const ownerHeaders = useCallback(
     (tok = ownerToken) => ({ "X-Platform-Owner-Token": tok }),
@@ -750,6 +778,8 @@ export default function PlatformOwnerConsole() {
             setLoginLogoFileId(res.data.login_branding.logo_file_id || null);
             setGlobalFaviconUrl(res.data.login_branding.favicon_url || DEFAULT_PLATFORM_FAVICON);
             setGlobalFaviconFileId(res.data.login_branding.favicon_file_id || null);
+            setLoginHeroImageUrl(res.data.login_branding.hero_image_url || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
+            setLoginHeroImageFileId(res.data.login_branding.hero_image_file_id || null);
             setLoginHeading(res.data.login_branding.heading || "Selamat Datang Kembali");
             setLoginSubtitle(res.data.login_branding.subtitle || "");
             setLoginFooterNote(
@@ -776,73 +806,103 @@ export default function PlatformOwnerConsole() {
   useEffect(() => {
     if (!ownerToken) return;
     loadDashboard(ownerToken);
+    let tick = 0;
     const id = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
-      loadDashboard(ownerToken, { silent: true });
+      tick += 1;
+      const tab = activeTabRef.current;
+      // Poll every 5s on live telemetry tabs; every 30s on static config tabs to avoid unnecessary full-tree re-renders
+      if (tab === "rooms" || tab === "telemetry" || tick % 6 === 0) {
+        loadDashboard(ownerToken, { silent: true });
+      }
     }, 5000);
     return () => clearInterval(id);
   }, [ownerToken, loadDashboard]);
 
-  // Fetch cross-room users directory when on users tab
-  const loadUsersDirectory = useCallback(async () => {
-    if (!ownerToken) return;
-    setUsersLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (userSearch.trim()) params.set("q", userSearch.trim());
-      if (userRoomFilter) params.set("room", userRoomFilter);
-      if (userRoleFilter) params.set("role", userRoleFilter);
-      const res = await api.get(`/platform-owner/users?${params.toString()}`, {
-        headers: ownerHeaders(),
-        noCache: true,
-      });
-      setUsersDirectory(Array.isArray(res.data?.users) ? res.data.users : []);
-    } catch (err) {
-      if (err?.response?.status === 401) handleUnauthorized();
-      else toast.error(errMsg(err, "Gagal memuat direktori pengguna lintas room."));
-    } finally {
-      setUsersLoading(false);
-    }
-  }, [ownerToken, userSearch, userRoomFilter, userRoleFilter, ownerHeaders, handleUnauthorized]);
+  // Fetch cross-room users directory when on users tab (stale-while-revalidate to avoid skeleton flashes)
+  const loadUsersDirectory = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!ownerToken) return;
+      if (!silent) setUsersLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (userSearch.trim()) params.set("q", userSearch.trim());
+        if (userRoomFilter) params.set("room", userRoomFilter);
+        if (userRoleFilter) params.set("role", userRoleFilter);
+        const res = await api.get(`/platform-owner/users?${params.toString()}`, {
+          headers: ownerHeaders(),
+          noCache: true,
+        });
+        setUsersDirectory(Array.isArray(res.data?.users) ? res.data.users : []);
+        usersLoadedRef.current = true;
+      } catch (err) {
+        if (err?.response?.status === 401) handleUnauthorized();
+        else if (!silent) toast.error(errMsg(err, "Gagal memuat direktori pengguna lintas room."));
+      } finally {
+        if (!silent) setUsersLoading(false);
+      }
+    },
+    [ownerToken, userSearch, userRoomFilter, userRoleFilter, ownerHeaders, handleUnauthorized]
+  );
 
+  const prevUserSearchRef = useRef(userSearch);
   useEffect(() => {
     if (activeTab !== "users" || !ownerToken) return;
+    const searchChanged = prevUserSearchRef.current !== userSearch;
+    prevUserSearchRef.current = userSearch;
+    const silent = usersLoadedRef.current && !searchChanged;
+    if (!searchChanged) {
+      loadUsersDirectory({ silent });
+      return undefined;
+    }
     const t = setTimeout(() => {
-      loadUsersDirectory();
+      loadUsersDirectory({ silent: usersLoadedRef.current });
     }, 180);
     return () => clearTimeout(t);
-  }, [activeTab, ownerToken, loadUsersDirectory]);
+  }, [activeTab, ownerToken, userSearch, loadUsersDirectory]);
 
-  // Fetch audit logs when on security tab
-  const loadAuditLogs = useCallback(async () => {
-    if (!ownerToken) return;
-    setAuditLoading(true);
-    try {
-      const params = new URLSearchParams();
-      if (auditCatFilter && auditCatFilter !== "all") params.set("category", auditCatFilter);
-      if (auditSearch.trim()) params.set("q", auditSearch.trim());
-      const res = await api.get(`/platform-owner/audit-logs?${params.toString()}`, {
-        headers: ownerHeaders(),
-        noCache: true,
-      });
-      setAuditLogs(Array.isArray(res.data?.logs) ? res.data.logs : []);
-    } catch (err) {
-      if (err?.response?.status === 401) handleUnauthorized();
-      else toast.error(errMsg(err, "Gagal memuat log audit platform."));
-    } finally {
-      setAuditLoading(false);
-    }
-  }, [ownerToken, auditCatFilter, auditSearch, ownerHeaders, handleUnauthorized]);
+  // Fetch audit logs when on security tab (stale-while-revalidate)
+  const loadAuditLogs = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!ownerToken) return;
+      if (!silent) setAuditLoading(true);
+      try {
+        const params = new URLSearchParams();
+        if (auditCatFilter && auditCatFilter !== "all") params.set("category", auditCatFilter);
+        if (auditSearch.trim()) params.set("q", auditSearch.trim());
+        const res = await api.get(`/platform-owner/audit-logs?${params.toString()}`, {
+          headers: ownerHeaders(),
+          noCache: true,
+        });
+        setAuditLogs(Array.isArray(res.data?.logs) ? res.data.logs : []);
+        auditLoadedRef.current = true;
+      } catch (err) {
+        if (err?.response?.status === 401) handleUnauthorized();
+        else if (!silent) toast.error(errMsg(err, "Gagal memuat log audit platform."));
+      } finally {
+        if (!silent) setAuditLoading(false);
+      }
+    },
+    [ownerToken, auditCatFilter, auditSearch, ownerHeaders, handleUnauthorized]
+  );
 
+  const prevAuditSearchRef = useRef(auditSearch);
   useEffect(() => {
     if (activeTab !== "security" || !ownerToken) return;
+    const searchChanged = prevAuditSearchRef.current !== auditSearch;
+    prevAuditSearchRef.current = auditSearch;
+    const silent = (auditLoadedRef.current || auditLogs.length > 0) && !searchChanged;
+    if (!searchChanged) {
+      loadAuditLogs({ silent });
+      return undefined;
+    }
     const t = setTimeout(() => {
-      loadAuditLogs();
+      loadAuditLogs({ silent: auditLoadedRef.current });
     }, 160);
     return () => clearTimeout(t);
-  }, [activeTab, ownerToken, loadAuditLogs]);
+  }, [activeTab, ownerToken, auditSearch, loadAuditLogs]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Fetch system health when on telemetry tab
+  // Fetch system health when on telemetry tab (stale-while-revalidate)
   const loadSystemHealth = useCallback(
     async ({ silent = false } = {}) => {
       if (!ownerToken) return;
@@ -853,6 +913,7 @@ export default function PlatformOwnerConsole() {
           noCache: true,
         });
         setSysHealth(res.data);
+        sysHealthLoadedRef.current = true;
       } catch (err) {
         if (err?.response?.status === 401) handleUnauthorized();
         else if (!silent) toast.error(errMsg(err, "Gagal memuat status kesehatan server."));
@@ -865,13 +926,45 @@ export default function PlatformOwnerConsole() {
 
   useEffect(() => {
     if (activeTab !== "telemetry" || !ownerToken) return;
-    loadSystemHealth();
+    loadSystemHealth({ silent: sysHealthLoadedRef.current });
     const id = setInterval(() => {
       if (typeof document !== "undefined" && document.hidden) return;
       loadSystemHealth({ silent: true });
     }, 5000);
     return () => clearInterval(id);
   }, [activeTab, ownerToken, loadSystemHealth]);
+
+  // Prefetch tab bundles & data on sidebar hover/focus or idle so menu switches feel instant
+  const prefetchTab = useCallback(
+    (tabId) => {
+      if (!ownerToken) return;
+      if (tabId === "copywriting") {
+        loadPlatformCopywritingPanelModule()
+          .then((mod) => mod?.prefetchPlatformCopywriting?.(ownerHeaders()))
+          .catch(() => {});
+      } else if (tabId === "users" && !usersLoadedRef.current) {
+        loadUsersDirectory({ silent: true });
+      } else if (tabId === "telemetry" && !sysHealthLoadedRef.current) {
+        loadSystemHealth({ silent: true });
+      } else if (tabId === "security" && !auditLoadedRef.current) {
+        loadAuditLogs({ silent: true });
+      }
+    },
+    [ownerToken, ownerHeaders, loadUsersDirectory, loadSystemHealth, loadAuditLogs]
+  );
+
+  useEffect(() => {
+    if (!ownerToken) return undefined;
+    const warmUp = () => {
+      loadPlatformCopywritingPanelModule()
+        .then((mod) => mod?.prefetchPlatformCopywriting?.(ownerHeaders()))
+        .catch(() => {});
+      if (!usersLoadedRef.current) loadUsersDirectory({ silent: true });
+      if (!sysHealthLoadedRef.current) loadSystemHealth({ silent: true });
+    };
+    const timer = setTimeout(warmUp, 700);
+    return () => clearTimeout(timer);
+  }, [ownerToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Deep Room Inspector open/refresh
   const openRoomInspector = useCallback(
@@ -904,6 +997,11 @@ export default function PlatformOwnerConsole() {
           marketing_enabled: mods.marketing_enabled !== false,
           marketplace_enabled: mods.marketplace_enabled !== false,
           asli_assistant_enabled: mods.asli_assistant_enabled !== false,
+          sidebar_order: normalizeSidebarOrder(res.data?.sidebar_order),
+          notification_sound_config: {
+            ...DEFAULT_WS_SOUND_CONFIG,
+            ...(res.data?.notification_sound_config || {}),
+          },
           maintenance_mode: Boolean(m.maintenance_mode),
           maintenance_message: m.maintenance_message || "",
         });
@@ -993,6 +1091,11 @@ export default function PlatformOwnerConsole() {
           marketing_enabled: Boolean(inspectDraft.marketing_enabled),
           marketplace_enabled: Boolean(inspectDraft.marketplace_enabled),
           asli_assistant_enabled: Boolean(inspectDraft.asli_assistant_enabled),
+        },
+        sidebar_order: normalizeSidebarOrder(inspectDraft.sidebar_order),
+        notification_sound_config: {
+          ...DEFAULT_WS_SOUND_CONFIG,
+          ...(inspectDraft.notification_sound_config || {}),
         },
         maintenance_mode: Boolean(inspectDraft.maintenance_mode),
         maintenance_message: inspectDraft.maintenance_message.trim(),
@@ -1186,6 +1289,10 @@ export default function PlatformOwnerConsole() {
           setGlobalFaviconUrl(res.data.url);
           setGlobalFaviconFileId(res.data.id || null);
           toast.success("Icon browser global berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "hero_image") {
+          setLoginHeroImageUrl(res.data.url);
+          setLoginHeroImageFileId(res.data.id || null);
+          toast.success("Gambar halaman login berhasil diunggah. Klik Simpan untuk menerapkan.");
         } else {
           setLoginLogoUrl(res.data.url);
           setLoginLogoFileId(res.data.id || null);
@@ -1218,6 +1325,8 @@ export default function PlatformOwnerConsole() {
           logo_file_id: loginLogoFileId || null,
           favicon_url: globalFaviconUrl.trim() || DEFAULT_PLATFORM_FAVICON,
           favicon_file_id: globalFaviconFileId || null,
+          hero_image_url: loginHeroImageUrl.trim() || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
+          hero_image_file_id: loginHeroImageFileId || null,
           heading: loginHeading.trim(),
           subtitle: loginSubtitle.trim(),
           footer_note: loginFooterNote.trim(),
@@ -1230,6 +1339,8 @@ export default function PlatformOwnerConsole() {
         setLoginLogoFileId(b.logo_file_id || null);
         setGlobalFaviconUrl(b.favicon_url || DEFAULT_PLATFORM_FAVICON);
         setGlobalFaviconFileId(b.favicon_file_id || null);
+        setLoginHeroImageUrl(b.hero_image_url || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
+        setLoginHeroImageFileId(b.hero_image_file_id || null);
         setLoginHeading(b.heading || "Selamat Datang Kembali");
         setLoginSubtitle(b.subtitle || "");
         setLoginFooterNote(b.footer_note || "Autentikasi Google terisolasi aman per workspace room.");
@@ -1824,7 +1935,18 @@ export default function PlatformOwnerConsole() {
   const isSuperpowerAdmin = ownerUser?.role === "superpower_admin";
   const platformOwners = data?.platform_owners || [];
   const ownerDisplayName = ownerUser?.name?.split(" ")?.[0] || tr("admin_owner_default_name", "Owner");
-  const indoDate = format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId });
+  const indoDate = useMemo(() => format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId }), []);
+  const consoleBgStyle = useMemo(
+    () =>
+      bgLayer(
+        DEFAULT_BG,
+        null,
+        typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+          ? "dark"
+          : "light"
+      ).base,
+    []
+  );
 
   return (
     <div
@@ -1850,7 +1972,7 @@ export default function PlatformOwnerConsole() {
             </div>
           </div>
 
-          <nav className="min-h-0 flex-1 overflow-y-auto space-y-4 pr-0.5">
+          <nav className="min-h-0 flex-1 overflow-y-auto owner-scroll-stable space-y-4 pr-0.5">
             {SIDEBAR_GROUPS.map((group) => (
               <div key={group.groupLabel} className="space-y-1">
                 <p className="px-3 text-[11px] font-semibold text-sub">{group.groupLabel}</p>
@@ -1863,8 +1985,10 @@ export default function PlatformOwnerConsole() {
                         key={item.id}
                         type="button"
                         onClick={() => handleTabChange(item.id)}
+                        onMouseEnter={() => prefetchTab(item.id)}
+                        onFocus={() => prefetchTab(item.id)}
                         data-testid={`owner-nav-${item.id}`}
-                        className={`flex w-full items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2 text-left text-xs font-bold transition-colors duration-75 ease-out cursor-pointer ${
+                        className={`flex w-full items-center gap-2.5 rounded-2xl border border-transparent px-3 py-2 text-left text-xs font-bold transition-colors duration-100 ease-out cursor-pointer ${
                           isActive
                             ? "bg-brand text-white"
                             : "text-sub hover:bg-surface2 hover:text-ink"
@@ -1886,7 +2010,7 @@ export default function PlatformOwnerConsole() {
           <button
             type="button"
             onClick={() => handleTabChange("account")}
-            className={`w-full rounded-2xl border px-3 py-2 text-left transition-colors duration-75 ease-out cursor-pointer ${
+            className={`w-full rounded-2xl border px-3 py-2 text-left transition-colors duration-100 ease-out cursor-pointer ${
               activeTab === "account"
                 ? "border-brand/30 bg-brand/5"
                 : "border-transparent bg-surface2/70 hover:bg-surface2"
@@ -1902,7 +2026,7 @@ export default function PlatformOwnerConsole() {
             <button
               type="button"
               onClick={() => navigate("/login")}
-              className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-surface px-2.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors duration-75 ease-out whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-200/80 dark:border-slate-700 bg-surface px-2.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors duration-100 ease-out whitespace-nowrap shrink-0 cursor-pointer"
             >
               <ArrowLeft size={13} /> {tr("admin_owner_nav_workspace", "Workspace")}
             </button>
@@ -1910,7 +2034,7 @@ export default function PlatformOwnerConsole() {
               type="button"
               onClick={handleOwnerLogout}
               data-testid="owner-logout-btn"
-              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 transition-colors duration-75 ease-out whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-400 dark:hover:bg-rose-950/70 transition-colors duration-100 ease-out whitespace-nowrap shrink-0 cursor-pointer"
             >
               <LogOut size={13} /> {tr("nav_logout", "Keluar")}
             </button>
@@ -1921,22 +2045,11 @@ export default function PlatformOwnerConsole() {
       {/* Main Content */}
       <div className="relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden md:ml-[260px]">
         <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
-          <div
-            className="absolute inset-0"
-            style={
-              bgLayer(
-                DEFAULT_BG,
-                null,
-                typeof document !== "undefined" && document.documentElement.classList.contains("dark")
-                  ? "dark"
-                  : "light"
-              ).base
-            }
-          />
+          <div className="absolute inset-0" style={consoleBgStyle} />
         </div>
         <main
           ref={mainScrollRef}
-          className="relative z-10 min-h-0 flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain"
+          className="relative z-10 min-h-0 flex-1 overflow-y-auto overflow-x-clip overscroll-y-contain owner-scroll-stable"
         >
           <div
             ref={containerRef}
@@ -2085,11 +2198,13 @@ export default function PlatformOwnerConsole() {
               </div>
             </div>
 
-            {/* Active Tab Animated Container */}
-            <div key={activeTab} className="animate-owner-tab">
-              {/* TAB 1: Overview & Rooms */}
-              {activeTab === "rooms" && (
-                <div className="space-y-6">
+            {/* Active Tab Slot */}
+            <div>
+              {activeTab !== "copywriting" && (
+                <div key={activeTab} className="animate-owner-tab">
+                  {/* TAB 1: Overview & Rooms */}
+                  {activeTab === "rooms" && (
+                    <div className="space-y-6">
                   <RealtimeAnalyticsCard
                     realtimeSeries={realtimeSeries}
                     hourlySeries={hourlySeries}
@@ -2345,7 +2460,7 @@ export default function PlatformOwnerConsole() {
                     </div>
                     <button
                       type="button"
-                      onClick={loadUsersDirectory}
+                      onClick={() => loadUsersDirectory()}
                       disabled={usersLoading}
                       className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
                     >
@@ -2623,9 +2738,74 @@ export default function PlatformOwnerConsole() {
                               </div>
                             </div>
 
-                            {/* 3. Teks & Tulisan Halaman Login */}
+                            {/* 3. Gambar Utama Halaman Login (Panel Showcase Kiri) */}
                             <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
-                              <p className="text-xs font-extrabold text-ink">3. Teks Kartu Halaman Login</p>
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                  <p className="text-xs font-extrabold text-ink">
+                                    3. Gambar Halaman Login (Banner Panel Kiri)
+                                  </p>
+                                  <p className="text-[11px] text-sub">
+                                    Gambar latar besar di sisi kiri halaman login utama (rekomendasi rasio lanskap/portrait resolusi tinggi, maks 5 MB).
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    ref={loginHeroInputRef}
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp,image/avif,image/gif"
+                                    onChange={(e) => handleUploadPlatformBrandingAsset("hero_image", e)}
+                                    className="hidden"
+                                    data-testid="owner-login-hero-file-input"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={brandingUploadingSlot === "hero_image"}
+                                    onClick={() => loginHeroInputRef.current?.click()}
+                                    data-testid="owner-login-hero-upload-btn"
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[11px] font-bold text-white hover:bg-brand-hover cursor-pointer"
+                                  >
+                                    <Upload size={12} />
+                                    {brandingUploadingSlot === "hero_image" ? "Mengunggah..." : "Unggah Gambar Login"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setLoginHeroImageUrl(DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
+                                      setLoginHeroImageFileId(null);
+                                    }}
+                                    data-testid="owner-login-hero-reset-btn"
+                                    className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer"
+                                  >
+                                    <RotateCcw size={12} /> Default Gambar
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <div className="h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-border bg-slate-900 shadow-2xs">
+                                  <img
+                                    src={loginHeroImageUrl || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE}
+                                    alt="Preview Gambar Halaman Login"
+                                    onError={(e) => {
+                                      e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_HERO_IMAGE;
+                                    }}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={loginHeroImageUrl}
+                                  onChange={(e) => setLoginHeroImageUrl(e.target.value)}
+                                  placeholder="/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg"
+                                  data-testid="owner-login-hero-input"
+                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                />
+                              </div>
+                            </div>
+
+                            {/* 4. Teks & Tulisan Halaman Login */}
+                            <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
+                              <p className="text-xs font-extrabold text-ink">4. Teks Kartu Halaman Login</p>
                               <div className="grid gap-3 sm:grid-cols-2">
                                 <label className="block text-xs font-semibold text-sub">
                                   Judul Sambutan Login *
@@ -2684,7 +2864,7 @@ export default function PlatformOwnerConsole() {
                           <div className="lg:col-span-5 flex flex-col justify-between rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-surface2/50 p-4 sm:p-5 space-y-4">
                             <div>
                               <span className="text-[11px] font-extrabold uppercase tracking-wider text-sub">
-                                Live Preview (Tab Browser & Kartu Login)
+                                Live Preview (Tab Browser & Halaman Login)
                               </span>
                               {/* Browser Tab Bar Mockup */}
                               <div className="mt-2.5 rounded-2xl bg-slate-900 p-2.5 text-white shadow-sm">
@@ -2703,34 +2883,52 @@ export default function PlatformOwnerConsole() {
                               </div>
                             </div>
 
-                            {/* Login Card Mockup */}
-                            <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm space-y-4">
-                              <div className="flex justify-center">
+                            {/* Split Login Page Mockup (Hero Image + Card) */}
+                            <div className="grid grid-cols-12 gap-2.5 rounded-3xl border border-slate-200 bg-slate-50 p-2.5 shadow-sm">
+                              <div className="relative col-span-5 min-h-[210px] overflow-hidden rounded-2xl bg-[#20283B]">
                                 <img
-                                  src={loginLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO}
-                                  alt="Logo Login Preview"
+                                  src={loginHeroImageUrl || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE}
+                                  alt="Hero Login Preview"
                                   onError={(e) => {
-                                    e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
+                                    e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_HERO_IMAGE;
                                   }}
-                                  className="h-9 w-auto max-w-[210px] object-contain"
+                                  className="absolute inset-0 h-full w-full object-cover"
                                 />
+                                <div className="absolute inset-0 bg-gradient-to-t from-[#20283B]/85 via-[#20283B]/25 to-transparent" />
+                                <div className="relative z-10 flex h-full flex-col justify-end p-3 text-left text-white">
+                                  <p className="text-[10px] font-extrabold leading-tight">
+                                    Satukan Tim, Percepat Eksekusi.
+                                  </p>
+                                </div>
                               </div>
-                              <div>
-                                <h3 className="text-lg font-extrabold text-slate-900">
-                                  {loginHeading || "Selamat Datang Kembali"}
-                                </h3>
-                                {loginSubtitle && (
-                                  <p className="mt-1 text-xs text-slate-500">{loginSubtitle}</p>
-                                )}
-                              </div>
-                              <div className="mx-auto flex h-10 max-w-[260px] items-center justify-center gap-2 rounded-full border border-slate-200 bg-white px-4 text-xs font-bold text-slate-800 shadow-2xs">
-                                <span className="h-3.5 w-3.5 rounded-full bg-brand/20 inline-block" />
-                                <span>Lanjutkan dengan Google</span>
-                              </div>
-                              <div className="border-t border-slate-100 pt-3">
-                                <p className="text-[11px] font-medium text-slate-400">
-                                  {loginFooterNote || "Autentikasi Google terisolasi aman per workspace room."}
-                                </p>
+                              <div className="col-span-7 flex flex-col justify-center rounded-2xl bg-white p-4 text-center space-y-3">
+                                <div className="flex justify-center">
+                                  <img
+                                    src={loginLogoUrl || DEFAULT_PLATFORM_LOGIN_LOGO}
+                                    alt="Logo Login Preview"
+                                    onError={(e) => {
+                                      e.currentTarget.src = DEFAULT_PLATFORM_LOGIN_LOGO;
+                                    }}
+                                    className="h-7 w-auto max-w-[150px] object-contain"
+                                  />
+                                </div>
+                                <div>
+                                  <h3 className="text-sm font-extrabold text-slate-900 leading-snug">
+                                    {loginHeading || "Selamat Datang Kembali"}
+                                  </h3>
+                                  {loginSubtitle && (
+                                    <p className="mt-0.5 text-[10px] text-slate-500 line-clamp-2">{loginSubtitle}</p>
+                                  )}
+                                </div>
+                                <div className="mx-auto flex h-8 w-full items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 text-[10px] font-bold text-slate-800 shadow-2xs">
+                                  <span className="h-2.5 w-2.5 rounded-full bg-brand/20 inline-block shrink-0" />
+                                  <span className="truncate">Masuk dengan Google</span>
+                                </div>
+                                <div className="border-t border-slate-100 pt-2">
+                                  <p className="text-[9px] font-medium text-slate-400 line-clamp-2">
+                                    {loginFooterNote || "Autentikasi Google terisolasi aman per workspace room."}
+                                  </p>
+                                </div>
                               </div>
                             </div>
                           </div>
@@ -2741,18 +2939,7 @@ export default function PlatformOwnerConsole() {
                 </div>
               )}
 
-              {/* TAB 2B: Copywriting & Teks Global */}
-              {activeTab === "copywriting" && (
-                <Suspense
-                  fallback={
-                    <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface p-8 text-center text-xs text-sub">
-                      Memuat editor Copywriting &amp; Teks...
-                    </div>
-                  }
-                >
-                  <PlatformCopywritingPanel ownerHeaders={ownerHeaders} />
-                </Suspense>
-              )}
+              {/* TAB 2B: Copywriting & Teks Global (rendered warm outside key={activeTab} below for zero remount stutter) */}
 
               {/* TAB 3: Siaran Pengumuman & Mode Maintenance Global */}
               {activeTab === "broadcast" && (
@@ -4301,7 +4488,7 @@ export default function PlatformOwnerConsole() {
                         </button>
                         <button
                           type="button"
-                          onClick={loadAuditLogs}
+                          onClick={() => loadAuditLogs()}
                           disabled={auditLoading}
                           className="inline-flex h-9 items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-700 bg-surface px-3.5 text-xs font-bold text-ink hover:bg-surface2 whitespace-nowrap shrink-0 cursor-pointer"
                         >
@@ -4750,6 +4937,26 @@ export default function PlatformOwnerConsole() {
                   </section>
                 </div>
               )}
+                </div>
+              )}
+
+              {/* Warm-mounted Copywriting tab (stays mounted once visited to prevent remount freeze & preserve draft) */}
+              {(copywritingMounted || activeTab === "copywriting") && (
+                <div
+                  className={activeTab === "copywriting" ? "animate-owner-tab" : "hidden"}
+                  aria-hidden={activeTab !== "copywriting"}
+                >
+                  <Suspense
+                    fallback={
+                      <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface p-8 text-center text-xs text-sub">
+                        Memuat editor Copywriting &amp; Teks...
+                      </div>
+                    }
+                  >
+                    <PlatformCopywritingPanel ownerHeaders={ownerHeaders} />
+                  </Suspense>
+                </div>
+              )}
             </div>
           </div>
         </main>
@@ -5153,25 +5360,217 @@ export default function PlatformOwnerConsole() {
                       ))}
                     </div>
 
-                    <div className="space-y-2 rounded-xl border border-amber-200/80 dark:border-amber-900/40 bg-amber-50/40 dark:bg-amber-950/20 p-3">
-                      <label className="flex items-center justify-between text-xs font-bold text-ink cursor-pointer">
-                        <span>Mode Maintenance Khusus Room Ini</span>
-                        <Switch
-                          checked={Boolean(inspectDraft.maintenance_mode)}
-                          onCheckedChange={(v) =>
-                            setInspectDraft((prev) => ({ ...prev, maintenance_mode: v }))
+                      <div className="space-y-2 rounded-xl border border-amber-200/80 dark:border-amber-900/40 bg-amber-50/40 dark:bg-amber-950/20 p-3">
+                        <label className="flex items-center justify-between text-xs font-bold text-ink cursor-pointer">
+                          <span>Mode Maintenance Khusus Room Ini</span>
+                          <Switch
+                            checked={Boolean(inspectDraft.maintenance_mode)}
+                            onCheckedChange={(v) =>
+                              setInspectDraft((prev) => ({ ...prev, maintenance_mode: v }))
+                            }
+                          />
+                        </label>
+                        <input
+                          type="text"
+                          value={inspectDraft.maintenance_message}
+                          onChange={(e) =>
+                            setInspectDraft((prev) => ({ ...prev, maintenance_message: e.target.value }))
                           }
+                          placeholder="Pesan maintenance khusus room (opsional)"
+                          className="h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs text-ink"
                         />
-                      </label>
-                      <input
-                        type="text"
-                        value={inspectDraft.maintenance_message}
-                        onChange={(e) =>
-                          setInspectDraft((prev) => ({ ...prev, maintenance_message: e.target.value }))
-                        }
-                        placeholder="Pesan maintenance khusus room (opsional)"
-                        className="h-9 w-full rounded-full border border-border bg-surface px-3.5 text-xs text-ink"
-                      />
+                      </div>
+
+                      {/* Urutan Menu Sidebar Room (Khusus Platform Console) */}
+                      <div className="space-y-2 rounded-xl border border-border/80 bg-surface2/35 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <h4 className="text-xs font-bold text-ink">Urutan Menu Sidebar Room</h4>
+                            <p className="text-[11px] text-sub">Atur urutan navigasi sidebar untuk seluruh anggota di room ini.</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectDraft((prev) => ({
+                                ...prev,
+                                sidebar_order: [...DEFAULT_SIDEBAR_ORDER],
+                              }))
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub hover:text-ink whitespace-nowrap cursor-pointer"
+                          >
+                            <RotateCcw size={11} /> Default
+                          </button>
+                        </div>
+                        <div className="max-h-48 divide-y divide-border/60 overflow-y-auto rounded-xl border border-border/70 bg-surface">
+                          {normalizeSidebarOrder(inspectDraft.sidebar_order).map((navId, idx, arr) => {
+                            const navMeta = DEFAULT_SIDEBAR_NAV.find((n) => n.id === navId);
+                            if (!navMeta) return null;
+                            const moveBy = (delta) => {
+                              const target = idx + delta;
+                              if (target < 0 || target >= arr.length) return;
+                              const next = [...arr];
+                              const [moved] = next.splice(idx, 1);
+                              next.splice(target, 0, moved);
+                              setInspectDraft((prev) => ({ ...prev, sidebar_order: next }));
+                            };
+                            return (
+                              <div key={navId} className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
+                                <span className="flex items-center gap-2 min-w-0">
+                                  <span className="w-5 text-[11px] font-mono tabular-nums text-sub">{idx + 1}.</span>
+                                  <span className="truncate font-semibold text-ink">{navMeta.label}</span>
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    onClick={() => moveBy(-1)}
+                                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface2/60 text-sub hover:text-ink disabled:opacity-35 cursor-pointer"
+                                    aria-label={`Pindah ${navMeta.label} ke atas`}
+                                  >
+                                    <ArrowUp size={12} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={idx === arr.length - 1}
+                                    onClick={() => moveBy(1)}
+                                    className="inline-flex h-6 w-6 items-center justify-center rounded-md border border-border bg-surface2/60 text-sub hover:text-ink disabled:opacity-35 cursor-pointer"
+                                    aria-label={`Pindah ${navMeta.label} ke bawah`}
+                                  >
+                                    <ArrowDown size={12} />
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Custom Suara Notifikasi Room (Khusus Platform Console) */}
+                      <div className="space-y-2.5 rounded-xl border border-border/80 bg-surface2/35 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <Volume2 size={14} className="text-brand shrink-0" />
+                            <div>
+                              <h4 className="text-xs font-bold text-ink">Suara Notifikasi Room</h4>
+                              <p className="text-[11px] text-sub">Atur nada pesan masuk, notifikasi umum, dan volume default room.</p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectDraft((prev) => ({
+                                ...prev,
+                                notification_sound_config: { ...DEFAULT_WS_SOUND_CONFIG },
+                              }))
+                            }
+                            className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub hover:text-ink whitespace-nowrap cursor-pointer"
+                          >
+                            <RotateCcw size={11} /> Default
+                          </button>
+                        </div>
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-semibold text-sub">Suara Pesan Masuk</label>
+                            <div className="flex items-center gap-1.5">
+                              <AppSelect
+                                value={inspectDraft.notification_sound_config?.message_preset || "bbm"}
+                                onValueChange={(val) => {
+                                  setInspectDraft((prev) => ({
+                                    ...prev,
+                                    notification_sound_config: {
+                                      ...(prev.notification_sound_config || DEFAULT_WS_SOUND_CONFIG),
+                                      message_preset: val,
+                                    },
+                                  }));
+                                  playSoundPreview(val, {
+                                    customFileId: inspectDraft.notification_sound_config?.message_custom_file_id,
+                                    volume: inspectDraft.notification_sound_config?.volume ?? 0.85,
+                                  });
+                                }}
+                                options={NOTIFICATION_SOUND_PRESETS.map((p) => ({
+                                  value: p.id,
+                                  label: p.label,
+                                }))}
+                                className="h-8 flex-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  playSoundPreview(inspectDraft.notification_sound_config?.message_preset || "bbm", {
+                                    customFileId: inspectDraft.notification_sound_config?.message_custom_file_id,
+                                    volume: inspectDraft.notification_sound_config?.volume ?? 0.85,
+                                  })
+                                }
+                                title="Uji suara pesan"
+                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-brand hover:bg-surface2 cursor-pointer"
+                              >
+                                <Play size={12} className="fill-current" />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <label className="block text-[11px] font-semibold text-sub">Suara Notifikasi Umum</label>
+                            <div className="flex items-center gap-1.5">
+                              <AppSelect
+                                value={inspectDraft.notification_sound_config?.notif_preset || "chime"}
+                                onValueChange={(val) => {
+                                  setInspectDraft((prev) => ({
+                                    ...prev,
+                                    notification_sound_config: {
+                                      ...(prev.notification_sound_config || DEFAULT_WS_SOUND_CONFIG),
+                                      notif_preset: val,
+                                    },
+                                  }));
+                                  playSoundPreview(val, {
+                                    customFileId: inspectDraft.notification_sound_config?.notif_custom_file_id,
+                                    volume: inspectDraft.notification_sound_config?.volume ?? 0.85,
+                                  });
+                                }}
+                                options={NOTIFICATION_SOUND_PRESETS.map((p) => ({
+                                  value: p.id,
+                                  label: p.label,
+                                }))}
+                                className="h-8 flex-1 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink"
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  playSoundPreview(inspectDraft.notification_sound_config?.notif_preset || "chime", {
+                                    customFileId: inspectDraft.notification_sound_config?.notif_custom_file_id,
+                                    volume: inspectDraft.notification_sound_config?.volume ?? 0.85,
+                                  })
+                                }
+                                title="Uji suara notifikasi"
+                                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-brand hover:bg-surface2 cursor-pointer"
+                              >
+                                <Play size={12} className="fill-current" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 pt-1">
+                          <span className="text-[11px] font-semibold text-sub">Volume Default</span>
+                          <input
+                            type="range"
+                            min={0.1}
+                            max={1}
+                            step={0.05}
+                            value={Number(inspectDraft.notification_sound_config?.volume ?? 0.85)}
+                            onChange={(e) =>
+                              setInspectDraft((prev) => ({
+                                ...prev,
+                                notification_sound_config: {
+                                  ...(prev.notification_sound_config || DEFAULT_WS_SOUND_CONFIG),
+                                  volume: Number(e.target.value),
+                                },
+                              }))
+                            }
+                            className="flex-1 accent-[var(--c-accent)]"
+                          />
+                          <span className="w-9 text-right font-mono text-[11px] font-bold tabular-nums text-ink">
+                            {Math.round(Number(inspectDraft.notification_sound_config?.volume ?? 0.85) * 100)}%
+                          </span>
+                        </div>
                       </div>
                     </div>
 

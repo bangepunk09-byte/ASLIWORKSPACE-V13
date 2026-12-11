@@ -1454,67 +1454,64 @@ export function FeatureAccessAdmin() {
 
   return (
     <div className="space-y-5 animate-crossfade" data-testid="feature-access-admin">
-      {/* 1. Status Modul Workspace */}
       {me?.role === "super_admin" && (
         <section className="card p-4 sm:p-5 space-y-3.5" data-testid="workspace-hr-sales-module-toggles">
           <div>
             <h3 className="font-bold text-ink">
-              {tr("admin_feat_modules_heading", "Aktifkan Modul Khusus Workspace")}
+              {tr("admin_feat_modules_title", "Aktifkan Modul Khusus Workspace")}
             </h3>
-            <p className="mt-1 text-xs text-sub">
+            <p className="text-xs text-sub mt-0.5 leading-relaxed">
               {tr(
                 "admin_feat_modules_desc",
-                "Kontrol ketersediaan menu HR & Karyawan, Sales Pipeline, dan Marketing Hub untuk seluruh ruang kerja ini."
+                "Super Admin dapat mengaktifkan atau menonaktifkan modul HR Hub, Sales Pipeline, dan Marketing Hub kapan saja. Data tetap aman tersimpan saat modul dinonaktifkan."
               )}
             </p>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 px-3.5 py-3 cursor-pointer transition-colors hover:bg-surface2/70">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/40 px-4 py-3 cursor-pointer">
               <div className="min-w-0">
-                <p className="text-xs font-bold text-ink">{tr("admin_feat_mod_hr_title", "HR & Karyawan")}</p>
-                <p className="text-[11px] text-sub mt-0.5 leading-snug">
-                  {tr("admin_feat_mod_hr_desc", "Tampilkan menu HR Hub")}
+                <p className="text-sm font-bold text-ink">{tr("admin_feat_mod_hr", "HR Hub & Karyawan")}</p>
+                <p className="text-[11px] text-sub">
+                  {hrModuleOn ? tr("common_active", "Aktif") : tr("common_disabled", "Nonaktif")}
                 </p>
               </div>
               <Switch
                 checked={hrModuleOn}
-                onCheckedChange={(v) => toggleWorkspaceModule("hr_enabled", v, tr("admin_feat_mod_hr_short", "HR & Karyawan"))}
-                data-testid="toggle-workspace-hr-enabled"
+                onCheckedChange={(v) => toggleWorkspaceModule("hr_enabled", v, "HR Hub")}
+                data-testid="toggle-workspace-hr-module"
               />
             </label>
-
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 px-3.5 py-3 cursor-pointer transition-colors hover:bg-surface2/70">
+            <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/40 px-4 py-3 cursor-pointer">
               <div className="min-w-0">
-                <p className="text-xs font-bold text-ink">{tr("admin_feat_mod_sales_title", "Sales Pipeline")}</p>
-                <p className="text-[11px] text-sub mt-0.5 leading-snug">
-                  {tr("admin_feat_mod_sales_desc", "Tracker deal & dashboard")}
+                <p className="text-sm font-bold text-ink">{tr("admin_feat_mod_sales", "Sales Pipeline")}</p>
+                <p className="text-[11px] text-sub">
+                  {salesModuleOn ? tr("common_active", "Aktif") : tr("common_disabled", "Nonaktif")}
                 </p>
               </div>
               <Switch
                 checked={salesModuleOn}
-                onCheckedChange={(v) => toggleWorkspaceModule("sales_enabled", v, tr("admin_feat_mod_sales_short", "Sales Pipeline"))}
-                data-testid="toggle-workspace-sales-enabled"
+                onCheckedChange={(v) => toggleWorkspaceModule("sales_enabled", v, "Sales Pipeline")}
+                data-testid="toggle-workspace-sales-module"
               />
             </label>
-
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 px-3.5 py-3 cursor-pointer transition-colors hover:bg-surface2/70">
+            <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/40 px-4 py-3 cursor-pointer">
               <div className="min-w-0">
-                <p className="text-xs font-bold text-ink">{tr("admin_feat_mod_mkt_title", "Marketing Hub")}</p>
-                <p className="text-[11px] text-sub mt-0.5 leading-snug">
-                  {tr("admin_feat_mod_mkt_desc", "Paid Ads, SOSMED & Funnel")}
+                <p className="text-sm font-bold text-ink">{tr("admin_feat_mod_marketing", "Marketing Hub")}</p>
+                <p className="text-[11px] text-sub">
+                  {marketingModuleOn ? tr("common_active", "Aktif") : tr("common_disabled", "Nonaktif")}
                 </p>
               </div>
               <Switch
                 checked={marketingModuleOn}
-                onCheckedChange={(v) => toggleWorkspaceModule("marketing_enabled", v, tr("admin_feat_mod_mkt_short", "Marketing Hub"))}
-                data-testid="toggle-workspace-marketing-enabled"
+                onCheckedChange={(v) => toggleWorkspaceModule("marketing_enabled", v, "Marketing Hub")}
+                data-testid="toggle-workspace-marketing-module"
               />
             </label>
           </div>
         </section>
       )}
 
-      {/* 2. Sub-Menu Sales Pipeline Multi-Perusahaan */}
+      {/* Sub-Menu Sales Pipeline Multi-Perusahaan */}
       <section className="card p-4 sm:p-5" data-testid="sales-pipelines-admin-summary">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1.5">
@@ -4006,12 +4003,6 @@ export function MarketplaceSettingsCard({ compact = false }) {
                   </div>
                 </div>
               )}
-            </div>
-
-            {/* Copywriting Notice — Centralized in Platform Console */}
-            <div className="rounded-2xl border bg-surface2/30 px-4 py-3 text-xs text-sub">
-              <span className="font-semibold text-ink">{tr("admin_mkt_copy_centralized_title", "Kustomisasi Teks & Copywriting Marketplace:")}</span>{" "}
-              {tr("admin_mkt_copy_centralized_desc", "Seluruh copywriting Marketplace dan aplikasi dikelola terpusat melalui Platform Console pada menu Copywriting & Teks.")}
             </div>
 
             {/* Payment Gateway Integration (Clean & Minimalist) */}

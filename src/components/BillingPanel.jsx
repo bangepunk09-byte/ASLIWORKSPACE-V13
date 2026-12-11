@@ -992,7 +992,7 @@ export default function BillingPanel() {
                     </span>
                   </button>
                   <p className="text-[11px] text-sub text-center">
-                    {tr("admin_billing_sandbox_note", "Simulasi pembayaran lokal instan. Untuk pembayaran real production, aktifkan Live Gateway di Platform Owner Console.")}
+                    {tr("admin_billing_sandbox_note_clean", "Mode simulasi pembayaran lokal instan (Sandbox).")}
                   </p>
                 </div>
               )}

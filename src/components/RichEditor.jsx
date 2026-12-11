@@ -6,16 +6,67 @@ import { fileUrl, uploadFile, errMsg, extractAttachmentFileId, downloadAttachmen
 import { useApp } from "../context/AppContext";
 import { SmartLinkTabPrompt } from "./SmartLinkPrompt";
 import { detectSmartLinkMeta, extractPlainUrlInfo, normalizeSafeHttpUrl, resolveSmartLinkMeta, sanitizeChipLabel } from "../lib/smartLinks";
+import { requestImageCrop } from "./GlobalImageCropper";
 
 const SANITIZE_CACHE = new Map();
+
+const STRIPPED_STYLE_PROPS = [
+  "font-size",
+  "font-family",
+  "line-height",
+  "color",
+  "background",
+  "background-color",
+  "letter-spacing",
+  "word-spacing",
+  "text-indent",
+];
+
+function normalizeRichHtmlTypography(cleanHtml) {
+  if (!cleanHtml || typeof document === "undefined") return cleanHtml;
+  const tpl = document.createElement("template");
+  tpl.innerHTML = cleanHtml;
+
+  // Unwrap legacy <font> tags while preserving their text/children
+  tpl.content.querySelectorAll("font").forEach((fontEl) => {
+    const parent = fontEl.parentNode;
+    if (!parent) return;
+    while (fontEl.firstChild) {
+      parent.insertBefore(fontEl.firstChild, fontEl);
+    }
+    parent.removeChild(fontEl);
+  });
+
+  tpl.content.querySelectorAll("[style]").forEach((el) => {
+    if (el.tagName === "IMG") {
+      // Preserve only explicit image width sizing used by the RichEditor image resizer
+      const widthVal = el.style?.width || "";
+      if (widthVal) {
+        el.setAttribute("style", `width: ${widthVal};`);
+      } else {
+        el.removeAttribute("style");
+      }
+      return;
+    }
+    for (const prop of STRIPPED_STYLE_PROPS) {
+      el.style.removeProperty(prop);
+    }
+    if (!el.getAttribute("style")?.trim()) {
+      el.removeAttribute("style");
+    }
+  });
+
+  return tpl.innerHTML;
+}
 
 export const sanitize = (html) => {
   const raw = html || "";
   if (!raw) return "";
   if (SANITIZE_CACHE.has(raw)) return SANITIZE_CACHE.get(raw);
-  const clean = DOMPurify.sanitize(raw, {
+  const purified = DOMPurify.sanitize(raw, {
     ADD_ATTR: ["target", "rel", "style", "class", "data-smart-chip", "data-provider", "title"],
   });
+  const clean = normalizeRichHtmlTypography(purified);
   if (SANITIZE_CACHE.size > 250) SANITIZE_CACHE.clear();
   SANITIZE_CACHE.set(raw, clean);
   return clean;
@@ -78,7 +129,7 @@ export function RichView({ html, className = "" }) {
   return (
     <div
       onClick={handleRichClick}
-      className={`rich text-sm leading-relaxed ${className}`}
+      className={`rich text-[15px] leading-[1.65] text-ink ${className}`}
       dangerouslySetInnerHTML={{
         __html: sanitize(html) || `<p style='opacity:.6'>${tr("editor_empty_desc", "Belum ada deskripsi")}</p>`,
       }}
@@ -563,8 +614,10 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
     if (pastedFiles.length > 0) {
       e.preventDefault();
       try {
+        const processed = await requestImageCrop(pastedFiles);
+        if (!processed || processed.length === 0) return;
         const parts = [];
-        for (const f of pastedFiles) {
+        for (const f of processed) {
           const r = await uploadFile(f);
           parts.push(`<img src="${fileUrl(r.id)}" alt="${escapeAttr(r.name)}" style="width: 31.5%;"/>`);
         }
@@ -620,6 +673,24 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
           activatePendingChip(lastInsertedUrl, anchor, true, lastInsertedUrl);
         });
       }
+      return;
+    }
+
+    // Standardize pasted rich HTML or plain text so external font-size/color/family never shrink editor text
+    const htmlClip = e.clipboardData.getData("text/html");
+    if (htmlClip && htmlClip.trim()) {
+      e.preventDefault();
+      const cleanedHtml = sanitize(htmlClip);
+      if (cleanedHtml) {
+        insert(cleanedHtml);
+      } else if (t) {
+        insert(t.split(/\r?\n/).map((line) => escapeAttr(line)).join("<br>"));
+      }
+      return;
+    }
+    if (t) {
+      e.preventDefault();
+      insert(t.split(/\r?\n/).map((line) => escapeAttr(line)).join("<br>"));
     }
   };
   const B = ({ on, I, label }) => <button type="button" onMouseDown={(e) => { e.preventDefault(); on(); }} className="flex h-8 w-8 items-center justify-center rounded-lg text-sub hover:bg-surface hover:text-ink" aria-label={label} title={label}><I size={15} /></button>;
@@ -862,7 +933,7 @@ export default function RichEditor({ value, onChange, onBlur, placeholder, testi
         onKeyUp={handleEditorKeyUp}
         onScroll={handleEditorScroll}
         data-placeholder={resolvedPlaceholder}
-        className="rich min-h-[120px] max-h-[360px] overflow-y-auto p-3 text-sm outline-none"
+        className="rich min-h-[140px] max-h-[400px] overflow-y-auto p-3.5 text-[15px] leading-[1.65] text-ink outline-none"
         data-testid={`${testid}-content`}
       />
       {linkPopover && (

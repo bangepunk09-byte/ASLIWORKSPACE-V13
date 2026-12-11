@@ -172,7 +172,7 @@ export default function MarketingHub() {
             >
               Kembali ke Dashboard
             </button>
-            {isAdminUser && (
+            {(moduleDisabled ? me?.role === "super_admin" : isAdminUser) && (
               <button
                 type="button"
                 onClick={() => navigate(`${prefix}/settings?tab=features`)}

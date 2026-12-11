@@ -508,7 +508,9 @@ export const SalesPipelineTableRow = memo(function SalesPipelineTableRow({
               </a>
               <a
                 href={mailUrl}
-                title={t("sales_tooltip_1click_email", "1-Klik Follow-Up via Email")}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t("sales_tooltip_1click_email", "1-Klik Follow-Up via Gmail")}
                 className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-sky-200 bg-sky-50 text-sky-700 transition hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60"
               >
                 <Mail className="h-3.5 w-3.5" />
@@ -608,7 +610,9 @@ export const SalesKanbanCard = memo(function SalesKanbanCard({
               </a>
               <a
                 href={mailUrl}
-                title={t("sales_tooltip_email_pic", "Email PIC")}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t("sales_tooltip_email_pic", "Gmail PIC")}
                 className="rounded-full p-1.5 text-sky-600 transition-colors hover:bg-sky-50 dark:text-sky-400 dark:hover:bg-slate-800"
               >
                 <Mail size={13} strokeWidth={2.2} />
@@ -880,7 +884,9 @@ export const SalesLegalTrackerRow = memo(function SalesLegalTrackerRow({
               </a>
               <a
                 href={mailUrl}
-                title={t("sales_tooltip_followup_email", "Follow-Up Klien via Email")}
+                target="_blank"
+                rel="noopener noreferrer"
+                title={t("sales_tooltip_followup_email", "Follow-Up Klien via Gmail")}
                 className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60"
               >
                 <Mail className="h-3.5 w-3.5" />

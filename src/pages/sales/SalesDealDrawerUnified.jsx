@@ -35,13 +35,6 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, downloadAttachment, extractAttachmentFileId, fileUrl, resolveAttachmentSafeUrl } from "../../lib/api";
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from "../../components/ui/dialog";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker } from "../../components/ui/date-picker";
 import { Avatar, SearchBar } from "../../components/common";
@@ -57,7 +50,7 @@ import {
 import {
   buildSalesDocumentCopy,
   buildSalesDocumentWhatsAppUrl,
-  buildSalesDocumentMailtoUrl,
+  buildSalesDocumentGmailUrl,
   formatShortDateId,
 } from "../../lib/salesUtils";
 import { ReviewFeedbackComposer, formatFeedbackTimestamp } from "./ReviewFeedbackComposer";
@@ -895,426 +888,6 @@ function EmailThreadLinkerCard({ dealId, linkedThread, defaultQuery = "", onUpda
   );
 }
 
-function SalesGmailSendModal({
-  open,
-  target,
-  deal,
-  form,
-  linkedThread,
-  attachments = [],
-  docUrl = "",
-  mailDocUrl = "",
-  senderName = "Tim ASLI RI",
-  onClose,
-  onSent,
-  onMailtoFallback,
-}) {
-  const docLabel = target === "nda" ? "NDA" : target === "pks" ? "PKS" : "Invoice";
-  const draftVersion =
-    target === "nda"
-      ? form?.nda_draft_version
-      : target === "pks"
-      ? form?.pks_draft_version
-      : "";
-  const fileAttachments = useMemo(
-    () => (Array.isArray(attachments) ? attachments.filter((a) => a && a.id) : []),
-    [attachments]
-  );
-
-  const [selectedThread, setSelectedThread] = useState(null);
-  const [replyInThread, setReplyInThread] = useState(false);
-  const [showThreadPicker, setShowThreadPicker] = useState(false);
-  const [toEmail, setToEmail] = useState("");
-  const [ccEmail, setCcEmail] = useState("");
-  const [subject, setSubject] = useState("");
-  const [bodyText, setBodyText] = useState("");
-  const [selectedAttIds, setSelectedAttIds] = useState([]);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!open || !target) return;
-    const baseCopy = buildSalesDocumentCopy(
-      { ...(deal || {}), ...(form || {}) },
-      { docLabel, draftVersion, docUrl, senderName }
-    );
-    const hasLinked = Boolean(linkedThread?.thread_id);
-    setSelectedThread(hasLinked ? linkedThread : null);
-    setReplyInThread(hasLinked);
-    setShowThreadPicker(false);
-    setToEmail(String(form?.client_pic_email || "").trim());
-    setCcEmail("");
-    if (hasLinked && linkedThread?.subject) {
-      const cleanSubj = String(linkedThread.subject).replace(/^re:\s*/i, "").trim();
-      setSubject(cleanSubj ? `Re: ${cleanSubj}` : baseCopy.subject);
-    } else {
-      setSubject(baseCopy.subject);
-    }
-    setBodyText(baseCopy.message);
-    setSelectedAttIds(fileAttachments.map((a) => String(a.id)));
-    setError("");
-  }, [open, target]);
-
-  const handleToggleReplyMode = (nextReply) => {
-    setReplyInThread(nextReply);
-    if (nextReply && selectedThread?.subject) {
-      const cleanSubj = String(selectedThread.subject).replace(/^re:\s*/i, "").trim();
-      if (cleanSubj) setSubject(`Re: ${cleanSubj}`);
-    } else if (!nextReply) {
-      const baseCopy = buildSalesDocumentCopy(
-        { ...(deal || {}), ...(form || {}) },
-        { docLabel, draftVersion, docUrl, senderName }
-      );
-      setSubject(baseCopy.subject);
-    }
-  };
-
-  const handlePickThreadInModal = (th) => {
-    setSelectedThread(th);
-    setReplyInThread(true);
-    setShowThreadPicker(false);
-    if (th?.subject) {
-      const cleanSubj = String(th.subject).replace(/^re:\s*/i, "").trim();
-      if (cleanSubj) setSubject(`Re: ${cleanSubj}`);
-    }
-  };
-
-  const toggleAttachment = (attId) => {
-    setSelectedAttIds((prev) =>
-      prev.includes(attId) ? prev.filter((id) => id !== attId) : [...prev, attId]
-    );
-  };
-
-  const handleConfirmSend = async (e) => {
-    e?.preventDefault?.();
-    if (!deal?.id || !target || sending) return;
-    const cleanTo = String(toEmail || "").trim();
-    if (!cleanTo || !cleanTo.includes("@")) {
-      setError("Masukkan alamat email tujuan (Kepada) yang valid.");
-      return;
-    }
-    if (!String(bodyText || "").trim()) {
-      setError("Isi pesan email tidak boleh kosong.");
-      return;
-    }
-    if (replyInThread && !selectedThread?.thread_id) {
-      setError("Pilih thread email terlebih dahulu atau ubah mode ke Email Baru.");
-      return;
-    }
-
-    setSending(true);
-    setError("");
-    try {
-      let authInfo = await ensureSalesGmailToken(false);
-      const sendReq = async (token, accountEmail) =>
-        api.post(`/sales/deals/${deal.id}/documents/${target}/send-gmail`, {
-          gmail_access_token: token,
-          account_email: accountEmail || "",
-          to_email: cleanTo,
-          cc_email: String(ccEmail || "").trim(),
-          subject: String(subject || "").trim(),
-          body: String(bodyText || "").trim(),
-          reply_in_thread: Boolean(replyInThread && selectedThread?.thread_id),
-          thread_id: replyInThread ? selectedThread?.thread_id || "" : "",
-          in_reply_to: replyInThread ? selectedThread?.last_message_id || "" : "",
-          references: replyInThread ? selectedThread?.references || "" : "",
-          attach_files: selectedAttIds.length > 0,
-          attachment_ids: selectedAttIds,
-        });
-
-      let resp;
-      try {
-        resp = await sendReq(authInfo.token, authInfo.email);
-      } catch (err) {
-        const status = err?.response?.status;
-        const expired = Boolean(err?.response?.data?.gmail_auth_expired);
-        if (status === 401 || status === 403 || expired) {
-          if (status === 403 && !expired) throw err;
-          authInfo = await ensureSalesGmailToken(true);
-          resp = await sendReq(authInfo.token, authInfo.email);
-        } else {
-          throw err;
-        }
-      }
-
-      onSent?.(resp?.data || {});
-      onClose?.();
-    } catch (err) {
-      setError(formatGmailAuthError(err, `Gagal mengirim ${docLabel} via Gmail.`));
-    } finally {
-      setSending(false);
-    }
-  };
-
-  if (!open || !target) return null;
-
-  const connectedEmail = getConnectedGmailEmail() || selectedThread?.account_email || "";
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => !next && !sending && onClose?.()}>
-      <DialogContent className="max-w-2xl overflow-hidden bg-[var(--c-surface)] p-0">
-        <DialogHeader className="border-b border-border bg-surface2/40 px-5 py-4 text-left">
-          <div className="flex items-center gap-2.5 pr-6">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300">
-              {replyInThread && selectedThread?.thread_id ? (
-                <Reply className="h-4 w-4" />
-              ) : (
-                <Mail className="h-4 w-4" />
-              )}
-            </div>
-            <div className="min-w-0">
-              <DialogTitle className="text-base font-extrabold text-ink">
-                Konfirmasi Kirim {docLabel} via Gmail
-              </DialogTitle>
-              <DialogDescription className="text-xs text-sub">
-                {form?.company_name || deal?.company_name || "Klien"}
-                {connectedEmail ? ` · Akun pengirim: ${connectedEmail}` : ""}
-              </DialogDescription>
-            </div>
-          </div>
-        </DialogHeader>
-
-        <form onSubmit={handleConfirmSend} className="flex max-h-[78vh] flex-col overflow-hidden">
-          <div className="flex-1 space-y-3.5 overflow-y-auto px-5 py-4">
-            {/* Mode Toggle: Reply Thread vs New Email */}
-            <div className="rounded-xl border border-border bg-surface2/35 p-3 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="inline-flex rounded-lg bg-surface p-0.5 border border-border">
-                  <button
-                    type="button"
-                    onClick={() => handleToggleReplyMode(true)}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-bold transition cursor-pointer ${
-                      replyInThread
-                        ? "bg-sky-600 text-white shadow-2xs"
-                        : "text-sub hover:text-ink"
-                    }`}
-                  >
-                    <Reply className="h-3 w-3" />
-                    <span>Balas Thread Email Awal</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleToggleReplyMode(false)}
-                    className={`inline-flex h-7 items-center gap-1.5 rounded-md px-2.5 text-[11px] font-bold transition cursor-pointer ${
-                      !replyInThread
-                        ? "bg-brand text-white shadow-2xs"
-                        : "text-sub hover:text-ink"
-                    }`}
-                  >
-                    <Mail className="h-3 w-3" />
-                    <span>Email Baru</span>
-                  </button>
-                </div>
-
-                {replyInThread && (
-                  <button
-                    type="button"
-                    onClick={() => setShowThreadPicker((v) => !v)}
-                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 text-[11px] font-bold text-sky-700 hover:bg-sky-100 dark:border-sky-800/70 dark:bg-sky-950/55 dark:text-sky-300 dark:hover:bg-sky-900/60 cursor-pointer"
-                  >
-                    <Search className="h-3 w-3" />
-                    <span>{selectedThread?.thread_id ? "Ganti Thread" : "Cari & Pilih Thread"}</span>
-                  </button>
-                )}
-              </div>
-
-              {replyInThread && selectedThread?.thread_id && (
-                <div className="rounded-lg border border-sky-200/80 bg-sky-50/50 dark:border-sky-800/60 dark:bg-sky-950/30 px-3 py-2 text-xs space-y-1">
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    <span className="font-bold text-ink truncate">
-                      Membalas thread: {selectedThread.subject || "(Tanpa Subjek)"}
-                    </span>
-                    <span className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-extrabold text-sky-700 dark:bg-sky-900/60 dark:text-sky-300">
-                      {selectedThread.message_count || 1} email sebelumnya
-                    </span>
-                  </div>
-                  {Array.isArray(selectedThread.messages) && selectedThread.messages.length > 0 && (
-                    <div className="space-y-1 border-t border-sky-200/60 dark:border-sky-800/60 pt-1">
-                      {selectedThread.messages.slice(-3).map((m, idx) => (
-                        <p key={m.id || idx} className="truncate text-[10.5px] text-sub">
-                          <span className="font-semibold text-ink/85">
-                            {String(m.from || "").replace(/<[^>]+>/g, "").trim() || "Email"}:
-                          </span>{" "}
-                          {m.snippet || "(Tanpa pratinjau)"}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {replyInThread && !selectedThread?.thread_id && !showThreadPicker && (
-                <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 dark:border-amber-800/70 dark:bg-amber-950/45 dark:text-amber-300 rounded-lg px-2.5 py-1.5">
-                  Belum ada thread email awal yang dipilih. Klik{" "}
-                  <button
-                    type="button"
-                    onClick={() => setShowThreadPicker(true)}
-                    className="font-bold underline cursor-pointer"
-                  >
-                    Cari &amp; Pilih Thread
-                  </button>{" "}
-                  atau pilih mode Email Baru.
-                </p>
-              )}
-
-              {showThreadPicker && (
-                <GmailThreadPickerBox
-                  dealId={deal?.id}
-                  defaultQuery={form?.client_pic_email || form?.company_name || ""}
-                  linkedThreadId={selectedThread?.thread_id || ""}
-                  onPickThread={handlePickThreadInModal}
-                  onClose={() => setShowThreadPicker(false)}
-                />
-              )}
-            </div>
-
-            {/* Recipient & Subject */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">
-                  Kepada (Email Klien) <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={toEmail}
-                  onChange={(e) => setToEmail(e.target.value)}
-                  placeholder="nama@perusahaan.co.id"
-                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs text-ink outline-none focus:border-brand"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-sub">
-                  CC (Opsional, pisahkan koma)
-                </label>
-                <input
-                  type="text"
-                  value={ccEmail}
-                  onChange={(e) => setCcEmail(e.target.value)}
-                  placeholder="legal@klien.co.id, finance@..."
-                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs text-ink outline-none focus:border-brand"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-sub">Subjek Email</label>
-                <input
-                  type="text"
-                  value={subject}
-                  onChange={(e) => setSubject(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-semibold text-ink outline-none focus:border-brand"
-                />
-              </div>
-            </div>
-
-            {/* Body */}
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-sub">Isi Email</label>
-              <textarea
-                rows={6}
-                value={bodyText}
-                onChange={(e) => setBodyText(e.target.value)}
-                className="w-full rounded-xl border border-border bg-surface p-3 text-xs leading-relaxed text-ink outline-none focus:border-brand"
-              />
-            </div>
-
-            {/* File Attachments */}
-            {fileAttachments.length > 0 && (
-              <div className="rounded-xl border border-border bg-surface2/30 p-3 space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-ink">
-                    Lampirkan File Dokumen ({selectedAttIds.length}/{fileAttachments.length})
-                  </span>
-                  <span className="text-[10.5px] text-sub">Otomatis terlampir di email</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {fileAttachments.map((att) => {
-                    const aid = String(att.id);
-                    const checked = selectedAttIds.includes(aid);
-                    return (
-                      <button
-                        key={aid}
-                        type="button"
-                        onClick={() => toggleAttachment(aid)}
-                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer ${
-                          checked
-                            ? "border-sky-300 bg-sky-50 text-sky-800 dark:border-sky-700/70 dark:bg-sky-950/55 dark:text-sky-200"
-                            : "border-border bg-surface text-sub opacity-70"
-                        }`}
-                      >
-                        <Paperclip className="h-3 w-3 shrink-0" />
-                        <span className="max-w-[200px] truncate">{att.name || "Dokumen"}</span>
-                        {att.sales_version && (
-                          <span className="rounded bg-indigo-100 px-1 py-0.5 text-[9.5px] font-extrabold text-indigo-700 dark:bg-indigo-900/60 dark:text-indigo-300">
-                            {att.sales_version}
-                          </span>
-                        )}
-                        {checked && <Check className="h-3 w-3 text-sky-600 dark:text-sky-400" />}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {error && (
-              <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/45 dark:text-rose-300">
-                {error}
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-[var(--c-surface)] px-5 py-3.5">
-            {mailDocUrl ? (
-              <a
-                href={mailDocUrl}
-                onClick={() => {
-                  onMailtoFallback?.();
-                  onClose?.();
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-sub transition hover:bg-surface2 hover:text-ink"
-              >
-                <ExternalLink className="h-3 w-3 shrink-0" />
-                <span>Buka App Email (mailto:)</span>
-              </a>
-            ) : (
-              <span />
-            )}
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                disabled={sending}
-                onClick={onClose}
-                className="inline-flex h-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub transition hover:bg-surface2 hover:text-ink disabled:opacity-50 cursor-pointer"
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                disabled={sending}
-                className="inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-4 text-xs font-bold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-55 cursor-pointer"
-              >
-                {replyInThread && selectedThread?.thread_id ? (
-                  <Reply className="h-3.5 w-3.5 shrink-0" />
-                ) : (
-                  <Send className="h-3.5 w-3.5 shrink-0" />
-                )}
-                <span>
-                  {sending
-                    ? "Mengirim via Gmail..."
-                    : replyInThread && selectedThread?.thread_id
-                    ? "Konfirmasi & Balas Thread"
-                    : "Konfirmasi & Kirim via Gmail"}
-                </span>
-              </button>
-            </div>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 export function UnifiedDocumentCard({
   target,
   docLabel,
@@ -1341,7 +914,6 @@ export function UnifiedDocumentCard({
   onRemoveDocFile = null,
   removingDocFileKey = null,
   onSendDocument,
-  onOpenGmailModal,
   onShare,
   sharePickerOpen,
   shareGroups,
@@ -1569,13 +1141,53 @@ export function UnifiedDocumentCard({
     }
   };
 
+  const resolvedDocLink = safeUrl || (attList[0] ? resolveAbsoluteDocHref(attList[0]) : "");
+  const activeThread = linkedThread?.thread_id
+    ? linkedThread
+    : preview.linkedThread?.thread_id
+    ? preview.linkedThread
+    : deal?.email_thread?.thread_id
+    ? deal.email_thread
+    : null;
+  const senderDisplayName = me?.name || tr("sales_default_sender", "Tim ASLI RI");
+
   const waUrl = buildSalesDocumentWhatsAppUrl(form, {
     docLabel,
     draftVersion: currentVersionVal,
-    docUrl: safeUrl || (attList[0] ? resolveAbsoluteDocHref(attList[0]) : ""),
-    senderName: me?.name || tr("sales_default_sender", "Tim ASLI RI"),
+    docUrl: resolvedDocLink,
+    senderName: senderDisplayName,
     t: tr,
   });
+
+  const gmailDocUrl = buildSalesDocumentGmailUrl(form, {
+    docLabel,
+    draftVersion: currentVersionVal,
+    docUrl: resolvedDocLink,
+    senderName: senderDisplayName,
+    linkedThread: activeThread,
+    currentUserEmail: me?.email || "",
+    currentUserId: me?.user_id || "",
+    t: tr,
+  });
+
+  const handleOpenGmailDirect = () => {
+    if (activeThread?.thread_id) {
+      const docCopy = buildSalesDocumentCopy(
+        { ...(deal || {}), ...(form || {}) },
+        {
+          docLabel,
+          draftVersion: currentVersionVal,
+          docUrl: resolvedDocLink,
+          senderName: senderDisplayName,
+          t: tr,
+        }
+      );
+      if (docCopy?.message && typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(docCopy.message).catch(() => {});
+      }
+    }
+    onSendDocument?.("email", safeUrl);
+  };
 
   const taskStatusBadge = (() => {
     if (!preview.assigned) return null;
@@ -2517,23 +2129,25 @@ export function UnifiedDocumentCard({
             )}
 
             {canSendToClient ? (
-              <button
-                type="button"
-                onClick={() => onOpenGmailModal?.(safeUrl)}
+              <a
+                href={gmailDocUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleOpenGmailDirect}
                 title={
-                  (linkedThread?.thread_id || preview.linkedThread?.thread_id)
-                    ? `Balas thread Gmail & lampirkan file ${docLabel}`
-                    : `Kirim ${docLabel} via Email`
+                  activeThread?.thread_id
+                    ? `Buka Gmail di thread "${activeThread.subject || docLabel}" untuk mengirim ${docLabel}`
+                    : `Buka Gmail untuk mengirim ${docLabel}`
                 }
-                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-700/60 dark:bg-sky-950/45 dark:text-sky-300 dark:hover:bg-sky-950/70 cursor-pointer"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-3 text-[11px] font-bold text-sky-700 transition hover:bg-sky-100 dark:border-sky-700/60 dark:bg-sky-950/45 dark:text-sky-300 dark:hover:bg-sky-950/70"
               >
-                {(linkedThread?.thread_id || preview.linkedThread?.thread_id) ? (
+                {activeThread?.thread_id ? (
                   <Reply className="h-3.5 w-3.5 shrink-0" />
                 ) : (
                   <Mail className="h-3.5 w-3.5 shrink-0" />
                 )}
-                <span>{(linkedThread?.thread_id || preview.linkedThread?.thread_id) ? "Balas Thread Email" : "Kirim Email"}</span>
-              </button>
+                <span>{activeThread?.thread_id ? "Balas Thread Gmail" : "Kirim Gmail"}</span>
+              </a>
             ) : (
               <button
                 type="button"
@@ -2542,7 +2156,7 @@ export function UnifiedDocumentCard({
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-[11px] font-bold text-sub opacity-50 cursor-not-allowed"
               >
                 <Lock className="h-3 w-3 shrink-0" />
-                <span>Kirim Email</span>
+                <span>{activeThread?.thread_id ? "Balas Thread Gmail" : "Kirim Gmail"}</span>
               </button>
             )}
           </div>

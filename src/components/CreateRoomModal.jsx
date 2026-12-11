@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Building2, Globe, Link2, Lock, ShieldCheck, Upload, Image as ImageIcon, ArrowRight, Layers } from "lucide-react";
+import { Building2, Globe, Link2, ShieldCheck, Upload, Image as ImageIcon, ArrowRight, Layers } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 import { Switch } from "./ui/switch";
@@ -14,7 +14,7 @@ const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
 
 export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = null, lockGoogleEmail = false, onCreated }) {
   const navigate = useNavigate();
-  const { enterRoomSession, platformNotices, t: tr } = useApp();
+  const { enterRoomSession, t: tr } = useApp();
 
   const [workspaceName, setWorkspaceName] = useState("");
   const [slug, setSlug] = useState("");
@@ -166,7 +166,6 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
   const origin = typeof window !== "undefined" ? window.location.origin : "https://aslispace.app";
   const previewSlug = slugifyWorkspaceName(slug || workspaceName || "workspace-baru");
   const logoSrc = logoFileId ? fileUrl(logoFileId) : DEFAULT_LOGO;
-  const faviconSrc = platformNotices?.login_branding?.favicon_url || DEFAULT_LOGO;
   const loginImgSrc = loginImageFileId ? `/api/public/login-image/${loginImageFileId}` : DEFAULT_LOGIN_IMG;
 
   return (
@@ -208,8 +207,8 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               </button>
             </div>
 
-            {/* 3 Upload Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {/* 2 Upload Cards */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {/* Logo Workspace */}
               <div className="rounded-2xl border border-border bg-surface2/40 p-3 flex flex-col justify-between gap-3">
                 <div className="flex items-center gap-2.5">
@@ -228,23 +227,6 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
                   <span>{uploadingSlot === "logo" ? tr("common_uploading", "Mengunggah...") : tr("admin_room_upload_logo", "Unggah Logo")}</span>
                   <input type="file" accept="image/*" hidden onChange={(e) => handleUploadBranding("logo", e)} />
                 </label>
-              </div>
-
-              {/* Icon Website (Global Platform - Locked to Superpower Admin) */}
-              <div className="rounded-2xl border border-border bg-surface2/40 p-3 flex flex-col justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="h-11 w-11 rounded-2xl border border-border bg-surface flex items-center justify-center p-1.5 shrink-0">
-                    <img src={faviconSrc} alt={tr("admin_room_icon_title", "Icon Website")} className="h-8 w-8 rounded-lg object-contain" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-ink leading-tight">{tr("admin_room_icon_title", "Icon Browser")}</p>
-                    <p className="text-[11px] text-sub leading-snug mt-0.5">{tr("admin_room_icon_sub", "Global Platform Console")}</p>
-                  </div>
-                </div>
-                <div className="h-9 w-full rounded-full border border-amber-200 bg-amber-50/80 dark:border-amber-800 dark:bg-amber-950/40 text-[11px] font-bold text-amber-800 dark:text-amber-300 flex items-center justify-center gap-1.5 px-3">
-                  <Lock size={12} />
-                  <span>{tr("admin_room_icon_locked", "Diatur Superpower Admin")}</span>
-                </div>
               </div>
 
               {/* Gambar Login */}
@@ -270,22 +252,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-bold text-sub">{tr("admin_room_app_name_label", "Sub-identitas Sidebar *")}</label>
-                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-sub">
-                    <Lock size={11} /> {tr("admin_room_locked_badge", "Terkunci")}
-                  </span>
-                </div>
-                <input
-                  value="@aslispace"
-                  readOnly
-                  className="h-11 w-full rounded-full border border-border bg-surface2/70 px-4 text-xs sm:text-sm font-extrabold text-ink outline-none cursor-not-allowed"
-                  data-testid="create-room-app-name"
-                />
-              </div>
-
-              <div>
+              <div className="sm:col-span-2">
                 <label className="mb-1.5 block text-xs font-bold text-sub">{tr("admin_room_ws_name_label", "Nama Workspace *")}</label>
                 <input
                   required

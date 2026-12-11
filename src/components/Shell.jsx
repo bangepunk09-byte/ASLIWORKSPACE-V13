@@ -360,21 +360,18 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         })}
       </nav>
       {isSuperAdmin && (
-        <div className="px-3 pb-2 pt-1.5">
+        <div className="px-2.5 pb-1.5">
           <button
             type="button"
-            onClick={() => {
-              playSound("click");
-              setOrderDialogOpen(true);
-            }}
-            title="Atur urutan menu sidebar"
-            data-testid="sidebar-reorder-btn"
-            className={`flex h-8 w-full items-center gap-2 rounded-xl border border-dashed border-slate-200 dark:border-slate-800 px-2.5 text-xs font-semibold text-sub hover:border-brand/40 hover:bg-surface2 hover:text-ink transition-colors cursor-pointer ${
+            onClick={() => setOrderDialogOpen(true)}
+            className={`flex h-9 w-full items-center gap-2.5 rounded-xl border border-dashed border-slate-300/80 dark:border-slate-700/80 px-3 text-xs font-semibold text-sub transition-colors hover:border-brand/50 hover:bg-surface2 hover:text-ink cursor-pointer ${
               compact ? "justify-center px-0" : ""
             }`}
+            title={t("nav_reorder_sidebar", "Atur Urutan Menu")}
+            data-testid="sidebar-reorder-btn"
           >
-            <ArrowUpDown size={14} className="shrink-0 text-brand" />
-            {!compact && <span className="truncate">{t("nav_reorder_menu", "Atur Urutan Menu")}</span>}
+            <ArrowUpDown size={15} className="shrink-0" />
+            {!compact && <span className="truncate">{t("nav_reorder_sidebar", "Atur Urutan Menu")}</span>}
           </button>
           {orderDialogOpen && (
             <Suspense fallback={null}>
@@ -428,7 +425,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
                   type="button"
                   onClick={() => {
                     setStatusMenuOpen(false);
-                    navigate(withRoom(`/people/${me.user_id}`));
+                    if (me?.user_id) navigate(withRoom(`/people/${me.user_id}`));
                   }}
                   className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors"
                 >
@@ -447,10 +444,10 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         >
           <button
             type="button"
-            onClick={() => (compact ? setStatusMenuOpen((v) => !v) : navigate(withRoom(`/people/${me.user_id}`)))}
+            onClick={() => (compact ? setStatusMenuOpen((v) => !v) : me?.user_id && navigate(withRoom(`/people/${me.user_id}`)))}
             className="shrink-0 rounded-full focus:outline-none"
             data-testid="sidebar-profile-btn"
-            title={`${me.name} (${t(`nav_status_${currentStatusMeta.value}`, currentStatusMeta.label)})`}
+            title={`${me?.name || "Akun"} (${t(`nav_status_${currentStatusMeta.value}`, currentStatusMeta.label)})`}
           >
             <Avatar user={me} size={compact ? 34 : 36} />
           </button>
@@ -459,10 +456,10 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               <div className="min-w-0 flex-1">
                 <button
                   type="button"
-                  onClick={() => navigate(withRoom(`/people/${me.user_id}`))}
+                  onClick={() => me?.user_id && navigate(withRoom(`/people/${me.user_id}`))}
                   className="flex w-full items-center gap-1 truncate text-left text-[13px] font-bold text-ink leading-tight hover:text-brand transition-colors"
                 >
-                  <span className="truncate">{me.name}</span>
+                  <span className="truncate">{me?.name || me?.email || "Pengguna"}</span>
                   <VerifiedBadge user={me} size={13} />
                 </button>
                 <button
@@ -984,7 +981,7 @@ export default function Shell() {
   const [taskDetailReady, setTaskDetailReady] = useState(false);
   const [globalSalesDeal, setGlobalSalesDeal] = useState(null);
   const [salesDrawerReady, setSalesDrawerReady] = useState(false);
-  const [compact, setCompactState] = useState(() => window.innerWidth < 1024 || !!prefs.sidebar_compact);
+  const [compact, setCompactState] = useState(() => window.innerWidth < 1024 || !!prefs?.sidebar_compact);
   const loc = useLocation();
   const chatOpen = /^(\/w\/[^/]+)?\/messages\/.+/.test(loc.pathname);
   const isMessagesRoot = /^(\/w\/[^/]+)?\/messages\/?$/.test(loc.pathname);

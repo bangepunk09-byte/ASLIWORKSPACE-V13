@@ -6,6 +6,7 @@ import { routeLoaders } from "./lib/routePreload";
 import { isValidRoomSlug, OWNER_CONSOLE_PATH, roomStorageKey } from "./lib/roomContext";
 import { DOC_PREVIEW_EVENT } from "./lib/docPreview";
 import NotFoundPage from "./components/NotFoundPage";
+import GlobalImageCropper from "./components/GlobalImageCropper";
 
 function Spinner({ label = "Memuat..." }) {
   return (
@@ -45,6 +46,19 @@ function canTriggerChunkReload(key) {
   }
 }
 
+async function purgeStaleAppCaches() {
+  try {
+    if (typeof caches !== "undefined" && typeof caches.keys === "function") {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((k) => /html-nav-cache|workbox-precache|vite-immutable-chunks/i.test(k))
+          .map((k) => caches.delete(k).catch(() => false))
+      );
+    }
+  } catch {}
+}
+
 function lazyWithRetry(loader, key = "route") {
   return lazy(async () => {
     try {
@@ -60,6 +74,7 @@ function lazyWithRetry(loader, key = "route") {
           return retryMod;
         } catch (secondErr) {
           if (canTriggerChunkReload(key)) {
+            await purgeStaleAppCaches();
             window.location.reload();
             return new Promise(() => {});
           }
@@ -119,19 +134,31 @@ function RouteFallback() {
   );
 }
 
-function ErrorFallback({ onReload }) {
+function ErrorFallback({ onReload, onResetCache }) {
   const { t } = useApp() || {};
   const tr = t || ((_k, fb) => fb || _k);
   return (
     <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-center text-ink">
       <p className="text-base font-bold">{tr("err_page_title", "Terjadi kendala saat memuat halaman.")}</p>
-      <button
-        type="button"
-        onClick={onReload}
-        className="btn-accent h-10 px-5 text-xs font-bold"
-      >
-        {tr("err_reload_btn", "Muat Ulang Halaman")}
-      </button>
+      <p className="max-w-sm text-xs text-sub">
+        {tr("err_page_hint", "Coba muat ulang halaman, atau bersihkan cache aplikasi jika tampilan masih bermasalah.")}
+      </p>
+      <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+        <button
+          type="button"
+          onClick={onReload}
+          className="btn-accent h-10 px-5 text-xs font-bold cursor-pointer"
+        >
+          {tr("err_reload_btn", "Muat Ulang Halaman")}
+        </button>
+        <button
+          type="button"
+          onClick={onResetCache}
+          className="h-10 rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+        >
+          {tr("err_reset_cache_btn", "Bersihkan Cache & Masuk Ulang")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -156,9 +183,35 @@ class AppErrorBoundary extends Component {
     if (this.state.hasError) {
       return (
         <ErrorFallback
-          onReload={() => {
+          onReload={async () => {
+            await purgeStaleAppCaches();
             this.setState({ hasError: false });
             window.location.reload();
+          }}
+          onResetCache={async () => {
+            await purgeStaleAppCaches();
+            try {
+              const keysToClear = [];
+              for (let i = 0; i < localStorage.length; i += 1) {
+                const k = localStorage.key(i);
+                if (
+                  k &&
+                  (k.includes("circle_session_cache") ||
+                    k.includes("circle_user_prefs") ||
+                    k.includes("circle_dashboard_layout") ||
+                    k.includes("asli_sales_overview_cache") ||
+                    k.includes("circle_tasks_cache") ||
+                    k.includes("circle_convs_cache"))
+                ) {
+                  keysToClear.push(k);
+                }
+              }
+              keysToClear.forEach((k) => {
+                try { localStorage.removeItem(k); } catch {}
+              });
+              sessionStorage.clear();
+            } catch {}
+            window.location.assign("/login");
           }}
         />
       );
@@ -424,6 +477,7 @@ export default function App() {
         </RouteErrorBoundary>
       </BrowserRouter>
       <DocumentPreviewHost />
+      <GlobalImageCropper />
       <Toaster position="top-center" richColors closeButton />
     </AppProvider>
   );

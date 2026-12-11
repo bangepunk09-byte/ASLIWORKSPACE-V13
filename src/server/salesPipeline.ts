@@ -7871,7 +7871,16 @@ export function buildSalesOverviewForUser(
   requestedPipelineId?: string
 ) {
   ensureSalesCollections(db);
-  const memoKey = `${String(reqUser?.user_id || "anon")}::${String(requestedPipelineId || "")}`;
+  const roomSlug = String(db?.workspace?.slug || "default").trim().toLowerCase();
+  const memoKey = [
+    roomSlug,
+    String(reqUser?.user_id || "anon"),
+    String(reqUser?.role || ""),
+    String(reqUser?.department || "").trim().toLowerCase(),
+    reqUser?.can_access_sales ? "1" : "0",
+    String(reqUser?.sales_team_role || ""),
+    String(requestedPipelineId || ""),
+  ].join("::");
   const rawDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
   const rawTasks = Array.isArray(db.tasks) ? db.tasks : [];
   const rawUsers = Array.isArray(db.users) ? db.users : [];
@@ -7881,6 +7890,9 @@ export function buildSalesOverviewForUser(
   if (!dbCache) {
     dbCache = new Map();
     salesOverviewMemo.set(db, dbCache);
+  }
+  if (dbCache.size > 160) {
+    dbCache.clear();
   }
   const hit = dbCache.get(memoKey);
   if (hit && hit.sig === sig) {

@@ -24,7 +24,7 @@ import { formatSmartLinkMarkdown, normalizeExplicitLinkInput, parseLinkEntry, re
 import { useDraftPersistence, useDraftText } from "../../hooks/useDraft";
 
 function Row({ label, children }) {
-  return <div className="grid w-full min-w-0 items-center gap-1 sm:grid-cols-[120px_minmax(0,1fr)] sm:gap-3"><span className="text-xs font-semibold text-sub">{label}</span><div className="min-w-0 w-full max-w-full">{children}</div></div>;
+  return <div className="grid w-full min-w-0 items-center gap-1 sm:grid-cols-[128px_minmax(0,1fr)] sm:gap-3"><span className="text-[13px] font-semibold text-sub">{label}</span><div className="min-w-0 w-full max-w-full">{children}</div></div>;
 }
 
 function Comments({ t, reload }) {
@@ -132,7 +132,7 @@ function Comments({ t, reload }) {
           ))}
         </div>
       ) : (
-        <div className="rounded-2xl border border-dashed border-border/80 bg-surface2/30 px-4 py-5 text-center text-xs text-sub">
+        <div className="rounded-2xl border border-dashed border-border/80 bg-surface2/30 px-4 py-5 text-center text-sm text-sub">
           Belum ada komentar. Tulis diskusi, tag rekan dengan @Nama, atau seret gambar ke kotak di bawah.
         </div>
       )}
@@ -678,7 +678,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
             <div className="h-2" style={{ background: t.card_color || "transparent" }} />
             <div className="w-full max-w-full min-w-0 space-y-4 sm:space-y-5 p-4 sm:p-6 overflow-x-hidden">
               <div>
-                <p className="text-xs font-semibold text-sub" data-testid="task-detail-id">{t.number_str}{t.archived && ` · ${tr("task_detail_archived_tag", "Diarsipkan")}`}{done && t.completed_at && <span className="text-emerald-600"> · {tr("task_detail_done_prefix", "Selesai")} {fmtDate(t.completed_at, "d MMM yyyy HH:mm")} {tr("task_detail_by_prefix", "oleh")} {userMap[t.completed_by]?.name}</span>}</p>
+                <p className="text-[13px] font-semibold text-sub" data-testid="task-detail-id">{t.number_str}{t.archived && ` · ${tr("task_detail_archived_tag", "Diarsipkan")}`}{done && t.completed_at && <span className="text-emerald-600"> · {tr("task_detail_done_prefix", "Selesai")} {fmtDate(t.completed_at, "d MMM yyyy HH:mm")} {tr("task_detail_by_prefix", "oleh")} {userMap[t.completed_by]?.name}</span>}</p>
                 <input
                   value={ro ? (t.title || "") : titleDraft}
                   disabled={ro}

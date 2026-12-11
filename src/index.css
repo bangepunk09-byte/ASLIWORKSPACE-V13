@@ -431,33 +431,29 @@ html[data-shape="sharp"] .rounded-md {
   will-change: transform, opacity;
 }
 
-/* 1f. PLATFORM OWNER CONSOLE FADE-IN & STAGGER TRANSITIONS */
+/* 1f. PLATFORM OWNER CONSOLE SMOOTH TRANSITIONS */
 @keyframes owner-enter-fade {
   0% {
     opacity: 0;
-    transform: translateY(8px);
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
 @keyframes owner-tab-fade {
   0% {
-    opacity: 0;
-    transform: translateY(4px);
+    opacity: 0.92;
   }
   100% {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
 @keyframes owner-drawer-slide {
   0% {
     opacity: 0;
-    transform: translateX(24px);
+    transform: translateX(20px);
   }
   100% {
     opacity: 1;
@@ -475,32 +471,33 @@ html[data-shape="sharp"] .rounded-md {
 }
 
 .animate-owner-enter {
-  animation: owner-enter-fade 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: opacity, transform;
+  animation: owner-enter-fade 200ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 
 .animate-owner-stagger > * {
-  animation: owner-enter-fade 300ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: owner-enter-fade 200ms cubic-bezier(0.2, 0, 0, 1) both;
 }
 .animate-owner-stagger > *:nth-child(1) { animation-delay: 0ms; }
-.animate-owner-stagger > *:nth-child(2) { animation-delay: 45ms; }
-.animate-owner-stagger > *:nth-child(3) { animation-delay: 90ms; }
-.animate-owner-stagger > *:nth-child(4) { animation-delay: 135ms; }
-.animate-owner-stagger > *:nth-child(5) { animation-delay: 180ms; }
-.animate-owner-stagger > *:nth-child(n+6) { animation-delay: 210ms; }
+.animate-owner-stagger > *:nth-child(2) { animation-delay: 30ms; }
+.animate-owner-stagger > *:nth-child(3) { animation-delay: 60ms; }
+.animate-owner-stagger > *:nth-child(4) { animation-delay: 90ms; }
+.animate-owner-stagger > *:nth-child(5) { animation-delay: 120ms; }
+.animate-owner-stagger > *:nth-child(n+6) { animation-delay: 140ms; }
 
 .animate-owner-tab {
-  animation: owner-tab-fade 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: opacity, transform;
+  animation: owner-tab-fade 120ms cubic-bezier(0.2, 0, 0, 1) both;
+}
+
+.owner-scroll-stable {
+  scrollbar-gutter: stable;
 }
 
 .animate-owner-drawer {
-  animation: owner-drawer-slide 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: opacity, transform;
+  animation: owner-drawer-slide 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-owner-backdrop {
-  animation: owner-backdrop-fade 200ms ease-out both;
+  animation: owner-backdrop-fade 180ms ease-out both;
 }
 
 @keyframes login-page-fade-in {
@@ -797,13 +794,37 @@ html, body, *, *::before, *::after {
 .pt-safe { padding-top: env(safe-area-inset-top); }
 .tint-accent { background: color-mix(in srgb, var(--c-accent) 12%, transparent); color: var(--c-accent); }
 
-.rich h1 { font-size: 1.4rem; font-weight: 700; margin: .5rem 0; }
-.rich h2 { font-size: 1.2rem; font-weight: 700; margin: .5rem 0; }
-.rich h3 { font-size: 1.05rem; font-weight: 700; margin: .4rem 0; }
+.rich {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: var(--c-ink);
+  font-family: inherit;
+}
+.rich p,
+.rich div,
+.rich span,
+.rich li,
+.rich font,
+.rich strong,
+.rich b,
+.rich em,
+.rich i,
+.rich u,
+.rich blockquote {
+  font-size: inherit !important;
+  font-family: inherit !important;
+  line-height: inherit !important;
+  color: inherit !important;
+  background-color: transparent !important;
+}
+.rich h1 { font-size: 1.375rem !important; font-weight: 700; line-height: 1.35 !important; margin: .6rem 0 .35rem; color: var(--c-ink) !important; }
+.rich h2 { font-size: 1.1875rem !important; font-weight: 700; line-height: 1.4 !important; margin: .55rem 0 .3rem; color: var(--c-ink) !important; }
+.rich h3 { font-size: 1.0625rem !important; font-weight: 700; line-height: 1.45 !important; margin: .45rem 0 .25rem; color: var(--c-ink) !important; }
+.rich h1 *, .rich h2 *, .rich h3 * { font-size: inherit !important; line-height: inherit !important; }
 .rich ul { list-style: disc; padding-left: 1.4rem; }
 .rich ol { list-style: decimal; padding-left: 1.4rem; }
-.rich a { color: #FF5364; font-weight: 500; text-decoration: underline; cursor: pointer; }
-.dark .rich a { color: #FF5364; }
+.rich a { color: #FF5364 !important; font-weight: 500; text-decoration: underline; cursor: pointer; }
+.dark .rich a { color: #FF5364 !important; }
 .rich a.smart-link-chip {
   display: inline-flex;
   align-items: center;
@@ -812,11 +833,11 @@ html, body, *, *::before, *::after {
   margin: 1px 2px;
   border-radius: 8px;
   border: 1px solid #cbd5e1;
-  background: #ffffff;
-  color: #0f172a;
-  font-size: 12px;
+  background: #ffffff !important;
+  color: #0f172a !important;
+  font-size: 13px !important;
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.45 !important;
   text-decoration: none;
   box-shadow: 0 1px 1px rgba(15, 23, 42, 0.04);
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
@@ -825,18 +846,18 @@ html, body, *, *::before, *::after {
 }
 .rich a.smart-link-chip:hover {
   border-color: rgba(255, 83, 100, 0.45);
-  background: rgba(255, 83, 100, 0.08);
-  color: #FF5364;
+  background: rgba(255, 83, 100, 0.08) !important;
+  color: #FF5364 !important;
 }
 .dark .rich a.smart-link-chip {
   border-color: #334155;
-  background: #1e293b;
-  color: #f1f5f9;
+  background: #1e293b !important;
+  color: #f1f5f9 !important;
 }
 .dark .rich a.smart-link-chip:hover {
   border-color: rgba(255, 83, 100, 0.55);
-  background: rgba(255, 83, 100, 0.12);
-  color: #FF5364;
+  background: rgba(255, 83, 100, 0.12) !important;
+  color: #FF5364 !important;
 }
 .rich a.smart-link-chip::before {
   content: "";
@@ -862,11 +883,11 @@ html, body, *, *::before, *::after {
   flex-shrink: 0;
 }
 .rich img { display: inline-block; vertical-align: top; max-width: 100%; height: auto; border-radius: 12px; margin: 4px 6px 4px 0; cursor: pointer; transition: box-shadow 120ms ease; }
-.rich p { margin: .2rem 0; }
+.rich p { margin: .25rem 0; }
 .rich ul.checklist { list-style: none; padding-left: .2rem; }
 .rich ul.checklist li::before { content: "☐ "; }
 .rich ul.checklist li.checked::before { content: "☑ "; }
-.rich ul.checklist li.checked { text-decoration: line-through; color: var(--c-muted); }
+.rich ul.checklist li.checked { text-decoration: line-through; color: var(--c-muted) !important; }
 [contenteditable][data-placeholder]:empty::before { content: attr(data-placeholder); color: var(--c-muted); }
 
 @keyframes avatarDeadlinePulse {

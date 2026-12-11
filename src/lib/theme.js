@@ -78,7 +78,8 @@ export function resolveMode(mode) {
 }
 
 function lum(hex) {
-  const h = (hex || "#000").replace("#", "");
+  const raw = typeof hex === "string" ? hex.trim() : "";
+  const h = (isHex(raw) ? raw : "#000000").replace("#", "");
   const n = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6);
   const rgb = [0, 2, 4].map((i) => parseInt(n.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
@@ -87,7 +88,7 @@ export function contrast(a, b) {
   const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
   return (x + 0.05) / (y + 0.05);
 }
-export const isHex = (v) => /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v || "");
+export const isHex = (v) => typeof v === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v.trim());
 
 export function getReadableTextColor(bgHex, fallback = "#FFFFFF") {
   if (!isHex(bgHex)) return fallback;
@@ -95,7 +96,8 @@ export function getReadableTextColor(bgHex, fallback = "#FFFFFF") {
 }
 
 function parseHexRgb(hex) {
-  const h = (hex || "").replace("#", "");
+  const raw = typeof hex === "string" ? hex.trim() : "";
+  const h = (isHex(raw) ? raw : "#000000").replace("#", "");
   const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.slice(0, 6);
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
 }
@@ -120,39 +122,52 @@ export function getReadableBubbleLinkColor(bubbleBg, sourceColor, fallbackText) 
 }
 
 export function buildTheme(wsTheme, prefs, draft) {
-  const personal = draft || prefs?.theme || {};
-  const mode = resolveMode(prefs?.theme_mode || wsTheme?.default_mode || "light");
-  const wsMode = wsTheme?.[mode] || {};
-  const pMode = personal?.[mode] || {};
+  const safeWsTheme = wsTheme && typeof wsTheme === "object" ? wsTheme : {};
+  const safePrefs = prefs && typeof prefs === "object" ? prefs : {};
+  const personal =
+    draft && typeof draft === "object"
+      ? draft
+      : safePrefs.theme && typeof safePrefs.theme === "object"
+      ? safePrefs.theme
+      : {};
+  const mode = resolveMode(safePrefs.theme_mode || safeWsTheme.default_mode || "light");
+  const wsMode = safeWsTheme[mode] && typeof safeWsTheme[mode] === "object" ? safeWsTheme[mode] : {};
+  const pMode = personal[mode] && typeof personal[mode] === "object" ? personal[mode] : {};
   const merged = { ...DEFAULTS[mode], ...wsMode, ...pMode };
-  const hasExplicitMine = Boolean(pMode.chatBubbleMine || wsMode.chatBubbleMine);
-  const hasExplicitOther = Boolean(pMode.chatBubbleOther || wsMode.chatBubbleOther);
+  const hasExplicitMine = isHex(pMode.chatBubbleMine) || isHex(wsMode.chatBubbleMine);
+  const hasExplicitOther = isHex(pMode.chatBubbleOther) || isHex(wsMode.chatBubbleOther);
   const tokens = {
     ...merged,
-    chatBubbleMine: hasExplicitMine ? merged.chatBubbleMine : DEFAULTS[mode].chatBubbleMine,
-    chatBubbleOther: hasExplicitOther ? merged.chatBubbleOther : DEFAULTS[mode].chatBubbleOther,
+    chatBubbleMine: hasExplicitMine && isHex(merged.chatBubbleMine) ? merged.chatBubbleMine : DEFAULTS[mode].chatBubbleMine,
+    chatBubbleOther: hasExplicitOther && isHex(merged.chatBubbleOther) ? merged.chatBubbleOther : DEFAULTS[mode].chatBubbleOther,
   };
   return {
     mode,
     tokens,
-    radius: Number(personal.radius ?? wsTheme?.radius ?? 14),
-    button: personal.button || wsTheme?.button || "pill",
+    radius: Number(personal.radius ?? safeWsTheme.radius ?? 14),
+    button: personal.button || safeWsTheme.button || "pill",
   };
 }
 
 export function applyTheme(t) {
+  if (!t || typeof t !== "object") return;
+  const mode = t.mode === "dark" ? "dark" : "light";
+  const safeTokens = { ...DEFAULTS[mode], ...(t.tokens && typeof t.tokens === "object" ? t.tokens : {}) };
   const root = document.documentElement;
   const shape = t.button || "pill";
   const baseRadius = Number.isFinite(Number(t.radius)) ? Number(t.radius) : 14;
-  root.classList.toggle("dark", t.mode === "dark");
+  root.classList.toggle("dark", mode === "dark");
   root.setAttribute("data-shape", shape);
-  Object.entries(VAR).forEach(([k, v]) => root.style.setProperty(v, t.tokens[k]));
-  Object.entries(SOFT[t.mode]).forEach(([k, v]) => root.style.setProperty(`--s-${k}`, v));
+  Object.entries(VAR).forEach(([k, v]) => {
+    const val = typeof safeTokens[k] === "string" && safeTokens[k].trim() ? safeTokens[k] : DEFAULTS[mode][k];
+    root.style.setProperty(v, val);
+  });
+  Object.entries(SOFT[mode]).forEach(([k, v]) => root.style.setProperty(`--s-${k}`, v));
 
-  const mineBg = t.tokens.chatBubbleMine || DEFAULTS[t.mode]?.chatBubbleMine || "#0B7F52";
-  const otherBg = t.tokens.chatBubbleOther || DEFAULTS[t.mode]?.chatBubbleOther || (t.mode === "dark" ? "#132E25" : "#FFFFFF");
+  const mineBg = isHex(safeTokens.chatBubbleMine) ? safeTokens.chatBubbleMine : DEFAULTS[mode].chatBubbleMine;
+  const otherBg = isHex(safeTokens.chatBubbleOther) ? safeTokens.chatBubbleOther : DEFAULTS[mode].chatBubbleOther;
   const mineText = getReadableTextColor(mineBg, "#FFFFFF");
-  const otherText = getReadableTextColor(otherBg, t.mode === "dark" ? "#F4F6FC" : "#20283B");
+  const otherText = getReadableTextColor(otherBg, mode === "dark" ? "#F4F6FC" : "#20283B");
   const otherLink = getReadableBubbleLinkColor(otherBg, mineBg, otherText);
   root.style.setProperty("--c-chat-mine", mineBg);
   root.style.setProperty("--c-chat-mine-text", mineText);

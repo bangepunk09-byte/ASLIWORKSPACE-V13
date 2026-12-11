@@ -14,6 +14,7 @@ import { roomStorageKey } from "../../lib/roomContext";
 import { syncWorkspaceMirror, getLocalDeletedCheckpointTemplateIds, recordDeletedCheckpointTemplateIds } from "../../lib/persistentMirror";
 import { isBoardCollaborative } from "./boardScope";
 import { formatDocSize, getDocBadgeMeta, openDocumentPreview } from "../../lib/docPreview";
+import { requestImageCrop } from "../../components/GlobalImageCropper";
 
 export function extractCommentMentions(text, explicitIds = [], users = []) {
   const raw = String(text || "");
@@ -148,18 +149,21 @@ export function CommentMentionInput({
     }
   };
 
-  const handleDrop = (e) => {
+  const handleDrop = async (e) => {
     if (!canAttachImages) return;
     e.preventDefault();
     e.stopPropagation();
     dragDepthRef.current = 0;
     setIsDragging(false);
     if (e.dataTransfer?.files?.length) {
-      handleIncomingFiles(e.dataTransfer.files);
+      const processed = await requestImageCrop(e.dataTransfer.files);
+      if (processed && processed.length > 0) {
+        handleIncomingFiles(processed);
+      }
     }
   };
 
-  const handlePaste = (e) => {
+  const handlePaste = async (e) => {
     if (canAttachImages && e.clipboardData?.items) {
       const pastedImages = [];
       for (const item of Array.from(e.clipboardData.items)) {
@@ -170,7 +174,10 @@ export function CommentMentionInput({
       }
       if (pastedImages.length > 0) {
         e.preventDefault();
-        handleIncomingFiles(pastedImages);
+        const processed = await requestImageCrop(pastedImages);
+        if (processed && processed.length > 0) {
+          handleIncomingFiles(processed);
+        }
         return;
       }
     }

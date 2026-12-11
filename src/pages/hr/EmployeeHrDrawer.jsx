@@ -200,7 +200,12 @@ export default function EmployeeHrDrawer({
       if (mode === "add") {
         const res = await api.post("/hr/employees", payload);
         savedUser = res?.data || null;
-        toast.success(t("hr_emp_toast_added", "Karyawan baru berhasil ditambahkan & tersinkron ke profil."));
+        toast.success(
+          t(
+            "hr_emp_toast_added",
+            "Karyawan berhasil ditambahkan & diundang — saat login dengan email ini akan langsung masuk menggunakan data HR."
+          )
+        );
       } else if (employee?.user_id) {
         const res = await api.patch(`/hr/employees/${employee.user_id}`, payload);
         savedUser = res?.data || null;
@@ -359,6 +364,14 @@ export default function EmployeeHrDrawer({
                     className={`${inp} disabled:opacity-60`}
                     data-testid="hr-emp-email-input"
                   />
+                  {mode === "add" && (
+                    <p className="mt-1 text-[11px] leading-snug text-sub">
+                      {t(
+                        "hr_emp_email_invite_hint",
+                        "Otomatis mengundang email ini ke workspace. Saat login Google, karyawan langsung masuk menggunakan data yang diisi HR tanpa mengisi form ulang."
+                      )}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-sub">{t("hr_emp_field_emp_id", "ID Karyawan")}</label>

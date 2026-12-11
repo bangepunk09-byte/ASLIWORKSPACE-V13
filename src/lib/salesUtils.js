@@ -828,10 +828,69 @@ export function buildSalesWhatsAppUrl(deal, senderName, t = null) {
   return `https://wa.me/${cleanPhone}?text=${encoded}`;
 }
 
-export function buildSalesMailtoUrl(deal, senderName, t = null) {
+export function buildGmailThreadUrl(linkedThread, opts = {}) {
+  const threadId = String(linkedThread?.thread_id || linkedThread?.threadId || "").trim();
+  if (!threadId) return "";
+  const accountEmail = String(linkedThread?.account_email || linkedThread?.accountEmail || "").trim();
+  const meEmail = String(
+    typeof opts === "string" ? opts : opts?.currentUserEmail || ""
+  ).trim();
+  const meUserId = String(typeof opts === "object" ? opts?.currentUserId || "" : "").trim();
+  const linkedBy = String(linkedThread?.linked_by || "").trim();
+  const sameLinker = Boolean(meUserId && linkedBy && meUserId === linkedBy);
+  const sameAccount =
+    !accountEmail ||
+    !meEmail ||
+    accountEmail.toLowerCase() === meEmail.toLowerCase();
+
+  // If a different teammate (e.g. Legal) clicks a thread linked from Sales's Gmail account,
+  // Gmail's internal hex threadId is mailbox-scoped; rfc822msgid reliably locates the exact
+  // same thread in the current user's Gmail mailbox.
+  if (!sameLinker && !sameAccount) {
+    const rawMsgId = String(linkedThread?.last_message_id || linkedThread?.lastMessageId || "")
+      .trim()
+      .replace(/^<|>$/g, "");
+    const authParam = meEmail ? `?authuser=${encodeURIComponent(meEmail)}` : "";
+    if (rawMsgId) {
+      return `https://mail.google.com/mail/${authParam}#search/rfc822msgid%3A${encodeURIComponent(rawMsgId)}`;
+    }
+    const subj = String(linkedThread?.subject || "").replace(/^re:\s*/i, "").trim();
+    if (subj) {
+      return `https://mail.google.com/mail/${authParam}#search/${encodeURIComponent(subj)}`;
+    }
+  }
+
+  const targetAuthEmail = accountEmail || meEmail;
+  const authParam = targetAuthEmail ? `?authuser=${encodeURIComponent(targetAuthEmail)}` : "";
+  return `https://mail.google.com/mail/${authParam}#all/${encodeURIComponent(threadId)}`;
+}
+
+export function buildGmailComposeUrl({ to = "", subject = "", body = "", authUser = "" } = {}) {
+  const params = new URLSearchParams();
+  params.set("view", "cm");
+  params.set("fs", "1");
+  if (to) params.set("to", String(to).trim());
+  if (subject) params.set("su", String(subject));
+  if (body) params.set("body", String(body));
+  if (authUser) params.set("authuser", String(authUser).trim());
+  return `https://mail.google.com/mail/?${params.toString()}`;
+}
+
+export function buildSalesMailtoUrl(deal, senderName, t = null, opts = {}) {
+  const linkedThread = opts?.linkedThread?.thread_id
+    ? opts.linkedThread
+    : deal?.email_thread;
+  if (linkedThread?.thread_id) {
+    return buildGmailThreadUrl(linkedThread, opts);
+  }
   const email = String(deal?.client_pic_email || "").trim();
   const { subject, message } = buildSalesFollowUpCopy(deal, senderName, t);
-  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+  return buildGmailComposeUrl({
+    to: email,
+    subject,
+    body: message,
+    authUser: opts?.currentUserEmail || "",
+  });
 }
 
 export function buildSalesDocumentCopy(
@@ -876,10 +935,25 @@ export function buildSalesDocumentWhatsAppUrl(deal, opts = {}) {
   return `https://wa.me/${cleanPhone}?text=${encoded}`;
 }
 
-export function buildSalesDocumentMailtoUrl(deal, opts = {}) {
+export function buildSalesDocumentGmailUrl(deal, opts = {}) {
+  const linkedThread = opts?.linkedThread?.thread_id
+    ? opts.linkedThread
+    : deal?.email_thread;
+  if (linkedThread?.thread_id) {
+    return buildGmailThreadUrl(linkedThread, opts);
+  }
   const email = String(deal?.client_pic_email || "").trim();
   const { subject, message } = buildSalesDocumentCopy(deal, opts);
-  return `mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+  return buildGmailComposeUrl({
+    to: email,
+    subject,
+    body: message,
+    authUser: opts?.currentUserEmail || "",
+  });
+}
+
+export function buildSalesDocumentMailtoUrl(deal, opts = {}) {
+  return buildSalesDocumentGmailUrl(deal, opts);
 }
 
 export function buildSalesExportRows(deals = [], t = null) {

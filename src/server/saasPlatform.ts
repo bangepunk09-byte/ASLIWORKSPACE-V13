@@ -13,6 +13,7 @@ export const DEFAULT_ROOM_SLUG = "asli-workspace";
 export const DEFAULT_PLATFORM_LOGIN_LOGO = "/assets/aistudio/Asset_1_2x_7df3eec2.png";
 export const DEFAULT_PLATFORM_FAVICON =
   "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
+export const DEFAULT_PLATFORM_LOGIN_HERO_IMAGE = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
 export const LEGACY_REMOVED_OWNER_EMAIL = "owner@asliworkspace.id";
 export const INITIAL_PLATFORM_OWNER_EMAILS = [
   { email: "saeful.rohman@asliri.id", name: "Saeful Rohman" },
@@ -24,6 +25,8 @@ export interface PlatformLoginBranding {
   logo_file_id?: string | null;
   favicon_url: string;
   favicon_file_id?: string | null;
+  hero_image_url: string;
+  hero_image_file_id?: string | null;
   heading: string;
   subtitle: string;
   footer_note: string;
@@ -36,6 +39,8 @@ export const DEFAULT_PLATFORM_LOGIN_BRANDING: PlatformLoginBranding = {
   logo_file_id: null,
   favicon_url: DEFAULT_PLATFORM_FAVICON,
   favicon_file_id: null,
+  hero_image_url: DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
+  hero_image_file_id: null,
   heading: "Selamat Datang Kembali",
   subtitle: "",
   footer_note: "Autentikasi Google terisolasi aman per workspace room.",
@@ -52,7 +57,7 @@ export function sanitizePlatformLoginBrandingUrl(
     if (str.includes("..") || str.includes("\\")) return null;
     return str;
   }
-  if (/^\/api\/platform-branding\/file\/(loginlogo|favicon)_[a-zA-Z0-9_-]{6,80}$/.test(str)) {
+  if (/^\/api\/platform-branding\/file\/(loginlogo|favicon|loginhero)_[a-zA-Z0-9_-]{6,80}$/.test(str)) {
     return str;
   }
   try {
@@ -71,16 +76,22 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
     sanitizePlatformLoginBrandingUrl(raw?.logo_url, DEFAULT_PLATFORM_LOGIN_LOGO) || DEFAULT_PLATFORM_LOGIN_LOGO;
   const safeFavicon =
     sanitizePlatformLoginBrandingUrl(raw?.favicon_url, DEFAULT_PLATFORM_FAVICON) || DEFAULT_PLATFORM_FAVICON;
+  const safeHeroImage =
+    sanitizePlatformLoginBrandingUrl(raw?.hero_image_url, DEFAULT_PLATFORM_LOGIN_HERO_IMAGE) ||
+    DEFAULT_PLATFORM_LOGIN_HERO_IMAGE;
   const rawHeading = typeof raw?.heading === "string" ? raw.heading.trim().slice(0, 80) : "";
   const rawSubtitle = typeof raw?.subtitle === "string" ? raw.subtitle.trim().slice(0, 160) : "";
   const rawFooter = typeof raw?.footer_note === "string" ? raw.footer_note.trim().slice(0, 180) : "";
   const logoFileMatch = safeLogo.match(/^\/api\/platform-branding\/file\/(loginlogo_[a-zA-Z0-9_-]{6,80})$/);
   const faviconFileMatch = safeFavicon.match(/^\/api\/platform-branding\/file\/(favicon_[a-zA-Z0-9_-]{6,80})$/);
+  const heroFileMatch = safeHeroImage.match(/^\/api\/platform-branding\/file\/(loginhero_[a-zA-Z0-9_-]{6,80})$/);
   return {
     logo_url: safeLogo,
     logo_file_id: logoFileMatch ? logoFileMatch[1] : null,
     favicon_url: safeFavicon,
     favicon_file_id: faviconFileMatch ? faviconFileMatch[1] : null,
+    hero_image_url: safeHeroImage,
+    hero_image_file_id: heroFileMatch ? heroFileMatch[1] : null,
     heading: rawHeading || DEFAULT_PLATFORM_LOGIN_BRANDING.heading,
     subtitle: rawSubtitle,
     footer_note: rawFooter || DEFAULT_PLATFORM_LOGIN_BRANDING.footer_note,
@@ -2274,6 +2285,11 @@ export class SaaSPlatformManager {
         marketplace_enabled: rdb.workspace?.marketplace_enabled !== false,
         asli_assistant_enabled: rdb.workspace?.asli_assistant_enabled !== false,
       },
+      sidebar_order: Array.isArray(rdb.workspace?.sidebar_order) ? rdb.workspace.sidebar_order : [],
+      notification_sound_config:
+        rdb.workspace?.notification_sound_config && typeof rdb.workspace.notification_sound_config === "object"
+          ? rdb.workspace.notification_sound_config
+          : null,
       stats: {
         total_members: members.length,
         active_members: members.filter((m) => m.status === "active").length,

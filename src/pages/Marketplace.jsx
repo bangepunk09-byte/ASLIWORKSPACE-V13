@@ -542,12 +542,10 @@ export default function Marketplace() {
           {me?.role === "super_admin" && (
             <button
               type="button"
-              onClick={() => navigate("/settings")}
-              className="inline-flex h-10 items-center gap-2 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-sm hover:opacity-95 cursor-pointer"
-              data-testid="marketplace-enable-shortcut-btn"
+              onClick={() => navigate("/settings?tab=marketplace")}
+              className="btn-accent h-10 px-4 text-xs font-bold cursor-pointer"
             >
-              <Cog size={15} />
-              <span>{mc("open_settings_btn", "Aktifkan di Pengaturan")}</span>
+              {mc("enable_in_settings_btn", "Aktifkan di Pengaturan")}
             </button>
           )}
         </div>

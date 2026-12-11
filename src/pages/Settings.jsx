@@ -752,7 +752,7 @@ export default function Settings() {
           ]
         : []),
     ],
-    [isSuperAdmin, isAdmin, canAccessWorkspaceSettings, t]
+    [isAdmin, isSuperAdmin, canAccessWorkspaceSettings, t]
   );
 
   const validTabKeys = useMemo(() => new Set(tabs.map(([k]) => k)), [tabs]);
@@ -768,8 +768,7 @@ export default function Settings() {
 
   const [tab, setTab] = useState(() => {
     const resolved = resolveTabParam(searchParams.get("tab"));
-    if (resolved) return resolved;
-    return me?.role === "super_admin" ? "billing" : "profile";
+    return resolved || (me?.role === "super_admin" ? "billing" : "profile");
   });
 
   useEffect(() => {
@@ -795,10 +794,10 @@ export default function Settings() {
   const isTopAdmin = me?.role === "super_admin" || me?.role === "workspace_admin";
 
   const warmSettingsTab = (tabKey) => {
-    if (tabKey === "backup" && isAdmin) prefetchBackupSummary();
+    if (tabKey === "billing" && isSuperAdmin) prefetchBillingOverview();
+    else if (tabKey === "backup" && isAdmin) prefetchBackupSummary();
     else if ((tabKey === "access" || tabKey === "features") && isAdmin) prefetchAdminAccessData(isTopAdmin);
     else if (tabKey === "admin" && isAdmin) prefetchAdminOverviewData();
-    else if (tabKey === "billing" && isSuperAdmin) prefetchBillingOverview();
   };
 
   useEffect(() => {
@@ -862,8 +861,8 @@ export default function Settings() {
               {isAdmin && <ItemTypesAdmin />}
             </div>
           )}
-          {tab === "marketplace" && isSuperAdmin && <MarketplaceSettingsCard />}
           {tab === "backup" && isAdmin && <BackupRestorePanel />}
+          {tab === "marketplace" && isSuperAdmin && <MarketplaceSettingsCard />}
           {tab === "fields" && isAdmin && <ProfileFieldsAdmin />}
           {tab === "stickers" && isAdmin && <StickersAdmin />}
         </div>

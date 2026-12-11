@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { DivisionDeleteDialog } from "../../components/DivisionDeleteDialog";
 import MessageItem from "./MessageItem";
 import Composer from "./Composer";
+import { requestImageCrop } from "../../components/GlobalImageCropper";
 import {
   CHAT_CACHE,
   clearChatCache,
@@ -1434,7 +1435,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     }
   };
 
-  const handleChatDrop = (e) => {
+  const handleChatDrop = async (e) => {
     dragDepthRef.current = 0;
     setDragActive(false);
     if (!canDropFiles) return;
@@ -1442,8 +1443,11 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     if (dropped.length === 0) return;
     e.preventDefault();
     e.stopPropagation();
-    composerRef.current?.addFiles(dropped);
-    composerRef.current?.focus();
+    const processed = await requestImageCrop(dropped);
+    if (processed && processed.length > 0) {
+      composerRef.current?.addFiles(processed);
+      composerRef.current?.focus();
+    }
   };
 
   return (
