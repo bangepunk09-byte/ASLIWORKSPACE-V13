@@ -396,7 +396,7 @@ export default function MarketingHub() {
 
       const candidates = rows
         .filter((r) => r.measured >= 5 && r.values[goal] !== null)
-        .sort((a, bRow) => bRow.values[goal] - aRow.values[goal]);
+        .sort((aRow, bRow) => bRow.values[goal] - aRow.values[goal]);
       const [first, second] = candidates;
       const priorityFormat =
         second && first.values[goal] > 0 && first.values[goal] > second.values[goal]

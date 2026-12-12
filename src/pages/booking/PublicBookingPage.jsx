@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import axios from "axios";
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowUp,
   CalendarDays,
   Check,
   CheckCircle2,
@@ -52,10 +54,13 @@ function RoomPhotoFallback({ name, accentColor }) {
 }
 
 export default function PublicBookingPage() {
-  const { slug: paramSlug } = useParams();
+  const params = useParams();
   const [searchParams] = useSearchParams();
-  const slug = paramSlug || searchParams.get("outlet") || "default";
-  const roomQuery = searchParams.get("room") || searchParams.get("w") || "";
+  const rawSplat = String(params["*"] || params.slug || "").replace(/^\/+|\/+$/g, "");
+  const slug = rawSplat || searchParams.get("outlet") || "default";
+  const roomQuery = searchParams.get("room") || searchParams.get("w") || params.roomSlug || "";
+  const rawFrom = String(searchParams.get("from") || "").trim();
+  const returnPath = rawFrom.startsWith("/") && !rawFrom.startsWith("//") ? rawFrom : "";
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
@@ -99,7 +104,86 @@ export default function PublicBookingPage() {
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submittedResult, setSubmittedResult] = useState(null);
+  const [showBackToTop, setShowBackToTop] = useState(false);
   const fileInputRef = useRef(null);
+  const pageContainerRef = useRef(null);
+  const scrollProgressRef = useRef(null);
+  const coverParallaxRef = useRef(null);
+
+  useEffect(() => {
+    const scrollHost = document.getElementById("root") || window;
+    const isWindow = scrollHost === window;
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+    let rafId = 0;
+
+    const syncScroll = () => {
+      rafId = 0;
+      const top = isWindow ? window.scrollY || 0 : scrollHost.scrollTop || 0;
+      const maxScroll = isWindow
+        ? Math.max(0, document.documentElement.scrollHeight - window.innerHeight)
+        : Math.max(0, scrollHost.scrollHeight - scrollHost.clientHeight);
+      const bar = scrollProgressRef.current;
+      if (bar) {
+        if (maxScroll > 48 && top > 6) {
+          const pct = Math.min(1, Math.max(0, top / maxScroll));
+          bar.style.transform = `scaleX(${pct.toFixed(4)})`;
+          bar.style.opacity = "1";
+        } else {
+          bar.style.transform = "scaleX(0)";
+          bar.style.opacity = "0";
+        }
+      }
+      const coverEl = coverParallaxRef.current;
+      if (coverEl && !reduceMotion) {
+        const shift = Math.min(44, Math.max(0, top * 0.16));
+        coverEl.style.transform = `translate3d(0, ${shift.toFixed(1)}px, 0) scale(1.06)`;
+      }
+      setShowBackToTop((prev) => (prev === (top > 360) ? prev : top > 360));
+    };
+
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(syncScroll);
+    };
+
+    syncScroll();
+    scrollHost.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      scrollHost.removeEventListener("scroll", onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [outlet?.id, submittedResult]);
+
+  useEffect(() => {
+    const container = pageContainerRef.current;
+    if (!container || !outlet || submittedResult) return undefined;
+    if (typeof window.IntersectionObserver !== "function") return undefined;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return undefined;
+
+    const scrollHost = document.getElementById("root");
+    const rootRect = scrollHost ? scrollHost.getBoundingClientRect() : { bottom: window.innerHeight };
+    const sections = container.querySelectorAll("main section");
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("asli-scroll-reveal-in");
+            io.unobserve(entry.target);
+          }
+        }
+      },
+      { root: scrollHost || null, rootMargin: "0px 0px -24px 0px", threshold: 0.05 }
+    );
+
+    sections.forEach((sec) => {
+      const rect = sec.getBoundingClientRect();
+      if (rect.top > rootRect.bottom - 16) {
+        sec.classList.add("asli-scroll-reveal");
+        io.observe(sec);
+      }
+    });
+
+    return () => io.disconnect();
+  }, [outlet?.id, submittedResult]);
 
   useEffect(() => {
     let active = true;
@@ -112,15 +196,22 @@ export default function PublicBookingPage() {
       .then((res) => {
         if (!active) return;
         const data = res.data || {};
-        const out = data.outlet;
-        setOutlet(out);
+        const out = data.outlet && typeof data.outlet === "object" ? data.outlet : null;
+        if (!out) {
+          setLoadError("Data outlet tidak valid atau sedang tidak aktif.");
+          return;
+        }
+        const safeRooms = Array.isArray(out.rooms) ? out.rooms.filter(Boolean) : [];
+        const safeTerms = Array.isArray(out.terms)
+          ? out.terms.map((t) => (typeof t === "string" ? t : String(t ?? ""))).filter(Boolean)
+          : [];
+        setOutlet({ ...out, rooms: safeRooms, terms: safeTerms });
         setResolvedRoomSlug(data.room_slug || roomQuery);
-        const firstRoomId = out?.rooms?.[0]?.id || "";
-        const termsCount = Array.isArray(out?.terms) ? out.terms.length : 3;
+        const firstRoomId = safeRooms[0]?.id || "";
         setForm((prev) => ({
           ...prev,
           room_id: prev.room_id || firstRoomId,
-          termsChecked: Array(termsCount).fill(false),
+          termsChecked: Array(safeTerms.length).fill(false),
         }));
       })
       .catch((err) => {
@@ -259,7 +350,7 @@ export default function PublicBookingPage() {
   };
 
   const allTermsAccepted =
-    form.termsChecked.length > 0 && form.termsChecked.every(Boolean);
+    form.termsChecked.length === 0 || form.termsChecked.every(Boolean);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -509,23 +600,61 @@ export default function PublicBookingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF8F5] text-stone-900 pb-16">
+    <div ref={pageContainerRef} className="min-h-screen bg-[#FAF8F5] text-stone-900 pb-16">
+      {/* Top Reading / Scroll Progress Hairline */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-x-0 top-0 z-50 h-[3px]">
+        <div
+          ref={scrollProgressRef}
+          className="asli-scroll-progress h-full w-full"
+          style={{ backgroundColor: accent }}
+        />
+      </div>
+
+      {/* Return bar when opened from inside workspace */}
+      {returnPath && (
+        <div className="sticky top-0 z-40 border-b border-stone-200/80 bg-white/92 backdrop-blur-md">
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+            <Link
+              to={returnPath}
+              className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-800 transition hover:bg-stone-100"
+            >
+              <ArrowLeft size={14} />
+              <span>Kembali ke Workspace</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                const cleanUrl = `${window.location.origin}${window.location.pathname}${resolvedRoomSlug && resolvedRoomSlug !== "asli-workspace" ? `?room=${encodeURIComponent(resolvedRoomSlug)}` : ""}`;
+                navigator.clipboard?.writeText(cleanUrl);
+                toast.success("Link form publik disalin.");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-stone-200 bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 transition hover:bg-stone-50 cursor-pointer"
+            >
+              <Copy size={12} />
+              <span>Salin Link</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Cover Banner */}
       <div className="relative h-52 w-full overflow-hidden bg-stone-900 sm:h-64">
-        {coverSrc && !brokenImages.cover ? (
-          <img
-            src={coverSrc}
-            alt={outlet.name}
-            referrerPolicy="no-referrer"
-            onError={() => setBrokenImages((p) => ({ ...p, cover: true }))}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div
-            className="h-full w-full"
-            style={{ background: `linear-gradient(135deg, ${accent} 0%, #292524 100%)` }}
-          />
-        )}
+        <div ref={coverParallaxRef} className="h-full w-full will-change-transform">
+          {coverSrc && !brokenImages.cover ? (
+            <img
+              src={coverSrc}
+              alt={outlet.name}
+              referrerPolicy="no-referrer"
+              onError={() => setBrokenImages((p) => ({ ...p, cover: true }))}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div
+              className="h-full w-full"
+              style={{ background: `linear-gradient(135deg, ${accent} 0%, #292524 100%)` }}
+            />
+          )}
+        </div>
         <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/30 to-black/10" />
         <div className="absolute inset-x-0 bottom-0 mx-auto max-w-3xl px-4 pb-6 sm:px-6">
           <div className="flex items-end gap-4">
@@ -545,7 +674,7 @@ export default function PublicBookingPage() {
                 >
                   <Coffee size={24} />
                   <span className="mt-0.5 text-[10px] font-bold tracking-wider">
-                    {outlet.name.slice(0, 5).toUpperCase()}
+                    {String(outlet.name || "SPACE").slice(0, 5).toUpperCase()}
                   </span>
                 </div>
               )}
@@ -712,7 +841,8 @@ export default function PublicBookingPage() {
               </label>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {HEAR_ABOUT_OPTIONS.map((opt) => {
-                  const label = opt.replace("Beezy", outlet.name.split(" ")[0] || "Beezy");
+                  const firstWord = String(outlet.name || "Beezy").trim().split(/\s+/)[0] || "Beezy";
+                  const label = opt.replace("Beezy", firstWord);
                   const active = form.hear_about === opt;
                   return (
                     <button
@@ -1188,6 +1318,22 @@ export default function PublicBookingPage() {
           </section>
         </form>
       </main>
+      <button
+        type="button"
+        onClick={() => {
+          const host = document.getElementById("root");
+          if (host) host.scrollTo({ top: 0, behavior: "smooth" });
+          else window.scrollTo({ top: 0, behavior: "smooth" });
+        }}
+        aria-label="Kembali ke atas"
+        className={`asli-back-to-top fixed right-4 bottom-5 z-40 inline-flex h-10 w-10 items-center justify-center rounded-full border border-stone-200 bg-white/95 text-stone-800 shadow-lg backdrop-blur-md hover:bg-stone-50 cursor-pointer ${
+          showBackToTop
+            ? "pointer-events-auto translate-y-0 opacity-100 scale-100"
+            : "pointer-events-none translate-y-3 opacity-0 scale-95"
+        }`}
+      >
+        <ArrowUp size={17} strokeWidth={2.4} />
+      </button>
     </div>
   );
 }

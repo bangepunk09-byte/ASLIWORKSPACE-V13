@@ -23,6 +23,7 @@ import {
   ArrowLeftRight,
   ArrowUpDown,
   AlertTriangle,
+  ArrowUp,
   Megaphone,
   X,
 } from "lucide-react";
@@ -97,7 +98,11 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
     <NavLink
       to={resolvedTo}
       end={item.to === "/"}
+      state={item.to === "/" ? { explicitDashboard: true } : undefined}
       onClick={(e) => {
+        if (item.to === "/") {
+          try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+        }
         cancelHoverWarm();
         playSound("tab");
         onClick?.(e);
@@ -150,7 +155,20 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
   const loc = useLocation();
   const dark = document.documentElement.classList.contains("dark");
   const isSuperAdmin = me?.role === "super_admin";
-  const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
+  const orderedNav = useMemo(() => getOrderedSidebarNav(ws?.sidebar_order, NAV), [ws?.sidebar_order]);
+  const visibleNav = useMemo(
+    () =>
+      orderedNav.filter(
+        (n) =>
+          (!n.requiresMarketplace || ws?.marketplace_enabled !== false) &&
+          (!n.requiresArchiveAccess || canAccessArchives) &&
+          (!n.requiresHrAccess || canAccessHr) &&
+          (!n.requiresSalesAccess || canAccessSales) &&
+          (!n.requiresMarketingAccess || canAccessMarketing) &&
+          (!n.requiresSuperAdmin || isSuperAdmin)
+      ),
+    [orderedNav, ws?.marketplace_enabled, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, isSuperAdmin]
+  );
   const currentStatusMeta = getAvailabilityStatusMeta(me?.availability_status);
   const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
   const withRoom = (p) => (p === "/" ? roomPrefix : `${roomPrefix}${p}`);
@@ -252,7 +270,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         </button>
       </div>
       <nav className="mt-3 flex-1 space-y-0.5 overflow-y-auto px-3 scroll-thin">
-        {orderedNav.filter((n) => (!n.requiresMarketplace || ws?.marketplace_enabled !== false) && (!n.requiresArchiveAccess || canAccessArchives) && (!n.requiresHrAccess || canAccessHr) && (!n.requiresSalesAccess || canAccessSales) && (!n.requiresMarketingAccess || canAccessMarketing) && (!n.requiresSuperAdmin || isSuperAdmin)).map((n) => {
+        {visibleNav.map((n) => {
           if (n.id === "sales") {
             if (accessibleSalesPipelines.length <= 1) {
               const singlePipe = accessibleSalesPipelines[0];
@@ -570,7 +588,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
   );
 });
 
-function MobileNav({ openSearch }) {
+function MobileNav({ openSearch, scrolled = false }) {
   const [more, setMore] = useState(false);
   const [mobileSalesOpen, setMobileSalesOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
@@ -603,7 +621,7 @@ function MobileNav({ openSearch }) {
     if (next) playSound("click");
   };
 
-  const orderedNav = getOrderedSidebarNav(ws?.sidebar_order, NAV);
+  const orderedNav = useMemo(() => getOrderedSidebarNav(ws?.sidebar_order, NAV), [ws?.sidebar_order]);
   const currentNav = orderedNav.find((n) => (n.to === "/" ? strippedPath === "/" : strippedPath.startsWith(n.to)));
   const activeTitle = onSalesRoute
     ? (accessibleSalesPipelines.length >= 2 ? accessibleSalesPipelines.find((p) => p.id === activeSalesPipeId)?.name : null) || t("nav_sales", "Sales Pipeline")
@@ -633,12 +651,19 @@ function MobileNav({ openSearch }) {
     <>
       {/* Mobile Top App Bar (48px height, clean 3-zone structure, unified surface color with status bar) */}
       <header
-        className="md:hidden shrink-0 z-30 flex min-h-12 w-full max-w-full items-center justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 bg-surface px-3 pt-safe select-none"
+        className={`md:hidden shrink-0 z-30 flex min-h-12 w-full max-w-full items-center justify-between gap-2 border-b bg-surface/95 backdrop-blur-md px-3 pt-safe select-none transition-[box-shadow,border-color] duration-200 ${
+          scrolled
+            ? "border-slate-200/95 dark:border-slate-700/90 shadow-[0_6px_20px_-10px_rgba(15,23,42,0.18)]"
+            : "border-slate-200/80 dark:border-slate-800/80 shadow-none"
+        }`}
         data-testid="mobile-header"
       >
         <button
           type="button"
-          onClick={() => navigate(withRoom("/"))}
+          onClick={() => {
+            try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+            navigate(withRoom("/"), { state: { explicitDashboard: true } });
+          }}
           className="flex items-center gap-2 min-w-0 text-left py-1"
         >
           <Logo size={26} ws={ws} />
@@ -690,7 +715,13 @@ function MobileNav({ openSearch }) {
             key={n.id}
             to={withRoom(n.to)}
             end={n.to === "/"}
-            onClick={() => playSound("tab")}
+            state={n.to === "/" ? { explicitDashboard: true } : undefined}
+            onClick={() => {
+              if (n.to === "/") {
+                try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+              }
+              playSound("tab");
+            }}
             onPointerDown={() => warmNavTarget(withRoom(n.to))}
             onTouchStart={() => warmNavTarget(withRoom(n.to))}
             data-testid={`mobile-nav-${n.id}`}
@@ -1283,6 +1314,119 @@ export default function Shell() {
     [effectiveBackground, resolvedThemeMode]
   );
 
+  const mainScrollRef = useRef(null);
+  const scrollProgressBarRef = useRef(null);
+  const [headerScrolled, setHeaderScrolled] = useState(false);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+
+  // Mark initial mobile landing once Messages (or any non-index route) commits so tapping Dashboard never bounces back
+  useEffect(() => {
+    const stripped = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
+    if (stripped !== "/") {
+      try { sessionStorage.setItem("asli_mobile_initial_landed_v1", "1"); } catch {}
+    }
+  }, [loc.pathname]);
+
+  // Reset scroll to top cleanly when switching pages
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (el && !chatOpen && !isMessagesRoot) {
+      el.scrollTo({ top: 0, behavior: "auto" });
+    }
+    setHeaderScrolled(false);
+    setShowBackToTop(false);
+    if (scrollProgressBarRef.current) {
+      scrollProgressBarRef.current.style.transform = "scaleX(0)";
+      scrollProgressBarRef.current.style.opacity = "0";
+    }
+  }, [loc.pathname, chatOpen, isMessagesRoot]);
+
+  // Passive rAF-throttled scroll progress hairline + header elevation + back-to-top trigger
+  useEffect(() => {
+    const el = mainScrollRef.current;
+    if (!el || chatOpen || isMessagesRoot) return undefined;
+
+    let rafId = 0;
+    const syncScroll = () => {
+      rafId = 0;
+      const top = el.scrollTop || 0;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const bar = scrollProgressBarRef.current;
+      if (bar) {
+        if (maxScroll > 48 && top > 6) {
+          const pct = Math.min(1, Math.max(0, top / maxScroll));
+          bar.style.transform = `scaleX(${pct.toFixed(4)})`;
+          bar.style.opacity = "1";
+        } else {
+          bar.style.transform = "scaleX(0)";
+          bar.style.opacity = "0";
+        }
+      }
+      setHeaderScrolled((prev) => (prev === (top > 10) ? prev : top > 10));
+      setShowBackToTop((prev) => (prev === (top > 340) ? prev : top > 340));
+    };
+
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(syncScroll);
+    };
+
+    syncScroll();
+    el.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [loc.pathname, chatOpen, isMessagesRoot]);
+
+  // Lightweight GPU scroll-reveal for below-the-fold cards/sections (skips tables/rows & respects reduced motion)
+  useEffect(() => {
+    const rootEl = mainScrollRef.current;
+    if (!rootEl || chatOpen || isMessagesRoot || typeof window === "undefined") return undefined;
+    if (typeof window.IntersectionObserver !== "function") return undefined;
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return undefined;
+
+    const observed = new WeakSet();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("asli-scroll-reveal-in");
+            io.unobserve(entry.target);
+          }
+        }
+      },
+      { root: rootEl, rootMargin: "0px 0px -24px 0px", threshold: 0.04 }
+    );
+
+    const scan = () => {
+      const rootRect = rootEl.getBoundingClientRect();
+      const candidates = rootEl.querySelectorAll(".card, section[data-scroll-reveal], [data-scroll-reveal]");
+      // Cap observation count to guarantee zero lag on large datasets
+      let count = 0;
+      for (const node of candidates) {
+        if (count >= 48) break;
+        if (observed.has(node)) continue;
+        if (node.closest("table, [data-no-scroll-reveal]")) continue;
+        observed.add(node);
+        count += 1;
+        const rect = node.getBoundingClientRect();
+        // Only animate items that start below the current fold so above-the-fold renders with 0ms delay
+        if (rect.top > rootRect.bottom - 12) {
+          node.classList.add("asli-scroll-reveal");
+          io.observe(node);
+        }
+      }
+    };
+
+    const t1 = setTimeout(scan, 60);
+    const t2 = setTimeout(scan, 420);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      io.disconnect();
+    };
+  }, [loc.pathname, chatOpen, isMessagesRoot]);
+
   return (
     <>
       <TopNotificationPopup notif={topNotif} onClose={closeTopNotif} />
@@ -1305,8 +1449,22 @@ export default function Shell() {
               subdued={chatOpen || isMessagesRoot}
             />
           </div>
-          {!chatOpen && <MobileNav openSearch={() => setSearch(true)} />}
+          {!chatOpen && <MobileNav openSearch={() => setSearch(true)} scrolled={headerScrolled} />}
+          {!chatOpen && !isMessagesRoot && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none relative z-30 h-0 w-full print:hidden"
+            >
+              <div
+                ref={scrollProgressBarRef}
+                data-testid="workspace-scroll-progress"
+                className="asli-scroll-progress absolute inset-x-0 top-0 h-[2.5px] bg-gradient-to-r from-brand via-rose-400 to-amber-400"
+              />
+            </div>
+          )}
           <main
+            ref={mainScrollRef}
+            data-scroll-container="workspace"
             className={`relative z-10 min-w-0 min-h-0 flex-1 w-full max-w-full bg-transparent overflow-x-hidden overscroll-y-contain ${
               chatOpen || isMessagesRoot
                 ? "overflow-hidden"
@@ -1361,6 +1519,22 @@ export default function Shell() {
               </Suspense>
             </div>
           </main>
+          {!chatOpen && !isMessagesRoot && (
+            <button
+              type="button"
+              onClick={() => mainScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" })}
+              aria-label="Kembali ke atas"
+              title="Kembali ke atas"
+              data-testid="scroll-back-to-top"
+              className={`asli-back-to-top fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:right-[76px] md:bottom-6 z-30 inline-flex h-10 w-10 items-center justify-center rounded-full border border-border bg-surface/95 text-ink shadow-lg backdrop-blur-md hover:border-brand/40 hover:text-brand cursor-pointer print:hidden ${
+                showBackToTop
+                  ? "pointer-events-auto translate-y-0 opacity-100 scale-100"
+                  : "pointer-events-none translate-y-3 opacity-0 scale-95"
+              }`}
+            >
+              <ArrowUp size={17} strokeWidth={2.4} />
+            </button>
+          )}
         </div>
         <NotificationRail open={notifOpen} setOpen={setNotifOpen} />
       </div>

@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import {
   AlertTriangle,
   Briefcase,
   Building2,
   CalendarDays,
   CheckCircle2,
+  Copy,
   Download,
   ExternalLink,
   FileText,
@@ -46,6 +48,7 @@ import {
   FACILITY_OPTIONS,
   LOCKING_STAGE_SET,
   STAGE_MAP,
+  buildPublicBookingPath,
   buildPublicBookingUrl,
   buildWhatsAppLink,
   checkTimeOverlap,
@@ -77,6 +80,7 @@ export default function BookingDetailDrawer({
   onCreateInvoice,
   onOpenInvoice,
 }) {
+  const location = useLocation();
   const [activeSubTab, setActiveSubTab] = useState("utama");
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -180,7 +184,11 @@ export default function BookingDetailDrawer({
       )
     : "";
 
+  const returnToPath = `${location.pathname}${location.search || ""}`;
   const publicFormLink = activeOutlet ? buildPublicBookingUrl(activeOutlet, roomSlug) : "";
+  const publicFormAppPath = activeOutlet
+    ? buildPublicBookingPath(activeOutlet, roomSlug, { extraQuery: { from: returnToPath } })
+    : "";
 
   const savePatch = async (patchPayload, successMsg = "Perubahan booking disimpan.") => {
     if (!booking?.id) return;
@@ -373,17 +381,27 @@ export default function BookingDetailDrawer({
                       </a>
                     )}
                     {publicFormLink && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(publicFormLink);
-                          toast.success("Link form publik disalin.");
-                        }}
-                        className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-bold text-ink transition hover:bg-surface2 cursor-pointer"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5 shrink-0 text-brand" />
-                        <span>Salin Link Form</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(publicFormLink);
+                            toast.success("Link form publik disalin.");
+                          }}
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-bold text-ink transition hover:bg-surface2 cursor-pointer"
+                        >
+                          <Copy className="h-3.5 w-3.5 shrink-0 text-sub" />
+                          <span>Salin Link Form</span>
+                        </button>
+                        <Link
+                          to={publicFormAppPath}
+                          onClick={() => onClose?.()}
+                          className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-3 text-xs font-bold text-ink transition hover:bg-surface2"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 shrink-0 text-brand" />
+                          <span>Buka Form</span>
+                        </Link>
+                      </>
                     )}
                   </div>
 

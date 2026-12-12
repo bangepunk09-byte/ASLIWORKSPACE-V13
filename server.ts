@@ -7392,11 +7392,13 @@ async function startServer() {
       account_vault_entry: buildAccountVaultEntry(reqUser),
       workspace: db.workspace,
       prefs: db.prefs[reqUser.user_id] || { theme_mode: "light" },
+      can_access_archives: getEmployeeArchiveAccess(reqUser).allowed,
       platform_notices: {
         announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
         maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
         ads: saas.getActiveAdsForRoom(activeSlug),
         login_branding: saas.getPublicLoginBranding(),
+        copywriting: saas.getPlatformCopywriting(),
       },
     });
   });
@@ -7443,11 +7445,13 @@ async function startServer() {
       labels: db.labels,
       org_units: db.org_units || [],
       drive_shortcuts: db.drive_shortcuts || [],
+      can_access_archives: getEmployeeArchiveAccess(latestUser).allowed,
       platform_notices: {
         announcements: saas.getActiveAnnouncementsForRoom(activeSlug),
         maintenance: saas.getEffectiveMaintenanceForRoom(activeSlug),
         ads: saas.getActiveAdsForRoom(activeSlug),
         login_branding: saas.getPublicLoginBranding(),
+        copywriting: saas.getPlatformCopywriting(),
       },
     });
   });
@@ -24458,8 +24462,15 @@ async function startServer() {
     createNotification,
     getActiveRoomSlug: () => roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG,
     resolvePublicBookingRoom: (outletSlug: string, hintRoomSlug?: string) => {
-      const cleanOutletSlug = String(outletSlug || "").trim().toLowerCase().replace(/^\/+|\/+$/g, "");
-      const isDefaultLookup = !cleanOutletSlug || cleanOutletSlug === "default" || cleanOutletSlug === "formbooking";
+      let decoded = String(outletSlug || "");
+      try { decoded = decodeURIComponent(decoded); } catch {}
+      const cleanOutletSlug = decoded.trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+      const strippedSlug = cleanOutletSlug.replace(/^(?:formbooking|book)\/+/, "");
+      const isDefaultLookup =
+        !cleanOutletSlug ||
+        cleanOutletSlug === "default" ||
+        cleanOutletSlug === "formbooking" ||
+        cleanOutletSlug === "book";
       const candidateSlugs: string[] = [];
       if (hintRoomSlug && /^[a-z0-9-]+$/i.test(hintRoomSlug)) {
         candidateSlugs.push(hintRoomSlug.toLowerCase());
@@ -24480,8 +24491,18 @@ async function startServer() {
             outlets[0]
           : outlets.find((o: any) => {
               const s = String(o.slug || "").toLowerCase();
+              const id = String(o.id || "").toLowerCase();
               const p = String(o.public_path || "").replace(/^\/+|\/+$/g, "").toLowerCase();
-              return s === cleanOutletSlug || p === cleanOutletSlug || p === `formbooking/${cleanOutletSlug}`;
+              const pStripped = p.replace(/^(?:formbooking|book)\/+/, "");
+              return (
+                s === cleanOutletSlug ||
+                s === strippedSlug ||
+                id === cleanOutletSlug ||
+                p === cleanOutletSlug ||
+                p === `formbooking/${strippedSlug}` ||
+                p === `book/${strippedSlug}` ||
+                (pStripped && pStripped === strippedSlug)
+              );
             });
         if (match) {
           return {

@@ -1067,3 +1067,57 @@ html, body, *, *::before, *::after {
   }
 }
 
+/* Smooth Scroll & Compositor-Only Scroll Effects */
+#root,
+[data-scroll-container="workspace"] {
+  scroll-behavior: smooth;
+}
+
+.asli-scroll-progress {
+  transform-origin: left center;
+  transform: scaleX(0);
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 180ms ease;
+}
+
+.asli-scroll-reveal {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  transition:
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.asli-scroll-reveal.asli-scroll-reveal-in {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.asli-back-to-top {
+  transition:
+    opacity 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease,
+    box-shadow 150ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #root,
+  [data-scroll-container="workspace"] {
+    scroll-behavior: auto !important;
+  }
+  .asli-scroll-reveal,
+  .asli-scroll-reveal.asli-scroll-reveal-in {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .asli-scroll-progress,
+  .asli-back-to-top {
+    transition: none !important;
+  }
+}
+
+

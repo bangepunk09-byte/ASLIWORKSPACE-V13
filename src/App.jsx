@@ -140,6 +140,7 @@ class AppErrorBoundary extends Component {
                     k.includes("circle_user_prefs") ||
                     k.includes("circle_dashboard_layout") ||
                     k.includes("asli_sales_overview_cache") ||
+                    k.includes("asli_booking_overview_cache") ||
                     k.includes("circle_tasks_cache") ||
                     k.includes("circle_convs_cache"))
                 ) {
@@ -266,9 +267,33 @@ function LazyPage({ children }) {
   return <Suspense fallback={<RouteFallback />}>{children}</Suspense>;
 }
 
+const MOBILE_INITIAL_LANDED_KEY = "asli_mobile_initial_landed_v1";
+
+function WorkspaceIndexRoute() {
+  const location = useLocation();
+  const isMobileViewport =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(max-width: 767px)").matches;
+  const explicitDashboard = Boolean(location.state?.explicitDashboard);
+  let hasLanded = false;
+  try {
+    hasLanded = sessionStorage.getItem(MOBILE_INITIAL_LANDED_KEY) === "1";
+  } catch {}
+
+  if (isMobileViewport && !explicitDashboard && !hasLanded) {
+    return <Navigate to="messages" replace />;
+  }
+  return (
+    <LazyPage>
+      <Dashboard />
+    </LazyPage>
+  );
+}
+
 const workspaceChildRoutes = (
   <>
-    <Route index element={<LazyPage><Dashboard /></LazyPage>} />
+    <Route index element={<WorkspaceIndexRoute />} />
     <Route path="beranda" element={<LazyPage><Beranda /></LazyPage>} />
     <Route path="beranda/:pid" element={<LazyPage><Beranda /></LazyPage>} />
     <Route path="messages" element={<LazyPage><Messages /></LazyPage>} />
@@ -347,7 +372,7 @@ function Router() {
         }
       />
       <Route
-        path="/formbooking/:slug"
+        path="/formbooking/*"
         element={
           <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
             <PublicBookingPage />
@@ -363,7 +388,39 @@ function Router() {
         }
       />
       <Route
-        path="/book/:slug"
+        path="/book/*"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/formbooking"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/formbooking/*"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/book"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:roomSlug/book/*"
         element={
           <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
             <PublicBookingPage />

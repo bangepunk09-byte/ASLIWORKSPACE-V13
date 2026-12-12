@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   CalendarCheck,
@@ -45,6 +45,7 @@ import {
   BOOKING_STAGES,
   LOCKING_STAGE_SET,
   STAGE_MAP,
+  buildPublicBookingPath,
   buildPublicBookingUrl,
   buildWhatsAppLink,
   computeEndTime,
@@ -717,8 +718,13 @@ export default function BookingHub({
     [data.outlets, selectedOutletId]
   );
 
+  const location = useLocation();
   const effectiveRoomSlug = data.room_slug || currentRoomSlug || "asli-workspace";
+  const returnToPath = `${location.pathname}${location.search || ""}`;
   const publicFormUrl = activeOutlet ? buildPublicBookingUrl(activeOutlet, effectiveRoomSlug) : "";
+  const publicFormAppPath = activeOutlet
+    ? buildPublicBookingPath(activeOutlet, effectiveRoomSlug, { extraQuery: { from: returnToPath } })
+    : "";
   const publicFormPreviewUrl = activeOutlet
     ? buildPublicBookingUrl(activeOutlet, effectiveRoomSlug, { forceCurrentOrigin: true })
     : "";
@@ -1033,7 +1039,7 @@ export default function BookingHub({
                     <div className="mt-3 rounded-xl border border-border bg-surface2 px-3 py-2 font-mono text-[11px] text-ink break-all">
                       {publicFormUrl}
                     </div>
-                    <div className="mt-3 grid grid-cols-2 gap-2">
+                    <div className="mt-3 flex items-center gap-2">
                       <button
                         type="button"
                         onClick={() => {
@@ -1041,20 +1047,28 @@ export default function BookingHub({
                           toast.success("Link form publik disalin.");
                           setShareMenuOpen(false);
                         }}
-                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap cursor-pointer"
+                        className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap cursor-pointer"
                       >
                         <Copy size={13} />
                         Salin Link
                       </button>
+                      <Link
+                        to={publicFormAppPath}
+                        onClick={() => setShareMenuOpen(false)}
+                        className="btn-accent inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap"
+                      >
+                        <ExternalLink size={13} />
+                        Buka Form
+                      </Link>
                       <a
                         href={publicFormPreviewUrl}
                         target="_blank"
                         rel="noopener noreferrer"
+                        title="Buka di tab baru"
                         onClick={() => setShareMenuOpen(false)}
-                        className="btn-accent inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-bold whitespace-nowrap"
+                        className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface2 text-sub hover:bg-surface hover:text-ink"
                       >
                         <ExternalLink size={13} />
-                        Buka Form
                       </a>
                     </div>
                     <a

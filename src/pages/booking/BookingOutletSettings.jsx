@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import {
   Copy,
   ExternalLink,
@@ -13,7 +14,7 @@ import { toast } from "sonner";
 import { api, errMsg, uploadFile } from "../../lib/api";
 import { AppSelect } from "../../components/ui/select";
 import { IdrCurrencyInput } from "../../components/ui/idr-currency-input";
-import { buildPublicBookingUrl, resolveBookingMediaUrl } from "./bookingAssets";
+import { buildPublicBookingPath, buildPublicBookingUrl, resolveBookingMediaUrl } from "./bookingAssets";
 
 export default function BookingOutletSettings({
   outlet,
@@ -22,6 +23,7 @@ export default function BookingOutletSettings({
   onOutletSaved,
   onOutletCreated,
 }) {
+  const location = useLocation();
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [uploadingKey, setUploadingKey] = useState("");
@@ -30,14 +32,30 @@ export default function BookingOutletSettings({
   const [creatingOutlet, setCreatingOutlet] = useState(false);
 
   useEffect(() => {
-    if (!outlet) return;
-    setDraft(JSON.parse(JSON.stringify(outlet)));
+    if (!outlet || typeof outlet !== "object") return;
+    const cloned = JSON.parse(JSON.stringify(outlet));
+    cloned.terms = Array.isArray(cloned.terms)
+      ? cloned.terms.map((t) => (typeof t === "string" ? t : String(t ?? "")))
+      : typeof cloned.terms === "string" && cloned.terms.trim()
+        ? cloned.terms.split("\n").map((s) => s.trim()).filter(Boolean)
+        : [];
+    cloned.rooms = Array.isArray(cloned.rooms) ? cloned.rooms.filter(Boolean) : [];
+    setDraft(cloned);
   }, [outlet]);
 
   if (!draft) return null;
 
+  const liveTarget = outlet && typeof outlet === "object" ? outlet : draft;
+  const returnToPath = `${location.pathname}${location.search || ""}`;
   const publicUrl = buildPublicBookingUrl(draft, roomSlug);
-  const previewUrl = buildPublicBookingUrl(draft, roomSlug, { forceCurrentOrigin: true });
+  const livePublicUrl = buildPublicBookingUrl(liveTarget, roomSlug);
+  const liveAppPath = buildPublicBookingPath(liveTarget, roomSlug, {
+    extraQuery: { from: returnToPath },
+  });
+  const previewUrl = buildPublicBookingUrl(liveTarget, roomSlug, { forceCurrentOrigin: true });
+  const hasUnsavedUrlChange =
+    String(draft.slug || "") !== String(liveTarget.slug || "") ||
+    String(draft.public_path || "") !== String(liveTarget.public_path || "");
 
   const handleUploadMedia = async (key, file, onUrl) => {
     if (!file) return;
@@ -115,36 +133,46 @@ export default function BookingOutletSettings({
           </h2>
           <p className="mt-0.5 truncate text-xs text-sub">
             URL Form Publik:{" "}
-            <a
-              href={previewUrl}
-              target="_blank"
-              rel="noopener noreferrer"
+            <Link
+              to={liveAppPath}
               className="font-mono font-semibold text-brand underline"
             >
               {publicUrl}
-            </a>
+            </Link>
+            {hasUnsavedUrlChange && (
+              <span className="ml-2 text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                (Simpan untuk menerapkan perubahan URL)
+              </span>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => {
-              navigator.clipboard?.writeText(publicUrl);
+              navigator.clipboard?.writeText(livePublicUrl);
               toast.success("Link form publik disalin.");
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 py-2 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 py-2 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap cursor-pointer"
           >
             <Copy size={13} />
             Salin Link
           </button>
-          <a
-            href={previewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
+          <Link
+            to={liveAppPath}
             className="inline-flex items-center gap-1.5 rounded-xl border border-border bg-surface2 px-3 py-2 text-xs font-bold text-ink hover:bg-surface whitespace-nowrap"
           >
             <ExternalLink size={13} />
             Buka Form Publik
+          </Link>
+          <a
+            href={previewUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Buka Form Publik di tab baru"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-surface2 text-sub hover:bg-surface hover:text-ink"
+          >
+            <ExternalLink size={13} />
           </a>
           <button
             type="button"
@@ -379,7 +407,9 @@ export default function BookingOutletSettings({
                 onValueChange={(val) => setDraft((p) => ({ ...p, default_pic_id: val }))}
                 options={[
                   { value: "", label: "-- Notifikasi ke Admin --" },
-                  ...teamMembers.map((u) => ({ value: u.user_id, label: u.name })),
+                  ...(Array.isArray(teamMembers) ? teamMembers : [])
+                    .filter((u) => u && u.user_id)
+                    .map((u) => ({ value: String(u.user_id), label: String(u.name || u.email || u.user_id) })),
                 ]}
                 className="h-9 w-full"
               />
@@ -449,25 +479,28 @@ export default function BookingOutletSettings({
 
           <div className="space-y-2">
             <p className="text-xs font-bold text-ink">Checkbox Konfirmasi Wajib di Form Publik</p>
-            {(draft.terms || []).map((term, idx) => (
+            {(Array.isArray(draft.terms) ? draft.terms : []).map((term, idx) => (
               <div key={idx} className="flex gap-2">
                 <input
                   type="text"
-                  value={term}
+                  value={typeof term === "string" ? term : String(term ?? "")}
                   onChange={(e) => {
                     const val = e.target.value;
                     setDraft((p) => ({
                       ...p,
-                      terms: p.terms.map((t, i) => (i === idx ? val : t)),
+                      terms: (Array.isArray(p.terms) ? p.terms : []).map((t, i) => (i === idx ? val : t)),
                     }));
                   }}
                   className="flex-1 rounded-xl border border-border bg-surface2 px-3 py-1.5 text-xs text-ink"
                 />
-                {(draft.terms || []).length > 1 && (
+                {(Array.isArray(draft.terms) ? draft.terms : []).length > 1 && (
                   <button
                     type="button"
                     onClick={() =>
-                      setDraft((p) => ({ ...p, terms: p.terms.filter((_, i) => i !== idx) }))
+                      setDraft((p) => ({
+                        ...p,
+                        terms: (Array.isArray(p.terms) ? p.terms : []).filter((_, i) => i !== idx),
+                      }))
                     }
                     className="flex h-8 w-8 items-center justify-center rounded-xl border border-border bg-surface2 text-sub hover:text-red-600"
                   >
@@ -478,7 +511,9 @@ export default function BookingOutletSettings({
             ))}
             <button
               type="button"
-              onClick={() => setDraft((p) => ({ ...p, terms: [...(p.terms || []), ""] }))}
+              onClick={() =>
+                setDraft((p) => ({ ...p, terms: [...(Array.isArray(p.terms) ? p.terms : []), ""] }))
+              }
               className="inline-flex items-center gap-1 text-xs font-bold text-brand hover:underline"
             >
               <Plus size={12} />
@@ -563,12 +598,12 @@ export default function BookingOutletSettings({
                     />
                     <input
                       type="text"
-                      value={room.name}
+                      value={room.name || ""}
                       onChange={(e) => {
                         const val = e.target.value;
                         setDraft((p) => ({
                           ...p,
-                          rooms: p.rooms.map((r, i) => (i === idx ? { ...r, name: val } : r)),
+                          rooms: (Array.isArray(p.rooms) ? p.rooms : []).map((r, i) => (i === idx ? { ...r, name: val } : r)),
                         }));
                       }}
                       placeholder="Nama Ruangan"

@@ -1,7 +1,7 @@
-import beezyCoverImg from "../../assets/images/beezy_cover_banner_1797051972824.jpg";
-import beezyVipImg from "../../assets/images/beezy_vip_room_1797051973854.jpg";
-import beezyRegularImg from "../../assets/images/beezy_regular_room_1797051975305.jpg";
-import beezySmokingImg from "../../assets/images/beezy_smoking_room_1797051974092.jpg";
+import beezyCoverImg from "../../assets/images/beezy_cover_banner_1797073571070.jpg";
+import beezyVipImg from "../../assets/images/beezy_vip_room_1797073570994.jpg";
+import beezyRegularImg from "../../assets/images/beezy_regular_room_1797073569512.jpg";
+import beezySmokingImg from "../../assets/images/beezy_smoking_room_1797073571948.jpg";
 import { fileUrl } from "../../lib/api";
 
 export const PRESET_BOOKING_IMAGES = {
@@ -306,30 +306,55 @@ export function normalizePublicDomainBase(rawDomain = "") {
   return "";
 }
 
-export function buildPublicBookingUrl(outletOrSlug, roomSlug = "", { forceCurrentOrigin = false } = {}) {
+export function buildPublicBookingPath(outletOrSlug, roomSlug = "", { extraQuery = {} } = {}) {
   const isObj = outletOrSlug && typeof outletOrSlug === "object";
-  const outletSlug = isObj ? String(outletOrSlug.slug || "beezy-coffee-space") : String(outletOrSlug || "beezy-coffee-space");
+  const outletSlug = isObj
+    ? String(outletOrSlug.slug || "beezy-coffee-space").trim().toLowerCase()
+    : String(outletOrSlug || "beezy-coffee-space").trim().toLowerCase();
   const rawPublicPath = isObj ? String(outletOrSlug.public_path || "") : "";
   const cleanPath = rawPublicPath
     .trim()
     .toLowerCase()
-    .replace(/^\/+|\/+$/g, "");
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\/+/g, "/");
+
+  const encodeSegments = (p) =>
+    p
+      .split("/")
+      .filter(Boolean)
+      .map((seg) => encodeURIComponent(seg))
+      .join("/");
 
   let routePath = "/formbooking";
   if (cleanPath) {
     if (cleanPath === "formbooking" || cleanPath === "book") {
       routePath = `/${cleanPath}`;
     } else if (cleanPath.startsWith("formbooking/") || cleanPath.startsWith("book/")) {
-      routePath = `/${cleanPath}`;
+      routePath = `/${encodeSegments(cleanPath)}`;
     } else {
-      routePath = `/formbooking/${encodeURIComponent(cleanPath)}`;
+      routePath = `/formbooking/${encodeSegments(cleanPath)}`;
     }
   } else if (outletSlug && outletSlug !== "beezy-coffee-space") {
     routePath = `/formbooking/${encodeURIComponent(outletSlug)}`;
   }
 
-  const q = roomSlug && roomSlug !== "asli-workspace" ? `?room=${encodeURIComponent(roomSlug)}` : "";
+  const params = new URLSearchParams();
+  if (roomSlug && roomSlug !== "asli-workspace") {
+    params.set("room", roomSlug);
+  }
+  if (extraQuery && typeof extraQuery === "object") {
+    for (const [k, v] of Object.entries(extraQuery)) {
+      if (v !== undefined && v !== null && v !== "") params.set(k, String(v));
+    }
+  }
+  const qs = params.toString();
+  return `${routePath}${qs ? `?${qs}` : ""}`;
+}
+
+export function buildPublicBookingUrl(outletOrSlug, roomSlug = "", { forceCurrentOrigin = false } = {}) {
+  const isObj = outletOrSlug && typeof outletOrSlug === "object";
+  const pathWithQuery = buildPublicBookingPath(outletOrSlug, roomSlug);
   const customBase = !forceCurrentOrigin && isObj ? normalizePublicDomainBase(outletOrSlug.public_domain) : "";
   const origin = customBase || (typeof window !== "undefined" ? window.location.origin : "");
-  return `${origin}${routePath}${q}`;
+  return `${origin}${pathWithQuery}`;
 }

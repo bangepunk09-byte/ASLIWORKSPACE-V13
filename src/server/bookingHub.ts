@@ -107,9 +107,12 @@ function cleanPublicDomain(val: any): string {
 }
 
 function findPublicOutlet(roomDb: Record<string, any>, rawSlug: string): any | null {
-  const slug = cleanStr(rawSlug, 120).toLowerCase().replace(/^\/+|\/+$/g, "");
+  let decoded = String(rawSlug || "");
+  try { decoded = decodeURIComponent(decoded); } catch {}
+  const slug = cleanStr(decoded, 160).toLowerCase().replace(/^\/+|\/+$/g, "");
+  const stripped = slug.replace(/^(?:formbooking|book)\/+/, "");
   const outlets = (roomDb.booking_outlets || []).filter((o: any) => o && !o.deleted);
-  if (!slug || slug === "default" || slug === "formbooking") {
+  if (!slug || slug === "default" || slug === "formbooking" || slug === "book") {
     return (
       outlets.find((o: any) => cleanPublicPath(o.public_path, "") === "formbooking") ||
       outlets.find((o: any) => String(o.slug || "").toLowerCase() === "beezy-coffee-space") ||
@@ -121,8 +124,18 @@ function findPublicOutlet(roomDb: Record<string, any>, rawSlug: string): any | n
   return (
     outlets.find((o: any) => {
       const s = String(o.slug || "").toLowerCase();
+      const id = String(o.id || "").toLowerCase();
       const p = cleanPublicPath(o.public_path, "");
-      return s === slug || p === slug || p === `formbooking/${slug}`;
+      const pStripped = p.replace(/^(?:formbooking|book)\/+/, "");
+      return (
+        s === slug ||
+        s === stripped ||
+        id === slug ||
+        p === slug ||
+        p === `formbooking/${stripped}` ||
+        p === `book/${stripped}` ||
+        (pStripped && pStripped === stripped)
+      );
     }) || null
   );
 }
@@ -954,8 +967,8 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
   // PUBLIC CLIENT BOOKING FORM ENDPOINTS (No Auth Required)
   // -------------------------------------------------------------------------
 
-  app.get("/api/public/booking/:slug", (req: Request, res: Response) => {
-    const slug = cleanStr(req.params.slug, 100).toLowerCase();
+  const handleGetPublicBooking = (req: Request, res: Response) => {
+    const slug = cleanStr(req.params.slug || "default", 160).toLowerCase();
     const roomHint = cleanStr(req.query.room || req.query.w || "", 80).toLowerCase();
     const resolved = resolvePublicBookingRoom(slug, roomHint);
     if (!resolved) {
@@ -1008,7 +1021,9 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
         },
       });
     });
-  });
+  };
+  app.get("/api/public/booking", handleGetPublicBooking);
+  app.get("/api/public/booking/:slug", handleGetPublicBooking);
 
   // Public availability endpoint: returns ONLY locked time slots per room (zero client PII!)
   app.get("/api/public/booking/:slug/availability", (req: Request, res: Response) => {

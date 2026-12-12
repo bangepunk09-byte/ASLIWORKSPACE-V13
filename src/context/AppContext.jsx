@@ -316,7 +316,22 @@ export function AppProvider({ children }) {
       : new Set()
   );
   const [unread, setUnread] = useState(0);
-  const [serverCanAccessArchives, setServerCanAccessArchives] = useState(false);
+  const [serverCanAccessArchives, setServerCanAccessArchivesState] = useState(() => {
+    try {
+      const rid = getActiveRoomSlug();
+      return localStorage.getItem(roomStorageKey("circle_can_access_archives_cache", rid)) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const setServerCanAccessArchives = useCallback((allowed, ridOverride = null) => {
+    const nextVal = Boolean(allowed);
+    setServerCanAccessArchivesState((prev) => (prev === nextVal ? prev : nextVal));
+    try {
+      const rid = ridOverride || getActiveRoomSlug();
+      localStorage.setItem(roomStorageKey("circle_can_access_archives_cache", rid), nextVal ? "1" : "0");
+    } catch {}
+  }, []);
   const [themeDraft, setThemeDraft] = useState(null);
   const [topNotif, setTopNotif] = useState(null);
   const [cloudSyncStatus, setCloudSyncStatus] = useState(INITIAL_CLOUD_SYNC_STATUS);
@@ -356,13 +371,85 @@ export function AppProvider({ children }) {
     } catch {}
     return INITIAL_UNITS;
   });
-  const [platformNotices, setPlatformNotices] = useState({
-    announcements: [],
-    maintenance: { enabled: false, scope: null, message: "" },
-    ads: [],
-    login_branding: null,
-    copywriting: {},
+  const readCachedPlatformNotices = useCallback((ridOverride = null) => {
+    const fallback = {
+      announcements: [],
+      maintenance: { enabled: false, scope: null, message: "" },
+      ads: [],
+      login_branding: null,
+      copywriting: {},
+    };
+    try {
+      const rid = ridOverride || getActiveRoomSlug();
+      const rawRoom = localStorage.getItem(roomStorageKey("circle_platform_notices_cache", rid));
+      const rawGlobalCopy = localStorage.getItem("circle_platform_copywriting_cache");
+      const parsedRoom = rawRoom ? JSON.parse(rawRoom) : null;
+      const parsedGlobalCopy = rawGlobalCopy ? JSON.parse(rawGlobalCopy) : null;
+      const copywriting =
+        parsedRoom?.copywriting && typeof parsedRoom.copywriting === "object" && Object.keys(parsedRoom.copywriting).length > 0
+          ? parsedRoom.copywriting
+          : parsedGlobalCopy && typeof parsedGlobalCopy === "object"
+            ? parsedGlobalCopy
+            : {};
+      return {
+        announcements: Array.isArray(parsedRoom?.announcements) ? parsedRoom.announcements : [],
+        maintenance: parsedRoom?.maintenance || fallback.maintenance,
+        ads: Array.isArray(parsedRoom?.ads) ? parsedRoom.ads : [],
+        login_branding: parsedRoom?.login_branding || null,
+        copywriting,
+      };
+    } catch {
+      return fallback;
+    }
+  }, []);
+  const [platformNotices, setPlatformNoticesState] = useState(() => {
+    const fallback = {
+      announcements: [],
+      maintenance: { enabled: false, scope: null, message: "" },
+      ads: [],
+      login_branding: null,
+      copywriting: {},
+    };
+    try {
+      const rid = getActiveRoomSlug();
+      const rawRoom = localStorage.getItem(roomStorageKey("circle_platform_notices_cache", rid));
+      const rawGlobalCopy = localStorage.getItem("circle_platform_copywriting_cache");
+      const parsedRoom = rawRoom ? JSON.parse(rawRoom) : null;
+      const parsedGlobalCopy = rawGlobalCopy ? JSON.parse(rawGlobalCopy) : null;
+      const copywriting =
+        parsedRoom?.copywriting && typeof parsedRoom.copywriting === "object" && Object.keys(parsedRoom.copywriting).length > 0
+          ? parsedRoom.copywriting
+          : parsedGlobalCopy && typeof parsedGlobalCopy === "object"
+            ? parsedGlobalCopy
+            : {};
+      return {
+        announcements: Array.isArray(parsedRoom?.announcements) ? parsedRoom.announcements : [],
+        maintenance: parsedRoom?.maintenance || fallback.maintenance,
+        ads: Array.isArray(parsedRoom?.ads) ? parsedRoom.ads : [],
+        login_branding: parsedRoom?.login_branding || null,
+        copywriting,
+      };
+    } catch {
+      return fallback;
+    }
   });
+  const setPlatformNotices = useCallback((updater, ridOverride = null) => {
+    setPlatformNoticesState((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (!next || typeof next !== "object") return prev;
+      try {
+        const rid = ridOverride || getActiveRoomSlug();
+        scheduleJsonStorageWrite(roomStorageKey("circle_platform_notices_cache", rid), next);
+        if (next.copywriting && typeof next.copywriting === "object") {
+          localStorage.setItem("circle_platform_copywriting_cache", JSON.stringify(next.copywriting));
+        }
+      } catch {}
+      try {
+        if (JSON.stringify(prev) === JSON.stringify(next)) return prev;
+      } catch {}
+      return next;
+    });
+  }, []);
   const [dismissedAnnouncementIds, setDismissedAnnouncementIds] = useState([]);
   const dismissPlatformAnnouncement = useCallback((id) => {
     if (!id) return;
@@ -910,6 +997,9 @@ export function AppProvider({ children }) {
       if (Array.isArray(data.drive_shortcuts)) {
         setCachedDriveShortcuts(data.drive_shortcuts);
       }
+      if (typeof data.can_access_archives === "boolean") {
+        setServerCanAccessArchives(data.can_access_archives, rid);
+      }
       if (data.platform_notices && typeof data.platform_notices === "object") {
         setPlatformNotices((prev) => ({
           announcements: Array.isArray(data.platform_notices.announcements)
@@ -924,7 +1014,7 @@ export function AppProvider({ children }) {
             data.platform_notices.copywriting && typeof data.platform_notices.copywriting === "object"
               ? data.platform_notices.copywriting
               : prev.copywriting || {},
-        }));
+        }), rid);
       }
       scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs", rid), mergedPrefs);
     } catch (err) {
@@ -948,6 +1038,25 @@ export function AppProvider({ children }) {
             });
             if (rec?.token && rec?.user) {
               setAuthToken(rec.token);
+              if (typeof rec.can_access_archives === "boolean") {
+                setServerCanAccessArchives(rec.can_access_archives, rid);
+              }
+              if (rec.platform_notices && typeof rec.platform_notices === "object") {
+                setPlatformNotices((prev) => ({
+                  announcements: Array.isArray(rec.platform_notices.announcements)
+                    ? rec.platform_notices.announcements
+                    : prev.announcements || [],
+                  maintenance: rec.platform_notices.maintenance || prev.maintenance || { enabled: false, scope: null, message: "" },
+                  ads: Array.isArray(rec.platform_notices.ads)
+                    ? rec.platform_notices.ads
+                    : prev.ads || [],
+                  login_branding: rec.platform_notices.login_branding || prev.login_branding || null,
+                  copywriting:
+                    rec.platform_notices.copywriting && typeof rec.platform_notices.copywriting === "object"
+                      ? rec.platform_notices.copywriting
+                      : prev.copywriting || {},
+                }), rid);
+              }
               setSession({
                 token: rec.token,
                 user: rec.user,
@@ -2215,8 +2324,33 @@ export function AppProvider({ children }) {
     setBoards([]);
     setOrgUnits([]);
     setUnread(0);
+    setPlatformNotices(readCachedPlatformNotices(cleanSlug), cleanSlug);
+    try {
+      setServerCanAccessArchivesState(
+        localStorage.getItem(roomStorageKey("circle_can_access_archives_cache", cleanSlug)) === "1"
+      );
+    } catch {}
     if (sessionPayload && sessionPayload.user?.user_id) {
       lastFreshLoginAtRef.current = Date.now();
+      if (typeof sessionPayload.can_access_archives === "boolean") {
+        setServerCanAccessArchives(sessionPayload.can_access_archives, cleanSlug);
+      }
+      if (sessionPayload.platform_notices && typeof sessionPayload.platform_notices === "object") {
+        setPlatformNotices((prev) => ({
+          announcements: Array.isArray(sessionPayload.platform_notices.announcements)
+            ? sessionPayload.platform_notices.announcements
+            : prev.announcements || [],
+          maintenance: sessionPayload.platform_notices.maintenance || prev.maintenance || { enabled: false, scope: null, message: "" },
+          ads: Array.isArray(sessionPayload.platform_notices.ads)
+            ? sessionPayload.platform_notices.ads
+            : prev.ads || [],
+          login_branding: sessionPayload.platform_notices.login_branding || prev.login_branding || null,
+          copywriting:
+            sessionPayload.platform_notices.copywriting && typeof sessionPayload.platform_notices.copywriting === "object"
+              ? sessionPayload.platform_notices.copywriting
+              : prev.copywriting || {},
+        }), cleanSlug);
+      }
       const nextSess = {
         token: sessionPayload.token,
         user: sessionPayload.user,
