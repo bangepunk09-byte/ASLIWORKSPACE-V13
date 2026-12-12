@@ -9,13 +9,11 @@ import {
   Store,
   Trash2,
   TrendingUp,
-  Users,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, invalidateApiGetCache } from "../../lib/api";
 import { Avatar, SearchBar } from "../../components/common";
-import { Switch } from "../../components/ui/switch";
 import { AppSelect } from "../../components/ui/select";
 import {
   Dialog,
@@ -93,7 +91,6 @@ export default function SalesPipelineManagerModal({
   const [bookingOutlets, setBookingOutlets] = useState([]);
   const [name, setName] = useState("");
   const [companyLabel, setCompanyLabel] = useState("");
-  const [restrictMembers, setRestrictMembers] = useState(true);
   const [memberIds, setMemberIds] = useState([]);
   const [memberSearch, setMemberSearch] = useState("");
   const [saving, setSaving] = useState(false);
@@ -151,7 +148,6 @@ export default function SalesPipelineManagerModal({
       setCompanyLabel("");
       setPipelineMode("b2b");
       setBookingOutletId("__create__");
-      setRestrictMembers(true);
       setMemberIds(me?.user_id && me?.role !== "super_admin" ? [me.user_id] : []);
       setConfirmDelete(false);
       return;
@@ -161,11 +157,6 @@ export default function SalesPipelineManagerModal({
       setCompanyLabel(selectedPipeline.company_label || "");
       setPipelineMode(selectedPipeline.pipeline_mode === "b2c" ? "b2c" : "b2b");
       setBookingOutletId(selectedPipeline.booking_outlet_id || "__all__");
-      setRestrictMembers(
-        selectedPipeline.restrict_members !== undefined
-          ? Boolean(selectedPipeline.restrict_members)
-          : !selectedPipeline.is_default
-      );
       setMemberIds(Array.isArray(selectedPipeline.member_ids) ? [...selectedPipeline.member_ids] : []);
       setConfirmDelete(false);
     }
@@ -220,7 +211,7 @@ export default function SalesPipelineManagerModal({
           company_label: companyLabel.trim(),
           pipeline_mode: pipelineMode,
           booking_outlet_id: pipelineMode === "b2c" ? bookingOutletId : "",
-          restrict_members: restrictMembers,
+          restrict_members: true,
           member_ids: memberIds,
         });
       } else if (selectedPipeline) {
@@ -229,7 +220,7 @@ export default function SalesPipelineManagerModal({
           company_label: companyLabel.trim(),
           pipeline_mode: selectedPipeline.is_default ? "b2b" : pipelineMode,
           booking_outlet_id: pipelineMode === "b2c" ? bookingOutletId : "",
-          restrict_members: restrictMembers,
+          restrict_members: true,
           member_ids: memberIds,
         });
       }
@@ -408,17 +399,10 @@ export default function SalesPipelineManagerModal({
                       )}
                     </div>
                     <div className="mt-2 flex items-center gap-2 text-[10.5px] text-sub">
-                      {p.restrict_members ? (
-                        <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
-                          <Lock className="h-3 w-3" />
-                          Khusus {memCount} anggota + Admin
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-300">
-                          <Users className="h-3 w-3" />
-                          Semua anggota Sales ({memCount > 0 ? `+${memCount} khusus` : "terbuka"})
-                        </span>
-                      )}
+                      <span className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-300">
+                        <Lock className="h-3 w-3" />
+                        Khusus {memCount} anggota terpilih + Admin
+                      </span>
                     </div>
                   </button>
                 );
@@ -576,23 +560,17 @@ export default function SalesPipelineManagerModal({
                 </div>
               )}
 
-              <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 p-3 cursor-pointer">
+              <div className="flex items-start gap-2.5 rounded-xl border border-border bg-surface2/40 p-3">
+                <Lock className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-ink">
-                    {tr("sales_pipe_lbl_restrict", "Batasi Akses Hanya ke Anggota Terpilih")}
+                    {tr("sales_pipe_lbl_restrict_strict", "Akses Khusus Anggota Terpilih")}
                   </p>
                   <p className="text-[11px] text-sub mt-0.5 leading-snug">
-                    {restrictMembers
-                      ? "Hanya tim/sales yang dicentang di bawah (plus Super Admin) yang dapat masuk ke pipeline ini."
-                      : "Semua pengguna yang memiliki akses modul Sales Pipeline dapat melihat pipeline ini."}
+                    Tim sales tidak otomatis masuk ke semua pipeline. Hanya anggota yang Anda centang di bawah ini (plus Super Admin) yang dapat mengakses pipeline ini.
                   </p>
                 </div>
-                <Switch
-                  checked={restrictMembers}
-                  onCheckedChange={setRestrictMembers}
-                  data-testid="sales-pipeline-restrict-switch"
-                />
-              </label>
+              </div>
 
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">

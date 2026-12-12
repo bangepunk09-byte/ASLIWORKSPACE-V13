@@ -68,7 +68,7 @@ const MOBILE_TABS = [
   { to: "/tasks", icon: CheckSquare, label: "Tugas", id: "tasks" },
 ];
 
-const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, unread, onClick }) {
+const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, unread, unreadMessages = 0, onClick }) {
   const { t } = useApp();
   const Icon = item.icon;
   const label = labelOverride || t(`nav_${item.id}`, item.label);
@@ -128,9 +128,21 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
           {isActive && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
           <Icon size={18} className={isActive ? "text-brand" : ""} />
           {!compact && <span className="flex-1 truncate">{label}</span>}
+          {item.id === "messages" && unreadMessages > 0 && (
+            <span
+              className={`inline-flex shrink-0 items-center justify-center rounded-full bg-brand font-bold leading-none text-white tabular-nums ${
+                compact
+                  ? "absolute right-1.5 top-1 min-w-[16px] h-4 px-1 text-[9.5px]"
+                  : "min-w-[20px] h-5 px-1.5 text-[10.5px]"
+              }`}
+              data-testid="messages-unread-count"
+            >
+              {unreadMessages > 99 ? "99+" : unreadMessages}
+            </span>
+          )}
           {item.id === "notifications" && unread > 0 && (
             <span
-              className={`rounded-full bg-brand px-1.5 text-[10px] font-bold text-white ${
+              className={`rounded-full bg-brand px-1.5 text-[10px] font-bold text-white tabular-nums ${
                 compact ? "absolute right-1 top-1" : ""
               }`}
               data-testid="unread-count"
@@ -146,7 +158,7 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
 
 
 const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
-  const { me, ws, savePrefs, logout, unread, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
+  const { me, ws, savePrefs, logout, unread, unreadMessages, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [orderDialogOpen, setOrderDialogOpen] = useState(false);
@@ -390,7 +402,16 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               </div>
             );
           }
-          return <NavItem key={n.id} item={n} toPath={withRoom(n.to)} compact={compact} unread={unread} />;
+          return (
+            <NavItem
+              key={n.id}
+              item={n}
+              toPath={withRoom(n.to)}
+              compact={compact}
+              unread={unread}
+              unreadMessages={unreadMessages}
+            />
+          );
         })}
       </nav>
       {isSuperAdmin && (
@@ -592,7 +613,7 @@ function MobileNav({ openSearch, scrolled = false }) {
   const [more, setMore] = useState(false);
   const [mobileSalesOpen, setMobileSalesOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
-  const { unread, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
+  const { unread, unreadMessages, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const loc = useLocation();
   const navigate = useNavigate();
   const dark = document.documentElement.classList.contains("dark");
@@ -736,7 +757,17 @@ function MobileNav({ openSearch, scrolled = false }) {
                 {isActive && (
                   <span className="absolute top-0 h-0.5 w-7 rounded-full bg-brand" />
                 )}
-                <n.icon size={19} strokeWidth={isActive ? 2.4 : 2} />
+                <span className="relative inline-flex items-center justify-center">
+                  <n.icon size={19} strokeWidth={isActive ? 2.4 : 2} />
+                  {n.id === "messages" && unreadMessages > 0 && (
+                    <span
+                      className="absolute -right-2.5 -top-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-brand px-1 text-[9px] font-bold leading-none text-white tabular-nums"
+                      data-testid="mobile-messages-unread-count"
+                    >
+                      {unreadMessages > 99 ? "99+" : unreadMessages}
+                    </span>
+                  )}
+                </span>
                 <span className="text-[10px] tracking-tight leading-tight pb-0.5">{t(`nav_${n.id}`, n.label)}</span>
               </>
             )}

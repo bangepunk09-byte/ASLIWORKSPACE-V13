@@ -24,10 +24,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
-import { api, errMsg } from "../../lib/api";
+import { api, errMsg, invalidateApiGetCache } from "../../lib/api";
 import { ProgressLoader } from "../../components/ProgressLoader";
 import { Avatar, ExpandWidthButton, PageHeader, SearchBar } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "../../components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -547,7 +554,7 @@ export default function BookingHub({
   wideLayout: propWideLayout,
   onToggleWideLayout: propToggleWideLayout,
 } = {}) {
-  const { me, currentRoomSlug } = useApp();
+  const { me, currentRoomSlug, subscribe } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const {
     containerRef,
@@ -598,6 +605,15 @@ export default function BookingHub({
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createPreset, setCreatePreset] = useState(null);
+  const [addOutletOpen, setAddOutletOpen] = useState(false);
+  const [newOutletForm, setNewOutletForm] = useState({
+    name: "",
+    address: "",
+    whatsapp_pic: "",
+    first_room_name: "Main Event Space",
+    first_room_pax: "40",
+  });
+  const [creatingOutlet, setCreatingOutlet] = useState(false);
   const [activeBookingId, setActiveBookingId] = useState(() => searchParams.get("booking") || "");
   const [invoiceIntent, setInvoiceIntent] = useState(null);
   const [dragBookingId, setDragBookingId] = useState(null);
@@ -606,6 +622,7 @@ export default function BookingHub({
   const [updatingStageId, setUpdatingStageId] = useState(null);
   const shareRef = useRef(null);
   const expandTimerRef = useRef(null);
+  const seenPublicBookingIdsRef = useRef(new Set());
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -681,21 +698,129 @@ export default function BookingHub({
 
   useEffect(() => {
     let wsTimer = null;
-    const onWs = (e) => {
-      if (e?.detail?.type === "booking_updated") {
-        if (wsTimer) clearTimeout(wsTimer);
-        wsTimer = setTimeout(() => {
-          wsTimer = null;
-          fetchOverview(true);
-        }, 220);
+    const handleBookingWsEvent = (evt) => {
+      if (!evt || evt.type !== "booking_updated") return;
+      invalidateApiGetCache("/bookings");
+
+      // Immediate 0ms idempotent upsert into React state so new client bookings appear without refresh
+      if (evt.booking || evt.invoice || evt.outlet || Array.isArray(evt.synced_invoices)) {
+        updateBookingData((prev) => {
+          let nextOutlets = prev.outlets || [];
+          let nextBookings = prev.bookings || [];
+          let nextInvoices = prev.invoices || [];
+
+          if (evt.outlet && evt.outlet.id) {
+            const existsOut = nextOutlets.some((o) => o && o.id === evt.outlet.id);
+            nextOutlets = existsOut
+              ? nextOutlets.map((o) => (o.id === evt.outlet.id ? evt.outlet : o))
+              : [...nextOutlets, evt.outlet];
+          }
+          if (evt.booking && evt.booking.id) {
+            const existsBk = nextBookings.some((b) => b && b.id === evt.booking.id);
+            nextBookings = existsBk
+              ? nextBookings.map((b) => (b.id === evt.booking.id ? evt.booking : b))
+              : [evt.booking, ...nextBookings];
+          }
+          if (evt.invoice && evt.invoice.id) {
+            const existsInv = nextInvoices.some((i) => i && i.id === evt.invoice.id);
+            nextInvoices = existsInv
+              ? nextInvoices.map((i) => (i.id === evt.invoice.id ? evt.invoice : i))
+              : [evt.invoice, ...nextInvoices];
+          }
+          if (Array.isArray(evt.synced_invoices) && evt.synced_invoices.length > 0) {
+            const syncedMap = new Map(evt.synced_invoices.map((s) => [s.id, s]));
+            nextInvoices = nextInvoices.map((inv) => syncedMap.get(inv.id) || inv);
+          }
+          return {
+            ...prev,
+            outlets: nextOutlets,
+            bookings: nextBookings,
+            invoices: nextInvoices,
+          };
+        });
       }
+
+      if (evt.action === "created" && evt.is_public_booking && evt.booking_id) {
+        if (!seenPublicBookingIdsRef.current.has(evt.booking_id)) {
+          seenPublicBookingIdsRef.current.add(evt.booking_id);
+          toast.success(
+            `Booking baru masuk! ${evt.client_name || evt.booking?.full_name || "Client"} · ${evt.room_name || evt.outlet_name || "Event Space"}`
+          );
+        }
+      }
+
+      if (wsTimer) clearTimeout(wsTimer);
+      wsTimer = setTimeout(() => {
+        wsTimer = null;
+        fetchOverview(true);
+      }, 260);
     };
+
+    const unsub = typeof subscribe === "function" ? subscribe(handleBookingWsEvent) : null;
+    const onWs = (e) => handleBookingWsEvent(e?.detail);
     window.addEventListener("circle:ws", onWs);
     return () => {
+      unsub?.();
       window.removeEventListener("circle:ws", onWs);
       if (wsTimer) clearTimeout(wsTimer);
     };
-  }, [fetchOverview]);
+  }, [fetchOverview, subscribe, updateBookingData]);
+
+  const handleQuickCreateOutlet = useCallback(
+    async (e) => {
+      e?.preventDefault?.();
+      const name = String(newOutletForm.name || "").trim();
+      if (!name) {
+        toast.error("Nama outlet wajib diisi.");
+        return;
+      }
+      setCreatingOutlet(true);
+      try {
+        const roomName = String(newOutletForm.first_room_name || "").trim() || "Main Event Space";
+        const maxPax = Math.max(1, Number(newOutletForm.first_room_pax) || 40);
+        const { data: res } = await api.post("/bookings/outlets", {
+          name,
+          address: String(newOutletForm.address || "").trim(),
+          whatsapp_pic: String(newOutletForm.whatsapp_pic || "").trim(),
+          rooms: [
+            {
+              name: roomName,
+              max_pax: maxPax,
+              capacity_label: `up to ${maxPax} people`,
+              description: "Ruang serbaguna untuk gathering, meeting, dan acara komunitas.",
+              image_url: "preset:beezy_regular",
+              color: "#0EA5E9",
+              base_price: 2500000,
+              min_spend: 2000000,
+              dp_default: 1000000,
+              active: true,
+            },
+          ],
+        });
+        const createdOut = res.outlet;
+        updateBookingData((prev) => ({
+          ...prev,
+          outlets: [...(prev.outlets || []).filter((o) => o.id !== createdOut.id), createdOut],
+        }));
+        setSelectedOutletId(createdOut.id);
+        setRoomFilter("ALL");
+        setAddOutletOpen(false);
+        setNewOutletForm({
+          name: "",
+          address: "",
+          whatsapp_pic: "",
+          first_room_name: "Main Event Space",
+          first_room_pax: "40",
+        });
+        toast.success(`Outlet "${createdOut.name}" berhasil ditambahkan.`);
+      } catch (err) {
+        toast.error(errMsg(err, "Gagal menambahkan outlet baru."));
+      } finally {
+        setCreatingOutlet(false);
+      }
+    },
+    [newOutletForm, updateBookingData]
+  );
 
   useEffect(() => {
     if (!shareMenuOpen) return undefined;
@@ -1004,21 +1129,31 @@ export default function BookingHub({
         wideActions
         actions={
           <div className="flex flex-wrap w-full xl:w-auto xl:shrink-0 xl:flex-nowrap items-center gap-2 sm:gap-2.5 whitespace-nowrap">
-            {(data.outlets || []).length > 0 && (
-              <AppSelect
-                value={activeOutlet?.id || ""}
-                onValueChange={(val) => {
-                  setSelectedOutletId(val);
-                  setRoomFilter("ALL");
-                }}
-                placeholder="Pilih Outlet"
-                className="h-10 w-44 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs"
-                options={(data.outlets || []).map((o) => ({
+            <AppSelect
+              value={activeOutlet?.id || ""}
+              onValueChange={(val) => {
+                if (val === "__ADD_OUTLET__") {
+                  setAddOutletOpen(true);
+                  return;
+                }
+                setSelectedOutletId(val);
+                setRoomFilter("ALL");
+              }}
+              placeholder="Pilih Outlet"
+              className="h-10 w-full sm:w-44 min-w-0 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs"
+              options={[
+                ...(data.outlets || []).map((o) => ({
                   value: o.id,
                   label: o.name,
-                }))}
-              />
-            )}
+                })),
+                {
+                  value: "__ADD_OUTLET__",
+                  label: "+ Tambah Outlet Baru...",
+                  dividerTop: (data.outlets || []).length > 0,
+                  className: "font-bold text-brand",
+                },
+              ]}
+            />
 
             {activeOutlet && (
               <div className="relative" ref={shareRef}>
@@ -1031,7 +1166,7 @@ export default function BookingHub({
                   <span>Form Publik Client</span>
                 </button>
                 {shareMenuOpen && (
-                  <div className="absolute right-0 z-40 mt-2 w-80 rounded-2xl border border-border bg-surface p-4 shadow-xl whitespace-normal">
+                  <div className="absolute left-0 sm:left-auto sm:right-0 z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] rounded-2xl border border-border bg-surface p-4 shadow-xl whitespace-normal">
                     <p className="text-xs font-bold text-ink">Link Form Booking · {activeOutlet.name}</p>
                     <p className="mt-0.5 text-[11px] text-sub">
                       Bagikan ke bio Instagram atau WhatsApp client. Slot bentrok otomatis terblokir live.
@@ -1931,6 +2066,111 @@ export default function BookingHub({
           setActiveTab("invoices");
         }}
       />
+
+      {/* Quick Add New Outlet Modal */}
+      <Dialog open={addOutletOpen} onOpenChange={(next) => !creatingOutlet && setAddOutletOpen(next)}>
+        <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl">
+          <DialogHeader className="border-b border-border bg-surface2/50 px-5 py-4 text-left">
+            <div className="flex items-center gap-2 pr-6">
+              <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl bg-brand/10 text-brand">
+                <Store className="h-4 w-4" />
+              </span>
+              <DialogTitle className="text-sm font-extrabold text-ink">
+                Tambah Outlet F&amp;B Baru
+              </DialogTitle>
+            </div>
+            <DialogDescription className="pt-1 text-xs text-sub">
+              Setiap outlet memiliki kalender ruangan, link form booking publik, dan pengaturan invoice tersendiri.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleQuickCreateOutlet} className="space-y-3.5 p-5">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                Nama Outlet <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                autoFocus
+                value={newOutletForm.name}
+                onChange={(e) => setNewOutletForm((p) => ({ ...p, name: e.target.value }))}
+                placeholder="Contoh: Beezy Coffee Senopati"
+                className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                Alamat Outlet
+              </label>
+              <input
+                type="text"
+                value={newOutletForm.address}
+                onChange={(e) => setNewOutletForm((p) => ({ ...p, address: e.target.value }))}
+                placeholder="Contoh: Jl. Senopati No. 18, Jakarta Selatan"
+                className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-sub">
+                No. WhatsApp PIC Outlet
+              </label>
+              <input
+                type="tel"
+                value={newOutletForm.whatsapp_pic}
+                onChange={(e) => setNewOutletForm((p) => ({ ...p, whatsapp_pic: e.target.value }))}
+                placeholder="0812-xxxx-xxxx"
+                className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink tabular-nums outline-none transition focus:border-brand"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  Ruangan Pertama
+                </label>
+                <input
+                  type="text"
+                  value={newOutletForm.first_room_name}
+                  onChange={(e) => setNewOutletForm((p) => ({ ...p, first_room_name: e.target.value }))}
+                  placeholder="Main Event Space"
+                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink outline-none transition focus:border-brand"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-sub">
+                  Kapasitas
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={2000}
+                  value={newOutletForm.first_room_pax}
+                  onChange={(e) => setNewOutletForm((p) => ({ ...p, first_room_pax: e.target.value }))}
+                  placeholder="40"
+                  className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium text-ink tabular-nums outline-none transition focus:border-brand"
+                />
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 border-t border-border pt-3.5">
+              <button
+                type="button"
+                disabled={creatingOutlet}
+                onClick={() => setAddOutletOpen(false)}
+                className="inline-flex h-9 items-center justify-center rounded-xl border border-border bg-surface px-4 text-xs font-bold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="submit"
+                disabled={creatingOutlet}
+                className="btn-accent inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{creatingOutlet ? "Menyimpan..." : "Simpan Outlet"}</span>
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -196,7 +196,18 @@ export default function BookingDetailDrawer({
     try {
       const { data } = await api.patch(`/bookings/${booking.id}`, patchPayload);
       onUpdated?.(data.booking, data.synced_invoices);
-      toast.success(successMsg);
+      if (data?.booking?.stage) {
+        setDraft((prev) => (prev ? { ...prev, stage: data.booking.stage } : prev));
+      }
+      if (data?.auto_stage_transition?.changed) {
+        const autoLabel = STAGE_MAP[data.auto_stage_transition.to]?.label || data.auto_stage_transition.to;
+        toast.success(`${successMsg} Tahap otomatis disesuaikan ke "${autoLabel}".`);
+      } else if (data?.auto_stage_transition?.blocked_reason) {
+        toast.success(successMsg);
+        toast.warning(data.auto_stage_transition.blocked_reason);
+      } else {
+        toast.success(successMsg);
+      }
     } catch (err) {
       toast.error(errMsg(err, "Gagal memperbarui booking."));
     } finally {
@@ -292,8 +303,16 @@ export default function BookingDetailDrawer({
     try {
       const { data } = await api.post(`/bookings/${booking.id}/notes`, { text: noteText.trim() });
       onUpdated?.(data.booking);
+      if (data?.booking?.stage) {
+        setDraft((prev) => (prev ? { ...prev, stage: data.booking.stage } : prev));
+      }
       setNoteText("");
-      toast.success("Catatan follow-up ditambahkan.");
+      if (data?.auto_stage_transition?.changed) {
+        const autoLabel = STAGE_MAP[data.auto_stage_transition.to]?.label || data.auto_stage_transition.to;
+        toast.success(`Catatan ditambahkan · tahap otomatis ke "${autoLabel}".`);
+      } else {
+        toast.success("Catatan follow-up ditambahkan.");
+      }
     } catch (err) {
       toast.error(errMsg(err, "Gagal menambah catatan."));
     } finally {
@@ -519,7 +538,7 @@ export default function BookingDetailDrawer({
                             />
                           </div>
 
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">
                               Tipe Pemesan
                             </label>
@@ -531,7 +550,7 @@ export default function BookingDetailDrawer({
                             />
                           </div>
 
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">
                               Estimasi Peserta
                             </label>
@@ -542,7 +561,7 @@ export default function BookingDetailDrawer({
                               options={EXPECTED_PAX_OPTIONS.map((x) => ({ value: x, label: x }))}
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">
                               Akses Acara
                             </label>
@@ -554,7 +573,7 @@ export default function BookingDetailDrawer({
                             />
                           </div>
 
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">
                               Lead Dari (Referrer)
                             </label>
@@ -569,7 +588,7 @@ export default function BookingDetailDrawer({
                               ]}
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">
                               PIC Follow-Up
                             </label>
@@ -639,14 +658,19 @@ export default function BookingDetailDrawer({
 
                       {/* Section 2: Proses Pipeline Booking */}
                       <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3">
-                        <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
-                          <CheckCircle2 className="h-3.5 w-3.5 text-brand" />
-                          2. Proses Pipeline Booking
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-brand" />
+                            2. Proses Pipeline Booking
+                          </div>
+                          <span className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
+                            Otomatis dari DP, Lampiran &amp; Invoice
+                          </span>
                         </div>
                         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">
-                              Tahap Saat Ini
+                              Tahap Saat Ini <span className="font-normal text-sub">(bisa ubah manual)</span>
                             </label>
                             <AppSelect
                               value={draft.stage}
@@ -659,19 +683,66 @@ export default function BookingDetailDrawer({
                               }))}
                             />
                           </div>
-                          <div className="rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-sub flex items-center">
+                          <div className="min-w-0 rounded-xl border border-border bg-surface px-3 py-2 text-[11px] text-sub flex items-center">
                             {LOCKING_STAGE_SET.has(draft.stage) ? (
                               <span className="font-semibold text-emerald-700 dark:text-emerald-400">
                                 Tahap ini mengunci slot ruangan di kalender & form publik agar tidak terbooking orang lain.
                               </span>
                             ) : (
                               <span>
-                                Slot kalender belum terkunci. Ubah ke <strong>Hold Slot</strong> atau{" "}
-                                <strong>DP Terverifikasi</strong> untuk mengunci ruangan.
+                                Slot kalender belum terkunci. Upload bukti DP atau verifikasi DP/Invoice agar tahap otomatis naik & mengunci ruangan.
                               </span>
                             )}
                           </div>
                         </div>
+
+                        {/* Live Auto-Stage Milestone Tracker */}
+                        {(() => {
+                          const hasFollowUp =
+                            Boolean((booking.notes || "").trim()) ||
+                            (booking.activities || []).some((a) => a && (a.type === "note" || a.type === "invoice")) ||
+                            relatedInvoices.some((inv) => !inv.auto_generated);
+                          const hasProof = Boolean(
+                            booking.dp_receipt_url ||
+                              booking.settlement_receipt_url ||
+                              (booking.attachments || []).length > 0
+                          );
+                          const hasDp = Boolean(
+                            booking.dp_verified ||
+                              relatedInvoices.some((inv) => inv.status === "dp_paid" || inv.status === "paid")
+                          );
+                          const hasPaid = Boolean(
+                            booking.settlement_verified ||
+                              relatedInvoices.some((inv) => inv.status === "paid")
+                          );
+                          const milestones = [
+                            { label: "Follow-Up", done: hasFollowUp },
+                            { label: "Lampiran DP", done: hasProof },
+                            { label: "DP Verified", done: hasDp },
+                            { label: "Lunas / Invoice", done: hasPaid },
+                          ];
+                          return (
+                            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4 pt-0.5">
+                              {milestones.map((m) => (
+                                <div
+                                  key={m.label}
+                                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold ${
+                                    m.done
+                                      ? "border-emerald-200 bg-emerald-50/80 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                                      : "border-border bg-surface text-sub"
+                                  }`}
+                                >
+                                  <span
+                                    className={`h-2 w-2 shrink-0 rounded-full ${
+                                      m.done ? "bg-emerald-500" : "bg-border"
+                                    }`}
+                                  />
+                                  <span className="truncate">{m.label}</span>
+                                </div>
+                              ))}
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Section 3: Catatan Follow-Up & Riwayat */}
@@ -744,7 +815,7 @@ export default function BookingDetailDrawer({
                         </div>
 
                         <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">Ruangan</label>
                             <AppSelect
                               value={draft.room_id}
@@ -757,7 +828,7 @@ export default function BookingDetailDrawer({
                               }))}
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">Tanggal Acara</label>
                             <DatePicker
                               value={draft.event_date}
@@ -765,7 +836,7 @@ export default function BookingDetailDrawer({
                               className={dateCls}
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">Jam Mulai (WIB)</label>
                             <TimePicker
                               value={draft.start_time}
@@ -773,7 +844,7 @@ export default function BookingDetailDrawer({
                               className={dateCls}
                             />
                           </div>
-                          <div>
+                          <div className="min-w-0">
                             <label className="mb-1 block text-xs font-semibold text-sub">Jam Selesai (WIB)</label>
                             <TimePicker
                               value={draft.end_time}

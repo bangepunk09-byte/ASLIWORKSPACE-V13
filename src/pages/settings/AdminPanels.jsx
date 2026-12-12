@@ -1378,10 +1378,6 @@ export function FeatureAccessAdmin() {
 
   const toggleUserInPipeline = async (pipeline, targetUser) => {
     if (!pipeline?.id || !targetUser?.user_id || busyPipelineMemberKey) return;
-    if (pipeline.restrict_members === false) {
-      setPipelineManagerOpen(true);
-      return;
-    }
     const key = `${pipeline.id}:${targetUser.user_id}`;
     setBusyPipelineMemberKey(key);
     try {
@@ -1391,12 +1387,18 @@ export function FeatureAccessAdmin() {
         ? currentIds.filter((id) => id !== targetUser.user_id)
         : [...currentIds, targetUser.user_id];
       const { data } = await api.patch(`/sales/pipelines/${pipeline.id}`, {
+        restrict_members: true,
         member_ids: nextIds,
       });
-      if (Array.isArray(data?.pipelines)) {
+      const updatedPipelines = Array.isArray(data?.all_pipelines)
+        ? data.all_pipelines
+        : Array.isArray(data?.pipelines)
+        ? data.pipelines
+        : null;
+      if (updatedPipelines) {
         setSession((s) =>
           s?.workspace
-            ? { ...s, workspace: { ...s.workspace, sales_pipelines: data.pipelines } }
+            ? { ...s, workspace: { ...s.workspace, sales_pipelines: updatedPipelines } }
             : s
         );
       }
@@ -1530,11 +1532,7 @@ export function FeatureAccessAdmin() {
                   <span className="font-bold">{p.name}</span>
                   {p.company_label && <span className="text-sub">· {p.company_label}</span>}
                   <span className="text-sub tabular-nums">
-                    (
-                    {p.restrict_members === false
-                      ? tr("sales_mgr_all_short", "Semua tim Sales")
-                      : `${Array.isArray(p.member_ids) ? p.member_ids.length : 0} anggota`}
-                    )
+                    ({Array.isArray(p.member_ids) ? p.member_ids.length : 0} anggota terpilih)
                   </span>
                 </span>
               ))}
@@ -1650,16 +1648,14 @@ export function FeatureAccessAdmin() {
                         {u.department || tr("common_general", "General")} · {lvl}
                         {u.job_title ? ` · ${u.job_title}` : u.email ? ` · ${u.email}` : ""}
                       </p>
-                      {wsPipelines.length >= 2 && hasSales && !isSuper && canManageTarget && (
+                      {wsPipelines.length >= 1 && (u.can_access_sales === true || hasSales) && !isSuper && canManageTarget && (
                         <div className="flex flex-wrap items-center gap-1.5 pt-1">
                           <span className="text-[10.5px] font-semibold text-sub mr-0.5">
                             Pipeline:
                           </span>
                           {wsPipelines.map((p) => {
-                            const isOpenAll = p.restrict_members === false;
                             const assigned =
-                              isOpenAll ||
-                              (Array.isArray(p.member_ids) && p.member_ids.includes(u.user_id));
+                              Array.isArray(p.member_ids) && p.member_ids.includes(u.user_id);
                             const busyKey = `${p.id}:${u.user_id}`;
                             return (
                               <button
@@ -1668,9 +1664,7 @@ export function FeatureAccessAdmin() {
                                 disabled={busyPipelineMemberKey === busyKey}
                                 onClick={() => toggleUserInPipeline(p, u)}
                                 title={
-                                  isOpenAll
-                                    ? "Sub-menu ini terbuka untuk seluruh tim Sales (klik untuk atur)"
-                                    : assigned
+                                  assigned
                                     ? `Klik untuk melepas akses ke ${p.name}`
                                     : `Klik untuk memberi akses ke ${p.name}`
                                 }

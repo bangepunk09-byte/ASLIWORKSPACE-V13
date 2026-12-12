@@ -8,6 +8,10 @@ import { playSound, setWorkspaceSoundConfig } from "../lib/sound";
 import {
   hydrateConversationsCache,
   getCachedConversationList,
+  getCachedUnreadMessagesCount,
+  subscribeUnreadMessages,
+  incrementConversationUnreadInCache,
+  markConversationReadInCache,
   upsertConversationInCache,
   removeConversationFromCache,
   purgeDeletedUserConversationsFromCache,
@@ -24,7 +28,7 @@ import {
 } from "../lib/workspaceCaches";
 import { setDraftActiveUserId, flushAllDrafts } from "../lib/draftStorage";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
-import { preloadAllRoutes } from "../lib/routePreload";
+import { preloadAllRoutes, preloadRoute, prefetchRouteData } from "../lib/routePreload";
 import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, canAccessMarketingHub, getUserSalesPersona, getWorkspaceSalesPipelines, getAccessibleSalesPipelines } from "../lib/orgLevels";
 import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesCache";
 import { clearArchivesCache } from "../lib/archivesCache";
@@ -316,6 +320,15 @@ export function AppProvider({ children }) {
       : new Set()
   );
   const [unread, setUnread] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(() =>
+    getCachedUnreadMessagesCount(session?.user?.user_id)
+  );
+  useEffect(() => {
+    setUnreadMessages(getCachedUnreadMessagesCount(session?.user?.user_id));
+    return subscribeUnreadMessages((count) => {
+      setUnreadMessages((prev) => (prev === count ? prev : count));
+    });
+  }, [session?.user?.user_id, currentRoomSlug]);
   const [serverCanAccessArchives, setServerCanAccessArchivesState] = useState(() => {
     try {
       const rid = getActiveRoomSlug();
@@ -474,6 +487,7 @@ export function AppProvider({ children }) {
   const lastSecondaryEtagRef = useRef(null);
   const secondaryBootTimerRef = useRef(null);
   const lastMsgSoundAtRef = useRef(0);
+  const lastBookingSoundAtRef = useRef(0);
 
   const me = session?.user;
   const ws = session?.workspace;
@@ -1509,6 +1523,13 @@ export function AppProvider({ children }) {
             playSound("message_notif");
           }
         };
+        const playBookingRegisterSoundOnce = () => {
+          const nowMs = Date.now();
+          if (nowMs - lastBookingSoundAtRef.current > 1800) {
+            lastBookingSoundAtRef.current = nowMs;
+            playSound("cash_register");
+          }
+        };
         const myUid = meRef.current?.user_id || me?.user_id;
         if (evt.type === "notification") {
           if (evt.data?.user_id && myUid && evt.data.user_id !== myUid) return;
@@ -1538,12 +1559,15 @@ export function AppProvider({ children }) {
             };
             if (hasTopNotifQuickAction(nextNotif)) setTopQuickActionNotifActive(true);
             setTopNotif(nextNotif);
+            const isBookingNotif = evt.data?.type === "booking_new";
             const isMsgNotif =
               evt.data?.category === "messages" ||
               evt.data?.category === "dm" ||
               ["dm", "message", "group_message"].includes(evt.data?.type) ||
               Boolean(evt.data?.conversation_id);
-            if (isMsgNotif) {
+            if (isBookingNotif) {
+              playBookingRegisterSoundOnce();
+            } else if (isMsgNotif) {
               playMsgSoundOnce();
             } else {
               playSound("notification");
@@ -1584,6 +1608,14 @@ export function AppProvider({ children }) {
           }
           // Always cache incoming messages immediately in memory & localStorage so opening any chat has 0ms delay
           appendMessageToCache(evt.data);
+          const curPathForUnread = typeof window !== "undefined" ? window.location.pathname : "";
+          const incomingCid = evt.data.conversation_id;
+          const isViewingIncomingChat = Boolean(
+            incomingCid && (curPathForUnread === `/messages/${incomingCid}` || curPathForUnread.endsWith(`/messages/${incomingCid}`))
+          );
+          if (evt.data.sender_id !== myUid && incomingCid && !isViewingIncomingChat) {
+            incrementConversationUnreadInCache(incomingCid, myUid, evt.data.id);
+          }
           const alreadyNotifiedViaEvent =
             Array.isArray(evt.data.notified_user_ids) &&
             Boolean(myUid) &&
@@ -1640,6 +1672,9 @@ export function AppProvider({ children }) {
             }
           }
         }
+        if (evt.type === "read" && evt.data?.conversation_id && evt.data?.user_id === myUid) {
+          markConversationReadInCache(evt.data.conversation_id, myUid);
+        }
         if (evt.type === "message:update" && evt.data) {
           updateMessageInCache(evt.data);
         }
@@ -1685,6 +1720,12 @@ export function AppProvider({ children }) {
         }
         if (evt.type === "sales:changed") {
           invalidateApiGetCache("/sales");
+        }
+        if (evt.type === "booking_updated") {
+          invalidateApiGetCache("/bookings");
+          if (evt.action === "created" && evt.is_public_booking) {
+            playBookingRegisterSoundOnce();
+          }
         }
         if (
           evt.type === "tasks:changed" ||
@@ -2091,6 +2132,11 @@ export function AppProvider({ children }) {
             .catch(() => {});
         }
         emit(evt);
+        try {
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new CustomEvent("circle:ws", { detail: evt }));
+          }
+        } catch {}
         } catch (err) {
           console.error("WS message handler error:", err);
         }
@@ -2452,6 +2498,17 @@ export function AppProvider({ children }) {
     () => marketingModuleEnabled && canAccessMarketingHub(me),
     [marketingModuleEnabled, me]
   );
+
+  // Prewarm Marketing Hub chunk & dashboard data during idle so first click opens instantly with 0ms delay
+  useEffect(() => {
+    if (!me?.user_id || !canAccessMarketing) return undefined;
+    const timer = setTimeout(() => {
+      preloadRoute("/marketing");
+      prefetchRouteData("/marketing");
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [me?.user_id, canAccessMarketing, currentRoomSlug]);
+
   const salesPersona = useMemo(() => getUserSalesPersona(me), [me]);
 
   const [gpsStatus, setGpsStatus] = useState("idle");
@@ -2573,7 +2630,7 @@ export function AppProvider({ children }) {
   const value = useMemo(() => {
     return {
       session, setSession, currentRoomSlug, enterRoomSession,
-      me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, online, unread, setUnread,
+      me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, online, unread, setUnread, unreadMessages,
       tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday,
       reloadTasks,
       topNotif,
@@ -2618,7 +2675,7 @@ export function AppProvider({ children }) {
       dismissedAnnouncementIds,
       dismissPlatformAnnouncement,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, unreadMessages, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

@@ -33,6 +33,7 @@ export const NOTIFICATION_SOUND_PRESETS = [
   { id: "chime_up", name: "Harmony Triad", desc: "Akord naik 3-nada lembut" },
   { id: "double_pop", name: "Modern Double Pop", desc: "Ketukan pop ganda ringan" },
   { id: "laser_ping", name: "Digital Sonar Ping", desc: "Nada ping futuristik & tegas" },
+  { id: "cash_register", name: "Mesin Kasir (Ka-Ching!)", desc: "Dentingan laci & lonceng mesin kasir klasik" },
 ];
 
 export const DEFAULT_WS_SOUND_CONFIG = {
@@ -230,7 +231,53 @@ function playSynthNotifPreset(ctx, now, presetId = "bbm", vol = 1) {
       });
       break;
     }
+
+    case "cash_register": {
+      playCashRegisterChime(ctx, now, volScale);
+      break;
+    }
   }
+}
+
+function playCashRegisterChime(ctx, now, volScale = 1) {
+  const v = Math.max(0.2, Math.min(1.25, Number(volScale) || 1));
+
+  // 1. "Ka-" mechanical register key latch + metal drawer rail slide (0ms - 95ms)
+  playNoiseBurst(ctx, now, 0.045, 2500, 3.2, 0.24 * v);
+  playTone(ctx, { type: "triangle", freq: 210, endFreq: 86, start: now, dur: 0.075, peak: 0.22 * v });
+  playNoiseBurst(ctx, now + 0.038, 0.055, 3800, 3.8, 0.2 * v);
+  playNoiseBurst(ctx, now + 0.076, 0.048, 5400, 4.6, 0.17 * v);
+
+  // 2. "-CHING!" brass cash-register bell strike & shimmering metallic overtones (110ms+)
+  const bellStart = now + 0.11;
+  // Crisp striker hammer impact
+  playNoiseBurst(ctx, bellStart, 0.018, 6900, 2.4, 0.22 * v);
+
+  // Fundamental B6 (1975.53 Hz) + shimmer pair + harmonic fifth E7 (2637.02 Hz) + brass inharmonic partials
+  const bellPartials = [
+    { freq: 1975.53, dur: 0.78, peak: 0.22 * v, type: "sine" },
+    { freq: 1983.0, dur: 0.68, peak: 0.12 * v, type: "sine" },
+    { freq: 2637.02, dur: 0.62, peak: 0.17 * v, type: "sine" },
+    { freq: 3951.07, dur: 0.44, peak: 0.1 * v, type: "sine" },
+    { freq: 5444.0, dur: 0.32, peak: 0.065 * v, type: "triangle" },
+  ];
+  bellPartials.forEach((p) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = p.type;
+    osc.frequency.setValueAtTime(p.freq, bellStart);
+    gain.gain.setValueAtTime(0.0008, bellStart);
+    gain.gain.linearRampToValueAtTime(p.peak, bellStart + 0.003);
+    gain.gain.exponentialRampToValueAtTime(0.0008, bellStart + p.dur);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(bellStart);
+    osc.stop(bellStart + p.dur + 0.03);
+  });
+
+  // 3. Subtle coin clink sparkle tail inside cash drawer (190ms & 255ms)
+  playTone(ctx, { type: "sine", freq: 4186.0, endFreq: 4220.0, start: bellStart + 0.08, dur: 0.11, peak: 0.055 * v });
+  playTone(ctx, { type: "sine", freq: 5274.0, endFreq: 5210.0, start: bellStart + 0.145, dur: 0.1, peak: 0.042 * v });
 }
 
 export function playSoundPreview(presetId = "bbm", { customFileId = "", volume = 100 } = {}) {
@@ -323,6 +370,12 @@ export function playSound(type = "click") {
         gain.connect(ctx.destination);
         osc.start(now);
         osc.stop(now + 0.11);
+        break;
+      }
+
+      case "cash_register":
+      case "booking_new": {
+        playCashRegisterChime(ctx, now, volScale);
         break;
       }
 

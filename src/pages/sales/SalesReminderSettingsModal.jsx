@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   X,
@@ -154,8 +154,28 @@ export default function SalesReminderSettingsModal({
     return String(matched?.name || "").trim().split(/\s+/)[0] || "";
   }, [directory, leaderUsers, reportSchedule.recipient_ids]);
 
-  useEffect(() => {
-    if (!open) return;
+  const wasOpenRef = useRef(false);
+  const lastPipelineRef = useRef(pipelineId);
+  const recipientsTouchedRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      wasOpenRef.current = false;
+      recipientsTouchedRef.current = false;
+      return;
+    }
+
+    const justOpened = !wasOpenRef.current;
+    const pipelineChanged = lastPipelineRef.current !== pipelineId;
+
+    if (!justOpened && !pipelineChanged) {
+      return;
+    }
+
+    wasOpenRef.current = true;
+    lastPipelineRef.current = pipelineId;
+    recipientsTouchedRef.current = false;
+
     setTab(initialTab || "jadwal");
     const s = { ...DEFAULT_SETTINGS, ...(settings || {}) };
     setLeadDaysInput((s.lead_no_reply_days || [2, 5, 10]).join(", "));
@@ -196,6 +216,15 @@ export default function SalesReminderSettingsModal({
     });
   }, [open, initialTab, pipelineId, settings, leaderUsers]);
 
+  // If leaderUsers loads asynchronously after opening and recipient list is still empty, populate defaults without disturbing active tab
+  useEffect(() => {
+    if (!open || recipientsTouchedRef.current || leaderUsers.length === 0) return;
+    setReportSchedule((prev) => {
+      if (Array.isArray(prev.recipient_ids) && prev.recipient_ids.length > 0) return prev;
+      return { ...prev, recipient_ids: leaderUsers.map((u) => u.user_id) };
+    });
+  }, [open, leaderUsers]);
+
   useEffect(() => {
     if (!open) return undefined;
     const onKeyDown = (e) => {
@@ -213,6 +242,7 @@ export default function SalesReminderSettingsModal({
   if (!open) return null;
 
   const toggleRecipient = (userId) => {
+    recipientsTouchedRef.current = true;
     setReportSchedule((prev) => {
       const exists = prev.recipient_ids.includes(userId);
       const nextIds = exists
@@ -223,11 +253,13 @@ export default function SalesReminderSettingsModal({
   };
 
   const selectAllLeaders = () => {
+    recipientsTouchedRef.current = true;
     const ids = (leaderUsers.length > 0 ? leaderUsers : directory).map((u) => u.user_id);
     setReportSchedule((prev) => ({ ...prev, recipient_ids: ids }));
   };
 
   const selectAllDirectory = () => {
+    recipientsTouchedRef.current = true;
     setReportSchedule((prev) => ({
       ...prev,
       recipient_ids: directory.map((u) => u.user_id),
@@ -388,9 +420,9 @@ export default function SalesReminderSettingsModal({
           </button>
         </div>
 
-        {/* Sub-tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface2/40 px-6 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+        {/* Sub-tabs — single stable non-wrapping strip so active tab buttons never jump or reflow */}
+        <div className="flex items-center justify-between gap-2 border-b border-border bg-surface2/40 px-4 sm:px-6 py-2.5">
+          <div className="flex flex-1 min-w-0 items-center gap-1.5 overflow-x-auto no-scrollbar">
             {[
               { id: "report", label: tr("sales_rem_tab_report", "Kirim & Jadwal Laporan"), icon: FileText },
               { id: "jadwal", label: tr("sales_rem_tab_schedule", "Jadwal Follow-Up & Tagihan"), icon: Bell },
@@ -404,13 +436,13 @@ export default function SalesReminderSettingsModal({
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition ${
+                  className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-2.5 text-xs font-bold transition-colors cursor-pointer ${
                     active
-                      ? "bg-brand text-white shadow-xs"
+                      ? "border border-brand bg-brand text-white shadow-xs"
                       : "border border-border bg-surface text-sub hover:text-ink"
                   }`}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
                   {t.label}
                 </button>
               );
@@ -420,10 +452,10 @@ export default function SalesReminderSettingsModal({
             <button
               type="button"
               onClick={handleResetDefault}
-              className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-border bg-surface px-2.5 text-xs font-semibold text-sub transition hover:text-ink"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface px-2.5 text-xs font-semibold text-sub transition-colors hover:text-ink cursor-pointer"
             >
-              <RotateCcw className="h-3.5 w-3.5" />
-              {tr("sales_rem_btn_reset_prd", "Standar PRD")}
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+              <span className="hidden sm:inline">{tr("sales_rem_btn_reset_prd", "Standar PRD")}</span>
             </button>
           )}
         </div>

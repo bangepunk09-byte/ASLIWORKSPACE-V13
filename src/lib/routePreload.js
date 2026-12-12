@@ -4,11 +4,10 @@ import { prewarmImages } from "./imagePreloader";
 import { OWNER_CONSOLE_PATH } from "./roomContext";
 import { writeCachedSalesOverview } from "./salesCache";
 import { writeCachedBookingOverview } from "./bookingCache";
-import { writeCachedMarketingOverview } from "./marketingCache";
+import { writeCachedMarketingSocial } from "./marketingCache";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
 export const routeLoaders = {
-  "__shell__": () => import("../components/Shell"),
   "/login": () => import("../pages/Login"),
   "/": () => import("../pages/Dashboard"),
   "/beranda": () => import("../pages/Beranda"),
@@ -70,16 +69,6 @@ export function preloadRoute(path) {
 export function preloadInitialRoute(pathname) {
   if (!pathname || typeof pathname !== "string") return;
   const normalized = normalizeRoutePath(pathname);
-  const standaloneRoutes = new Set(["/login", "/setup", "/onboarding", OWNER_CONSOLE_PATH]);
-  const isPublicStandalone =
-    pathname.startsWith("/offer/") ||
-    pathname === "/book" ||
-    pathname.startsWith("/book/") ||
-    pathname === "/formbooking" ||
-    pathname.startsWith("/formbooking/");
-  if (!isPublicStandalone && !standaloneRoutes.has(normalized)) {
-    preloadRoute("__shell__");
-  }
   if (normalized && routeLoaders[normalized]) {
     preloadRoute(normalized);
   }
@@ -182,7 +171,7 @@ export function prefetchRouteData(path) {
         .get("/marketing/social-dashboard")
         .then((r) => {
           if (r?.data) {
-            writeCachedMarketingOverview(r.data, null);
+            writeCachedMarketingSocial(r.data, null);
           }
         })
         .catch(() => {});
@@ -218,7 +207,6 @@ export function preloadWorkspaceEntryRoutes() {
       return;
     }
   }
-  preloadRoute("__shell__");
   preloadRoute("/");
   preloadRoute("/setup");
 }

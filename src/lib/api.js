@@ -60,6 +60,7 @@ const CACHEABLE_GET_PREFIXES = [
   "/sales/deals",
   "/sales/reminder-settings",
   "/marketing/overview",
+  "/marketing/social-dashboard",
   "/bookings/overview",
   "/employee-archives",
 ];

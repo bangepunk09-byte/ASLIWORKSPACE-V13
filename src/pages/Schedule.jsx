@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from "react";
+import { memo, useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Calendar as CalendarIcon, Clock, Video, Plus, MapPin, CheckCircle2, Trash2, ExternalLink, RefreshCw, Upload, Link2, Check } from "lucide-react";
 import { format, parseISO, addDays, startOfWeek } from "date-fns";
 import { id as localeId } from "date-fns/locale/id";
@@ -77,7 +77,39 @@ function filterAndDedupeMeetings(list = [], currentUid = null) {
   });
 }
 
+const MAX_UPCOMING_MEETINGS = 12;
 const MEETINGS_CACHE_BY_UID = new Map();
+const MEETINGS_PERSIST_TIMERS = new Map();
+const MEETING_DATE_LABEL_CACHE = new Map();
+
+function formatMeetingDateLabel(dateStr, startTime = "00:00") {
+  const key = String(dateStr || "").trim();
+  if (!key) return "";
+  if (MEETING_DATE_LABEL_CACHE.has(key)) {
+    return MEETING_DATE_LABEL_CACHE.get(key);
+  }
+  let label = key;
+  try {
+    label = format(parseISO(`${key}T${startTime || "00:00"}`), "EEEE, d MMMM yyyy", { locale: localeId });
+  } catch {
+    label = key;
+  }
+  if (MEETING_DATE_LABEL_CACHE.size > 400) {
+    MEETING_DATE_LABEL_CACHE.clear();
+  }
+  MEETING_DATE_LABEL_CACHE.set(key, label);
+  return label;
+}
+
+function compareMeetingChrono(a, b) {
+  const dateA = String(a?.date || "9999-12-31");
+  const dateB = String(b?.date || "9999-12-31");
+  if (dateA !== dateB) return dateA.localeCompare(dateB);
+  const timeA = String(a?.start_time || "00:00");
+  const timeB = String(b?.start_time || "00:00");
+  return timeA.localeCompare(timeB);
+}
+
 function getMeetingsCacheForUid(uid) {
   const rid = getActiveRoomSlug();
   const key = roomStorageKey(`circle_meetings_cache_${uid || "default"}`, rid);
@@ -100,9 +132,30 @@ function setMeetingsCacheForUid(uid, list) {
   const rid = getActiveRoomSlug();
   const key = roomStorageKey(`circle_meetings_cache_${uid || "default"}`, rid);
   MEETINGS_CACHE_BY_UID.set(key, list);
-  try {
-    localStorage.setItem(key, JSON.stringify(list));
-  } catch {}
+  const prevTimer = MEETINGS_PERSIST_TIMERS.get(key);
+  if (prevTimer) {
+    if (prevTimer.kind === "idle" && typeof cancelIdleCallback === "function") {
+      cancelIdleCallback(prevTimer.id);
+    } else {
+      clearTimeout(prevTimer.id);
+    }
+    MEETINGS_PERSIST_TIMERS.delete(key);
+  }
+  const flush = () => {
+    MEETINGS_PERSIST_TIMERS.delete(key);
+    const latest = MEETINGS_CACHE_BY_UID.get(key);
+    if (!Array.isArray(latest)) return;
+    try {
+      localStorage.setItem(key, JSON.stringify(latest));
+    } catch {}
+  };
+  if (typeof requestIdleCallback === "function") {
+    const id = requestIdleCallback(flush, { timeout: 1000 });
+    MEETINGS_PERSIST_TIMERS.set(key, { kind: "idle", id });
+  } else {
+    const id = setTimeout(flush, 60);
+    MEETINGS_PERSIST_TIMERS.set(key, { kind: "timeout", id });
+  }
 }
 
 function buildWorkspaceEmailLookup(workspaceUsers = []) {
@@ -326,6 +379,191 @@ function buildGoogleCalendarTemplateUrl(m, userMap = {}) {
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
+const MeetingCard = memo(function MeetingCard({
+  m,
+  todayStr,
+  userMap,
+  usersById,
+  usersByEmail,
+  needsAuth,
+  attachingMeetId,
+  onPromptDelete,
+  onAttachAndJoinMeet,
+  t,
+}) {
+  const isToday = m.date === todayStr;
+  const dateFormatted = formatMeetingDateLabel(m.date, m.start_time);
+  const participants = useMemo(
+    () => resolveMeetingParticipants(m, userMap, usersById, usersByEmail),
+    [m, userMap, usersById, usersByEmail]
+  );
+  const safeMeetLink = sanitizeMeetUrl(m.meet_link);
+  const hasGcalId = Boolean(m.gcal_event_id || String(m.id || "").startsWith("gcal_"));
+  const isOfflineMeeting =
+    m.location_type === "offline" ||
+    (!safeMeetLink && /ruang|kantor|office|offline|tatap muka/i.test(String(m.location || "")));
+
+  return (
+    <div
+      className="flex min-w-0 w-full flex-col justify-between rounded-2xl sm:rounded-3xl border bg-surface p-4 sm:p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden"
+      data-testid={`meeting-card-${m.id}`}
+    >
+      {/* Status header */}
+      <div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                isToday ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-surface2 text-sub"
+              }`}
+            >
+              {isToday ? t("schedule_filter_today", "Hari Ini") : m.date}
+            </span>
+            {m.gcal_synced && (
+              <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-600 dark:bg-blue-900/30 dark:text-blue-300">
+                Google Calendar
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={(e) => onPromptDelete(m, e)}
+            className="text-sub hover:text-rose-500 transition-colors p-1.5 rounded-lg hover:bg-surface2 cursor-pointer"
+            aria-label="Hapus meeting"
+            data-testid={`delete-meeting-${m.id}`}
+          >
+            <Trash2 size={15} />
+          </button>
+        </div>
+
+        <h3 className="mt-3 text-sm font-bold text-ink leading-normal line-clamp-2">{m.title}</h3>
+        {m.description && (
+          <p className="mt-1 text-xs text-sub leading-normal line-clamp-2">{m.description}</p>
+        )}
+
+        {/* Time & Location */}
+        <div className="mt-4 space-y-1.5 text-xs text-sub">
+          <div className="flex items-center gap-2">
+            <Clock size={13} className="text-sub shrink-0" />
+            <span className="truncate">
+              {m.start_time} - {m.end_time} WIB · {dateFormatted}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <MapPin size={13} className="text-sub shrink-0" />
+            <span className="truncate">{m.location || (safeMeetLink ? "Google Meet" : "Google Calendar")}</span>
+          </div>
+        </div>
+
+        {/* Attendees Stack (Workspace Members + External Google Calendar Guests) */}
+        {participants.length > 0 && (
+          <div className="mt-4 flex items-center gap-2.5">
+            <span className="text-[11px] text-sub font-semibold shrink-0">{t("schedule_card_participants", "Peserta:")}</span>
+            <div className="flex items-center -space-x-1.5">
+              {[...participants.slice(0, 4)].reverse().map((p, idx) =>
+                p.type === "user" ? (
+                  <Avatar
+                    key={p.key}
+                    user={p.user}
+                    size={28}
+                    showStatus={false}
+                    className="rounded-full relative ring-2 ring-[var(--c-surface)]"
+                    style={{ zIndex: idx + 1 }}
+                  />
+                ) : (
+                  <span
+                    key={p.key}
+                    title={p.email ? `${p.name} (${p.email})` : p.name}
+                    className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${guestBadgeGradient(p.email || p.name)} text-[10px] font-bold text-white ring-2 ring-[var(--c-surface)] select-none`}
+                    style={{ zIndex: idx + 1 }}
+                  >
+                    {p.initials}
+                  </span>
+                )
+              )}
+              {participants.length > 4 && (
+                <span
+                  className="relative flex h-7 w-7 items-center justify-center rounded-full bg-surface2 text-[10px] font-bold text-sub border border-slate-200 dark:border-slate-700 ring-2 ring-[var(--c-surface)]"
+                  style={{ zIndex: 6 }}
+                  title={participants.slice(4).map((p) => p.type === "user" ? p.user?.name : (p.name || p.email)).filter(Boolean).join(", ")}
+                >
+                  +{participants.length - 4}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Actions */}
+      <div className="mt-5 border-t pt-4 flex items-center gap-2">
+        {safeMeetLink ? (
+          <a
+            href={safeMeetLink}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn-accent flex-1 flex items-center justify-center gap-2 h-10 rounded-full px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 transition-opacity"
+            data-testid={`join-meet-${m.id}`}
+          >
+            <Video size={16} /> {t("schedule_card_join_meet", "Gabung Google Meet")}
+          </a>
+        ) : !isOfflineMeeting && hasGcalId && !needsAuth ? (
+          <button
+            type="button"
+            disabled={attachingMeetId === m.id}
+            onClick={() => onAttachAndJoinMeet(m)}
+            className="btn-accent flex-1 flex items-center justify-center gap-2 h-10 rounded-full px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-60"
+            data-testid={`join-meet-${m.id}`}
+          >
+            <Video size={16} />
+            {attachingMeetId === m.id
+              ? t("schedule_card_creating_meet", "Menyiapkan Meet...")
+              : t("schedule_card_join_meet", "Gabung Google Meet")}
+          </button>
+        ) : !isOfflineMeeting && /^https?:\/\//i.test(String(m.html_link || "").trim()) ? (
+          <a
+            href={String(m.html_link).trim()}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex-1 flex items-center justify-center gap-2 h-10 rounded-full border bg-surface2 px-4 text-sm font-semibold text-ink hover:bg-border/60 transition-colors"
+            data-testid={`join-meet-${m.id}`}
+          >
+            <ExternalLink size={16} /> {t("schedule_card_open_gcal", "Buka di Google Calendar")}
+          </a>
+        ) : !isOfflineMeeting ? (
+          <a
+            href="https://meet.google.com/new"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex-1 flex items-center justify-center gap-2 h-10 rounded-full border bg-surface2 px-4 text-sm font-semibold text-ink hover:bg-border/60 transition-colors"
+            data-testid={`join-meet-${m.id}`}
+          >
+            <Video size={16} /> {t("schedule_card_create_meet", "Buat Google Meet")}
+          </a>
+        ) : (
+          <div className="flex-1 text-center py-2 text-xs font-medium text-sub">
+            {t("schedule_card_offline", "Pertemuan Tatap Muka")}
+          </div>
+        )}
+        <a
+          href={
+            /^https?:\/\//i.test(String(m.html_link || "").trim())
+              ? String(m.html_link).trim()
+              : buildGoogleCalendarTemplateUrl(m, userMap)
+          }
+          target="_blank"
+          rel="noopener noreferrer"
+          title="Buka atau Tambahkan ke Google Calendar Anda"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border bg-surface2 text-sub hover:text-brand hover:border-brand/40 transition-colors"
+          data-testid={`add-to-gcal-${m.id}`}
+        >
+          <CalendarIcon size={15} />
+        </a>
+      </div>
+    </div>
+  );
+});
+
 export default function Schedule() {
   const { me, users, userMap, t, subscribe } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_schedule_wide_layout");
@@ -365,30 +603,6 @@ export default function Schedule() {
   }, [users]);
 
   const usersByEmail = useMemo(() => buildWorkspaceEmailLookup(users), [users]);
-
-  // Prewarm meeting & workspace user avatars so profile photos appear instantly
-  useEffect(() => {
-    const urls = [];
-    const seen = new Set();
-    const pushUrl = (src) => {
-      if (typeof src === "string" && src.trim() && !seen.has(src.trim())) {
-        seen.add(src.trim());
-        urls.push(src.trim());
-      }
-    };
-    for (const m of meetings) {
-      for (const id of Array.isArray(m?.attendee_ids) ? m.attendee_ids : []) {
-        const u = userMap?.[id] || usersById.get(id);
-        if (u) pushUrl(u.avatar || u.picture);
-      }
-    }
-    for (const u of Array.isArray(users) ? users : []) {
-      pushUrl(u?.avatar || u?.picture);
-    }
-    if (urls.length > 0) {
-      prewarmImages(urls, { optimizeAsAvatar: true });
-    }
-  }, [meetings, users, userMap, usersById]);
 
   // Form state
   const defaultScheduleForm = useMemo(
@@ -1027,10 +1241,10 @@ export default function Schedule() {
     }
   };
 
-  const promptDeleteMeeting = (meeting, e) => {
+  const promptDeleteMeeting = useCallback((meeting, e) => {
     e?.stopPropagation?.();
     setDeleteConfirmMeeting(meeting);
-  };
+  }, []);
 
   const confirmDeleteMeeting = () => {
     if (!deleteConfirmMeeting) return;
@@ -1087,19 +1301,71 @@ export default function Schedule() {
   const todayStr = format(new Date(), "yyyy-MM-dd");
   const currentMonthPrefix = todayStr.slice(0, 7);
 
-  const filteredMeetings = useMemo(() => {
-    return meetings.filter((m) => {
-      if (viewMode === "date" && selectedDate) return m.date === selectedDate;
-      if (viewMode === "today") return m.date === todayStr;
-      if (viewMode === "upcoming") return m.date >= todayStr;
-      if (viewMode === "month") return String(m.date || "").startsWith(currentMonthPrefix);
-      return true;
-    });
+  const meetingCountsByDate = useMemo(() => {
+    const counts = new Map();
+    for (const m of meetings) {
+      const d = m?.date;
+      if (d) counts.set(d, (counts.get(d) || 0) + 1);
+    }
+    return counts;
+  }, [meetings]);
+
+  const { filteredMeetings, totalUpcomingCount } = useMemo(() => {
+    if (viewMode === "upcoming") {
+      const allUpcoming = meetings
+        .filter((m) => m && String(m.date || "") >= todayStr)
+        .sort(compareMeetingChrono);
+      return {
+        filteredMeetings: allUpcoming.slice(0, MAX_UPCOMING_MEETINGS),
+        totalUpcomingCount: allUpcoming.length,
+      };
+    }
+    const matched = meetings
+      .filter((m) => {
+        if (!m) return false;
+        if (viewMode === "date" && selectedDate) return m.date === selectedDate;
+        if (viewMode === "today") return m.date === todayStr;
+        if (viewMode === "month") return String(m.date || "").startsWith(currentMonthPrefix);
+        return true;
+      })
+      .sort(compareMeetingChrono);
+    return { filteredMeetings: matched, totalUpcomingCount: 0 };
   }, [meetings, viewMode, selectedDate, todayStr, currentMonthPrefix]);
 
-  // Generate 7-day mini calendar strip
-  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
-  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
+  // Prewarm only avatars for currently visible meetings to keep Schedule snappy even with 500+ synced events
+  useEffect(() => {
+    const urls = [];
+    const seen = new Set();
+    const pushUrl = (src) => {
+      if (typeof src === "string" && src.trim() && !seen.has(src.trim())) {
+        seen.add(src.trim());
+        urls.push(src.trim());
+      }
+    };
+    for (const m of filteredMeetings) {
+      for (const id of Array.isArray(m?.attendee_ids) ? m.attendee_ids.slice(0, 5) : []) {
+        const u = userMap?.[id] || usersById.get(id);
+        if (u) pushUrl(u.avatar || u.picture);
+      }
+    }
+    if (urls.length > 0) {
+      prewarmImages(urls, { concurrency: 6, maxCount: 24, optimizeAsAvatar: true });
+    }
+  }, [filteredMeetings, userMap, usersById]);
+
+  // Generate 7-day mini calendar strip (memoized per calendar day)
+  const weekDays = useMemo(() => {
+    const weekStart = startOfWeek(parseISO(`${todayStr}T00:00:00`), { weekStartsOn: 1 });
+    return Array.from({ length: 7 }, (_, i) => {
+      const d = addDays(weekStart, i);
+      return {
+        date: d,
+        dateStr: format(d, "yyyy-MM-dd"),
+        dayLabel: format(d, "EEE", { locale: localeId }),
+        dayNum: format(d, "d"),
+      };
+    });
+  }, [todayStr]);
 
   return (
     <div
@@ -1243,11 +1509,10 @@ export default function Schedule() {
         </div>
 
         <div className="grid grid-cols-7 gap-1 sm:gap-2">
-          {weekDays.map((d) => {
-            const dateStr = format(d, "yyyy-MM-dd");
+          {weekDays.map(({ dateStr, dayLabel, dayNum }) => {
             const isToday = dateStr === todayStr;
             const isSelected = dateStr === selectedDate;
-            const count = meetings.filter((m) => m.date === dateStr).length;
+            const count = meetingCountsByDate.get(dateStr) || 0;
 
             return (
               <button
@@ -1274,8 +1539,8 @@ export default function Schedule() {
                 }`}
                 data-testid={`calendar-day-${dateStr}`}
               >
-                <span className="text-[10px] sm:text-[11px] font-semibold">{format(d, "EEE", { locale: localeId })}</span>
-                <span className="mt-0.5 sm:mt-1 text-sm sm:text-lg font-extrabold tabular-nums">{format(d, "d")}</span>
+                <span className="text-[10px] sm:text-[11px] font-semibold">{dayLabel}</span>
+                <span className="mt-0.5 sm:mt-1 text-sm sm:text-lg font-extrabold tabular-nums">{dayNum}</span>
                 {count > 0 && (
                   <span
                     className={`mt-1 flex h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full ${isSelected ? "bg-white" : "bg-brand"}`}
@@ -1301,9 +1566,14 @@ export default function Schedule() {
                 ? t("schedule_upcoming_meetings", "Pertemuan Mendatang")
                 : `${t("schedule_month_meetings_prefix", "Pertemuan Bulan")} ${format(new Date(), "MMMM yyyy", { locale: localeId })}`}
             </span>
-            <span className="rounded-full bg-surface2 px-2 py-0.5 text-xs text-sub font-semibold shrink-0">
+            <span className="rounded-full bg-surface2 px-2 py-0.5 text-xs text-sub font-semibold shrink-0 tabular-nums">
               {filteredMeetings.length}
             </span>
+            {viewMode === "upcoming" && totalUpcomingCount > MAX_UPCOMING_MEETINGS && (
+              <span className="hidden sm:inline text-[11px] font-medium text-sub whitespace-nowrap">
+                · {MAX_UPCOMING_MEETINGS} terdekat dari {totalUpcomingCount}
+              </span>
+            )}
           </h2>
           <GhostButton
             type="button"
@@ -1333,181 +1603,21 @@ export default function Schedule() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-3.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
-            {filteredMeetings.map((m) => {
-              const isToday = m.date === todayStr;
-              let dateFormatted = m.date;
-              try {
-                dateFormatted = format(parseISO(`${m.date}T${m.start_time}`), "EEEE, d MMMM yyyy", { locale: localeId });
-              } catch (e) {}
-
-              const participants = resolveMeetingParticipants(m, userMap, usersById, usersByEmail);
-              const safeMeetLink = sanitizeMeetUrl(m.meet_link);
-              const hasGcalId = Boolean(m.gcal_event_id || String(m.id || "").startsWith("gcal_"));
-              const isOfflineMeeting =
-                m.location_type === "offline" ||
-                (!safeMeetLink && /ruang|kantor|office|offline|tatap muka/i.test(String(m.location || "")));
-
-              return (
-                <div
-                  key={m.id}
-                  className="flex min-w-0 w-full flex-col justify-between rounded-2xl sm:rounded-3xl border bg-surface p-4 sm:p-5 shadow-sm hover:shadow-md transition-shadow relative overflow-hidden"
-                  data-testid={`meeting-card-${m.id}`}
-                >
-                  {/* Status header */}
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                            isToday ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300" : "bg-surface2 text-sub"
-                          }`}
-                        >
-                          {isToday ? t("schedule_filter_today", "Hari Ini") : m.date}
-                        </span>
-                        {m.gcal_synced && (
-                          <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-600 dark:bg-blue-900/30 dark:text-blue-300">
-                            Google Calendar
-                          </span>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => promptDeleteMeeting(m, e)}
-                        className="text-sub hover:text-rose-500 transition-colors p-1.5 rounded-lg hover:bg-surface2"
-                        aria-label="Hapus meeting"
-                        data-testid={`delete-meeting-${m.id}`}
-                      >
-                        <Trash2 size={15} />
-                      </button>
-                    </div>
-
-                    <h3 className="mt-3 text-sm font-bold text-ink leading-normal line-clamp-2">{m.title}</h3>
-                    {m.description && (
-                      <p className="mt-1 text-xs text-sub leading-normal line-clamp-2">{m.description}</p>
-                    )}
-
-                    {/* Time & Location */}
-                    <div className="mt-4 space-y-1.5 text-xs text-sub">
-                      <div className="flex items-center gap-2">
-                        <Clock size={13} className="text-sub shrink-0" />
-                        <span className="truncate">
-                          {m.start_time} - {m.end_time} WIB · {dateFormatted}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <MapPin size={13} className="text-sub shrink-0" />
-                        <span className="truncate">{m.location || (safeMeetLink ? "Google Meet" : "Google Calendar")}</span>
-                      </div>
-                    </div>
-
-                    {/* Attendees Stack (Workspace Members + External Google Calendar Guests) */}
-                    {participants.length > 0 && (
-                      <div className="mt-4 flex items-center gap-2.5">
-                        <span className="text-[11px] text-sub font-semibold shrink-0">{t("schedule_card_participants", "Peserta:")}</span>
-                        <div className="flex items-center -space-x-1.5">
-                          {[...participants.slice(0, 4)].reverse().map((p, idx) =>
-                            p.type === "user" ? (
-                              <Avatar
-                                key={p.key}
-                                user={p.user}
-                                size={28}
-                                showStatus={false}
-                                className="rounded-full relative ring-2 ring-[var(--c-surface)]"
-                                style={{ zIndex: idx + 1 }}
-                              />
-                            ) : (
-                              <span
-                                key={p.key}
-                                title={p.email ? `${p.name} (${p.email})` : p.name}
-                                className={`relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${guestBadgeGradient(p.email || p.name)} text-[10px] font-bold text-white ring-2 ring-[var(--c-surface)] select-none`}
-                                style={{ zIndex: idx + 1 }}
-                              >
-                                {p.initials}
-                              </span>
-                            )
-                          )}
-                          {participants.length > 4 && (
-                            <span
-                              className="relative flex h-7 w-7 items-center justify-center rounded-full bg-surface2 text-[10px] font-bold text-sub border border-slate-200 dark:border-slate-700 ring-2 ring-[var(--c-surface)]"
-                              style={{ zIndex: 6 }}
-                              title={participants.slice(4).map((p) => p.type === "user" ? p.user?.name : (p.name || p.email)).filter(Boolean).join(", ")}
-                            >
-                              +{participants.length - 4}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Actions */}
-                  <div className="mt-5 border-t pt-4 flex items-center gap-2">
-                    {safeMeetLink ? (
-                      <a
-                        href={safeMeetLink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="btn-accent flex-1 flex items-center justify-center gap-2 h-10 rounded-full px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 transition-opacity"
-                        data-testid={`join-meet-${m.id}`}
-                      >
-                        <Video size={16} /> {t("schedule_card_join_meet", "Gabung Google Meet")}
-                      </a>
-                    ) : !isOfflineMeeting && hasGcalId && !needsAuth ? (
-                      <button
-                        type="button"
-                        disabled={attachingMeetId === m.id}
-                        onClick={() => handleAttachAndJoinMeet(m)}
-                        className="btn-accent flex-1 flex items-center justify-center gap-2 h-10 rounded-full px-4 text-sm font-semibold text-white shadow-sm hover:opacity-90 transition-opacity cursor-pointer disabled:opacity-60"
-                        data-testid={`join-meet-${m.id}`}
-                      >
-                        <Video size={16} />
-                        {attachingMeetId === m.id
-                          ? t("schedule_card_creating_meet", "Menyiapkan Meet...")
-                          : t("schedule_card_join_meet", "Gabung Google Meet")}
-                      </button>
-                    ) : !isOfflineMeeting && /^https?:\/\//i.test(String(m.html_link || "").trim()) ? (
-                      <a
-                        href={String(m.html_link).trim()}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 flex items-center justify-center gap-2 h-10 rounded-full border bg-surface2 px-4 text-sm font-semibold text-ink hover:bg-border/60 transition-colors"
-                        data-testid={`join-meet-${m.id}`}
-                      >
-                        <ExternalLink size={16} /> {t("schedule_card_open_gcal", "Buka di Google Calendar")}
-                      </a>
-                    ) : !isOfflineMeeting ? (
-                      <a
-                        href="https://meet.google.com/new"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex-1 flex items-center justify-center gap-2 h-10 rounded-full border bg-surface2 px-4 text-sm font-semibold text-ink hover:bg-border/60 transition-colors"
-                        data-testid={`join-meet-${m.id}`}
-                      >
-                        <Video size={16} /> {t("schedule_card_create_meet", "Buat Google Meet")}
-                      </a>
-                    ) : (
-                      <div className="flex-1 text-center py-2 text-xs font-medium text-sub">
-                        {t("schedule_card_offline", "Pertemuan Tatap Muka")}
-                      </div>
-                    )}
-                    <a
-                      href={
-                        /^https?:\/\//i.test(String(m.html_link || "").trim())
-                          ? String(m.html_link).trim()
-                          : buildGoogleCalendarTemplateUrl(m, userMap)
-                      }
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title="Buka atau Tambahkan ke Google Calendar Anda"
-                      className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border bg-surface2 text-sub hover:text-brand hover:border-brand/40 transition-colors"
-                      data-testid={`add-to-gcal-${m.id}`}
-                    >
-                      <CalendarIcon size={15} />
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
+            {filteredMeetings.map((m) => (
+              <MeetingCard
+                key={m.id}
+                m={m}
+                todayStr={todayStr}
+                userMap={userMap}
+                usersById={usersById}
+                usersByEmail={usersByEmail}
+                needsAuth={needsAuth}
+                attachingMeetId={attachingMeetId}
+                onPromptDelete={promptDeleteMeeting}
+                onAttachAndJoinMeet={handleAttachAndJoinMeet}
+                t={t}
+              />
+            ))}
           </div>
         )}
       </div>

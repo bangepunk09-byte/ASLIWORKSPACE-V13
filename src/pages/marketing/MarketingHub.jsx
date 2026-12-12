@@ -86,8 +86,12 @@ export default function MarketingHub() {
     "circle_marketing_wide_layout"
   );
 
-  const [payload, setPayload] = useState(() => readCachedMarketingSocial(currentUserId));
-  const [loading, setLoading] = useState(() => !readCachedMarketingSocial(currentUserId));
+  const initialCachedRef = useRef(undefined);
+  if (initialCachedRef.current === undefined) {
+    initialCachedRef.current = readCachedMarketingSocial(currentUserId);
+  }
+  const [payload, setPayload] = useState(() => initialCachedRef.current);
+  const [loading, setLoading] = useState(() => !initialCachedRef.current);
   const [syncingAll, setSyncingAll] = useState(false);
   const [refreshingFollowersId, setRefreshingFollowersId] = useState(null); // "all" | brandId | null
 
@@ -142,7 +146,25 @@ export default function MarketingHub() {
         const res = await api.get("/marketing/social-dashboard");
         if (res.data) {
           writeCachedMarketingSocial(res.data, currentUserId);
-          setPayload(res.data);
+          setPayload((prev) => {
+            if (
+              prev &&
+              !bypassCache &&
+              prev.last_synced_at === res.data.last_synced_at &&
+              prev.seeded_at === res.data.seeded_at &&
+              Array.isArray(prev.brands) &&
+              Array.isArray(res.data.brands) &&
+              prev.brands.length === res.data.brands.length &&
+              Array.isArray(prev.posts) &&
+              Array.isArray(res.data.posts) &&
+              prev.posts.length === res.data.posts.length &&
+              prev.posts[0]?.id === res.data.posts[0]?.id &&
+              prev.posts[0]?.updated_at === res.data.posts[0]?.updated_at
+            ) {
+              return prev;
+            }
+            return res.data;
+          });
         }
       } catch (err) {
         if (!silent && !cached && err?.response?.status !== 403) {
@@ -157,6 +179,10 @@ export default function MarketingHub() {
 
   useEffect(() => {
     const cached = readCachedMarketingSocial(currentUserId);
+    if (cached) {
+      setPayload((prev) => prev || cached);
+      setLoading(false);
+    }
     loadDashboard(Boolean(cached), false);
   }, [loadDashboard, currentUserId]);
 
@@ -665,19 +691,22 @@ export default function MarketingHub() {
             <button
               type="button"
               onClick={() => setShowQuickImport(true)}
-              className="btn-ghost h-10 px-3.5 rounded-full border border-border bg-surface shadow-xs text-xs sm:text-sm font-semibold text-ink inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Impor Cepat"
+              aria-label="Impor Cepat"
+              className="btn-ghost h-10 w-10 rounded-full border border-border bg-surface shadow-xs text-ink inline-flex items-center justify-center shrink-0 cursor-pointer hover:border-brand/40 hover:text-brand transition-colors"
               data-testid="marketing-quick-import-btn"
             >
-              <Upload size={15} />
-              Impor Cepat
+              <Upload size={16} />
             </button>
             <button
               type="button"
               onClick={handleExportCsv}
-              className="btn-ghost h-10 px-3.5 rounded-full border border-border bg-surface shadow-xs text-xs sm:text-sm font-semibold text-ink inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Unduh CSV"
+              aria-label="Unduh CSV"
+              data-testid="marketing-export-csv-btn"
+              className="btn-ghost h-10 w-10 rounded-full border border-border bg-surface shadow-xs text-ink inline-flex items-center justify-center shrink-0 cursor-pointer hover:border-brand/40 hover:text-brand transition-colors"
             >
-              <Download size={15} />
-              Unduh CSV
+              <Download size={16} />
             </button>
             <ExpandWidthButton
               wideLayout={wideLayout}

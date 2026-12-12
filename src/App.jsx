@@ -3,11 +3,12 @@ import { Component, Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "./components/ui/sonner";
 import { AppProvider, useApp } from "./context/AppContext";
 import { routeLoaders } from "./lib/routePreload";
-import { lazyWithRetry, purgeStaleAppCaches } from "./lib/lazyWithRetry";
+import { isChunkLoadError, lazyWithRetry, purgeStaleAppCaches, recoverFromChunkError } from "./lib/lazyWithRetry";
 import { isValidRoomSlug, OWNER_CONSOLE_PATH, roomStorageKey } from "./lib/roomContext";
 import { DOC_PREVIEW_EVENT } from "./lib/docPreview";
 import NotFoundPage from "./components/NotFoundPage";
 import { ProgressLoader } from "./components/ProgressLoader";
+import Shell from "./components/Shell";
 
 const GlobalImageCropper = lazyWithRetry(
   () => import("./components/GlobalImageCropper"),
@@ -18,7 +19,6 @@ function Spinner({ label = "Memuat...", inheritBoot = false, fullScreen = false 
   return <ProgressLoader label={label} inheritBoot={inheritBoot} fullScreen={fullScreen} />;
 }
 
-const Shell = lazyWithRetry(routeLoaders["__shell__"], "shell");
 const Dashboard = lazyWithRetry(routeLoaders["/"], "dashboard");
 const Beranda = lazyWithRetry(routeLoaders["/beranda"], "beranda");
 const Messages = lazyWithRetry(routeLoaders["/messages"], "messages");
@@ -113,6 +113,9 @@ class AppErrorBoundary extends Component {
   }
   componentDidCatch(error, info) {
     console.error("AppErrorBoundary caught error:", error, info);
+    if (isChunkLoadError(error)) {
+      void recoverFromChunkError("boundary");
+    }
   }
   componentDidUpdate(prevProps) {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {

@@ -1294,6 +1294,99 @@ function ReadReceiptStatus({ readBy, readByUsers, conv, userMap, tr }) {
   );
 }
 
+const EMOJI_GRAPHEME_SEGMENTER =
+  typeof Intl !== "undefined" && typeof Intl.Segmenter === "function"
+    ? new Intl.Segmenter("en", { granularity: "grapheme" })
+    : null;
+
+const EXTENDED_PICTOGRAPHIC_RE = /\p{Extended_Pictographic}/u;
+const HEART_EMOJI_RE = /[❤️🩷🧡💛💚💙💜🖤🤍💖💘💝💕💓💗💞💟💔🫶😍🥰😘]/u;
+const WOBBLE_EMOJI_RE = /[😂🤣🥳🎉🎊👋👏🙌🔥🤩😎💀🤡🤪😜💃🕺]/u;
+
+function extractStandaloneEmojis(rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed || trimmed.length > 36) return [];
+  const compact = trimmed.replace(/\s+/g, "");
+  if (!compact) return [];
+  const segments = EMOJI_GRAPHEME_SEGMENTER
+    ? Array.from(EMOJI_GRAPHEME_SEGMENTER.segment(compact), (s) => s.segment)
+    : Array.from(compact);
+  if (segments.length < 1 || segments.length > 3) return [];
+  for (const seg of segments) {
+    // Reject plain digits/ASCII/text characters; require actual emoji pictograph
+    if (!EXTENDED_PICTOGRAPHIC_RE.test(seg)) return [];
+  }
+  return segments;
+}
+
+function emojiToNotoCodepoint(em) {
+  const cps = [];
+  for (const ch of em) {
+    const cp = ch.codePointAt(0);
+    if (cp && cp !== 0xfe0f) cps.push(cp.toString(16));
+  }
+  return cps.join("_");
+}
+
+function getFallbackEmojiAnimClass(em) {
+  if (HEART_EMOJI_RE.test(em)) return "jumbo-emoji-heartbeat";
+  if (WOBBLE_EMOJI_RE.test(em)) return "jumbo-emoji-wobble";
+  return "jumbo-emoji-bounce";
+}
+
+function AnimatedJumboEmoji({ emoji, sizePx = 74, delayMs = 0 }) {
+  const [notoFailed, setNotoFailed] = useState(false);
+  const [notoLoaded, setNotoLoaded] = useState(false);
+  const codepoint = useMemo(() => emojiToNotoCodepoint(emoji), [emoji]);
+  const animUrl = codepoint
+    ? `https://fonts.gstatic.com/s/e/notoemoji/latest/${codepoint}/512.webp`
+    : "";
+  const fallbackAnim = getFallbackEmojiAnimClass(emoji);
+
+  if (!animUrl || notoFailed) {
+    return (
+      <span
+        className={`${fallbackAnim} select-none leading-none transition-transform duration-150 hover:scale-110`}
+        style={{ fontSize: `${Math.round(sizePx * 0.84)}px`, animationDelay: delayMs ? `${delayMs}ms` : undefined }}
+        role="img"
+        aria-label={emoji}
+      >
+        {emoji}
+      </span>
+    );
+  }
+
+  return (
+    <span
+      className="jumbo-emoji-pop relative inline-flex items-center justify-center select-none transition-transform duration-150 hover:scale-110"
+      style={{ width: sizePx, height: sizePx, animationDelay: delayMs ? `${delayMs}ms` : undefined }}
+    >
+      {!notoLoaded && (
+        <span
+          className={`${fallbackAnim} absolute inset-0 flex items-center justify-center leading-none`}
+          style={{ fontSize: `${Math.round(sizePx * 0.8)}px` }}
+          aria-hidden="true"
+        >
+          {emoji}
+        </span>
+      )}
+      <img
+        src={animUrl}
+        alt={emoji}
+        width={sizePx}
+        height={sizePx}
+        loading="lazy"
+        decoding="async"
+        onLoad={() => setNotoLoaded(true)}
+        onError={() => setNotoFailed(true)}
+        className={`h-full w-full object-contain drop-shadow-[0_3px_8px_rgba(0,0,0,0.14)] transition-opacity duration-150 ${
+          notoLoaded ? "opacity-100" : "opacity-0"
+        }`}
+      />
+    </span>
+  );
+}
+
 function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCreateTask, onJumpToMessage, highlighted = false, readBy, readByUsers }) {
   const { userMap, me, t: tr } = useApp();
   const [editing, setEditing] = useState(false);
@@ -1369,12 +1462,20 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
   );
   const isTaskPreviewCard = (m.type === "task" || m.type === "approval_card") && Boolean(m.task);
   const isCardMessage = isPoll || isStickyNote || isFormApproval || isTaskAssignApproval || isAnySalesCard || isAssistantReport || isTaskPreviewCard || m.type === "access_request_card";
-  const plain = m.type === "sticker" || isCardMessage;
+  const standaloneEmojis = useMemo(
+    () =>
+      !isCardMessage && m.type !== "sticker" && images.length === 0 && docs.length === 0
+        ? extractStandaloneEmojis(m.text)
+        : [],
+    [m.text, m.type, isCardMessage, images.length, docs.length]
+  );
+  const isJumboEmoji = standaloneEmojis.length > 0;
+  const plain = m.type === "sticker" || isCardMessage || isJumboEmoji;
   const renderedBody = useMemo(
-    () => (m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAnySalesCard && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card"
+    () => (m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAnySalesCard && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card" && !isJumboEmoji
       ? renderText(m.text, userMap, isMine && !plain, m.mention_ids)
       : null),
-    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAnySalesCard, isAssistantReport, isTaskPreviewCard, userMap, isMine, plain, m.mention_ids]
+    [m.text, m.type, isPoll, isStickyNote, isFormApproval, isTaskAssignApproval, isAnySalesCard, isAssistantReport, isTaskPreviewCard, isJumboEmoji, userMap, isMine, plain, m.mention_ids]
   );
   const topSpacingClass = (isCardMessage || prevIsCard)
     ? "mt-4 sm:mt-5"
@@ -1455,6 +1556,21 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
               {(m.text && !isPoll && !isStickyNote && !isFormApproval && !isTaskAssignApproval && !isAnySalesCard && !isAssistantReport && !isTaskPreviewCard && m.type !== "access_request_card") && (editing ? (
                 <div className="flex flex-col gap-1"><textarea value={val} onChange={(e) => setVal(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); clearEditDraft(); setVal(m.text || ""); setEditing(false); } }} className="w-72 max-w-full rounded-xl border bg-surface p-2 text-sm text-ink" data-testid="edit-message-input" />
                   <div className="flex gap-2 text-xs"><button onClick={save} className="font-semibold text-brand" data-testid="save-edit-btn">{tr("chat_msg_save_edit", "Simpan")}</button><button onClick={() => { clearEditDraft(); setVal(m.text || ""); setEditing(false); }} className="text-sub">{tr("chat_msg_cancel_edit", "Batal")}</button></div></div>
+              ) : isJumboEmoji ? (
+                <div
+                  className={`flex items-center gap-1.5 py-0.5 ${isMine ? "justify-end" : "justify-start"}`}
+                  data-testid="jumbo-emoji-message"
+                >
+                  {standaloneEmojis.map((em, idx) => (
+                    <AnimatedJumboEmoji
+                      key={`${em}-${idx}`}
+                      emoji={em}
+                      sizePx={standaloneEmojis.length === 1 ? 74 : standaloneEmojis.length === 2 ? 52 : 42}
+                      delayMs={idx * 90}
+                    />
+                  ))}
+                  {m.edited && <span className="ml-1 self-end text-[10px] text-sub opacity-75">{tr("chat_msg_edited", "· diedit")}</span>}
+                </div>
               ) : <div className={`${plain ? "mt-1 text-sm" : `rounded-2xl px-3.5 py-2 text-[14.5px] leading-relaxed ${bubble}`} whitespace-pre-wrap break-words`}>{renderedBody}{m.edited && <span className="ml-1 text-[10px] opacity-70">{tr("chat_msg_edited", "· diedit")}</span>}</div>)}
               {images.length > 0 && (
                 <div

@@ -882,22 +882,22 @@ export default function PublicBookingPage() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-sm font-semibold text-stone-800">
                   Event Date <span className="text-red-600">*</span>
                 </label>
-                <div className="relative">
+                <div className="relative min-w-0">
                   <input
                     type="date"
                     required
                     min={toIsoDateStr(new Date())}
                     value={form.event_date}
                     onChange={(e) => setForm((p) => ({ ...p, event_date: e.target.value }))}
-                    className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 tabular-nums"
+                    className="block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 tabular-nums"
                   />
                 </div>
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-sm font-semibold text-stone-800">
                   Start Time <span className="text-red-600">*</span>
                 </label>
@@ -906,10 +906,10 @@ export default function PublicBookingPage() {
                   required
                   value={form.start_time}
                   onChange={(e) => setForm((p) => ({ ...p, start_time: e.target.value }))}
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 tabular-nums"
+                  className="block h-11 w-full min-w-0 max-w-full appearance-none rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 tabular-nums"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-sm font-semibold text-stone-800">
                   Duration <span className="text-red-600">*</span>
                 </label>
@@ -922,7 +922,7 @@ export default function PublicBookingPage() {
                     className:
                       "text-stone-800 hover:bg-stone-100 data-[highlighted]:bg-stone-100 data-[highlighted]:text-stone-900 data-[state=checked]:bg-stone-900/10 data-[state=checked]:text-stone-900",
                   }))}
-                  className="h-11 w-full text-sm text-stone-900"
+                  className="h-11 w-full min-w-0 text-sm text-stone-900"
                   style={{ backgroundColor: "#ffffff", color: "#1c1917", borderColor: "#d6d3d1" }}
                   contentClassName="bg-white border-stone-200 text-stone-900"
                 />
@@ -1060,7 +1060,7 @@ export default function PublicBookingPage() {
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-sm font-semibold text-stone-800">
                   How many people are you expecting? <span className="text-red-600">*</span>
                 </label>
@@ -1073,12 +1073,12 @@ export default function PublicBookingPage() {
                     className:
                       "text-stone-800 hover:bg-stone-100 data-[highlighted]:bg-stone-100 data-[highlighted]:text-stone-900 data-[state=checked]:bg-stone-900/10 data-[state=checked]:text-stone-900",
                   }))}
-                  className="h-11 w-full text-sm text-stone-900"
+                  className="h-11 w-full min-w-0 text-sm text-stone-900"
                   style={{ backgroundColor: "#ffffff", color: "#1c1917", borderColor: "#d6d3d1" }}
                   contentClassName="bg-white border-stone-200 text-stone-900"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1.5 block text-sm font-semibold text-stone-800">
                   Is your event open to the public or invite-only?
                 </label>
@@ -1091,7 +1091,7 @@ export default function PublicBookingPage() {
                     className:
                       "text-stone-800 hover:bg-stone-100 data-[highlighted]:bg-stone-100 data-[highlighted]:text-stone-900 data-[state=checked]:bg-stone-900/10 data-[state=checked]:text-stone-900",
                   }))}
-                  className="h-11 w-full text-sm text-stone-900"
+                  className="h-11 w-full min-w-0 text-sm text-stone-900"
                   style={{ backgroundColor: "#ffffff", color: "#1c1917", borderColor: "#d6d3d1" }}
                   contentClassName="bg-white border-stone-200 text-stone-900"
                 />

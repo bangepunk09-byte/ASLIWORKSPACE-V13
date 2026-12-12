@@ -735,7 +735,7 @@ function buildAutoInvoiceForBooking(
 
   const status = booking.settlement_verified
     ? "paid"
-    : booking.dp_verified || booking.dp_receipt_url
+    : booking.dp_verified
       ? "dp_paid"
       : "unpaid";
 
@@ -843,6 +843,177 @@ function syncBookingToLinkedInvoices(db: Record<string, any>, booking: any): any
     synced.push(inv);
   }
   return synced;
+}
+
+const STAGE_ORDER_MAP: Record<string, number> = {
+  lead_in: 1,
+  follow_up: 2,
+  hold_slot: 3,
+  dp_verified: 4,
+  paid: 5,
+  completed: 6,
+  cancelled: 7,
+};
+
+function getTodayJakartaIso(): string {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(new Date());
+    const y = parts.find((p) => p.type === "year")?.value;
+    const m = parts.find((p) => p.type === "month")?.value;
+    const d = parts.find((p) => p.type === "day")?.value;
+    if (y && m && d) return `${y}-${m}-${d}`;
+  } catch {}
+  return new Date().toISOString().slice(0, 10);
+}
+
+interface AutoStageResult {
+  changed: boolean;
+  from: string;
+  to: string;
+  reason: string;
+  blocked_reason?: string;
+}
+
+function reconcileBookingAutoStage(
+  db: Record<string, any>,
+  booking: any,
+  opts?: {
+    actor?: { user_id?: string; name?: string } | null;
+    hadFollowUpNote?: boolean;
+    hadOfferUpdate?: boolean;
+    hadManualInvoice?: boolean;
+    silent?: boolean;
+  }
+): AutoStageResult {
+  const prevStage = String(booking?.stage || "lead_in");
+  if (!booking || booking.deleted || prevStage === "cancelled") {
+    return { changed: false, from: prevStage, to: prevStage, reason: "" };
+  }
+
+  const nowIso = new Date().toISOString();
+  const todayIso = getTodayJakartaIso();
+  const activeInvoices = (Array.isArray(db.booking_invoices) ? db.booking_invoices : []).filter(
+    (inv: any) => inv && !inv.deleted && inv.booking_id === booking.id && inv.status !== "void"
+  );
+
+  const hasPaidInvoice = activeInvoices.some((inv: any) => inv.status === "paid");
+  const hasDpPaidInvoice = activeInvoices.some((inv: any) => inv.status === "dp_paid");
+  const hasManualActiveInvoice = activeInvoices.some((inv: any) => !inv.auto_generated);
+
+  // Sync payment verification flags upward from linked invoice statuses
+  if (hasPaidInvoice) {
+    if (!booking.dp_verified) {
+      booking.dp_verified = true;
+      booking.dp_paid_at = booking.dp_paid_at || nowIso;
+    }
+    if (!booking.settlement_verified) {
+      booking.settlement_verified = true;
+      booking.settlement_paid_at = booking.settlement_paid_at || nowIso;
+    }
+  } else if (hasDpPaidInvoice && !booking.dp_verified) {
+    booking.dp_verified = true;
+    booking.dp_paid_at = booking.dp_paid_at || nowIso;
+  }
+
+  const attachments = Array.isArray(booking.attachments) ? booking.attachments : [];
+  const hasDpProof = Boolean(
+    booking.dp_receipt_url ||
+      attachments.some((a: any) => a && (a.kind === "dp_receipt" || a.kind === "invoice_proof"))
+  );
+  const hasSettlementProof = Boolean(
+    booking.settlement_receipt_url ||
+      attachments.some((a: any) => a && a.kind === "settlement_receipt")
+  );
+  const hasAnyPaymentProof = hasDpProof || hasSettlementProof || attachments.length > 0;
+  const hasFollowUpActivity =
+    Boolean(opts?.hadFollowUpNote) ||
+    Boolean(cleanStr(booking.notes, 2000)) ||
+    (Array.isArray(booking.activities) &&
+      booking.activities.some((a: any) => a && (a.type === "note" || a.type === "invoice")));
+
+  const isEventPast = Boolean(isValidIsoDate(booking.event_date) && String(booking.event_date) < todayIso);
+
+  let targetStage = prevStage;
+  let reason = "";
+
+  if ((booking.settlement_verified || hasPaidInvoice) && isEventPast) {
+    targetStage = "completed";
+    reason = "Pelunasan & invoice sudah lunas serta tanggal acara telah selesai";
+  } else if (booking.settlement_verified || hasPaidInvoice) {
+    targetStage = "paid";
+    reason = hasPaidInvoice ? "Invoice telah berstatus Lunas (Paid)" : "Pelunasan booking telah terverifikasi";
+  } else if (booking.dp_verified || hasDpPaidInvoice) {
+    targetStage = "dp_verified";
+    reason = hasDpPaidInvoice ? "Invoice DP berstatus DP Paid" : "Pembayaran DP telah terverifikasi";
+  } else if (hasAnyPaymentProof) {
+    targetStage = "hold_slot";
+    reason = hasSettlementProof
+      ? "Lampiran bukti pelunasan telah diunggah (menunggu konfirmasi)"
+      : "Lampiran bukti DP / pembayaran telah diunggah";
+  } else if (hasManualActiveInvoice || opts?.hadManualInvoice || hasFollowUpActivity || opts?.hadOfferUpdate) {
+    targetStage = "follow_up";
+    reason =
+      hasManualActiveInvoice || opts?.hadManualInvoice
+        ? "Invoice penawaran telah diterbitkan"
+        : "Catatan follow-up / penawaran telah diperbarui";
+  }
+
+  const prevRank = STAGE_ORDER_MAP[prevStage] || 1;
+  const targetRank = STAGE_ORDER_MAP[targetStage] || 1;
+  if (targetRank <= prevRank) {
+    return { changed: false, from: prevStage, to: prevStage, reason: "" };
+  }
+
+  // Ensure calendar anti-overlap integrity before auto-promoting into a locking stage
+  if (LOCKING_STAGES.has(targetStage) && !LOCKING_STAGES.has(prevStage)) {
+    const validSchedule =
+      isValidIsoDate(booking.event_date) && parseTimeToMinutes(booking.start_time) !== null;
+    const endTime = resolveEndTime(booking.start_time, booking.end_time, booking.duration_label);
+    const conflict = validSchedule
+      ? findSlotConflict(db, {
+          outlet_id: booking.outlet_id,
+          room_id: booking.room_id,
+          event_date: booking.event_date,
+          start_time: booking.start_time,
+          end_time: endTime,
+          exclude_booking_id: booking.id,
+        })
+      : null;
+    if (!validSchedule || conflict) {
+      const blockedReason = !validSchedule
+        ? "Tahap belum bisa naik otomatis karena tanggal/jam acara belum lengkap."
+        : `Tahap belum bisa mengunci slot otomatis karena jadwal bentrok dengan ${conflict.full_name} (${conflict.booking_code}).`;
+      return {
+        changed: false,
+        from: prevStage,
+        to: prevStage,
+        reason: "",
+        blocked_reason: blockedReason,
+      };
+    }
+  }
+
+  booking.stage = targetStage;
+  booking.updated_at = nowIso;
+  if (!opts?.silent) {
+    const stageMeta = BOOKING_STAGES.find((s) => s.key === targetStage);
+    if (!Array.isArray(booking.activities)) booking.activities = [];
+    booking.activities.unshift({
+      id: `act_${Date.now()}_autostg_${crypto.randomBytes(2).toString("hex")}`,
+      type: "auto_stage",
+      text: `Tahap otomatis diperbarui ke "${stageMeta?.label || targetStage}" (${reason}).`,
+      actor_id: opts?.actor?.user_id || "",
+      actor_name: opts?.actor?.name || "Sistem Otomatis",
+      created_at: nowIso,
+    });
+  }
+
+  return { changed: true, from: prevStage, to: targetStage, reason };
 }
 
 interface BookingLookupContext {
@@ -1231,10 +1402,13 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
       };
 
       const autoInvoice = buildAutoInvoiceForBooking(roomDb, newBooking, outlet, null);
+      if (attachments.length > 0) {
+        newBooking.stage = "hold_slot";
+      }
       newBooking.activities.push({
         id: `act_${Date.now()}`,
         type: "submitted",
-        text: `Client mengajukan booking via Form Publik (${selectedRoom.name}, ${event_date} ${start_time}–${end_time})${attachments.length > 0 ? " + lampiran bukti pembayaran" : ""} · Invoice ${autoInvoice.invoice_number} otomatis disiapkan.`,
+        text: `Client mengajukan booking via Form Publik (${selectedRoom.name}, ${event_date} ${start_time}–${end_time})${attachments.length > 0 ? " + lampiran bukti pembayaran (tahap otomatis ke Hold Slot)" : ""} · Invoice ${autoInvoice.invoice_number} otomatis disiapkan.`,
         actor_id: "",
         actor_name: full_name,
         created_at: nowIso,
@@ -1268,7 +1442,20 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
         } catch {}
       }
       try {
-        broadcast({ type: "booking_updated", booking_id: newBooking.id, invoice_id: autoInvoice.id, outlet_id: outlet.id });
+        const hydratedNewBooking = hydrateBookingUserSnapshots(roomDb, newBooking);
+        broadcast({
+          type: "booking_updated",
+          action: "created",
+          is_public_booking: true,
+          booking_id: newBooking.id,
+          invoice_id: autoInvoice.id,
+          outlet_id: outlet.id,
+          outlet_name: outlet.name,
+          room_name: selectedRoom.name,
+          client_name: full_name,
+          booking: hydratedNewBooking,
+          invoice: autoInvoice,
+        });
       } catch {}
 
       return res.status(201).json({
@@ -1308,7 +1495,17 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
 
-    if (ensureBookingState(db)) {
+    let mutatedState = ensureBookingState(db);
+    const todayJakarta = getTodayJakartaIso();
+    for (const b of Array.isArray(db.bookings) ? db.bookings : []) {
+      if (!b || b.deleted || b.stage !== "paid") continue;
+      if (isValidIsoDate(b.event_date) && String(b.event_date) < todayJakarta) {
+        const resAuto = reconcileBookingAutoStage(db, b, { silent: false });
+        if (resAuto.changed) mutatedState = true;
+      }
+    }
+    if (mutatedState) {
+      bumpBookingOverviewCache();
       saveDbToFile();
     }
 
@@ -1434,7 +1631,7 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
     });
     bumpBookingOverviewCache();
     saveDbToFile(true);
-    broadcast({ type: "booking_updated", outlet_id: newOutlet.id });
+    broadcast({ type: "booking_updated", action: "outlet_created", outlet_id: newOutlet.id, outlet: newOutlet });
     return res.status(201).json({ outlet: newOutlet });
   });
 
@@ -1698,9 +1895,19 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
       } catch {}
     }
 
-    broadcast({ type: "booking_updated", booking_id: newBooking.id, invoice_id: autoInvoice?.id, outlet_id: outlet.id });
+    const hydratedCreated = hydrateBookingUserSnapshots(db, newBooking);
+    broadcast({
+      type: "booking_updated",
+      action: "created",
+      is_public_booking: false,
+      booking_id: newBooking.id,
+      invoice_id: autoInvoice?.id,
+      outlet_id: outlet.id,
+      booking: hydratedCreated,
+      invoice: autoInvoice,
+    });
     return res.status(201).json({
-      booking: hydrateBookingUserSnapshots(db, newBooking),
+      booking: hydratedCreated,
       invoice: autoInvoice,
     });
   });
@@ -1919,18 +2126,61 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
     }
     syncLegacyReceiptsFromAttachments(booking);
 
+    const explicitStageChanged =
+      body.stage !== undefined && VALID_STAGE_SET.has(String(body.stage)) && String(body.stage) !== prevStage;
+    if (explicitStageChanged) {
+      // Sync verification flags when user manually advances to DP Verified / Paid / Completed
+      if (booking.stage === "dp_verified" && body.dp_verified === undefined && !booking.dp_verified) {
+        booking.dp_verified = true;
+        booking.dp_paid_at = booking.dp_paid_at || nowIso;
+      }
+      if ((booking.stage === "paid" || booking.stage === "completed") && body.settlement_verified === undefined) {
+        if (!booking.dp_verified) {
+          booking.dp_verified = true;
+          booking.dp_paid_at = booking.dp_paid_at || nowIso;
+        }
+        if (!booking.settlement_verified) {
+          booking.settlement_verified = true;
+          booking.settlement_paid_at = booking.settlement_paid_at || nowIso;
+        }
+      }
+    }
+
     if (!Array.isArray(booking.activities)) booking.activities = [];
     if (logs.length > 0) {
       booking.activities.unshift(...logs);
     }
     booking.updated_at = nowIso;
 
+    let auto_stage_transition: AutoStageResult | null = null;
+    if (!explicitStageChanged) {
+      const hadOfferUpdate = Boolean(
+        (body.notes !== undefined && cleanStr(body.notes, 2000)) ||
+          (body.total_amount !== undefined && Number(body.total_amount) > 0 && booking.stage === "lead_in")
+      );
+      const resAuto = reconcileBookingAutoStage(db, booking, {
+        actor: { user_id: reqUser.user_id, name: reqUser.name },
+        hadOfferUpdate,
+      });
+      if (resAuto.changed || resAuto.blocked_reason) {
+        auto_stage_transition = resAuto;
+      }
+    }
+
     const synced_invoices = syncBookingToLinkedInvoices(db, booking);
+    const hydratedBooking = hydrateBookingUserSnapshots(db, booking);
 
     bumpBookingOverviewCache();
     saveDbToFile(true);
-    broadcast({ type: "booking_updated", booking_id: booking.id, outlet_id: booking.outlet_id });
-    return res.json({ booking: hydrateBookingUserSnapshots(db, booking), synced_invoices });
+    broadcast({
+      type: "booking_updated",
+      action: "updated",
+      booking_id: booking.id,
+      outlet_id: booking.outlet_id,
+      booking: hydratedBooking,
+      synced_invoices,
+    });
+    return res.json({ booking: hydratedBooking, synced_invoices, auto_stage_transition });
   });
 
   app.post("/api/bookings/:id/notes", (req: Request, res: Response) => {
@@ -1957,10 +2207,25 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
     });
     booking.updated_at = nowIso;
 
+    const autoStage = reconcileBookingAutoStage(db, booking, {
+      actor: { user_id: reqUser.user_id, name: reqUser.name },
+      hadFollowUpNote: true,
+    });
+    const hydratedBooking = hydrateBookingUserSnapshots(db, booking);
+
     bumpBookingOverviewCache();
     saveDbToFile(true);
-    broadcast({ type: "booking_updated", booking_id: booking.id, outlet_id: booking.outlet_id });
-    return res.json({ booking: hydrateBookingUserSnapshots(db, booking) });
+    broadcast({
+      type: "booking_updated",
+      action: "updated",
+      booking_id: booking.id,
+      outlet_id: booking.outlet_id,
+      booking: hydratedBooking,
+    });
+    return res.json({
+      booking: hydratedBooking,
+      auto_stage_transition: autoStage.changed ? autoStage : null,
+    });
   });
 
   app.delete("/api/bookings/:id", (req: Request, res: Response) => {
@@ -2069,6 +2334,7 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
     };
 
     db.booking_invoices.unshift(invoice);
+    let auto_stage_transition: AutoStageResult | null = null;
     if (booking) {
       if (Array.isArray(body.attachments)) {
         booking.attachments = normalizeBookingAttachments(
@@ -2087,14 +2353,30 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
         created_at: nowIso,
       });
       booking.updated_at = nowIso;
+      const autoStage = reconcileBookingAutoStage(db, booking, {
+        actor: { user_id: reqUser.user_id, name: reqUser.name },
+        hadManualInvoice: true,
+      });
+      if (autoStage.changed || autoStage.blocked_reason) {
+        auto_stage_transition = autoStage;
+      }
     }
 
+    const hydratedBooking = booking ? hydrateBookingUserSnapshots(db, booking) : null;
     bumpBookingOverviewCache();
     saveDbToFile(true);
-    broadcast({ type: "booking_updated", invoice_id: invoice.id, booking_id: booking?.id });
+    broadcast({
+      type: "booking_updated",
+      action: "invoice_created",
+      invoice_id: invoice.id,
+      booking_id: booking?.id,
+      invoice,
+      booking: hydratedBooking,
+    });
     return res.status(201).json({
       invoice,
-      booking: booking ? hydrateBookingUserSnapshots(db, booking) : null,
+      booking: hydratedBooking,
+      auto_stage_transition,
     });
   });
 
@@ -2178,28 +2460,47 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
       ? (db.bookings || []).find((b: any) => b && !b.deleted && b.id === invoice.booking_id)
       : null;
 
-    if (linkedBooking && Array.isArray(body.attachments)) {
-      linkedBooking.attachments = normalizeBookingAttachments(invoice.attachments);
-      // Clear legacy receipt fields if their URL was removed from attachments
-      const urls = new Set(linkedBooking.attachments.map((a: any) => a.url));
-      if (linkedBooking.dp_receipt_url && !urls.has(linkedBooking.dp_receipt_url)) {
-        linkedBooking.dp_receipt_url = "";
-        linkedBooking.dp_receipt_name = "";
+    let auto_stage_transition: AutoStageResult | null = null;
+    if (linkedBooking) {
+      if (Array.isArray(body.attachments)) {
+        linkedBooking.attachments = normalizeBookingAttachments(invoice.attachments);
+        // Clear legacy receipt fields if their URL was removed from attachments
+        const urls = new Set(linkedBooking.attachments.map((a: any) => a.url));
+        if (linkedBooking.dp_receipt_url && !urls.has(linkedBooking.dp_receipt_url)) {
+          linkedBooking.dp_receipt_url = "";
+          linkedBooking.dp_receipt_name = "";
+        }
+        if (linkedBooking.settlement_receipt_url && !urls.has(linkedBooking.settlement_receipt_url)) {
+          linkedBooking.settlement_receipt_url = "";
+          linkedBooking.settlement_receipt_name = "";
+        }
+        syncLegacyReceiptsFromAttachments(linkedBooking);
+        linkedBooking.updated_at = invoice.updated_at;
       }
-      if (linkedBooking.settlement_receipt_url && !urls.has(linkedBooking.settlement_receipt_url)) {
-        linkedBooking.settlement_receipt_url = "";
-        linkedBooking.settlement_receipt_name = "";
+      const autoStage = reconcileBookingAutoStage(db, linkedBooking, {
+        actor: { user_id: reqUser.user_id, name: reqUser.name },
+        hadManualInvoice: true,
+      });
+      if (autoStage.changed || autoStage.blocked_reason) {
+        auto_stage_transition = autoStage;
       }
-      syncLegacyReceiptsFromAttachments(linkedBooking);
-      linkedBooking.updated_at = invoice.updated_at;
     }
 
+    const hydratedBooking = linkedBooking ? hydrateBookingUserSnapshots(db, linkedBooking) : null;
     bumpBookingOverviewCache();
     saveDbToFile(true);
-    broadcast({ type: "booking_updated", invoice_id: invoice.id, booking_id: linkedBooking?.id });
+    broadcast({
+      type: "booking_updated",
+      action: "invoice_updated",
+      invoice_id: invoice.id,
+      booking_id: linkedBooking?.id,
+      invoice,
+      booking: hydratedBooking,
+    });
     return res.json({
       invoice,
-      booking: linkedBooking ? hydrateBookingUserSnapshots(db, linkedBooking) : null,
+      booking: hydratedBooking,
+      auto_stage_transition,
     });
   });
 

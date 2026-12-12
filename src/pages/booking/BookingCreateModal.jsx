@@ -513,8 +513,8 @@ export default function BookingCreateModal({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                <div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-semibold text-sub">
                     Tanggal Acara
                   </label>
@@ -525,7 +525,7 @@ export default function BookingCreateModal({
                     className={dateCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-semibold text-sub">
                     Jam Mulai
                   </label>
@@ -541,7 +541,7 @@ export default function BookingCreateModal({
                     className={dateCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-semibold text-sub">
                     Jam Selesai
                   </label>
@@ -551,7 +551,7 @@ export default function BookingCreateModal({
                     className={dateCls}
                   />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <label className="mb-1 block text-xs font-semibold text-sub">
                     Status Awal
                   </label>

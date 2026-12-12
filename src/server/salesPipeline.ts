@@ -200,7 +200,7 @@ export function ensureSalesPipelines(db: Record<string, any>): SalesPipelineConf
       pipeline_mode: pipelineMode,
       booking_outlet_id: String(p.booking_outlet_id || "").trim(),
       is_default: isDefault,
-      restrict_members: p.restrict_members !== undefined ? Boolean(p.restrict_members) : !isDefault,
+      restrict_members: true,
       member_ids: memberIds,
       order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx,
       created_at: String(p.created_at || nowIso),
@@ -216,7 +216,7 @@ export function ensureSalesPipelines(db: Record<string, any>): SalesPipelineConf
       pipeline_mode: "b2b",
       booking_outlet_id: "",
       is_default: true,
-      restrict_members: false,
+      restrict_members: true,
       member_ids: [],
       order: 0,
       created_at: nowIso,
@@ -235,7 +235,7 @@ export function ensureSalesPipelines(db: Record<string, any>): SalesPipelineConf
         pipeline_mode: "b2c",
         booking_outlet_id: "",
         is_default: false,
-        restrict_members: false,
+        restrict_members: true,
         member_ids: [],
         order: normalized.length,
         created_at: nowIso,
@@ -278,15 +278,12 @@ export function canUserAccessPipeline(
         null;
 
   if (!target) {
-    return user.can_access_sales === true;
+    return false;
   }
 
   const explicitMembers = Array.isArray(target.member_ids) ? target.member_ids : [];
   if (explicitMembers.includes(uid)) {
     return user.can_access_sales !== false;
-  }
-  if (!target.restrict_members && user.can_access_sales === true) {
-    return true;
   }
   return false;
 }
@@ -8274,7 +8271,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const companyLabel = String(body.company_label || "").trim().slice(0, 80);
     const pipelineMode: SalesPipelineMode = body.pipeline_mode === "b2c" ? "b2c" : "b2b";
     let bookingOutletId = String(body.booking_outlet_id || "").trim();
-    const restrictMembers = body.restrict_members !== undefined ? Boolean(body.restrict_members) : true;
+    const restrictMembers = true;
     const validHumanIds = new Set(
       (Array.isArray(db.users) ? db.users : [])
         .filter((u: any) => u && u.user_id && !u.is_bot && u.role !== "assistant" && u.status !== "deleted")
@@ -8347,9 +8344,11 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     if (createdOutletId) broadcast({ type: "booking_updated", outlet_id: createdOutletId });
     broadcast({ type: "sales:changed" });
 
+    const allPipes = ensureSalesPipelines(db);
     res.status(201).json({
       pipeline: { ...newPipe, deals_count: 0, active_deals_count: 0 },
-      all_pipelines: ensureSalesPipelines(db),
+      pipelines: allPipes,
+      all_pipelines: allPipes,
     });
   });
 
@@ -8387,9 +8386,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       const nextOutlet = String(body.booking_outlet_id || "").trim();
       target.booking_outlet_id = nextOutlet === "__all__" ? "" : nextOutlet;
     }
-    if (body.restrict_members !== undefined) {
-      target.restrict_members = Boolean(body.restrict_members);
-    }
+    target.restrict_members = true;
     const nowIso = new Date().toISOString();
     let usersTouched = false;
     if (body.member_ids !== undefined) {
@@ -8436,6 +8433,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
     res.json({
       pipeline: target,
+      pipelines: db.workspace.sales_pipelines,
       all_pipelines: db.workspace.sales_pipelines,
     });
   });

@@ -17,7 +17,7 @@ function canTriggerChunkReload(key) {
     const retryKey = `chunk_retry_${key}`;
     if (sessionStorage.getItem(retryKey) === "1") return false;
     const lastTs = Number(sessionStorage.getItem("circle_chunk_reload_ts") || "0");
-    if (now - lastTs < 30000) return false;
+    if (now - lastTs < 12000) return false;
     sessionStorage.setItem(retryKey, "1");
     sessionStorage.setItem("circle_chunk_reload_ts", String(now));
     return true;
@@ -29,6 +29,23 @@ function canTriggerChunkReload(key) {
     } catch {}
     return true;
   }
+}
+
+export function clearChunkRetryFlags() {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.removeItem("circle_chunk_reload_ts");
+    const keysToRemove = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith("chunk_retry_")) keysToRemove.push(k);
+    }
+    keysToRemove.forEach((k) => {
+      try {
+        sessionStorage.removeItem(k);
+      } catch {}
+    });
+  } catch {}
 }
 
 export async function purgeStaleAppCaches() {
@@ -44,6 +61,20 @@ export async function purgeStaleAppCaches() {
   } catch {}
 }
 
+export async function recoverFromChunkError(key = "chunk") {
+  const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
+  if (!isOnline || !canTriggerChunkReload(key)) return false;
+  await purgeStaleAppCaches();
+  if (typeof window !== "undefined") {
+    if (typeof window.__asliHardReload === "function") {
+      window.__asliHardReload(true);
+    } else {
+      window.location.reload();
+    }
+  }
+  return true;
+}
+
 export function lazyWithRetry(loader, key = "chunk") {
   return lazy(async () => {
     try {
@@ -54,27 +85,23 @@ export function lazyWithRetry(loader, key = "chunk") {
       return mod;
     } catch (firstErr) {
       if (isChunkLoadError(firstErr)) {
-        await new Promise((r) => setTimeout(r, 250));
-        try {
-          const retryMod = await loader();
+        // Retry twice with increasing delay in case dev server or network briefly hiccuped
+        for (const delayMs of [450, 1000]) {
+          await new Promise((r) => setTimeout(r, delayMs));
           try {
-            sessionStorage.removeItem(`chunk_retry_${key}`);
+            const retryMod = await loader();
+            try {
+              sessionStorage.removeItem(`chunk_retry_${key}`);
+            } catch {}
+            return retryMod;
           } catch {}
-          return retryMod;
-        } catch (secondErr) {
-          const isOnline = typeof navigator === "undefined" || navigator.onLine !== false;
-          if (isOnline && canTriggerChunkReload(key)) {
-            await purgeStaleAppCaches();
-            if (typeof window !== "undefined" && typeof window.__asliHardReload === "function") {
-              window.__asliHardReload(true);
-            } else {
-              window.location.reload();
-            }
-            return new Promise((_, reject) => {
-              setTimeout(() => reject(secondErr), 1200);
-            });
-          }
-          throw secondErr;
+        }
+        const reloading = await recoverFromChunkError(key);
+        if (reloading) {
+          // Keep Suspense pending while browser completes the reload so ErrorBoundary never flashes
+          return new Promise((_, reject) => {
+            setTimeout(() => reject(firstErr), 8000);
+          });
         }
       }
       throw firstErr;

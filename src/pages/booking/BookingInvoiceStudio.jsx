@@ -370,7 +370,11 @@ export default function BookingInvoiceStudio({
           });
           setDraft(data.invoice);
           onSaved?.(data.invoice, data.booking);
-          toast.success(`${uploaded.length} lampiran bukti diunggah & disinkronkan ke booking.`);
+          if (data?.auto_stage_transition?.changed) {
+            toast.success(`${uploaded.length} lampiran diunggah · tahap booking otomatis diperbarui.`);
+          } else {
+            toast.success(`${uploaded.length} lampiran bukti diunggah & disinkronkan ke booking.`);
+          }
         } else {
           toast.success(`${uploaded.length} lampiran bukti ditambahkan ke draf invoice.`);
         }
@@ -411,13 +415,21 @@ export default function BookingInvoiceStudio({
         const { data } = await api.patch(`/bookings/invoices/${selectedId}`, computed);
         setDraft(data.invoice);
         onSaved?.(data.invoice, data.booking);
-        toast.success(`Invoice ${data.invoice.invoice_number} diperbarui.`);
+        if (data?.auto_stage_transition?.changed) {
+          toast.success(`Invoice ${data.invoice.invoice_number} diperbarui · tahap booking otomatis disesuaikan.`);
+        } else {
+          toast.success(`Invoice ${data.invoice.invoice_number} diperbarui.`);
+        }
       } else {
         const { data } = await api.post("/bookings/invoices", computed);
         setSelectedId(data.invoice.id);
         setDraft(data.invoice);
         onSaved?.(data.invoice, data.booking);
-        toast.success(`Invoice ${data.invoice.invoice_number} berhasil dibuat.`);
+        if (data?.auto_stage_transition?.changed) {
+          toast.success(`Invoice ${data.invoice.invoice_number} dibuat · tahap booking otomatis disesuaikan.`);
+        } else {
+          toast.success(`Invoice ${data.invoice.invoice_number} berhasil dibuat.`);
+        }
       }
     } catch (err) {
       toast.error(errMsg(err, "Gagal menyimpan invoice."));
@@ -712,8 +724,8 @@ export default function BookingInvoiceStudio({
           <div className="rounded-2xl border border-border bg-surface p-4 space-y-3">
             <h3 className="text-xs font-bold text-ink">2. Detail Invoice &amp; BILL TO Client</h3>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Tipe Invoice</label>
                 <AppSelect
                   value={draft.invoice_type}
@@ -726,7 +738,7 @@ export default function BookingInvoiceStudio({
                   className="h-9 w-full rounded-full border border-border bg-surface px-3 text-xs"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Status Pembayaran</label>
                 <AppSelect
                   value={draft.status}
@@ -742,8 +754,8 @@ export default function BookingInvoiceStudio({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">No. Invoice</label>
                 <input
                   type="text"
@@ -753,7 +765,7 @@ export default function BookingInvoiceStudio({
                   className="h-9 w-full rounded-xl border border-border bg-surface2 px-2.5 py-2 font-mono text-xs text-ink outline-none focus:border-brand"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Invoice Date</label>
                 <DatePicker
                   value={draft.issue_date || ""}
@@ -762,7 +774,7 @@ export default function BookingInvoiceStudio({
                   className="h-9 w-full rounded-xl border-border bg-surface2 px-2 text-xs"
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="mb-1 block text-[11px] font-semibold text-sub">Due Date</label>
                 <DatePicker
                   value={draft.due_date || ""}

@@ -324,7 +324,7 @@ export function getWorkspaceSalesPipelines(ws) {
       pipeline_mode: pipelineMode,
       booking_outlet_id: String(p.booking_outlet_id || "").trim(),
       is_default: isDefault,
-      restrict_members: p.restrict_members !== undefined ? Boolean(p.restrict_members) : !isDefault,
+      restrict_members: true,
       member_ids: Array.isArray(p.member_ids) ? p.member_ids.map(String) : [],
       order: Number.isFinite(Number(p.order)) ? Number(p.order) : idx,
     });
@@ -337,7 +337,7 @@ export function getWorkspaceSalesPipelines(ws) {
       pipeline_mode: "b2b",
       booking_outlet_id: "",
       is_default: true,
-      restrict_members: false,
+      restrict_members: true,
       member_ids: [],
       order: 0,
     });
@@ -355,12 +355,11 @@ export function getAccessibleSalesPipelines(ws, user) {
   const all = getWorkspaceSalesPipelines(ws);
   const role = String(user.role || "").toLowerCase();
   if (role === "super_admin") return all;
-  if (user.can_access_sales !== true) return [];
+  if (user.can_access_sales === false) return [];
   const uid = String(user.user_id);
   return all.filter((p) => {
     const members = Array.isArray(p.member_ids) ? p.member_ids : [];
-    if (members.includes(uid)) return true;
-    return !p.restrict_members;
+    return members.includes(uid);
   });
 }
 

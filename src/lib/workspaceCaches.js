@@ -71,17 +71,86 @@ function stripMessagesFromConv(conv) {
   return rest;
 }
 
+const unreadMessageListeners = new Set();
+const countedUnreadMessageIds = new Set();
+
+export function computeTotalUnreadMessages(convs) {
+  if (!Array.isArray(convs) || convs.length === 0) return 0;
+  const seen = new Set();
+  let total = 0;
+  for (const c of convs) {
+    if (!c || !c.id || seen.has(c.id)) continue;
+    seen.add(c.id);
+    const n = Number(c.unread || 0);
+    if (Number.isFinite(n) && n > 0) total += Math.floor(n);
+  }
+  return total;
+}
+
+function notifyUnreadMessages(total) {
+  const safeTotal = Math.max(0, Math.floor(Number(total || 0) || 0));
+  unreadMessageListeners.forEach((fn) => {
+    try {
+      fn(safeTotal);
+    } catch {}
+  });
+}
+
+export function subscribeUnreadMessages(listener) {
+  if (typeof listener !== "function") return () => {};
+  unreadMessageListeners.add(listener);
+  return () => {
+    unreadMessageListeners.delete(listener);
+  };
+}
+
+export function getCachedUnreadMessagesCount(userId) {
+  return computeTotalUnreadMessages(getCachedConversationList(userId));
+}
+
 export function saveConversationListCache(convs, userId) {
   if (!Array.isArray(convs)) return;
   if (convs.length === 0 && !hasCompletedInitialHydrate()) return;
   const slim = convs.map(stripMessagesFromConv);
   const rid = getActiveRoomSlug();
   CHAT_CACHE[userId ? `__convs_list_${rid}_${userId}` : `__convs_list_${rid}`] = slim;
+  notifyUnreadMessages(computeTotalUnreadMessages(slim));
   try {
     const serialized = JSON.stringify(slim);
     if (userId) scheduleStorageWrite(roomStorageKey(`circle_convs_cache_${userId}`, rid), serialized);
     scheduleStorageWrite(roomStorageKey("circle_convs_cache", rid), serialized);
   } catch {}
+}
+
+export function incrementConversationUnreadInCache(convId, userId, messageId = null) {
+  if (!convId) return;
+  if (messageId) {
+    const key = `${convId}:${messageId}`;
+    if (countedUnreadMessageIds.has(key)) return;
+    countedUnreadMessageIds.add(key);
+    if (countedUnreadMessageIds.size > 200) {
+      const first = countedUnreadMessageIds.values().next().value;
+      if (first) countedUnreadMessageIds.delete(first);
+    }
+  }
+  const existing = getCachedConversationList(userId);
+  if (!Array.isArray(existing) || existing.length === 0) return;
+  const idx = existing.findIndex((c) => c && c.id === convId);
+  if (idx === -1) return;
+  const next = existing.map((c, i) =>
+    i === idx ? { ...c, unread: Math.max(0, Number(c.unread || 0)) + 1 } : c
+  );
+  saveConversationListCache(next, userId);
+}
+
+export function markConversationReadInCache(convId, userId) {
+  if (!convId) return;
+  const existing = getCachedConversationList(userId);
+  if (!Array.isArray(existing) || existing.length === 0) return;
+  const target = existing.find((c) => c && c.id === convId);
+  if (!target || !target.unread) return;
+  const next = existing.map((c) => (c && c.id === convId ? { ...c, unread: 0 } : c));
+  saveConversationListCache(next, userId);
 }
 
 export function getCachedConversationList(userId) {
@@ -110,11 +179,13 @@ export function getLastConvsHydratedAt(userId) {
 
 export function clearChatCache() {
   Object.keys(CHAT_CACHE).forEach((k) => delete CHAT_CACHE[k]);
+  countedUnreadMessageIds.clear();
   pendingStorageWrites.clear();
   lastWrittenStorageValues.clear();
   postsCacheByRoom.clear();
   trendingCacheByRoom.clear();
   groupsCache = [];
+  notifyUnreadMessages(0);
 }
 
 export function getInitialMsgs(cid) {
@@ -196,6 +267,8 @@ export function upsertConversationInCache(conv, userId) {
       const next = idx !== -1
         ? list.map((c, i) => (i === idx ? stripMessagesFromConv({ ...c, ...merged }) : stripMessagesFromConv(c)))
         : [merged, ...list.map(stripMessagesFromConv)];
+      CHAT_CACHE[userId ? `__convs_list_${rid}_${userId}` : `__convs_list_${rid}`] = next;
+      notifyUnreadMessages(computeTotalUnreadMessages(next));
       const serialized = JSON.stringify(next);
       if (userId) scheduleStorageWrite(roomStorageKey(`circle_convs_cache_${userId}`, rid), serialized);
       scheduleStorageWrite(fallbackKey, serialized);
@@ -216,17 +289,23 @@ export function removeConversationFromCache(convId, userId) {
       userId ? roomStorageKey(`circle_convs_cache_${userId}`, rid) : null,
       roomStorageKey("circle_convs_cache", rid),
     ].filter(Boolean);
+    let latestNext = null;
     keys.forEach((key) => {
       const raw = pendingStorageWrites.get(key) || localStorage.getItem(key);
       if (!raw) return;
       const list = JSON.parse(raw);
       if (Array.isArray(list)) {
         const next = list.filter((c) => c && c.id !== convId);
+        latestNext = next;
         const serialized = JSON.stringify(next);
         localStorage.setItem(key, serialized);
         pendingStorageWrites.delete(key);
       }
     });
+    if (Array.isArray(latestNext)) {
+      CHAT_CACHE[userId ? `__convs_list_${rid}_${userId}` : `__convs_list_${rid}`] = latestNext;
+      notifyUnreadMessages(computeTotalUnreadMessages(latestNext));
+    }
   } catch {}
 }
 

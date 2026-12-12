@@ -1740,6 +1740,8 @@ function Trending({ compact }) {
   );
 }
 
+const BERANDA_PAGE_SIZE = 15;
+
 function Feed({ wideLayout, toggleWideLayout }) {
   const { me, userMap, subscribe, t } = useApp();
   const [params, setParams] = useSearchParams();
@@ -1749,12 +1751,14 @@ function Feed({ wideLayout, toggleWideLayout }) {
     const cached = getPostsCache();
     return tag ? cached.filter((p) => postMatchesTopic(p, tag)) : cached;
   });
+  const [visibleCount, setVisibleCount] = useState(BERANDA_PAGE_SIZE);
   const [loadingPosts, setLoadingPosts] = useState(() => {
     const cached = getPostsCache();
     const initial = tag ? cached.filter((p) => postMatchesTopic(p, tag)) : cached;
     return initial.length === 0;
   });
-  const [more, setMore] = useState(() => getPostsCache().length >= 30);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [more, setMore] = useState(() => getPostsCache().length > BERANDA_PAGE_SIZE);
 
   useEffect(() => {
     setPinnedTopics(loadPinnedTopics(me?.user_id));
@@ -1778,14 +1782,16 @@ function Feed({ wideLayout, toggleWideLayout }) {
   };
 
   const load = useCallback(() => {
-    api.get("/posts", { params: tag ? { tag } : {} })
+    api.get("/posts", { params: { limit: BERANDA_PAGE_SIZE + 1, ...(tag ? { tag } : {}) } })
       .then((r) => {
         if (Array.isArray(r.data)) {
-          r.data.forEach((p) => { if (p?.poll) seedPollCache(p.poll); });
-          setPosts(r.data);
-          setMore(r.data.length === 30);
+          const hasExtra = r.data.length > BERANDA_PAGE_SIZE;
+          const pageItems = hasExtra ? r.data.slice(0, BERANDA_PAGE_SIZE) : r.data;
+          pageItems.forEach((p) => { if (p?.poll) seedPollCache(p.poll); });
+          setPosts(pageItems);
+          setMore(hasExtra);
           if (!tag) {
-            setPostsCache(r.data);
+            setPostsCache(pageItems);
           }
         }
       })
@@ -1799,6 +1805,7 @@ function Feed({ wideLayout, toggleWideLayout }) {
   useEffect(() => {
     if (didMountTagRef.current !== tag) {
       didMountTagRef.current = tag;
+      setVisibleCount(BERANDA_PAGE_SIZE);
       const cached = getPostsCache();
       const nextCached = tag ? cached.filter((p) => postMatchesTopic(p, tag)) : cached;
       setPosts(nextCached);
@@ -1912,12 +1919,49 @@ function Feed({ wideLayout, toggleWideLayout }) {
     }
   }), [subscribe, load, tag, me?.user_id]);
 
-  const older = () =>
-    api.get("/posts", { params: { before: posts[posts.length - 1]?.created_at, ...(tag ? { tag } : {}) } })
-      .then((r) => {
-        setPosts([...posts, ...r.data]);
-        setMore(r.data.length === 30);
+  const visiblePosts = useMemo(
+    () => (Array.isArray(posts) ? posts.slice(0, visibleCount) : []),
+    [posts, visibleCount]
+  );
+  const hasMorePosts = (Array.isArray(posts) && posts.length > visibleCount) || more;
+
+  const older = async () => {
+    if (loadingMore) return;
+    if (Array.isArray(posts) && posts.length > visibleCount) {
+      setVisibleCount((prev) => prev + BERANDA_PAGE_SIZE);
+      return;
+    }
+    const lastPost = posts[posts.length - 1];
+    if (!lastPost?.created_at) {
+      setMore(false);
+      return;
+    }
+    setLoadingMore(true);
+    try {
+      const r = await api.get("/posts", {
+        params: {
+          limit: BERANDA_PAGE_SIZE + 1,
+          before: lastPost.created_at,
+          ...(tag ? { tag } : {}),
+        },
       });
+      const incoming = Array.isArray(r.data) ? r.data : [];
+      const hasExtra = incoming.length > BERANDA_PAGE_SIZE;
+      const batch = hasExtra ? incoming.slice(0, BERANDA_PAGE_SIZE) : incoming;
+      batch.forEach((p) => { if (p?.poll) seedPollCache(p.poll); });
+      setPosts((prev) => {
+        const seen = new Set((prev || []).map((x) => x.id));
+        const unique = batch.filter((x) => x && !seen.has(x.id));
+        return [...(prev || []), ...unique];
+      });
+      setVisibleCount((prev) => prev + BERANDA_PAGE_SIZE);
+      setMore(hasExtra);
+    } catch {
+      // ignore load more error
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   const persistFeedCache = useCallback((next) => {
     if (tag) return;
@@ -2175,20 +2219,38 @@ function Feed({ wideLayout, toggleWideLayout }) {
             </div>
           )
         ) : (
-          posts.map((p, idx) => (
+          visiblePosts.map((p, idx) => (
             <PostCard
               key={p._clientKey || p.id}
               p={p}
-              priority={idx < 10}
+              priority={idx < 8}
               onChange={upd}
               onDelete={handleDelete}
             />
           ))
         )}
-        {posts?.length > 0 && more && (
-          <button onClick={older} className="w-full py-3 text-sm font-semibold text-brand hover:underline" data-testid="feed-load-more">
-            {t("beranda_load_more", "Muat lebih banyak")}
-          </button>
+        {visiblePosts.length > 0 && hasMorePosts && (
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={older}
+              disabled={loadingMore}
+              className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-2xl border border-border bg-surface px-4 text-sm font-semibold text-brand shadow-2xs transition hover:bg-surface2 disabled:opacity-60 cursor-pointer"
+              data-testid="feed-load-more"
+            >
+              {loadingMore ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span>Memuat utas...</span>
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={16} />
+                  <span>{t("beranda_load_more", "Muat lebih banyak")}</span>
+                </>
+              )}
+            </button>
+          </div>
         )}
       </div>
     </>

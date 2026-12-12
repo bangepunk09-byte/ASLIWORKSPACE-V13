@@ -61,6 +61,10 @@ import {
   ensureBookingState,
 } from './src/server/bookingHub.js';
 import {
+  registerMediaPickerRoutes,
+  isAllowedStickerMediaUrl,
+} from './src/server/mediaPicker.js';
+import {
   makeMeetingKey,
   extractCanonicalGcalId,
   extractCanonicalIcalUid,
@@ -16733,8 +16737,10 @@ async function startServer() {
     if (before) {
       list = list.filter((p: any) => new Date(p.created_at) < new Date(String(before)));
     }
+    const rawLimit = Number(req.query.limit);
+    const pageLimit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(50, Math.floor(rawLimit)) : 15;
     list.sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-    res.json(list.slice(0, 30).map((p: any) => hydratePostForUser(p, uid, true)));
+    res.json(list.slice(0, pageLimit).map((p: any) => hydratePostForUser(p, uid, true)));
   });
 
   app.post("/api/posts", (req, res) => {
@@ -19616,7 +19622,25 @@ async function startServer() {
       }
     }
 
-    const stickerObj = req.body.sticker || (req.body.sticker_id && (db.stickers || []).find((s: any) => s.id === req.body.sticker_id));
+    const rawStickerObj = req.body.sticker || (req.body.sticker_id && (db.stickers || []).find((s: any) => s.id === req.body.sticker_id));
+    let stickerObj = rawStickerObj || null;
+    if (stickerObj && typeof stickerObj === "object") {
+      const safeImageUrl = stickerObj.image_url ? isAllowedStickerMediaUrl(stickerObj.image_url) : "";
+      const safePreviewUrl = stickerObj.preview_url ? isAllowedStickerMediaUrl(stickerObj.preview_url) : "";
+      stickerObj = {
+        id: String(stickerObj.id || req.body.sticker_id || `stk_${Date.now()}`).slice(0, 120),
+        name: String(stickerObj.name || "Sticker").slice(0, 100),
+        emoji: stickerObj.emoji ? String(stickerObj.emoji).slice(0, 16) : undefined,
+        bg: stickerObj.bg ? String(stickerObj.bg).slice(0, 40) : undefined,
+        file_id: stickerObj.file_id ? String(stickerObj.file_id).slice(0, 200) : null,
+        image_url: safeImageUrl || null,
+        preview_url: safePreviewUrl || safeImageUrl || null,
+        kind: stickerObj.kind === "gif" ? "gif" : "sticker",
+        animated: Boolean(stickerObj.animated),
+        source: stickerObj.source ? String(stickerObj.source).slice(0, 30) : undefined,
+        category: stickerObj.category ? String(stickerObj.category).slice(0, 60) : undefined,
+      };
+    }
 
     const rawMsgMentionIds = Array.isArray(req.body.mention_ids) ? req.body.mention_ids : [];
     const hasMsgAllMention =
@@ -20889,16 +20913,26 @@ async function startServer() {
   app.post("/api/stickers", (req, res) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) return res.status(401).json({ detail: "Unauthorized" });
-    const { name, emoji, bg, file_id, category, pack_id } = req.body || {};
+    const { name, emoji, bg, file_id, image_url, preview_url, kind, animated, source, category, pack_id } = req.body || {};
     const rawCat = String(category || "").trim();
     const resolvedCategory = (!rawCat || rawCat.toLowerCase() === "kustom" || rawCat.toLowerCase() === "custom") ? "Custom" : rawCat;
+    const safeImageUrl = image_url ? isAllowedStickerMediaUrl(image_url) : "";
+    const safePreviewUrl = preview_url ? isAllowedStickerMediaUrl(preview_url) : "";
+    if (image_url && !safeImageUrl) {
+      return res.status(400).json({ detail: "URL media stiker tidak valid atau tidak diizinkan." });
+    }
     const newSticker = {
       id: `stk_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
       pack_id: pack_id || (resolvedCategory === "Custom" ? "pk_custom" : "pk_work"),
-      name: name || "Custom Sticker",
-      emoji: emoji || "✨",
-      bg: bg || "#E0F2FE",
-      file_id: file_id || null,
+      name: String(name || "Custom Sticker").trim().slice(0, 80) || "Custom Sticker",
+      emoji: String(emoji || "✨").slice(0, 16),
+      bg: String(bg || "#E0F2FE").slice(0, 40),
+      file_id: file_id ? String(file_id).slice(0, 200) : null,
+      image_url: safeImageUrl || null,
+      preview_url: safePreviewUrl || safeImageUrl || null,
+      kind: kind === "gif" ? "gif" : "sticker",
+      animated: Boolean(animated),
+      source: source ? String(source).slice(0, 30) : "custom",
       category: resolvedCategory,
       created_by: reqUser.user_id,
       created_at: new Date().toISOString()
@@ -20913,6 +20947,9 @@ async function startServer() {
     broadcast({ type: "stickers:changed", sticker: newSticker });
     res.json(newSticker);
   });
+
+  // Live animated sticker & GIF search/trending proxy routes (Google Noto + 7TV + optional GIPHY/KLIPY)
+  registerMediaPickerRoutes(app, { getReqUser });
 
   app.delete("/api/stickers/:id", (req, res) => {
     const reqUser = getReqUser(req);
