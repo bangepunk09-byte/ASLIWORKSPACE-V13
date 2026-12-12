@@ -58,18 +58,22 @@ const NotificationList = lazyWithRetry(
 const DocumentPreviewModal = lazyWithRetry(() => import("./components/DocumentPreviewModal"), "doc_preview");
 
 function RouteFallback() {
-  const [visible, setVisible] = useState(false);
+  const [phase, setPhase] = useState(0);
   useEffect(() => {
-    const id = setTimeout(() => setVisible(true), 60);
-    return () => clearTimeout(id);
+    const tBar = setTimeout(() => setPhase(1), 110);
+    const tLoader = setTimeout(() => setPhase(2), 450);
+    return () => {
+      clearTimeout(tBar);
+      clearTimeout(tLoader);
+    };
   }, []);
-  if (!visible) return <div className="min-h-[40vh]" />;
+  if (phase === 0) return <div className="min-h-[40vh]" />;
   return (
-    <div className="relative min-h-[50vh] w-full">
-      <div className="h-0.5 w-full overflow-hidden bg-brand/15">
-        <div className="h-full w-1/3 animate-pulse bg-brand" />
+    <div className="relative min-h-[50vh] w-full animate-fadeIn">
+      <div className="h-[2.5px] w-full overflow-hidden bg-brand/12">
+        <div className="h-full w-1/3 rounded-full bg-brand animate-route-bar" />
       </div>
-      <ProgressLoader label="Memuat halaman" className="min-h-[48vh]" />
+      {phase >= 2 && <ProgressLoader label="Memuat halaman" className="min-h-[46vh] animate-fadeIn" />}
     </div>
   );
 }

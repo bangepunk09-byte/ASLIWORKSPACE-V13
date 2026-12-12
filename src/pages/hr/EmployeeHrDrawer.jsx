@@ -336,7 +336,7 @@ export default function EmployeeHrDrawer({
         </SheetHeader>
 
         {tab === "profile" ? (
-          <form onSubmit={handleSaveEmployee} className="flex-1 flex flex-col overflow-hidden">
+          <form key="hr-drawer-profile" onSubmit={handleSaveEmployee} className="flex-1 flex flex-col overflow-hidden animate-tab-in">
             <div className="flex-1 overflow-y-auto px-6 py-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
@@ -662,7 +662,7 @@ export default function EmployeeHrDrawer({
             </div>
           </form>
         ) : (
-          <div className="flex-1 overflow-y-auto px-6 py-5 space-y-5">
+          <div key="hr-drawer-leave" className="flex-1 overflow-y-auto px-6 py-5 space-y-5 animate-tab-in">
             {/* Summary Strip */}
             {stats && (
               <div className="grid grid-cols-3 gap-2.5">

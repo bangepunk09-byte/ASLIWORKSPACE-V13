@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Home,
@@ -125,8 +125,8 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
     >
       {({ isActive }) => (
         <>
-          {isActive && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
-          <Icon size={18} className={isActive ? "text-brand" : ""} />
+          {isActive && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+          <Icon size={18} className={`transition-colors duration-150 ${isActive ? "text-brand" : ""}`} />
           {!compact && <span className="flex-1 truncate">{label}</span>}
           {item.id === "messages" && unreadMessages > 0 && (
             <span
@@ -225,7 +225,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
   };
   return (
     <aside
-      className={`hidden md:flex fixed inset-y-0 left-0 z-40 h-screen shrink-0 flex-col border-r bg-sidebar transition-[width] duration-200 ${
+      className={`hidden md:flex fixed inset-y-0 left-0 z-40 h-screen shrink-0 flex-col border-r bg-sidebar transition-[width] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         compact ? "w-[76px]" : "w-[248px]"
       }`}
       data-testid="sidebar"
@@ -339,66 +339,74 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
                       : "text-sub hover:bg-surface2 hover:text-ink"
                   }`}
                 >
-                  {onSalesRoute && <span className="absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
-                  <SalesIcon size={18} className={onSalesRoute ? "text-brand" : ""} />
+                  {onSalesRoute && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+                  <SalesIcon size={18} className={`transition-colors duration-150 ${onSalesRoute ? "text-brand" : ""}`} />
                   <span className="flex-1 truncate text-left">{t("nav_sales", n.label)}</span>
                   <ChevronDown
                     size={15}
-                    className={`shrink-0 transition-transform duration-150 ${
+                    className={`shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                       salesMenuOpen ? "rotate-180 text-ink" : "text-sub"
                     }`}
                   />
                 </button>
-                {salesMenuOpen && (
-                  <div className="ml-4 space-y-0.5 border-l border-border/80 pl-2.5 py-0.5">
-                    {accessibleSalesPipelines.map((pipe) => {
-                      const pipePath =
-                        pipe.id === "default"
-                          ? withRoom("/sales")
-                          : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
-                      const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
-                      return (
-                        <NavLink
-                          key={pipe.id}
-                          to={pipePath}
-                          end
-                          onClick={() => playSound("tab")}
-                          onMouseEnter={() => warmNavTarget(pipePath)}
-                          onFocus={() => warmNavTarget(pipePath)}
-                          onPointerDown={() => warmNavTarget(pipePath)}
-                          onTouchStart={() => warmNavTarget(pipePath)}
-                          data-testid={`sidebar-sales-sub-${pipe.id}`}
-                          title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
-                          className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors ${
-                            isSubActive
-                              ? "bg-brand/12 text-brand font-bold"
-                              : "text-sub hover:bg-surface2 hover:text-ink font-medium"
-                          }`}
-                        >
-                          <span
-                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                              isSubActive ? "bg-brand" : "bg-slate-400 dark:bg-slate-600"
-                            }`}
-                          />
-                          <span className="truncate flex-1">{pipe.name}</span>
-                          <span
-                            className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${
-                              pipe.pipeline_mode === "b2c"
-                                ? isSubActive
-                                  ? "bg-brand/15 text-brand"
-                                  : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                                : isSubActive
-                                ? "bg-brand/15 text-brand"
-                                : "bg-surface2 text-sub"
+                <div
+                  aria-hidden={!salesMenuOpen}
+                  className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    salesMenuOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                  }`}
+                >
+                  <div className="overflow-hidden">
+                    <div className="ml-4 space-y-0.5 border-l border-border/80 pl-2.5 py-0.5">
+                      {accessibleSalesPipelines.map((pipe) => {
+                        const pipePath =
+                          pipe.id === "default"
+                            ? withRoom("/sales")
+                            : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
+                        const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
+                        return (
+                          <NavLink
+                            key={pipe.id}
+                            to={pipePath}
+                            end
+                            tabIndex={salesMenuOpen ? 0 : -1}
+                            onClick={() => playSound("tab")}
+                            onMouseEnter={() => warmNavTarget(pipePath)}
+                            onFocus={() => warmNavTarget(pipePath)}
+                            onPointerDown={() => warmNavTarget(pipePath)}
+                            onTouchStart={() => warmNavTarget(pipePath)}
+                            data-testid={`sidebar-sales-sub-${pipe.id}`}
+                            title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
+                            className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors duration-150 ${
+                              isSubActive
+                                ? "bg-brand/12 text-brand font-bold"
+                                : "text-sub hover:bg-surface2 hover:text-ink font-medium"
                             }`}
                           >
-                            {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
-                          </span>
-                        </NavLink>
-                      );
-                    })}
+                            <span
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full transition-colors duration-150 ${
+                                isSubActive ? "bg-brand" : "bg-slate-400 dark:bg-slate-600"
+                              }`}
+                            />
+                            <span className="truncate flex-1">{pipe.name}</span>
+                            <span
+                              className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${
+                                pipe.pipeline_mode === "b2c"
+                                  ? isSubActive
+                                    ? "bg-brand/15 text-brand"
+                                    : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                  : isSubActive
+                                  ? "bg-brand/15 text-brand"
+                                  : "bg-surface2 text-sub"
+                              }`}
+                            >
+                              {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
+                            </span>
+                          </NavLink>
+                        );
+                      })}
+                    </div>
                   </div>
-                )}
+                </div>
               </div>
             );
           }
@@ -443,7 +451,8 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               onClick={() => setStatusMenuOpen(false)}
             />
             <div
-              className={`absolute bottom-full mb-1.5 z-50 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-surface p-2 shadow-xl animate-in fade-in zoom-in-95 duration-150 ${
+              data-side="top"
+              className={`animate-popover-enter absolute bottom-full mb-1.5 z-50 rounded-2xl border border-slate-200/90 dark:border-slate-700/90 bg-surface p-2 shadow-xl ${
                 compact ? "left-2.5 w-48" : "inset-x-2.5"
               }`}
               data-testid="sidebar-status-menu"
@@ -622,6 +631,9 @@ function MobileNav({ openSearch, scrolled = false }) {
   const withRoom = (p) => (p === "/" ? roomPrefix : `${roomPrefix}${p}`);
   const strippedPath = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
   const onSalesRoute = strippedPath === "/sales" || strippedPath.startsWith("/sales/");
+  useEffect(() => {
+    if (onSalesRoute) setMobileSalesOpen(true);
+  }, [onSalesRoute]);
   const activeSalesPipeId = useMemo(() => {
     const qPipe = new URLSearchParams(loc.search || "").get("pipeline");
     if (qPipe && accessibleSalesPipelines.some((p) => p.id === qPipe)) return qPipe;
@@ -755,7 +767,7 @@ function MobileNav({ openSearch, scrolled = false }) {
             {({ isActive }) => (
               <>
                 {isActive && (
-                  <span className="absolute top-0 h-0.5 w-7 rounded-full bg-brand" />
+                  <span className="nav-indicator-x absolute top-0 h-0.5 w-7 rounded-full bg-brand" />
                 )}
                 <span className="relative inline-flex items-center justify-center">
                   <n.icon size={19} strokeWidth={isActive ? 2.4 : 2} />
@@ -944,51 +956,59 @@ function MobileNav({ openSearch, scrolled = false }) {
                     </span>
                     <ChevronDown
                       size={15}
-                      className={`text-sub transition-transform ${mobileSalesOpen || onSalesRoute ? "rotate-180" : ""}`}
+                      className={`text-sub transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${mobileSalesOpen ? "rotate-180" : ""}`}
                     />
                   </button>
-                  {(mobileSalesOpen || onSalesRoute) && (
-                    <div className="border-t border-border/70 px-2 py-1.5 grid grid-cols-1 gap-1 bg-surface/70">
-                      {accessibleSalesPipelines.map((pipe) => {
-                        const pipePath =
-                          pipe.id === "default"
-                            ? withRoom("/sales")
-                            : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
-                        const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
-                        return (
-                          <NavLink
-                            key={pipe.id}
-                            to={pipePath}
-                            onClick={() => setMore(false)}
-                            onMouseEnter={() => warmNavTarget(pipePath)}
-                            onPointerDown={() => warmNavTarget(pipePath)}
-                            onTouchStart={() => warmNavTarget(pipePath)}
-                            className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition ${
-                              isSubActive
-                                ? "bg-brand/12 text-brand font-bold"
-                                : "text-ink hover:bg-surface2 font-medium"
-                            }`}
-                          >
-                            <span className="truncate">{pipe.name}</span>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {pipe.company_label && (
-                                <span className="truncate max-w-[120px] text-[10.5px] text-sub">{pipe.company_label}</span>
-                              )}
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
-                                  pipe.pipeline_mode === "b2c"
-                                    ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
-                                    : "bg-surface2 text-sub"
-                                }`}
-                              >
-                                {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
-                              </span>
-                            </div>
-                          </NavLink>
-                        );
-                      })}
+                  <div
+                    aria-hidden={!mobileSalesOpen}
+                    className={`grid transition-[grid-template-rows,opacity] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                      mobileSalesOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                    }`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="border-t border-border/70 px-2 py-1.5 grid grid-cols-1 gap-1 bg-surface/70">
+                        {accessibleSalesPipelines.map((pipe) => {
+                          const pipePath =
+                            pipe.id === "default"
+                              ? withRoom("/sales")
+                              : withRoom(`/sales?pipeline=${encodeURIComponent(pipe.id)}`);
+                          const isSubActive = onSalesRoute && activeSalesPipeId === pipe.id;
+                          return (
+                            <NavLink
+                              key={pipe.id}
+                              to={pipePath}
+                              tabIndex={mobileSalesOpen ? 0 : -1}
+                              onClick={() => setMore(false)}
+                              onMouseEnter={() => warmNavTarget(pipePath)}
+                              onPointerDown={() => warmNavTarget(pipePath)}
+                              onTouchStart={() => warmNavTarget(pipePath)}
+                              className={`flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs transition-colors duration-150 ${
+                                isSubActive
+                                  ? "bg-brand/12 text-brand font-bold"
+                                  : "text-ink hover:bg-surface2 font-medium"
+                              }`}
+                            >
+                              <span className="truncate">{pipe.name}</span>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {pipe.company_label && (
+                                  <span className="truncate max-w-[120px] text-[10.5px] text-sub">{pipe.company_label}</span>
+                                )}
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+                                    pipe.pipeline_mode === "b2c"
+                                      ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                      : "bg-surface2 text-sub"
+                                  }`}
+                                >
+                                  {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
+                                </span>
+                              </div>
+                            </NavLink>
+                          );
+                        })}
+                      </div>
                     </div>
-                  )}
+                  </div>
                 </div>
               )}
             </div>
@@ -1074,6 +1094,11 @@ export default function Shell() {
   const loc = useLocation();
   const chatOpen = /^(\/w\/[^/]+)?\/messages\/.+/.test(loc.pathname);
   const isMessagesRoot = /^(\/w\/[^/]+)?\/messages\/?$/.test(loc.pathname);
+  const pageTransitionKey = useMemo(() => {
+    const stripped = loc.pathname.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
+    if (stripped === "/messages" || stripped.startsWith("/messages/")) return "/messages";
+    return stripped;
+  }, [loc.pathname]);
   const [mobileViewportStyle, setMobileViewportStyle] = useState(null);
   const tasksRef = useRef(tasks);
   tasksRef.current = tasks;
@@ -1358,11 +1383,11 @@ export default function Shell() {
     }
   }, [loc.pathname]);
 
-  // Reset scroll to top cleanly when switching pages
-  useEffect(() => {
+  // Reset scroll to top BEFORE paint when switching top-level pages to prevent 1-frame scroll-jump glitches
+  useLayoutEffect(() => {
     const el = mainScrollRef.current;
     if (el && !chatOpen && !isMessagesRoot) {
-      el.scrollTo({ top: 0, behavior: "auto" });
+      el.scrollTop = 0;
     }
     setHeaderScrolled(false);
     setShowBackToTop(false);
@@ -1370,7 +1395,7 @@ export default function Shell() {
       scrollProgressBarRef.current.style.transform = "scaleX(0)";
       scrollProgressBarRef.current.style.opacity = "0";
     }
-  }, [loc.pathname, chatOpen, isMessagesRoot]);
+  }, [pageTransitionKey, chatOpen, isMessagesRoot]);
 
   // Passive rAF-throttled scroll progress hairline + header elevation + back-to-top trigger
   useEffect(() => {
@@ -1409,7 +1434,7 @@ export default function Shell() {
     };
   }, [loc.pathname, chatOpen, isMessagesRoot]);
 
-  // Lightweight GPU scroll-reveal for below-the-fold cards/sections (skips tables/rows & respects reduced motion)
+  // Lightweight GPU scroll-reveal strictly for far below-the-fold cards (never hides visible/near-fold cards or tab panels)
   useEffect(() => {
     const rootEl = mainScrollRef.current;
     if (!rootEl || chatOpen || isMessagesRoot || typeof window === "undefined") return undefined;
@@ -1426,37 +1451,35 @@ export default function Shell() {
           }
         }
       },
-      { root: rootEl, rootMargin: "0px 0px -24px 0px", threshold: 0.04 }
+      { root: rootEl, rootMargin: "0px 0px -16px 0px", threshold: 0.02 }
     );
 
     const scan = () => {
+      if ((rootEl.scrollTop || 0) > 40) return;
       const rootRect = rootEl.getBoundingClientRect();
       const candidates = rootEl.querySelectorAll(".card, section[data-scroll-reveal], [data-scroll-reveal]");
-      // Cap observation count to guarantee zero lag on large datasets
       let count = 0;
       for (const node of candidates) {
-        if (count >= 48) break;
+        if (count >= 36) break;
         if (observed.has(node)) continue;
-        if (node.closest("table, [data-no-scroll-reveal]")) continue;
+        if (node.closest("table, [data-no-scroll-reveal], [role='tabpanel'], [data-tab-panel]")) continue;
         observed.add(node);
         count += 1;
         const rect = node.getBoundingClientRect();
-        // Only animate items that start below the current fold so above-the-fold renders with 0ms delay
-        if (rect.top > rootRect.bottom - 12) {
+        // Strictly hide only cards comfortably below the fold (+64px) so visible cards never flash invisible
+        if (rect.height > 0 && rect.top > rootRect.bottom + 64) {
           node.classList.add("asli-scroll-reveal");
           io.observe(node);
         }
       }
     };
 
-    const t1 = setTimeout(scan, 60);
-    const t2 = setTimeout(scan, 420);
+    const t1 = setTimeout(scan, 100);
     return () => {
       clearTimeout(t1);
-      clearTimeout(t2);
       io.disconnect();
     };
-  }, [loc.pathname, chatOpen, isMessagesRoot]);
+  }, [pageTransitionKey, chatOpen, isMessagesRoot]);
 
   return (
     <>
@@ -1469,7 +1492,7 @@ export default function Shell() {
         className="fixed inset-0 flex h-[100dvh] max-h-[100dvh] w-full max-w-[100vw] bg-surface md:bg-background overflow-hidden overscroll-none print:static print:h-auto print:max-h-none print:overflow-visible"
       >
         <Sidebar compact={compact} setCompact={setCompact} openSearch={() => setSearch(true)} />
-        <div className={`relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-200 ${compact ? "md:ml-[76px]" : "md:ml-[248px]"} md:mr-[60px] print:!ml-0 print:!mr-0 print:h-auto print:max-h-none print:overflow-visible`}>
+        <div className={`relative flex h-full max-h-full min-w-0 flex-1 flex-col overflow-hidden transition-[margin] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${compact ? "md:ml-[76px]" : "md:ml-[248px]"} md:mr-[60px] print:!ml-0 print:!mr-0 print:h-auto print:max-h-none print:overflow-visible`}>
           {/* Unified Workspace Background Layer (consistent with Dashboard across all menus) */}
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden print:hidden">
             <div className="absolute inset-0" style={pageBgLayer.base} />
@@ -1546,7 +1569,12 @@ export default function Shell() {
                 </div>
               )}
               <Suspense fallback={<div className="min-h-[40vh]" />}>
-                <Outlet />
+                <div
+                  key={pageTransitionKey}
+                  className={`${chatOpen || isMessagesRoot ? "h-full max-h-full" : "min-h-full"} animate-route-enter`}
+                >
+                  <Outlet />
+                </div>
               </Suspense>
             </div>
           </main>

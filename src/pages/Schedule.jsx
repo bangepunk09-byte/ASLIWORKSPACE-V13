@@ -1487,21 +1487,21 @@ export default function Schedule() {
             <button
               type="button"
               onClick={() => { setViewMode("month"); setSelectedDate(null); }}
-              className={`inline-flex h-7 sm:h-8 shrink-0 items-center justify-center rounded-full px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-all cursor-pointer ${viewMode === "month" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface"}`}
+              className={`inline-flex h-7 sm:h-8 shrink-0 items-center justify-center rounded-full px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-colors duration-150 cursor-pointer ${viewMode === "month" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface"}`}
             >
               {t("schedule_filter_month", "Bulan")}
             </button>
             <button
               type="button"
               onClick={() => { setViewMode("today"); setSelectedDate(todayStr); }}
-              className={`inline-flex h-7 sm:h-8 shrink-0 items-center justify-center rounded-full px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-all cursor-pointer ${viewMode === "today" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface"}`}
+              className={`inline-flex h-7 sm:h-8 shrink-0 items-center justify-center rounded-full px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-colors duration-150 cursor-pointer ${viewMode === "today" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface"}`}
             >
               {t("schedule_filter_today", "Hari Ini")}
             </button>
             <button
               type="button"
               onClick={() => { setViewMode("upcoming"); setSelectedDate(null); }}
-              className={`inline-flex h-7 sm:h-8 shrink-0 items-center justify-center rounded-full px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-all cursor-pointer ${viewMode === "upcoming" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface"}`}
+              className={`inline-flex h-7 sm:h-8 shrink-0 items-center justify-center rounded-full px-3 sm:px-4 text-xs sm:text-sm font-semibold transition-colors duration-150 cursor-pointer ${viewMode === "upcoming" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink hover:bg-surface"}`}
             >
               {t("schedule_filter_upcoming", "Mendatang")}
             </button>
@@ -1554,7 +1554,7 @@ export default function Schedule() {
       </div>
 
       {/* Meetings List */}
-      <div className="space-y-4">
+      <div key={`${viewMode}-${selectedDate || ""}`} data-tab-panel className="space-y-4 animate-tab-in">
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-xs sm:text-sm font-bold text-ink flex items-center gap-2 min-w-0">
             <span className="truncate">

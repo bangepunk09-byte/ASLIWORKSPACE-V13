@@ -463,7 +463,7 @@ export default function SalesReminderSettingsModal({
         {/* Body */}
         <form onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto p-6">
           {tab === "report" && (
-            <div className="space-y-4">
+            <div key="rem-tab-report" data-tab-panel className="space-y-4 animate-tab-in">
               {/* Interactive Asli Assistant Stats & Executive Summary Preview */}
               {(lastSentReportPayload || reportPreview) && (
                 <div className="rounded-2xl border border-brand/25 bg-brand/5 p-4 space-y-3">
@@ -772,7 +772,7 @@ export default function SalesReminderSettingsModal({
           )}
 
           {tab === "jadwal" && (
-            <div className="space-y-4">
+            <div key="rem-tab-jadwal" data-tab-panel className="space-y-4 animate-tab-in">
               {/* 1. Lead & Proposal */}
               <div className="rounded-2xl border border-border bg-surface2/25 p-4">
                 <div className="mb-3 flex items-center gap-2">
@@ -1029,7 +1029,7 @@ export default function SalesReminderSettingsModal({
           )}
 
           {tab === "aging" && (
-            <div className="space-y-4">
+            <div key="rem-tab-aging" data-tab-panel className="space-y-4 animate-tab-in">
               <div className="rounded-2xl border border-amber-200/80 bg-amber-50/70 p-3.5 text-xs text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200">
                 {tr("sales_rem_aging_notice", "Apabila sebuah deal berada di proses yang sama melebihi batas hari di bawah ini, sistem otomatis menandainya sebagai Deal Tertahan dan mengirimkan pengingat ramah melalui Asli Assistant.")}
               </div>
@@ -1073,7 +1073,7 @@ export default function SalesReminderSettingsModal({
           )}
 
           {tab === "otomasi" && (
-            <div className="space-y-3">
+            <div key="rem-tab-otomasi" data-tab-panel className="space-y-3 animate-tab-in">
               {[
                 {
                   checked: sendAssistantDm,

@@ -1310,6 +1310,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
               )}
               <section className="pt-3 border-t border-border/60">
                 <div className="mb-4 flex items-center gap-2 border-b text-sm font-semibold">{[["comments", MessageCircle, `${tr("task_tab_comments", "Komentar")} · ${(t.comments || []).length}`], ["activity", History, `${tr("task_tab_activity", "Aktivitas")} · ${(t.activity || []).length}`]].map(([k, I, l]) => <button key={k} type="button" onClick={() => setTab(k)} className={`-mb-px flex items-center gap-1.5 rounded-none border-b-2 px-3.5 py-2.5 transition-colors cursor-pointer ${tab === k ? "border-[var(--c-accent)] text-ink" : "border-transparent text-sub hover:text-ink hover:border-slate-300 dark:hover:border-slate-700"}`} data-testid={`task-tab-${k}`}><I size={14} />{l}</button>)}</div>
+                <div key={`task-tab-${tab}`} className="animate-tab-in">
                 {tab === "comments" ? <Comments t={t} reload={load} /> : (
                   (t.activity || []).length === 0 ? (
                     <p className="py-4 text-center text-xs text-sub">{tr("task_activity_empty", "Belum ada riwayat aktivitas pada tugas ini.")}</p>
@@ -1347,6 +1348,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                     </ul>
                   )
                 )}
+                </div>
               </section>
             </div>
           </div>

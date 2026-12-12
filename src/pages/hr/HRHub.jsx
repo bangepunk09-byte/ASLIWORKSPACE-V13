@@ -1026,7 +1026,7 @@ export default function HRHub() {
         </div>
       ) : activeTab === "employees" ? (
         /* ======================== TAB 1: ACTIVE EMPLOYEE SHEET ======================== */
-        <div className="space-y-3">
+        <div key="hr-tab-employees" data-tab-panel className="space-y-3 animate-tab-in">
           {/* Compact Filter Bar */}
           <div className="grid grid-cols-2 gap-2 lg:flex lg:flex-wrap lg:items-center">
             <SearchBar
@@ -1357,7 +1357,7 @@ export default function HRHub() {
         </div>
       ) : (
         /* ======================== TAB 2: RECRUITMENT & MOM ======================== */
-        <div className="space-y-3">
+        <div key="hr-tab-recruitment" data-tab-panel className="space-y-3 animate-tab-in">
           {/* Pipeline Stage Filter Strip */}
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar sm:flex-wrap pb-0.5 sm:pb-0">
             <button

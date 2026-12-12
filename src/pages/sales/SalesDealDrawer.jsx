@@ -4529,7 +4529,7 @@ export default function SalesDealDrawer({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`inline-flex h-8 shrink-0 sm:flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  className={`inline-flex h-8 shrink-0 sm:flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                     active
                       ? "bg-surface text-brand shadow-2xs"
                       : "text-sub hover:text-ink"
@@ -4547,7 +4547,7 @@ export default function SalesDealDrawer({
         <form onSubmit={handleSave} noValidate className="flex flex-1 flex-col overflow-hidden">
           <div className="flex-1 space-y-4 sm:space-y-5 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           {activeTab === "utama" && (
-            <div className="space-y-4">
+            <div key="deal-tab-utama" data-tab-panel className="space-y-4 animate-tab-in">
               {/* Section 1: Data Klien & Nilai Deal */}
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <div className="flex items-center gap-2 text-xs font-extrabold tracking-wider text-sub uppercase">
@@ -5436,7 +5436,7 @@ export default function SalesDealDrawer({
           )}
 
           {activeTab === "legal" && (
-            <div className="space-y-4">
+            <div key="deal-tab-legal" data-tab-panel className="space-y-4 animate-tab-in">
               <UnifiedDocumentCard
                 target="nda"
                 team="legal"
@@ -5653,7 +5653,7 @@ export default function SalesDealDrawer({
           )}
 
           {activeTab === "invoice" && (
-            <div className="space-y-4">
+            <div key="deal-tab-invoice" data-tab-panel className="space-y-4 animate-tab-in">
               <UnifiedDocumentCard
                 target="invoice"
                 team="finance"
@@ -5891,7 +5891,7 @@ export default function SalesDealDrawer({
           )}
 
           {activeTab === "siklus" && (
-            <div className="space-y-4">
+            <div key="deal-tab-siklus" data-tab-panel className="space-y-4 animate-tab-in">
               <div className="rounded-2xl border border-border bg-surface2/30 p-4 space-y-3.5">
                 <h3 className="text-sm font-extrabold text-ink">
                   {tr("sales_drawer_cycle_heading", "Jadwal Check-In, Upsell & Masa Aktif Kontrak")}

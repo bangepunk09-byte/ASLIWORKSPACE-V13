@@ -1847,7 +1847,11 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           <GhostButton type="button" onClick={() => setSelected([])} className="ml-auto h-9 w-9 rounded-full p-0 text-sub hover:text-ink" aria-label="Hapus pilihan"><X size={15} /></GhostButton>
         </div>
       )}
-        <div className="min-h-[350px]">
+        <div
+          key={view === "archive" || saved === "archived" ? "archive" : view}
+          data-tab-panel
+          className="min-h-[350px] animate-tab-in"
+        >
           {(view === "archive" || saved === "archived") ? <ArchiveView tasks={visibleTasks} onOpen={open} reload={load} projects={projects} />
           : view === "board" ? (
             <Board

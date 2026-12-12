@@ -245,11 +245,85 @@ html[data-shape="sharp"] .rounded-md {
 .btn-ghost:hover { background: var(--c-surface2); }
 .btn-ghost:active { transform: scale(.98); transition-duration: 100ms; }
 
-/* 1. MAIN NAVIGATION & WORKSPACE PAGES — INSTANT (0ms DELAY) */
+/* 1. MAIN NAVIGATION & WORKSPACE PAGES — SMOOTH GPU CROSSFADE (sticky/fixed safe: ends at transform: none) */
+@keyframes route-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fade-in-soft {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes route-bar-indeterminate {
+  0% {
+    transform: translate3d(-100%, 0, 0);
+  }
+  100% {
+    transform: translate3d(320%, 0, 0);
+  }
+}
+
+@keyframes nav-indicator-scale-y {
+  0% {
+    opacity: 0.4;
+    transform: scaleY(0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes nav-indicator-scale-x {
+  0% {
+    opacity: 0.4;
+    transform: scaleX(0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+.animate-route-enter,
 .animate-page-enter,
-.animate-crossfade,
+.animate-crossfade {
+  animation: route-enter 185ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
 .animate-rise {
-  animation: none !important;
+  animation: route-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-fadeIn {
+  animation: fade-in-soft 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.animate-route-bar {
+  animation: route-bar-indeterminate 950ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  will-change: transform;
+}
+
+.nav-indicator-y {
+  transform-origin: center center;
+  animation: nav-indicator-scale-y 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.nav-indicator-x {
+  transform-origin: center center;
+  animation: nav-indicator-scale-x 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* 1b. DASHBOARD FIRST-OPEN & DATA-READY SMOOTH FADE-IN (Umum & Sales Pipeline) */
@@ -447,10 +521,12 @@ html[data-shape="sharp"] .rounded-md {
 
 @keyframes owner-tab-fade {
   0% {
-    opacity: 0.92;
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
   }
   100% {
     opacity: 1;
+    transform: none;
   }
 }
 
@@ -489,7 +565,7 @@ html[data-shape="sharp"] .rounded-md {
 .animate-owner-stagger > *:nth-child(n+6) { animation-delay: 140ms; }
 
 .animate-owner-tab {
-  animation: owner-tab-fade 120ms cubic-bezier(0.2, 0, 0, 1) both;
+  animation: owner-tab-fade 165ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .owner-scroll-stable {
@@ -544,9 +620,9 @@ html[data-shape="sharp"] .rounded-md {
 }
 
 
-/* 2. SUBPAGE NAVIGATION — INSTANT (0ms DELAY) */
+/* 2. SUBPAGE NAVIGATION — SMOOTH SUB-VIEW ENTER */
 .animate-subpage-enter {
-  animation: none !important;
+  animation: route-enter 175ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* 3. TASK DETAIL & SHEET DRAWER — SMOOTH GPU SLIDE-IN (cubic-bezier(0.16, 1, 0.3, 1)) */
@@ -628,12 +704,78 @@ html[data-shape="sharp"] .rounded-md {
   -webkit-backface-visibility: hidden;
 }
 
+@keyframes sheet-slide-in-bottom {
+  0% {
+    transform: translate3d(0, 100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheet-slide-out-bottom {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, 100%, 0);
+  }
+}
+
+@keyframes sheet-slide-in-top {
+  0% {
+    transform: translate3d(0, -100%, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes sheet-slide-out-top {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(0, -100%, 0);
+  }
+}
+
 .sheet-content-left-smooth[data-state="open"] {
   animation: sheet-slide-in-left 230ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
 }
 
 .sheet-content-left-smooth[data-state="closed"] {
   animation: sheet-slide-out-left 180ms cubic-bezier(0.4, 0, 1, 1) both !important;
+}
+
+.sheet-content-bottom-smooth {
+  will-change: transform;
+  contain: layout style paint;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.sheet-content-bottom-smooth[data-state="open"] {
+  animation: sheet-slide-in-bottom 240ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+}
+
+.sheet-content-bottom-smooth[data-state="closed"] {
+  animation: sheet-slide-out-bottom 185ms cubic-bezier(0.4, 0, 1, 1) both !important;
+}
+
+.sheet-content-top-smooth {
+  will-change: transform;
+  contain: layout style paint;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.sheet-content-top-smooth[data-state="open"] {
+  animation: sheet-slide-in-top 230ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+}
+
+.sheet-content-top-smooth[data-state="closed"] {
+  animation: sheet-slide-out-top 180ms cubic-bezier(0.4, 0, 1, 1) both !important;
 }
 
 .animate-task-reveal {
@@ -824,36 +966,50 @@ html[data-shape="sharp"] .rounded-md {
   backface-visibility: hidden;
 }
 
-/* 6. CALENDAR & VIEW SWITCHING — INSTANT (0ms DELAY) */
-.animate-view-crossfade,
+/* 6. CALENDAR, TAB & SUB-VIEW SWITCHING — CRISP 165ms GPU FADE + LIFT */
+@keyframes tab-panel-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
 .animate-tab-in,
+.animate-view-crossfade {
+  animation: tab-panel-enter 165ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
 .animate-card-fade {
-  animation: none !important;
+  animation: fade-in-soft 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 @keyframes main-crossfade {
-  0% { opacity: 1; }
+  0% { opacity: 0; }
   100% { opacity: 1; }
 }
 
 @keyframes subpage-reveal {
-  0% { opacity: 1; }
-  100% { opacity: 1; }
+  0% { opacity: 0; transform: translate3d(0, 5px, 0); }
+  100% { opacity: 1; transform: none; }
 }
 
 @keyframes task-reveal {
   0% { opacity: 0; transform: translateY(4px); }
-  100% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 1; transform: none; }
 }
 
 @keyframes card-fade-in {
-  0% { opacity: 1; }
+  0% { opacity: 0; }
   100% { opacity: 1; }
 }
 
 @keyframes view-crossfade {
-  0% { opacity: 1; }
-  100% { opacity: 1; }
+  0% { opacity: 0; transform: translate3d(0, 4px, 0); }
+  100% { opacity: 1; transform: none; }
 }
 
 @keyframes accordion-down {
@@ -1236,7 +1392,8 @@ html, body, *, *::before, *::after {
 
 .asli-scroll-reveal.asli-scroll-reveal-in {
   opacity: 1;
-  transform: translate3d(0, 0, 0);
+  transform: none;
+  will-change: auto;
 }
 
 .asli-back-to-top {
@@ -1265,7 +1422,19 @@ html, body, *, *::before, *::after {
   .jumbo-emoji-pop,
   .jumbo-emoji-heartbeat,
   .jumbo-emoji-wobble,
-  .jumbo-emoji-bounce {
+  .jumbo-emoji-bounce,
+  .animate-route-enter,
+  .animate-page-enter,
+  .animate-crossfade,
+  .animate-rise,
+  .animate-subpage-enter,
+  .animate-tab-in,
+  .animate-view-crossfade,
+  .animate-card-fade,
+  .animate-fadeIn,
+  .animate-route-bar,
+  .nav-indicator-y,
+  .nav-indicator-x {
     animation: none !important;
   }
 }

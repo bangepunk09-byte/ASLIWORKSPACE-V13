@@ -549,7 +549,7 @@ export default function SalesPipeline() {
       setOverview((prev) => (prev === cached ? prev : cached));
       setLoading(false);
       setIsSwitchingPipeline(false);
-    } else {
+    } else if (!isPipelineSwitch) {
       setOverview(null);
     }
     loadOverview({
@@ -1575,22 +1575,27 @@ export default function SalesPipeline() {
   return (
     <>
       {isB2cView ? (
-        <BookingHub
-          embeddedPipeline={activePipelineMeta}
-          pipelines={effectivePipelines}
-          activePipelineId={activePipelineId}
-          onSelectPipeline={handleSelectActivePipeline}
-          canManagePipelines={canManagePipelines}
-          onOpenPipelineManager={() => setPipelineManagerOpen(true)}
-          isSwitchingPipeline={isSwitchingPipeline}
-          wideLayout={wideLayout}
-          onToggleWideLayout={toggleWideLayout}
-        />
+        <div key={`b2c-${activePipelineId}`} className="animate-route-enter">
+          <BookingHub
+            embeddedPipeline={activePipelineMeta}
+            pipelines={effectivePipelines}
+            activePipelineId={activePipelineId}
+            onSelectPipeline={handleSelectActivePipeline}
+            canManagePipelines={canManagePipelines}
+            onOpenPipelineManager={() => setPipelineManagerOpen(true)}
+            isSwitchingPipeline={isSwitchingPipeline}
+            wideLayout={wideLayout}
+            onToggleWideLayout={toggleWideLayout}
+          />
+        </div>
       ) : (
       <div
+        key="b2b-pipeline-shell"
         ref={containerRef}
         data-wide={wideLayout ? "true" : "false"}
-        className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5"
+        className={`expandable-page-container animate-route-enter mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 transition-opacity duration-150 ${
+          isSwitchingPipeline ? "opacity-70" : "opacity-100"
+        }`}
         data-testid="sales-pipeline-page"
       >
       <PageHeader
@@ -2177,7 +2182,7 @@ export default function SalesPipeline() {
 
       {/* TAB 1: PIPELINE DEAL */}
       {activeTab === "pipeline" && (
-        <div className="space-y-3.5">
+        <div key="tab-pipeline" data-tab-panel className="space-y-3.5 animate-tab-in">
           {/* Quick View Presets + Uniform AppSelect Dropdown Filter Bar */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
@@ -2312,7 +2317,7 @@ export default function SalesPipeline() {
 
           {/* VIEW 1A: COMPACT TABLE — ADJUSTABLE COLUMNS, ZERO TRUNCATION & PAGINATED FOR HIGH VOLUME */}
           {viewMode === "table" ? (
-            <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+            <div key="view-table" className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-tab-in">
               <div className="overflow-x-auto">
                 <table
                   ref={pipelineTableRef}
@@ -2479,7 +2484,7 @@ export default function SalesPipeline() {
             </div>
           ) : (
             /* VIEW 1B: PAPAN 10 TAHAP — IDENTICAL UI STYLE TO TASK MANAGEMENT (Board.jsx) */
-            <div className="space-y-3">
+            <div key="view-kanban" className="space-y-3 animate-tab-in">
               {/* Stage Quick-Jump Pill Strip matching Board.jsx */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {localizedStages.map((st) => {
@@ -2635,7 +2640,7 @@ export default function SalesPipeline() {
 
       {/* TAB 2: ANTREAN LEGAL (NDA & PKS) DAN TAGIHAN INVOICE (FINANCE) */}
       {activeTab === "legal_invoice" && (
-        <div className="space-y-6">
+        <div key="tab-legal-invoice" data-tab-panel className="space-y-6 animate-tab-in">
           {/* Tracker Legal Section */}
           <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface2/40 px-5 py-3.5">
@@ -2756,7 +2761,7 @@ export default function SalesPipeline() {
 
       {/* TAB 3: SIKLUS KLIEN AKTIF & SAPA ULANG 90H */}
       {activeTab === "siklus_klien" && (
-        <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+        <div key="tab-siklus-klien" data-tab-panel className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-tab-in">
           <div className="border-b border-border bg-surface2/40 px-5 py-3.5">
             <h2 className="text-sm font-extrabold text-ink">
               {t(

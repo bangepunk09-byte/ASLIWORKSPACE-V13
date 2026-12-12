@@ -1291,6 +1291,7 @@ export default function Org() {
         )}
       </div>
 
+      <div key={view} data-tab-panel className="animate-tab-in">
       {view === "chart" && (
         <>
           {roots.length === 0 && (
@@ -1496,6 +1497,7 @@ export default function Org() {
       )}
 
       {view === "employee" && <EmployeesPanel embedded />}
+      </div>
 
       <UnitDialog
         state={dlg}

@@ -26,6 +26,7 @@ import { toast } from "sonner";
 import { api, errMsg, fileUrl, uploadFile } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { playSound } from "../../lib/sound";
+import { fetchClientFallbackMedia } from "../../lib/mediaPickerFallback";
 
 // Rich categorized emoji catalog with Indonesian + English search keywords
 const EMOJI_CATEGORIES = [
@@ -980,9 +981,10 @@ export default function UnifiedMediaPicker({
 
     const endpoint = mode === "gif" ? "/media-picker/gifs" : "/media-picker/stickers";
     const activeCat = mode === "gif" ? gifCat : stickerCat;
+    const reqLimit = mode === "gif" ? 15 : 20;
     const cacheKey = `${endpoint}|${activeCat}|${debouncedSearch.toLowerCase()}|p1`;
     const cached = ONLINE_MEDIA_MEM_CACHE.get(cacheKey);
-    if (cached) {
+    if (cached && cached.length > 0) {
       setOnlineItems(cached);
       setLoadingOnline(false);
       setPage(1);
@@ -993,29 +995,51 @@ export default function UnifiedMediaPicker({
     setLoadingOnline(true);
     setPage(1);
 
-    api
-      .get(endpoint, {
-        params: {
-          q: debouncedSearch || undefined,
-          category: activeCat,
-          page: 1,
-          limit: mode === "gif" ? 15 : 20,
-        },
-        noCache: true,
-      })
-      .then((r) => {
-        if (fetchSeqRef.current !== seq) return;
-        const items = Array.isArray(r.data?.items) ? r.data.items : [];
+    (async () => {
+      let items = [];
+      try {
+        const r = await api.get(endpoint, {
+          params: {
+            q: debouncedSearch || undefined,
+            category: activeCat,
+            page: 1,
+            limit: reqLimit,
+          },
+          noCache: true,
+        });
+        items = Array.isArray(r.data?.items) ? r.data.items : [];
+      } catch {
+        items = [];
+      }
+
+      // Deployed resilience: if server proxy failed or cloud IP was blocked/empty,
+      // seamlessly fall back to browser-direct 7TV + built-in Google Noto Animated catalog
+      const hasExternalGif = mode === "gif" && items.some((x) => x?.source !== "noto");
+      if (items.length < 4 || (mode === "gif" && !hasExternalGif)) {
+        try {
+          const fallbackItems = await fetchClientFallbackMedia({
+            q: debouncedSearch,
+            category: activeCat,
+            kind: mode === "gif" ? "gif" : "sticker",
+            page: 1,
+            limit: reqLimit,
+          });
+          if (fallbackItems.length > 0) {
+            const seen = new Set(items.map((x) => x.image_url || x.id));
+            items = [...items, ...fallbackItems.filter((x) => !seen.has(x.image_url || x.id))].slice(0, reqLimit);
+          }
+        } catch {
+          // keep whatever we already have
+        }
+      }
+
+      if (fetchSeqRef.current !== seq) return;
+      if (items.length > 0) {
         ONLINE_MEDIA_MEM_CACHE.set(cacheKey, items);
-        setOnlineItems(items);
-      })
-      .catch(() => {
-        if (fetchSeqRef.current !== seq) return;
-        setOnlineItems([]);
-      })
-      .finally(() => {
-        if (fetchSeqRef.current === seq) setLoadingOnline(false);
-      });
+      }
+      setOnlineItems(items);
+      setLoadingOnline(false);
+    })();
   }, [mode, stickerCat, gifCat, debouncedSearch]);
 
   const handleLoadMore = async () => {
@@ -1023,18 +1047,33 @@ export default function UnifiedMediaPicker({
     const nextPage = page + 1;
     const endpoint = mode === "gif" ? "/media-picker/gifs" : "/media-picker/stickers";
     const activeCat = mode === "gif" ? gifCat : stickerCat;
+    const reqLimit = mode === "gif" ? 15 : 20;
     setLoadingMore(true);
     try {
-      const r = await api.get(endpoint, {
-        params: {
-          q: debouncedSearch || undefined,
+      let more = [];
+      try {
+        const r = await api.get(endpoint, {
+          params: {
+            q: debouncedSearch || undefined,
+            category: activeCat,
+            page: nextPage,
+            limit: reqLimit,
+          },
+          noCache: true,
+        });
+        more = Array.isArray(r.data?.items) ? r.data.items : [];
+      } catch {
+        more = [];
+      }
+      if (more.length === 0) {
+        more = await fetchClientFallbackMedia({
+          q: debouncedSearch,
           category: activeCat,
+          kind: mode === "gif" ? "gif" : "sticker",
           page: nextPage,
-          limit: mode === "gif" ? 15 : 20,
-        },
-        noCache: true,
-      });
-      const more = Array.isArray(r.data?.items) ? r.data.items : [];
+          limit: reqLimit,
+        });
+      }
       if (more.length > 0) {
         setOnlineItems((prev) => {
           const seen = new Set(prev.map((x) => x.image_url || x.id));

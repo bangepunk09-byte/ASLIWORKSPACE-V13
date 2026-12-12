@@ -182,15 +182,63 @@ function setCached(key: string, items: MediaPickerItem[], ttlMs = 5 * 60 * 1000)
   queryCache.set(key, { expiresAt: Date.now() + ttlMs, items });
 }
 
+const BUILTIN_NOTO_FALLBACK: NotoEntry[] = [
+  { codepoint: "1f44b", name: "wave hello", tags: ["wave", "hello", "hi", "halo"], categories: ["greetings"], popularity: 100 },
+  { codepoint: "1fae1", name: "salute", tags: ["salute", "siap", "ok"], categories: ["greetings", "work"], popularity: 98 },
+  { codepoint: "1f602", name: "joy laugh", tags: ["joy", "laugh", "lol", "funny", "happy"], categories: ["happy", "trending"], popularity: 99 },
+  { codepoint: "1f923", name: "rofl laugh", tags: ["rofl", "laugh", "funny"], categories: ["happy", "trending"], popularity: 97 },
+  { codepoint: "2764", name: "red heart", tags: ["heart", "love", "cinta"], categories: ["love", "trending"], popularity: 99 },
+  { codepoint: "2764_200d_1f525", name: "heart on fire", tags: ["heart", "love", "fire"], categories: ["love", "trending"], popularity: 95 },
+  { codepoint: "1f525", name: "fire lit", tags: ["fire", "semangat", "hot"], categories: ["trending", "work"], popularity: 98 },
+  { codepoint: "1f44d", name: "thumbs up", tags: ["thumbs", "ok", "yes", "work"], categories: ["work", "trending", "greetings"], popularity: 98 },
+  { codepoint: "1f389", name: "party tada", tags: ["party", "tada", "confetti", "congrats", "birthday"], categories: ["party", "trending"], popularity: 97 },
+  { codepoint: "1f973", name: "partying face", tags: ["party", "birthday", "happy", "congrats"], categories: ["party", "happy"], popularity: 96 },
+  { codepoint: "1f60d", name: "heart eyes", tags: ["heart_eyes", "love", "smile_hearts"], categories: ["love", "happy"], popularity: 96 },
+  { codepoint: "1f970", name: "smiling hearts", tags: ["love", "smile_hearts", "blush"], categories: ["love", "happy"], popularity: 94 },
+  { codepoint: "1f618", name: "kiss love", tags: ["kiss", "love", "heart"], categories: ["love"], popularity: 92 },
+  { codepoint: "1f917", name: "hug warm", tags: ["hug", "love", "hello"], categories: ["love", "greetings"], popularity: 93 },
+  { codepoint: "1f64f", name: "pray thanks", tags: ["pray", "thanks", "hello", "bow"], categories: ["greetings", "work"], popularity: 96 },
+  { codepoint: "1f44f", name: "clap bravo", tags: ["clap", "party", "happy"], categories: ["party", "happy"], popularity: 94 },
+  { codepoint: "1f60e", name: "cool sunglasses", tags: ["cool", "sunglasses", "happy"], categories: ["happy", "work"], popularity: 93 },
+  { codepoint: "1f600", name: "grinning smile", tags: ["smile", "grin", "hello", "happy"], categories: ["greetings", "happy"], popularity: 95 },
+  { codepoint: "1f60a", name: "blush smile", tags: ["smile", "blush", "happy", "hello"], categories: ["greetings", "happy", "love"], popularity: 95 },
+  { codepoint: "1f609", name: "wink", tags: ["wink", "hello", "happy"], categories: ["greetings", "happy"], popularity: 91 },
+  { codepoint: "1f62d", name: "sob cry", tags: ["sob", "cry", "sad"], categories: ["sad", "trending"], popularity: 96 },
+  { codepoint: "1f622", name: "cry tear", tags: ["cry", "tear", "sad"], categories: ["sad"], popularity: 92 },
+  { codepoint: "1f97a", name: "pleading", tags: ["pleading", "sad", "sorry"], categories: ["sad"], popularity: 93 },
+  { codepoint: "1f614", name: "pensive sad", tags: ["pensive", "sad"], categories: ["sad"], popularity: 90 },
+  { codepoint: "1f494", name: "broken heart", tags: ["broken_heart", "sad"], categories: ["sad"], popularity: 91 },
+  { codepoint: "1f621", name: "rage angry", tags: ["rage", "angry"], categories: ["angry"], popularity: 94 },
+  { codepoint: "1f620", name: "angry face", tags: ["angry", "mad"], categories: ["angry"], popularity: 92 },
+  { codepoint: "1f92c", name: "cursing rage", tags: ["cursing", "angry", "rage"], categories: ["angry"], popularity: 91 },
+  { codepoint: "1f624", name: "triumph steam", tags: ["triumph", "steam", "angry"], categories: ["angry"], popularity: 90 },
+  { codepoint: "1f92f", name: "exploding head", tags: ["exploding", "shock", "angry"], categories: ["angry", "trending"], popularity: 93 },
+  { codepoint: "1f480", name: "skull", tags: ["skull", "angry", "laugh"], categories: ["angry"], popularity: 92 },
+  { codepoint: "1f382", name: "birthday cake", tags: ["cake", "birthday", "party"], categories: ["party"], popularity: 92 },
+  { codepoint: "1f388", name: "balloon", tags: ["balloon", "party", "birthday"], categories: ["party"], popularity: 90 },
+  { codepoint: "1f3c6", name: "trophy", tags: ["trophy", "party", "work"], categories: ["party", "work"], popularity: 91 },
+  { codepoint: "2728", name: "sparkles", tags: ["sparkles", "party", "love"], categories: ["party", "trending"], popularity: 95 },
+  { codepoint: "2615", name: "coffee", tags: ["coffee", "work", "morning"], categories: ["work", "greetings"], popularity: 94 },
+  { codepoint: "1f4bb", name: "laptop work", tags: ["laptop", "work"], categories: ["work"], popularity: 91 },
+  { codepoint: "1f680", name: "rocket", tags: ["rocket", "work", "trending"], categories: ["work", "trending"], popularity: 95 },
+  { codepoint: "1f4af", name: "100 points", tags: ["100", "work", "trending"], categories: ["work", "trending"], popularity: 94 },
+  { codepoint: "1f4aa", name: "muscle strong", tags: ["muscle", "work", "fire"], categories: ["work"], popularity: 92 },
+  { codepoint: "1f4a1", name: "light bulb idea", tags: ["bulb", "idea", "work"], categories: ["work"], popularity: 90 },
+  { codepoint: "1f4b8", name: "money wings", tags: ["money", "work"], categories: ["work"], popularity: 90 },
+  { codepoint: "1f91d", name: "handshake deal", tags: ["handshake", "hello", "work"], categories: ["greetings", "work"], popularity: 91 },
+  { codepoint: "1f979", name: "holding back tears", tags: ["tear", "love", "sad"], categories: ["love", "sad"], popularity: 94 },
+];
+
 async function fetchNotoCatalog(): Promise<NotoEntry[]> {
   if (notoCache.items.length > 0 && Date.now() - notoCache.fetchedAt < 30 * 60 * 1000) {
     return notoCache.items;
   }
   try {
     const res = await fetch("https://googlefonts.github.io/noto-emoji-animation/data/api.json", {
-      signal: AbortSignal.timeout(4500),
+      headers: { Accept: "application/json" },
+      signal: AbortSignal.timeout(7000),
     });
-    if (!res.ok) return notoCache.items;
+    if (!res.ok) return notoCache.items.length > 0 ? notoCache.items : BUILTIN_NOTO_FALLBACK;
     const json: any = await res.json();
     const icons = Array.isArray(json?.icons) ? json.icons : [];
     const parsed: NotoEntry[] = icons
@@ -210,10 +258,11 @@ async function fetchNotoCatalog(): Promise<NotoEntry[]> {
       .sort((a: NotoEntry, b: NotoEntry) => b.popularity - a.popularity);
     if (parsed.length > 0) {
       notoCache = { fetchedAt: Date.now(), items: parsed };
+      return parsed;
     }
-    return parsed;
+    return notoCache.items.length > 0 ? notoCache.items : BUILTIN_NOTO_FALLBACK;
   } catch {
-    return notoCache.items;
+    return notoCache.items.length > 0 ? notoCache.items : BUILTIN_NOTO_FALLBACK;
   }
 }
 
@@ -276,7 +325,11 @@ async function fetchSevenTvItems(opts: {
   try {
     const res = await fetch("https://7tv.io/v3/gql", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "User-Agent": "aslispace-sticker-proxy/1.0" },
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "User-Agent": "aslispace-sticker-proxy/1.0",
+      },
       body: JSON.stringify({
         query: `query($q:String!,$p:Int,$l:Int,$f:EmoteSearchFilter){emotes(query:$q,page:$p,limit:$l,sort:{value:"popularity",order:DESCENDING},filter:$f){items{id name animated host{url files{name format width height}}}}}`,
         variables: {
@@ -286,7 +339,7 @@ async function fetchSevenTvItems(opts: {
           f: { animated: true },
         },
       }),
-      signal: AbortSignal.timeout(4500),
+      signal: AbortSignal.timeout(7000),
     });
     if (!res.ok) return [];
     const json: any = await res.json();
@@ -526,7 +579,10 @@ export function registerMediaPickerRoutes(
     }
 
     const finalItems = combined.slice(0, limit);
-    setCached(cacheKey, finalItems, q ? 3 * 60 * 1000 : 10 * 60 * 1000);
+    // Never cache empty results so transient cold-start/WAF hiccups self-heal immediately
+    if (finalItems.length > 0) {
+      setCached(cacheKey, finalItems, q ? 3 * 60 * 1000 : 10 * 60 * 1000);
+    }
 
     return res.json({
       items: finalItems,

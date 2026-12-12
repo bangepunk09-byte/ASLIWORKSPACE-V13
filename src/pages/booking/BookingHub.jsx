@@ -1616,7 +1616,7 @@ export default function BookingHub({
 
       {/* TAB 1: PIPELINE BOOKING (Quick Filter Chips + SearchBar + AppSelect Filter Bar + Table/Card View) */}
       {activeTab === "pipeline" && (
-        <div className="space-y-3.5">
+        <div key="bk-tab-pipeline" data-tab-panel className="space-y-3.5 animate-tab-in">
           {/* Quick View Presets + Uniform AppSelect Filter Bar */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
@@ -1723,7 +1723,7 @@ export default function BookingHub({
 
           {/* DEFAULT VIEW: COMPACT CLIENT LIST TABLE (Mirroring SalesPipelineTableRow) */}
           {pipelineLayout === "table" ? (
-            <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+            <div key="bk-layout-table" className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-tab-in">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[920px] table-fixed text-left text-xs">
                   <thead>
@@ -1786,7 +1786,7 @@ export default function BookingHub({
             </div>
           ) : (
             /* MODE CARD (Kanban Board Matching SalesKanbanCard & Board.jsx) */
-            <div className="space-y-3">
+            <div key="bk-layout-card" className="space-y-3 animate-tab-in">
               {/* Stage Quick-Jump Pill Strip */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {BOOKING_STAGES.map((st) => {
@@ -1942,73 +1942,79 @@ export default function BookingHub({
 
       {/* TAB 2: ROOM SCHEDULE CALENDAR */}
       {activeTab === "calendar" && (
-        <BookingCalendarView
-          outlet={activeOutlet}
-          bookings={data.bookings || []}
-          onSelectBooking={openBookingDrawer}
-          onCreateFromSlot={(slot) => {
-            setCreatePreset({ ...slot, fromCalendar: true });
-            setCreateOpen(true);
-          }}
-        />
+        <div key="bk-tab-calendar" data-tab-panel className="animate-tab-in">
+          <BookingCalendarView
+            outlet={activeOutlet}
+            bookings={data.bookings || []}
+            onSelectBooking={openBookingDrawer}
+            onCreateFromSlot={(slot) => {
+              setCreatePreset({ ...slot, fromCalendar: true });
+              setCreateOpen(true);
+            }}
+          />
+        </div>
       )}
 
       {/* TAB 3: INVOICE STUDIO & PDF EXPORT */}
       {activeTab === "invoices" && (
-        <BookingInvoiceStudio
-          outlet={activeOutlet}
-          outlets={data.outlets || []}
-          bookings={data.bookings || []}
-          invoices={data.invoices || []}
-          roomSlug={effectiveRoomSlug}
-          currentUserName={me?.name || ""}
-          initialIntent={invoiceIntent}
-          onClearIntent={() => setInvoiceIntent(null)}
-          onSaved={(savedInv, updatedBooking) => {
-            updateBookingData((prev) => {
-              const exists = (prev.invoices || []).some((i) => i.id === savedInv.id);
-              const nextInvoices = exists
-                ? prev.invoices.map((i) => (i.id === savedInv.id ? savedInv : i))
-                : [savedInv, ...(prev.invoices || [])];
-              const nextBookings = updatedBooking
-                ? (prev.bookings || []).map((b) => (b.id === updatedBooking.id ? updatedBooking : b))
-                : prev.bookings;
-              return {
+        <div key="bk-tab-invoices" data-tab-panel className="animate-tab-in">
+          <BookingInvoiceStudio
+            outlet={activeOutlet}
+            outlets={data.outlets || []}
+            bookings={data.bookings || []}
+            invoices={data.invoices || []}
+            roomSlug={effectiveRoomSlug}
+            currentUserName={me?.name || ""}
+            initialIntent={invoiceIntent}
+            onClearIntent={() => setInvoiceIntent(null)}
+            onSaved={(savedInv, updatedBooking) => {
+              updateBookingData((prev) => {
+                const exists = (prev.invoices || []).some((i) => i.id === savedInv.id);
+                const nextInvoices = exists
+                  ? prev.invoices.map((i) => (i.id === savedInv.id ? savedInv : i))
+                  : [savedInv, ...(prev.invoices || [])];
+                const nextBookings = updatedBooking
+                  ? (prev.bookings || []).map((b) => (b.id === updatedBooking.id ? updatedBooking : b))
+                  : prev.bookings;
+                return {
+                  ...prev,
+                  invoices: nextInvoices,
+                  bookings: nextBookings,
+                };
+              });
+            }}
+            onDeleted={(invId) => {
+              updateBookingData((prev) => ({
                 ...prev,
-                invoices: nextInvoices,
-                bookings: nextBookings,
-              };
-            });
-          }}
-          onDeleted={(invId) => {
-            updateBookingData((prev) => ({
-              ...prev,
-              invoices: (prev.invoices || []).filter((i) => i.id !== invId),
-            }));
-          }}
-        />
+                invoices: (prev.invoices || []).filter((i) => i.id !== invId),
+              }));
+            }}
+          />
+        </div>
       )}
 
       {/* TAB 4: OUTLETS, ROOMS & PUBLIC FORM EDITOR */}
       {activeTab === "settings" && (
-        <BookingOutletSettings
-          outlet={activeOutlet}
-          teamMembers={data.team_members || []}
-          roomSlug={effectiveRoomSlug}
-          onOutletSaved={(updatedOut) => {
-            updateBookingData((prev) => ({
-              ...prev,
-              outlets: (prev.outlets || []).map((o) => (o.id === updatedOut.id ? updatedOut : o)),
-            }));
-          }}
-          onOutletCreated={(createdOut) => {
-            updateBookingData((prev) => ({
-              ...prev,
-              outlets: [...(prev.outlets || []), createdOut],
-            }));
-            setSelectedOutletId(createdOut.id);
-          }}
-        />
+        <div key="bk-tab-settings" data-tab-panel className="animate-tab-in">
+          <BookingOutletSettings
+            outlet={activeOutlet}
+            teamMembers={data.team_members || []}
+            roomSlug={effectiveRoomSlug}
+            onOutletSaved={(updatedOut) => {
+              updateBookingData((prev) => ({
+                ...prev,
+                outlets: (prev.outlets || []).map((o) => (o.id === updatedOut.id ? updatedOut : o)),
+              }));
+            }}
+            onOutletCreated={(createdOut) => {
+              updateBookingData((prev) => ({
+                ...prev,
+                outlets: [...(prev.outlets || []), createdOut],
+              }));
+              setSelectedOutletId(createdOut.id);
+            }}
+          />
+        </div>
       )}
 
       {/* Create Booking Modal */}

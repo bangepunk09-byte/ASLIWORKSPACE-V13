@@ -836,7 +836,7 @@ export default function Settings() {
             </button>
           ))}
         </nav>
-        <div className="min-w-0 flex-1">
+        <div key={tab} data-tab-panel className="min-w-0 flex-1 animate-tab-in">
           {tab === "billing" && isSuperAdmin && <BillingPanel />}
           {tab === "profile" && <UserProfileSettings />}
           {tab === "appearance" && <Appearance />}
