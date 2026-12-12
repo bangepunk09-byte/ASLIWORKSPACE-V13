@@ -1,8 +1,7 @@
-import beezyCoverImg from "../../assets/images/beezy_cover_banner_1797051972824.jpg";
-import beezyVipImg from "../../assets/images/beezy_vip_room_1797051973854.jpg";
-import beezyRegularImg from "../../assets/images/beezy_regular_room_1797051975305.jpg";
-import beezySmokingImg from "../../assets/images/beezy_smoking_room_1797051974092.jpg";
-import { fileUrl } from "../../lib/api";
+const beezyCoverImg = "";
+const beezyVipImg = "";
+const beezyRegularImg = "";
+const beezySmokingImg = "";
 
 export const PRESET_BOOKING_IMAGES = {
   "preset:beezy_cover": beezyCoverImg,
