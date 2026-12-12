@@ -3,7 +3,7 @@ import { getKnownAccountsFromVault, upsertAccountInVault } from "./mirrorLite";
 import { getActiveRoomSlug, setActiveRoomSlug, roomStorageKey } from "./roomContext";
 
 export const BASE = "";
-export const api = axios.create({ baseURL: `/api`, withCredentials: true });
+export const api = axios.create({ baseURL: `/api`, withCredentials: true, timeout: 20000 });
 
 let activeTabUserId = null;
 let activeAuthToken = null;
@@ -60,6 +60,7 @@ const CACHEABLE_GET_PREFIXES = [
   "/sales/deals",
   "/sales/reminder-settings",
   "/marketing/overview",
+  "/bookings/overview",
   "/employee-archives",
 ];
 const GET_CACHE_TTL_MS = 45000;
@@ -147,6 +148,10 @@ function invalidateAffectedGetCache(reqUrl = "") {
     invalidateApiGetCache("/sales");
     invalidateApiGetCache("/tasks");
     invalidateApiGetCache("/conversations");
+    return;
+  }
+  if (clean.startsWith("/bookings")) {
+    invalidateApiGetCache("/bookings");
     return;
   }
   if (clean.startsWith("/hr")) {
@@ -381,6 +386,18 @@ api.interceptors.request.use((config) => {
 
   // Only pass known_accounts to password-reset endpoints when needed; NEVER attach to login/google lookup
   const reqUrl = String(config.url || "");
+  const isHeavyRequest =
+    config.data instanceof FormData ||
+    reqUrl.includes("/upload") ||
+    reqUrl.includes("/backup") ||
+    reqUrl.includes("/import") ||
+    reqUrl.includes("/workspace/persistent-snapshot") ||
+    reqUrl.includes("/workspace/auto-hydrate") ||
+    reqUrl.includes("/marketing/sync") ||
+    reqUrl.includes("/marketing/followers");
+  if (isHeavyRequest) {
+    config.timeout = Math.max(Number(config.timeout || 0), 60000);
+  }
   if (
     config.method === "post" &&
     config.data &&
@@ -787,6 +804,9 @@ export function errMsg(e, fallback = "Something went wrong") {
   const d = e?.response?.data?.detail;
   if (typeof d === "string") return d;
   if (Array.isArray(d)) return d.map((x) => x.msg).join(", ");
+  if (e?.code === "ECONNABORTED" || /timeout/i.test(String(e?.message || ""))) {
+    return "Koneksi ke server lambat / timeout. Silakan coba lagi.";
+  }
   return e?.message || fallback;
 }
 

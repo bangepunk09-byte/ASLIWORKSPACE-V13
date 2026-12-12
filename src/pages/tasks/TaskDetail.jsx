@@ -503,7 +503,8 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
           !u.is_bot &&
           u.role !== "assistant" &&
           u.user_id !== "user_circle_assistant" &&
-          u.status !== "deleted"
+          u.status !== "deleted" &&
+          !u.is_deleted
       )
       .filter((u) => {
         if (!q) return true;
@@ -566,7 +567,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
     boardId: t?.board_id || "",
     projectId: t?.project_id || "",
     department: t?.department || "",
-    users: Object.values(userMap || {}),
+    users: Object.values(userMap || {}).filter((u) => u && u.status !== "deleted" && !u.is_deleted),
     tr
   });
   const members = assigneeScope.ids;
@@ -966,7 +967,7 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                         >
                           <option value="">{tr("task_requestor_add_opt", "+ Tambah Requestor")}</option>
                           {Object.values(userMap || {})
-                            .filter((u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant" && members.includes(u.user_id) && !reqIds.includes(u.user_id))
+                            .filter((u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant" && u.status !== "deleted" && !u.is_deleted && members.includes(u.user_id) && !reqIds.includes(u.user_id))
                             .map((u) => (
                               <option key={u.user_id} value={u.user_id}>{u.name}</option>
                             ))}

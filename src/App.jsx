@@ -1,89 +1,21 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
-import { Component, Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Component, Suspense, useEffect, useRef, useState } from "react";
 import { Toaster } from "./components/ui/sonner";
 import { AppProvider, useApp } from "./context/AppContext";
 import { routeLoaders } from "./lib/routePreload";
+import { lazyWithRetry, purgeStaleAppCaches } from "./lib/lazyWithRetry";
 import { isValidRoomSlug, OWNER_CONSOLE_PATH, roomStorageKey } from "./lib/roomContext";
 import { DOC_PREVIEW_EVENT } from "./lib/docPreview";
 import NotFoundPage from "./components/NotFoundPage";
-import GlobalImageCropper from "./components/GlobalImageCropper";
+import { ProgressLoader } from "./components/ProgressLoader";
 
-function Spinner({ label = "Memuat..." }) {
-  return (
-    <div className="flex min-h-[60vh] w-full flex-col items-center justify-center gap-3 p-6 text-sub">
-      <div className="h-7 w-7 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
-      {label ? <p className="text-xs font-semibold tracking-tight opacity-80">{label}</p> : null}
-    </div>
-  );
-}
+const GlobalImageCropper = lazyWithRetry(
+  () => import("./components/GlobalImageCropper"),
+  "image_cropper"
+);
 
-function isChunkLoadError(err) {
-  const msg = String(err?.message || err || "");
-  return (
-    err?.name === "ChunkLoadError" ||
-    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(msg)
-  );
-}
-
-function canTriggerChunkReload(key) {
-  if (typeof window === "undefined") return false;
-  const now = Date.now();
-  try {
-    const retryKey = `chunk_retry_${key}`;
-    if (sessionStorage.getItem(retryKey) === "1") return false;
-    const lastTs = Number(sessionStorage.getItem("circle_chunk_reload_ts") || "0");
-    if (now - lastTs < 30000) return false;
-    sessionStorage.setItem(retryKey, "1");
-    sessionStorage.setItem("circle_chunk_reload_ts", String(now));
-    return true;
-  } catch {
-    const marker = `__chunk_reload_${key}__`;
-    if (String(window.name || "").includes(marker)) return false;
-    try {
-      window.name = `${window.name || ""}${marker}`;
-    } catch {}
-    return true;
-  }
-}
-
-async function purgeStaleAppCaches() {
-  try {
-    if (typeof caches !== "undefined" && typeof caches.keys === "function") {
-      const keys = await caches.keys();
-      await Promise.all(
-        keys
-          .filter((k) => /html-nav-cache|workbox-precache|vite-immutable-chunks/i.test(k))
-          .map((k) => caches.delete(k).catch(() => false))
-      );
-    }
-  } catch {}
-}
-
-function lazyWithRetry(loader, key = "route") {
-  return lazy(async () => {
-    try {
-      const mod = await loader();
-      try { sessionStorage.removeItem(`chunk_retry_${key}`); } catch {}
-      return mod;
-    } catch (firstErr) {
-      if (isChunkLoadError(firstErr)) {
-        await new Promise((r) => setTimeout(r, 250));
-        try {
-          const retryMod = await loader();
-          try { sessionStorage.removeItem(`chunk_retry_${key}`); } catch {}
-          return retryMod;
-        } catch (secondErr) {
-          if (canTriggerChunkReload(key)) {
-            await purgeStaleAppCaches();
-            window.location.reload();
-            return new Promise(() => {});
-          }
-          throw secondErr;
-        }
-      }
-      throw firstErr;
-    }
-  });
+function Spinner({ label = "Memuat...", inheritBoot = false, fullScreen = false }) {
+  return <ProgressLoader label={label} inheritBoot={inheritBoot} fullScreen={fullScreen} />;
 }
 
 const Shell = lazyWithRetry(routeLoaders["__shell__"], "shell");
@@ -98,6 +30,15 @@ const HRHub = lazyWithRetry(routeLoaders["/hr"], "hr");
 const SalesPipeline = lazyWithRetry(routeLoaders["/sales"], "sales");
 const MarketingHub = lazyWithRetry(routeLoaders["/marketing"], "marketing");
 
+function BookingsLegacyRedirect() {
+  const loc = useLocation();
+  const nextParams = new URLSearchParams(loc.search || "");
+  if (!nextParams.get("pipeline")) {
+    nextParams.set("pipeline", "b2c_fnb");
+  }
+  return <Navigate to={`../sales?${nextParams.toString()}`} replace />;
+}
+
 const PlatformOwnerConsole = lazyWithRetry(routeLoaders[OWNER_CONSOLE_PATH], "platform_owner");
 const Groups = lazyWithRetry(routeLoaders["/groups"], "groups");
 const Directory = lazyWithRetry(routeLoaders["/directory"], "directory");
@@ -109,6 +50,7 @@ const RoomSetupWizard = lazyWithRetry(routeLoaders["/setup"], "room_setup");
 const Schedule = lazyWithRetry(routeLoaders["/schedule"], "schedule");
 const Marketplace = lazyWithRetry(routeLoaders["/marketplace"], "marketplace");
 const PublicOfferingPage = lazyWithRetry(() => import("./pages/hr/PublicOfferingPage"), "public_offering");
+const PublicBookingPage = lazyWithRetry(() => import("./pages/booking/PublicBookingPage"), "public_booking");
 const NotificationList = lazyWithRetry(
   () => import("./components/NotificationPanel").then((m) => ({ default: m.NotificationList })),
   "notifications"
@@ -127,9 +69,7 @@ function RouteFallback() {
       <div className="h-0.5 w-full overflow-hidden bg-brand/15">
         <div className="h-full w-1/3 animate-pulse bg-brand" />
       </div>
-      <div className="flex min-h-[48vh] items-center justify-center">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand/25 border-t-brand" />
-      </div>
+      <ProgressLoader label="Memuat halaman" className="min-h-[48vh]" />
     </div>
   );
 }
@@ -241,7 +181,9 @@ function AuthCallback() {
 
 function Protected({ children }) {
   const { session, currentRoomSlug, t } = useApp();
-  if (session === undefined) return <Spinner label={t("err_loading_circle", "Loading aslispace")} />;
+  if (session === undefined) {
+    return <Spinner label={t("err_loading_circle", "Loading aslispace")} inheritBoot fullScreen />;
+  }
   if (!session?.user?.user_id) return <Navigate to="/login" replace />;
   if (session.user?.needs_onboarding) {
     return (
@@ -292,7 +234,7 @@ function RoomProtected({ children, allowPendingSetup = false }) {
   }, [cleanSlug, currentRoomSlug, enterRoomSession]);
 
   if (switching || session === undefined) {
-    return <Spinner label={t("err_loading_circle", "Memuat Workspace Room")} />;
+    return <Spinner label={t("err_loading_circle", "Memuat Workspace Room")} inheritBoot fullScreen />;
   }
   if (!session?.user?.user_id || cleanSlug !== currentRoomSlug) {
     return <Navigate to={`/w/${cleanSlug}/login`} replace />;
@@ -336,6 +278,7 @@ const workspaceChildRoutes = (
     <Route path="employee" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="hr" element={<LazyPage><HRHub /></LazyPage>} />
     <Route path="sales" element={<LazyPage><SalesPipeline /></LazyPage>} />
+    <Route path="bookings" element={<BookingsLegacyRedirect />} />
     <Route path="marketing" element={<LazyPage><MarketingHub /></LazyPage>} />
     <Route path="people" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="people/:uid" element={<LazyPage><Profile /></LazyPage>} />
@@ -396,6 +339,38 @@ function Router() {
         }
       />
       <Route
+        path="/formbooking"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/formbooking/:slug"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/book"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/book/:slug"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
+            <PublicBookingPage />
+          </Suspense>
+        }
+      />
+      <Route
         path="/w/:slug/setup"
         element={
           <RoomProtected allowPendingSetup>
@@ -409,7 +384,9 @@ function Router() {
         path="/w/:slug"
         element={
           <RoomProtected>
-            <Suspense fallback={<Spinner label={t("err_loading_circle", "Memuat Workspace Room")} />}>
+            <Suspense
+              fallback={<Spinner label={t("err_loading_circle", "Memuat Workspace Room")} inheritBoot fullScreen />}
+            >
               <Shell />
             </Suspense>
           </RoomProtected>
@@ -421,7 +398,9 @@ function Router() {
         path="/"
         element={
           <Protected>
-            <Suspense fallback={<Spinner label={t("err_loading_circle", "Loading aslispace")} />}>
+            <Suspense
+              fallback={<Spinner label={t("err_loading_circle", "Loading aslispace")} inheritBoot fullScreen />}
+            >
               <Shell />
             </Suspense>
           </Protected>
@@ -467,6 +446,53 @@ function DocumentPreviewHost() {
   );
 }
 
+function DeferredImageCropper() {
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (mounted) return;
+    let done = false;
+    const mountNow = () => {
+      if (done) return;
+      done = true;
+      setMounted(true);
+    };
+
+    const onFileIntent = (e) => {
+      const target = e?.target;
+      if (target instanceof HTMLInputElement && target.type === "file") {
+        mountNow();
+      }
+    };
+    document.addEventListener("click", onFileIntent, true);
+    document.addEventListener("focusin", onFileIntent, true);
+
+    let idleId = null;
+    let timerId = null;
+    if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+      idleId = window.requestIdleCallback(mountNow, { timeout: 1400 });
+    } else {
+      timerId = setTimeout(mountNow, 750);
+    }
+
+    return () => {
+      document.removeEventListener("click", onFileIntent, true);
+      document.removeEventListener("focusin", onFileIntent, true);
+      if (idleId !== null && typeof window.cancelIdleCallback === "function") {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, [mounted]);
+
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <GlobalImageCropper />
+    </Suspense>
+  );
+}
+
 export default function App() {
   return (
     <AppProvider>
@@ -477,7 +503,7 @@ export default function App() {
         </RouteErrorBoundary>
       </BrowserRouter>
       <DocumentPreviewHost />
-      <GlobalImageCropper />
+      <DeferredImageCropper />
       <Toaster position="top-center" richColors closeButton />
     </AppProvider>
   );

@@ -23,7 +23,8 @@ import { useApp } from "../../context/AppContext";
 import { api, invalidateApiGetCache } from "../../lib/api";
 import { Avatar } from "../../components/common";
 import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
-const SalesDealDrawer = lazy(() => import("../sales/SalesDealDrawer"));
+import { lazyWithRetry } from "../../lib/lazyWithRetry";
+const SalesDealDrawer = lazyWithRetry(() => import("../sales/SalesDealDrawer"), "sales_deal_drawer");
 import {
   getLocalizedSalesStages,
   getLocalizedLegalStatusOptions,
@@ -71,7 +72,7 @@ export default function SalesDashboardOverview({
   onCreateOpenChange,
   onResetLayout,
 }) {
-  const { me, users, accessibleSalesPipelines = [], subscribe, reloadTasks, t } = useApp();
+  const { me, users, userMap: appUserMap, accessibleSalesPipelines = [], subscribe, reloadTasks, t } = useApp();
   const navigate = useNavigate();
 
   const currentUserId = me?.user_id || null;
@@ -300,11 +301,16 @@ export default function SalesDashboardOverview({
 
   const userMap = useMemo(() => {
     const map = new Map();
+    if (appUserMap && typeof appUserMap === "object") {
+      for (const u of Object.values(appUserMap)) {
+        if (u?.user_id) map.set(u.user_id, u);
+      }
+    }
     for (const u of directory) {
       if (u?.user_id) map.set(u.user_id, u);
     }
     return map;
-  }, [directory]);
+  }, [directory, appUserMap]);
 
   const selectedDeal = useMemo(
     () => deals.find((d) => d.id === selectedDealId) || null,

@@ -14,7 +14,7 @@ import {
   startOfWeek,
   subMonths,
 } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Clock, X, ChevronDown, Minus, Plus, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "./popover";

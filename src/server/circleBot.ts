@@ -19,6 +19,7 @@ import {
   resolveAssistantAccessScope,
   type AssistantAccessScope
 } from "./assistantAccess";
+import { getDeletedUsersList } from "./deletedUsers";
 
 export { computeTaskProgressPercent, extractTaskCheckpointInfo };
 export type { AssistantReportItem, AssistantReportPayload };
@@ -235,7 +236,10 @@ function normalizeText(s: string): string {
 
 export function buildWorkspaceIntelligence(db: Record<string, any>, senderUser?: any, now = new Date()) {
   const allUsers = (Array.isArray(db.users) ? db.users : []).filter(isHumanUser);
-  const userById = new Map<string, any>(allUsers.map((u: any) => [u.user_id, u]));
+  const userById = new Map<string, any>([
+    ...getDeletedUsersList(db).map((u: any) => [u.user_id, u] as [string, any]),
+    ...allUsers.map((u: any) => [u.user_id, u] as [string, any]),
+  ]);
   const allBoards = Array.isArray(db.boards) ? db.boards : [];
   const boardById = new Map<string, any>(allBoards.map((b: any) => [b.id, b]));
   const allTasks = (Array.isArray(db.tasks) ? db.tasks : []).filter((t: any) => t && !t.sales_trashed && !t.trashed);

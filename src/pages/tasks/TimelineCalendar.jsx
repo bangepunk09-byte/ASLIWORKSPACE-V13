@@ -1,6 +1,6 @@
 import { memo, useMemo, useState, useEffect, useCallback } from "react";
 import { addDays, differenceInCalendarDays, endOfMonth, endOfWeek, format, isSameMonth, isToday, startOfMonth, startOfWeek } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import {
   ChevronLeft,
   ChevronRight,
@@ -43,12 +43,17 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
   const [filterMode, setFilterMode] = useState(initialFilterMode === "bottleneck" ? "bottleneck" : "all"); // "all" | "bottleneck"
   const [expandedIds, setExpandedIds] = useState(() => new Set());
   const [allExpanded, setAllExpanded] = useState(false);
+  const [rowLimit, setRowLimit] = useState(40);
 
   useEffect(() => {
     if (initialFilterMode === "bottleneck") {
       setFilterMode("bottleneck");
     }
   }, [initialFilterMode]);
+
+  useEffect(() => {
+    setRowLimit(40);
+  }, [filterMode]);
 
   const days = useMemo(() => Array.from({ length: 35 }, (_, i) => addDays(start, i)), [start]);
   const W = 40;
@@ -78,6 +83,12 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
     () => (filterMode === "bottleneck" ? bottleneckRows : analyzedRows),
     [filterMode, bottleneckRows, analyzedRows]
   );
+
+  const renderedRows = useMemo(
+    () => visibleRows.slice(0, rowLimit),
+    [visibleRows, rowLimit]
+  );
+  const remainingRows = Math.max(0, visibleRows.length - renderedRows.length);
 
   const hasCheckpointTasks = useMemo(
     () => visibleRows.some((r) => r.stages.length > 0),
@@ -354,7 +365,7 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
           </div>
 
           {/* Task Rows */}
-          {visibleRows.map((row) => {
+          {renderedRows.map((row) => {
             const { task: t, stages, flowStart, flowEnd, activeStage, doneCount, primaryBottleneck, hasBottleneck, isTaskDone } = row;
             const hasCps = stages.length > 0;
             const isExpanded = hasCps && (allExpanded || expandedIds.has(t.id));
@@ -734,6 +745,18 @@ export const Timeline = memo(function Timeline({ tasks, onOpen, onPatchTask, rel
             );
           })}
 
+          {remainingRows > 0 && (
+            <div className="flex items-center justify-center border-b bg-surface2/30 px-4 py-3">
+              <button
+                type="button"
+                onClick={() => setRowLimit((n) => n + 50)}
+                className="btn-ghost inline-flex h-8 items-center gap-1.5 rounded-full border bg-surface px-4 text-xs font-bold text-ink shadow-2xs hover:bg-surface2 cursor-pointer"
+              >
+                Tampilkan +{Math.min(50, remainingRows)} baris lagi (tersisa {remainingRows})
+              </button>
+            </div>
+          )}
+
           {!visibleRows.length && (
             <div className="p-8 text-center">
               <p className="text-sm font-semibold text-ink">
@@ -777,20 +800,39 @@ export const Calendar = memo(function Calendar({ tasks, onOpen }) {
     };
   }, [month]);
 
+  const todayIso = useMemo(() => format(new Date(), "yyyy-MM-dd"), [month]);
+
   const days = useMemo(() => {
     const s = startOfWeek(month, { weekStartsOn: 1 });
     const e = endOfWeek(endOfMonth(month), { weekStartsOn: 1 });
-    return Array.from({ length: differenceInCalendarDays(e, s) + 1 }, (_, i) => addDays(s, i));
+    return Array.from({ length: differenceInCalendarDays(e, s) + 1 }, (_, i) => {
+      const date = addDays(s, i);
+      return {
+        date,
+        iso: format(date, "yyyy-MM-dd"),
+        dayNum: date.getDate(),
+        inMonth: isSameMonth(date, month),
+      };
+    });
   }, [month]);
 
   const byDay = useMemo(() => {
-    const m = {};
-    tasks.forEach((t) => {
-      if (t.deadline) (m[format(new Date(t.deadline), "yyyy-MM-dd")] ||= []).push({ type: "task", ...t });
-    });
-    events.forEach((e) => {
-      if (e.start?.dateTime) (m[format(new Date(e.start.dateTime), "yyyy-MM-dd")] ||= []).push({ type: "event", ...e, id: e.id, title: e.summary });
-    });
+    const m = Object.create(null);
+    const toIso = (val) => {
+      if (!val) return "";
+      const str = String(val);
+      if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+      const d = new Date(val);
+      return Number.isNaN(d.getTime()) ? "" : format(d, "yyyy-MM-dd");
+    };
+    for (const t of tasks) {
+      const k = toIso(t.deadline);
+      if (k) (m[k] ||= []).push({ type: "task", ...t });
+    }
+    for (const e of events) {
+      const k = toIso(e.start?.dateTime);
+      if (k) (m[k] ||= []).push({ type: "event", ...e, id: e.id, title: e.summary });
+    }
     return m;
   }, [tasks, events]);
 
@@ -826,17 +868,17 @@ export const Calendar = memo(function Calendar({ tasks, onOpen }) {
         ))}
       </div>
       <div className="grid grid-cols-7 min-w-0">
-        {days.map((d, i) => {
-          const list = byDay[format(d, "yyyy-MM-dd")] || [];
+        {days.map(({ iso, dayNum, inMonth }, i) => {
+          const list = byDay[iso] || [];
           return (
             <div
-              key={`${format(d, "yyyy-MM-dd")}-${i}`}
+              key={`${iso}-${i}`}
               className={`min-h-[62px] min-w-0 overflow-hidden border-b border-r p-0.5 sm:p-1 sm:min-h-[104px] ${
-                isSameMonth(d, month) ? "" : "bg-surface2 opacity-60"
+                inMonth ? "" : "bg-surface2 opacity-60"
               }`}
             >
-              <p className={`mb-1 text-[11px] font-semibold ${isToday(d) ? "flex h-5 w-5 items-center justify-center rounded-full bg-brand text-white" : "text-sub"}`}>
-                {format(d, "d")}
+              <p className={`mb-1 text-[11px] font-semibold ${iso === todayIso ? "flex h-5 w-5 items-center justify-center rounded-full bg-brand text-white" : "text-sub"}`}>
+                {dayNum}
               </p>
               {list.slice(0, 3).map((item) =>
                 item.type === "task" ? (

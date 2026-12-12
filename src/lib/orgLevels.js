@@ -312,10 +312,17 @@ export function getWorkspaceSalesPipelines(ws) {
     if (!id || seen.has(id)) return;
     seen.add(id);
     const isDefault = id === "default" || (Boolean(p.is_default) && !list.some((x) => x.is_default));
+    const pipelineMode = isDefault
+      ? "b2b"
+      : p.pipeline_mode === "b2c"
+      ? "b2c"
+      : "b2b";
     list.push({
       id: isDefault ? "default" : id,
       name: String(p.name || (isDefault ? "Sales Pipeline" : "Pipeline Baru")).trim() || "Sales Pipeline",
       company_label: String(p.company_label || "").trim(),
+      pipeline_mode: pipelineMode,
+      booking_outlet_id: String(p.booking_outlet_id || "").trim(),
       is_default: isDefault,
       restrict_members: p.restrict_members !== undefined ? Boolean(p.restrict_members) : !isDefault,
       member_ids: Array.isArray(p.member_ids) ? p.member_ids.map(String) : [],
@@ -327,6 +334,8 @@ export function getWorkspaceSalesPipelines(ws) {
       id: "default",
       name: "Sales Pipeline",
       company_label: "",
+      pipeline_mode: "b2b",
+      booking_outlet_id: "",
       is_default: true,
       restrict_members: false,
       member_ids: [],

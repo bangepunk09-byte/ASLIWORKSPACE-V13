@@ -23,9 +23,10 @@ import { getTranslation } from "../lib/i18nCore";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import { preloadRoute, preloadWorkspaceEntryRoutes } from "../lib/routePreload";
+import { lazyWithRetry } from "../lib/lazyWithRetry";
 
 const loadCreateRoomModal = () => import("../components/CreateRoomModal");
-const CreateRoomModal = lazy(loadCreateRoomModal);
+const CreateRoomModal = lazyWithRetry(loadCreateRoomModal, "create_room");
 const loadAuthModule = () => import("../lib/auth");
 const loadPersistentMirror = () => import("../lib/persistentMirror");
 

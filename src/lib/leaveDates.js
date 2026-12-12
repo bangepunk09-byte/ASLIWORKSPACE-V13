@@ -1,5 +1,5 @@
 import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 

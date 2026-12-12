@@ -1005,7 +1005,7 @@ export function PeopleAccess() {
                         <SelectValue placeholder={tr("admin_users_select_div_ph", "Pilih divisi")} />
                       </SelectTrigger>
                       <SelectContent>
-                        {allDivs.map((d) => (
+                        {allDivs.filter((d) => String(d || "").trim()).map((d) => (
                           <SelectItem key={d} value={d}>{d}</SelectItem>
                         ))}
                       </SelectContent>
@@ -1020,7 +1020,7 @@ export function PeopleAccess() {
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
-                        {DEFAULT_ORG_LEVELS.map((lvl) => (
+                        {DEFAULT_ORG_LEVELS.filter((lvl) => String(lvl || "").trim()).map((lvl) => (
                           <SelectItem key={lvl} value={lvl}>{lvl}</SelectItem>
                         ))}
                       </SelectContent>

@@ -1,18 +1,29 @@
 import { getActiveRoomSlug, roomStorageKey } from "./roomContext";
 
-const MARKETING_CACHE_PREFIX = "asli_marketing_overview_v2";
+const MARKETING_CACHE_PREFIX = "asli_marketing_social_v3";
 const MEM_CACHE = new Map();
+const PENDING_PERSIST_HANDLES = new Map();
+const MAX_MARKETING_MEM_ENTRIES = 8;
 
-function buildCacheKey(uid = null, range = "4w", brand = "all") {
-  const rid = getActiveRoomSlug();
-  const userScope = uid ? String(uid).trim() : "anon";
-  const r = String(range || "4w").trim();
-  const b = String(brand || "all").trim();
-  return roomStorageKey(`${MARKETING_CACHE_PREFIX}_${userScope}_${r}_${b}`, rid);
+function cancelPendingPersist(key) {
+  const handle = PENDING_PERSIST_HANDLES.get(key);
+  if (!handle) return;
+  PENDING_PERSIST_HANDLES.delete(key);
+  if (handle.kind === "idle" && typeof cancelIdleCallback === "function") {
+    cancelIdleCallback(handle.id);
+  } else {
+    clearTimeout(handle.id);
+  }
 }
 
-export function readCachedMarketingOverview(uid = null, range = "4w", brand = "all") {
-  const key = buildCacheKey(uid, range, brand);
+function buildCacheKey(uid = null) {
+  const rid = getActiveRoomSlug();
+  const userScope = uid ? String(uid).trim() : "anon";
+  return roomStorageKey(`${MARKETING_CACHE_PREFIX}_${userScope}`, rid);
+}
+
+export function readCachedMarketingSocial(uid = null) {
+  const key = buildCacheKey(uid);
   if (MEM_CACHE.has(key)) {
     return MEM_CACHE.get(key);
   }
@@ -21,7 +32,7 @@ export function readCachedMarketingOverview(uid = null, range = "4w", brand = "a
     const raw = localStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object" && parsed.kpis) {
+    if (parsed && typeof parsed === "object" && Array.isArray(parsed.brands) && Array.isArray(parsed.posts)) {
       MEM_CACHE.set(key, parsed);
       return parsed;
     }
@@ -31,23 +42,52 @@ export function readCachedMarketingOverview(uid = null, range = "4w", brand = "a
   return null;
 }
 
-export function writeCachedMarketingOverview(data, uid = null, range = "4w", brand = "all") {
-  if (!data || typeof data !== "object" || !data.kpis) return;
-  const key = buildCacheKey(uid, range, brand);
+export function writeCachedMarketingSocial(data, uid = null) {
+  if (!data || typeof data !== "object" || !Array.isArray(data.brands)) return;
+  const key = buildCacheKey(uid);
+  if (MEM_CACHE.has(key)) {
+    MEM_CACHE.delete(key);
+  } else if (MEM_CACHE.size >= MAX_MARKETING_MEM_ENTRIES) {
+    const oldestKey = MEM_CACHE.keys().next().value;
+    if (oldestKey) {
+      MEM_CACHE.delete(oldestKey);
+      cancelPendingPersist(oldestKey);
+    }
+  }
   MEM_CACHE.set(key, data);
   if (typeof localStorage === "undefined") return;
-  try {
-    localStorage.setItem(key, JSON.stringify(data));
-  } catch {
-    // ignore quota / storage errors
+  cancelPendingPersist(key);
+  const flush = () => {
+    PENDING_PERSIST_HANDLES.delete(key);
+    const latest = MEM_CACHE.get(key);
+    if (!latest) return;
+    try {
+      const compact =
+        Array.isArray(latest.posts) && latest.posts.length > 250
+          ? { ...latest, posts: latest.posts.slice(0, 250) }
+          : latest;
+      localStorage.setItem(key, JSON.stringify(compact));
+    } catch {
+      // ignore quota errors
+    }
+  };
+  if (typeof requestIdleCallback === "function") {
+    const id = requestIdleCallback(flush, { timeout: 1200 });
+    PENDING_PERSIST_HANDLES.set(key, { kind: "idle", id });
+  } else {
+    const id = setTimeout(flush, 60);
+    PENDING_PERSIST_HANDLES.set(key, { kind: "timeout", id });
   }
 }
 
-export function clearCachedMarketingOverview(uid = null) {
+export function clearCachedMarketingSocial(uid = null) {
+  for (const key of Array.from(PENDING_PERSIST_HANDLES.keys())) {
+    cancelPendingPersist(key);
+  }
   MEM_CACHE.clear();
   if (typeof localStorage === "undefined") return;
   try {
-    const prefix = uid ? `${MARKETING_CACHE_PREFIX}_${String(uid).trim()}_` : MARKETING_CACHE_PREFIX;
+    const prefix = uid ? `${MARKETING_CACHE_PREFIX}_${String(uid).trim()}` : MARKETING_CACHE_PREFIX;
     const toRemove = [];
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
@@ -58,3 +98,6 @@ export function clearCachedMarketingOverview(uid = null) {
     // ignore storage errors
   }
 }
+
+// Keep alias exported for backward compatibility with routePreload
+export const writeCachedMarketingOverview = writeCachedMarketingSocial;

@@ -3,12 +3,12 @@ import { startTransition, useCallback, useEffect, useRef, useState } from "react
 const COLLAPSED_MAX_PX = 1344; // 84rem (+16.7% wider than previous 72rem)
 const EXPAND_DURATION_MS = 240;
 
-export function readStoredWideLayout(storageKey) {
+export function readStoredWideLayout(storageKey, defaultWide = true) {
   try {
     const v = localStorage.getItem(storageKey);
-    return v === null ? true : v === "1";
+    return v === null ? defaultWide : v === "1";
   } catch {
-    return true;
+    return defaultWide;
   }
 }
 
@@ -71,10 +71,10 @@ export function runSmoothExpandTransition({ el, storageKey, nextWide, timerRef }
   }
 }
 
-export function useSmoothExpandWidth(storageKey) {
+export function useSmoothExpandWidth(storageKey, defaultWide = true) {
   const containerRef = useRef(null);
   const timerRef = useRef(null);
-  const [wideLayout, setWideLayout] = useState(() => readStoredWideLayout(storageKey));
+  const [wideLayout, setWideLayout] = useState(() => readStoredWideLayout(storageKey, defaultWide));
 
   useEffect(() => {
     return () => {

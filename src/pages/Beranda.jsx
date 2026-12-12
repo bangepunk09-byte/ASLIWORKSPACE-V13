@@ -2319,7 +2319,7 @@ let berandaInitialFadeConsumed = false;
 export default function Beranda() {
   const { pid } = useParams();
   const { platformNotices } = useApp();
-  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_beranda_wide_layout");
+  const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_beranda_wide_layout_v2", false);
   const [playInitialFade, setPlayInitialFade] = useState(() => !berandaInitialFadeConsumed);
 
   useEffect(() => {

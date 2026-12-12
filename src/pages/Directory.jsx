@@ -666,11 +666,17 @@ export function DriveAccessDialog({ open, onOpenChange, shortcut, users = [], di
   const [allowedDepartments, setAllowedDepartments] = useState([]);
   const [allowedUserIds, setAllowedUserIds] = useState([]);
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
 
   const humanUsers = useMemo(
     () => users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"),
     [users]
   );
+
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(search), 140);
+    return () => clearTimeout(id);
+  }, [search]);
 
   useEffect(() => {
     if (!open || !shortcut) return;
@@ -682,7 +688,18 @@ export function DriveAccessDialog({ open, onOpenChange, shortcut, users = [], di
         : humanUsers.map((u) => u.user_id)
     );
     setSearch("");
+    setDebouncedSearch("");
   }, [open, shortcut, humanUsers]);
+
+  const allowedUserIdSet = useMemo(() => new Set(allowedUserIds), [allowedUserIds]);
+
+  const filteredUsers = useMemo(() => {
+    const q = debouncedSearch.trim().toLowerCase();
+    if (!q) return humanUsers;
+    return humanUsers.filter((u) =>
+      `${u.name} ${u.department || ""} ${u.job_title || ""}`.toLowerCase().includes(q)
+    );
+  }, [humanUsers, debouncedSearch]);
 
   if (!shortcut) return null;
 
@@ -695,10 +712,6 @@ export function DriveAccessDialog({ open, onOpenChange, shortcut, users = [], di
   const toggleDept = (d) => {
     setAllowedDepartments((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
   };
-
-  const filteredUsers = humanUsers.filter((u) =>
-    `${u.name} ${u.department || ""} ${u.job_title || ""}`.toLowerCase().includes(search.toLowerCase())
-  );
 
   const handleSave = () => {
     const finalUsers =
@@ -808,8 +821,8 @@ export function DriveAccessDialog({ open, onOpenChange, shortcut, users = [], di
               />
 
               <div className="max-h-60 overflow-y-auto divide-y rounded-xl border bg-surface">
-                {filteredUsers.map((u) => {
-                  const checked = allowedUserIds.includes(u.user_id);
+                {filteredUsers.slice(0, 120).map((u) => {
+                  const checked = allowedUserIdSet.has(u.user_id);
                   return (
                     <label
                       key={u.user_id}
@@ -833,6 +846,11 @@ export function DriveAccessDialog({ open, onOpenChange, shortcut, users = [], di
                     </label>
                   );
                 })}
+                {filteredUsers.length > 120 && (
+                  <div className="px-3.5 py-2 text-center text-[11px] text-sub bg-surface2/40">
+                    Menampilkan 120 dari {filteredUsers.length} member — ketik nama atau divisi untuk mempersempit.
+                  </div>
+                )}
               </div>
             </div>
           )}

@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { format, formatDistanceToNowStrict, isToday, isPast, differenceInHours } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import { X, Search, Download, ZoomIn, ZoomOut, Maximize2, Minimize2 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
@@ -12,6 +12,7 @@ import { isImageFailed, isImageLoaded, markImageFailed, markImageLoaded, optimiz
 import SmartLinkChip from "./SmartLinkChip";
 import { SMART_LINK_OR_URL_RX_SRC, parseSmartLinkToken } from "../lib/smartLinks";
 import { cn } from "../lib/utils";
+import { ProgressLoader } from "./ProgressLoader";
 
 const GRADS = ["from-[#FF8A9A] to-[#FF5364]", "from-[#8FB8FF] to-[#5B7CFA]", "from-[#C3A6FF] to-[#8B5CF6]", "from-[#7FE0B0] to-[#22A06B]", "from-[#FFD27A] to-[#F59E0B]", "from-[#7FD8E0] to-[#0EA5A4]"];
 const hash = (s = "") => [...s].reduce((a, c) => a + c.charCodeAt(0), 0);
@@ -78,7 +79,11 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
   const liveUser = (!isCircleBot && user?.user_id)
     ? (userMap?.[user.user_id] || (Array.isArray(users) ? users.find((u) => u.user_id === user.user_id) : null) || user)
     : user;
-  const name = isCircleBot ? (ws?.assistant_name || user?.name || "Asli") : (liveUser?.name || user?.name || "?");
+  const isDeleted = Boolean(!isCircleBot && (liveUser?.is_deleted || liveUser?.status === "deleted" || user?.is_deleted || user?.status === "deleted"));
+  const emailFallback = (liveUser?.email || user?.email || "").split("@")[0].replace(/[._-]+/g, " ").trim();
+  const name = isCircleBot
+    ? (ws?.assistant_name || user?.name || "Asli")
+    : (liveUser?.name || user?.name || emailFallback || "?");
   const rawAvatarVal = isCircleBot
     ? (ws?.assistant_avatar || user?.avatar || user?.picture || "https://api.dicebear.com/7.x/bottts/svg?seed=aslispace&backgroundColor=FF5364")
     : (liveUser?.avatar || liveUser?.picture || user?.avatar || user?.picture);
@@ -107,12 +112,13 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
   const showImg = Boolean(avatarSrc) && !(imgState.src === (avatarSrc || "") && imgState.failed);
   const imgReady = Boolean(avatarSrc) && (isImageLoaded(avatarSrc) || (imgState.src === (avatarSrc || "") && imgState.loaded));
 
-  const initials = name.split(" ").map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+  const initials = name.split(" ").filter(Boolean).map((p) => p[0]).slice(0, 2).join("").toUpperCase() || "?";
   const isOn = Boolean(
-    isCircleBot ||
-    (user?.user_id && me?.user_id && user.user_id === me.user_id) ||
-    online?.has(user?.user_id) ||
-    liveUser?.online
+    !isDeleted &&
+    (isCircleBot ||
+      (user?.user_id && me?.user_id && user.user_id === me.user_id) ||
+      online?.has(user?.user_id) ||
+      liveUser?.online)
   );
 
   const rawAvailability = isCircleBot
@@ -129,6 +135,7 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
         : (isOn ? "bg-emerald-500" : "bg-slate-300 dark:bg-slate-600"));
 
   const hasDeadline = Boolean(
+    !isDeleted &&
     ringDeadline &&
     user?.user_id &&
     !isCircleBot &&
@@ -136,7 +143,7 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
   );
   const deadlineReason = hasDeadline ? userDeadlineReasons?.[user.user_id] : "";
 
-  const ringClass = (ringDeadline && user?.user_id && !isCircleBot && size >= 24)
+  const ringClass = (!isDeleted && ringDeadline && user?.user_id && !isCircleBot && size >= 24)
     ? (hasDeadline ? "avatar-deadline-ring" : "avatar-safe-ring")
     : "";
 
@@ -145,9 +152,11 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
       className={`relative isolate inline-flex shrink-0 rounded-full ${ringClass} ${className}`}
       style={{ width: size, height: size, ...style }}
       title={
-        user?.user_id && !isCircleBot
-          ? `${name} (${statusLabel}) · ${hasDeadline ? (deadlineReason || tr("common_deadline_today_tip", "Ada deadline tugas hari ini!")) : tr("common_deadline_safe_tip", "Bebas deadline (Aman)")}`
-          : name
+        isDeleted
+          ? `${name} (${tr("common_deleted_account", "Akun Dihapus")})`
+          : user?.user_id && !isCircleBot
+            ? `${name} (${statusLabel}) · ${hasDeadline ? (deadlineReason || tr("common_deadline_today_tip", "Ada deadline tugas hari ini!")) : tr("common_deadline_safe_tip", "Bebas deadline (Aman)")}`
+            : name
       }
     >
       {(!showImg || !imgReady) && (
@@ -187,7 +196,7 @@ export const Avatar = memo(function Avatar({ user, size = 36, showStatus = true,
           className="relative z-10 h-full w-full rounded-full object-cover"
         />
       )}
-      {showStatus && user && (
+      {showStatus && user && !isDeleted && (
         <span
           className={`absolute bottom-0 right-0 z-20 rounded-full border-2 border-[var(--c-surface)] ${dotColorClass}`}
           style={{ width: Math.max(8, size * 0.28), height: Math.max(8, size * 0.28) }}
@@ -209,6 +218,9 @@ export const VerifiedBadge = memo(function VerifiedBadge({ user, size = 15, clas
     user?.user_id && me?.user_id === user.user_id
       ? me
       : (user?.user_id ? (userMap?.[user.user_id] || (Array.isArray(users) ? users.find((u) => u.user_id === user.user_id) : null)) : null) || user;
+  if (liveUser?.is_deleted || liveUser?.status === "deleted" || user?.is_deleted || user?.status === "deleted") {
+    return null;
+  }
   const verified = Boolean(liveUser?.is_verified || user?.is_verified || getProfileCompletion(liveUser).isVerified);
   if (!verified) return null;
   return (
@@ -592,13 +604,13 @@ export function PageHeader({ title, subtitle, actions, icon: Icon, badge, wideAc
   );
 }
 
-export function Empty({ icon: Icon, title, text, description, action }) {
+export function Empty({ icon: Icon, title, text, description, action, textClassName = "" }) {
   const msg = text || description;
   return (
     <div className="flex flex-col items-center justify-center py-14 text-center" data-testid="empty-state">
       {Icon && <span className="mb-3 flex h-14 w-14 items-center justify-center rounded-3xl bg-surface2 text-sub"><Icon size={24} /></span>}
       <p className="font-semibold whitespace-pre-line">{typeof title === "string" ? renderFormattedCopy(title) : title}</p>
-      {msg && <p className="mt-1 max-w-sm text-sm text-sub whitespace-pre-line">{typeof msg === "string" ? renderFormattedCopy(msg) : msg}</p>}
+      {msg && <p className={cn("mt-1 max-w-sm text-sm text-sub whitespace-pre-line", textClassName)}>{typeof msg === "string" ? renderFormattedCopy(msg) : msg}</p>}
       {action && <div className="mt-4">{action}</div>}
     </div>
   );
@@ -608,11 +620,7 @@ export function Spinner({ label }) {
   const { t } = useApp() || {};
   const tr = t || ((_k, fb) => fb || _k);
   const text = label || tr("common_loading", "Memuat");
-  return (
-    <div className="flex items-center justify-center gap-2 py-16 text-sm text-sub" data-testid="loading-state">
-      <span className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--c-border)] border-t-[var(--c-accent)]" />{text}…
-    </div>
-  );
+  return <ProgressLoader label={text} compact />;
 }
 
 export function AccentButton({ children, className = "", ...p }) {
@@ -633,7 +641,7 @@ export function ExpandWidthButton({ wideLayout, onToggle, className = "", testid
       data-testid={testid}
       className={`expand-width-toggle-btn hidden lg:inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full border shadow-xs transition-colors cursor-pointer ${
         wideLayout
-          ? "border-brand/40 bg-brand/10 text-brand hover:bg-brand/15"
+          ? "border-brand/45 bg-[var(--s-red)] dark:bg-[#2A171C] text-brand hover:bg-surface2"
           : "border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
       } ${className}`}
     >

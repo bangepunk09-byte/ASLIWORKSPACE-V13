@@ -1,9 +1,30 @@
 import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.jsx';
+import { preloadInitialRoute } from './lib/routePreload';
 import './index.css';
 
 createRoot(document.getElementById('root')!).render(<App />);
+
+if (typeof window !== 'undefined') {
+  (window as any).__asliAppMounted = true;
+  setTimeout(() => {
+    try {
+      sessionStorage.removeItem('asli_boot_autorecover_ts');
+      sessionStorage.removeItem('circle_chunk_reload_ts');
+    } catch {}
+  }, 3000);
+  const runPreload = () => {
+    try {
+      preloadInitialRoute(window.location.pathname);
+    } catch {}
+  };
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(runPreload);
+  } else {
+    setTimeout(runPreload, 0);
+  }
+}
 
 const initServiceWorker = () => {
   if (!import.meta.env.PROD) {

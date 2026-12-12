@@ -53,12 +53,14 @@ import {
 import { ROLE_OPTIONS } from "../../components/common";
 import { upsertAccountInVault } from "../../lib/persistentMirror";
 import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
+import { lazyWithRetry } from "../../lib/lazyWithRetry";
 
-const EmployeeHrDrawer = lazy(() => import("./EmployeeHrDrawer"));
-const CandidateMomDrawer = lazy(() => import("./CandidateMomDrawer"));
-const OfferingBuilderDrawer = lazy(() => import("./OfferingBuilderDrawer"));
-const LiveLocationMapDialog = lazy(() =>
-  import("../../components/LiveLocationMapDialog").then((m) => ({ default: m.LiveLocationMapDialog }))
+const EmployeeHrDrawer = lazyWithRetry(() => import("./EmployeeHrDrawer"), "hr_employee");
+const CandidateMomDrawer = lazyWithRetry(() => import("./CandidateMomDrawer"), "hr_candidate");
+const OfferingBuilderDrawer = lazyWithRetry(() => import("./OfferingBuilderDrawer"), "hr_offering");
+const LiveLocationMapDialog = lazyWithRetry(
+  () => import("../../components/LiveLocationMapDialog").then((m) => ({ default: m.LiveLocationMapDialog })),
+  "hr_map"
 );
 
 const hrOverviewCache = new Map();

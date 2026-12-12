@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Play, Trash2, Plus, Sparkles, X, Clock, Calendar, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
@@ -130,7 +131,7 @@ export default function AutomationDialog({ open, onClose, onGenerated }) {
     setRunningId(null);
   };
 
-  return (
+  const modalNode = (
     <div
       role="dialog"
       aria-modal="true"
@@ -138,7 +139,7 @@ export default function AutomationDialog({ open, onClose, onGenerated }) {
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+      className="fixed inset-0 z-[130] !m-0 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
     >
       <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-3xl border border-slate-200 bg-surface p-6 shadow-2xl">
         <div className="flex items-center justify-between border-b pb-4">
@@ -352,4 +353,6 @@ export default function AutomationDialog({ open, onClose, onGenerated }) {
       </div>
     </div>
   );
+
+  return typeof document !== "undefined" ? createPortal(modalNode, document.body) : modalNode;
 }

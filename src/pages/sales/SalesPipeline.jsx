@@ -53,6 +53,8 @@ import SalesReminderSettingsModal from "./SalesReminderSettingsModal";
 import SalesTrashModal from "./SalesTrashModal";
 import SalesDailyTaskModal from "./SalesDailyTaskModal";
 import SalesPipelineManagerModal from "./SalesPipelineManagerModal";
+import BookingHub from "../booking/BookingHub";
+import { readCachedBookingOverview, writeCachedBookingOverview } from "../../lib/bookingCache";
 import {
   SalesTablePagination,
   SalesPipelineTableRow,
@@ -256,6 +258,7 @@ export default function SalesPipeline() {
   const [legalPage, setLegalPage] = useState(1);
   const [invoicePage, setInvoicePage] = useState(1);
   const [cyclePage, setCyclePage] = useState(1);
+  const [allViewCap, setAllViewCap] = useState(100);
 
   useEffect(() => {
     const clean = search.trim();
@@ -274,6 +277,7 @@ export default function SalesPipeline() {
     setLegalPage(1);
     setInvoicePage(1);
     setCyclePage(1);
+    setAllViewCap(100);
     try {
       localStorage.setItem(SALES_PAGE_SIZE_STORAGE_KEY, String(valid));
     } catch {
@@ -480,6 +484,50 @@ export default function SalesPipeline() {
     [currentUserId, activePipelineId, t]
   );
 
+  const activePipelineMode = useMemo(() => {
+    const matched = pipelineList.find((p) => p.id === activePipelineId);
+    return matched?.pipeline_mode === "b2c" ? "b2c" : "b2b";
+  }, [pipelineList, activePipelineId]);
+
+  const prefetchPipelineSibling = useCallback(
+    (targetPipeline) => {
+      if (!canAccessSales || !targetPipeline?.id || targetPipeline.id === activePipelineId) return;
+      if (targetPipeline.pipeline_mode === "b2c") {
+        if (prefetchedSiblingPipesRef.current.has("__b2c_booking__") || readCachedBookingOverview(currentUserId)) {
+          return;
+        }
+        prefetchedSiblingPipesRef.current.add("__b2c_booking__");
+        api
+          .get("/bookings/overview")
+          .then(({ data }) => {
+            if (data) writeCachedBookingOverview(data, currentUserId);
+          })
+          .catch(() => {
+            prefetchedSiblingPipesRef.current.delete("__b2c_booking__");
+          });
+        return;
+      }
+      if (
+        prefetchedSiblingPipesRef.current.has(targetPipeline.id) ||
+        readCachedSalesOverview(currentUserId, targetPipeline.id)
+      ) {
+        return;
+      }
+      prefetchedSiblingPipesRef.current.add(targetPipeline.id);
+      api
+        .get("/sales/overview", { params: { pipeline_id: targetPipeline.id } })
+        .then(({ data }) => {
+          if (data) {
+            writeCachedSalesOverview(data, currentUserId, data.active_pipeline_id || targetPipeline.id);
+          }
+        })
+        .catch(() => {
+          prefetchedSiblingPipesRef.current.delete(targetPipeline.id);
+        });
+    },
+    [canAccessSales, activePipelineId, currentUserId]
+  );
+
   useEffect(() => {
     if (!canAccessSales) return;
     const isPipelineSwitch = prevPipelineIdRef.current !== activePipelineId;
@@ -491,53 +539,25 @@ export default function SalesPipeline() {
         setSelectedDealId(null);
       }
     }
+    if (activePipelineMode === "b2c") {
+      setLoading(false);
+      setIsSwitchingPipeline(false);
+      return;
+    }
     const cached = readCachedSalesOverview(currentUserId, activePipelineId);
     if (cached) {
       setOverview((prev) => (prev === cached ? prev : cached));
       setLoading(false);
       setIsSwitchingPipeline(false);
-    } else if (!isPipelineSwitch) {
+    } else {
       setOverview(null);
     }
     loadOverview({
-      silent: Boolean(cached) || isPipelineSwitch,
+      silent: Boolean(cached),
       bypassCache: !cached || !isPipelineSwitch,
       switching: isPipelineSwitch && !cached,
     });
-  }, [canAccessSales, currentUserId, activePipelineId, loadOverview]);
-
-  useEffect(() => {
-    if (!canAccessSales || !Array.isArray(pipelineList) || pipelineList.length < 2) return undefined;
-    const missing = pipelineList.filter(
-      (p) =>
-        p?.id &&
-        p.id !== activePipelineId &&
-        !prefetchedSiblingPipesRef.current.has(p.id) &&
-        !readCachedSalesOverview(currentUserId, p.id)
-    );
-    if (missing.length === 0) return undefined;
-    let cancelled = false;
-    const timer = setTimeout(() => {
-      missing.forEach((p) => {
-        if (cancelled) return;
-        prefetchedSiblingPipesRef.current.add(p.id);
-        api
-          .get("/sales/overview", { params: { pipeline_id: p.id } })
-          .then(({ data }) => {
-            if (!cancelled && data) {
-              writeCachedSalesOverview(data, currentUserId, data.active_pipeline_id || p.id);
-            }
-          })
-          .catch(() => {
-            prefetchedSiblingPipesRef.current.delete(p.id);
-          });
-      });
-    }, 180);
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-    };
-  }, [canAccessSales, currentUserId, activePipelineId, pipelineList]);
+  }, [canAccessSales, currentUserId, activePipelineId, activePipelineMode, loadOverview]);
 
   // Open deal drawer or apply filters immediately when navigated via URL query params (from Dashboard or Asli Assistant)
   useEffect(() => {
@@ -932,43 +952,49 @@ export default function SalesPipeline() {
     setLegalPage(1);
     setInvoicePage(1);
     setCyclePage(1);
+    setAllViewCap(100);
   }, [debouncedSearch, activePipelineId]);
 
   useEffect(() => {
     setPipelinePage(1);
+    setAllViewCap(100);
   }, [quickView, stageFilter, ownerFilter, bottleneckFilter]);
 
   const paginatedDeals = useMemo(() => {
-    if (pageSize <= 0) return filteredDeals;
+    if (pageSize <= 0) return filteredDeals.slice(0, allViewCap);
     const totalPages = Math.max(1, Math.ceil(filteredDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, pipelinePage), totalPages);
     const start = (safePage - 1) * pageSize;
     return filteredDeals.slice(start, start + pageSize);
-  }, [filteredDeals, pipelinePage, pageSize]);
+  }, [filteredDeals, pipelinePage, pageSize, allViewCap]);
 
   const paginatedLegalDeals = useMemo(() => {
-    if (pageSize <= 0) return legalAndInvoiceDeals;
+    if (pageSize <= 0) return legalAndInvoiceDeals.slice(0, allViewCap);
     const totalPages = Math.max(1, Math.ceil(legalAndInvoiceDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, legalPage), totalPages);
     const start = (safePage - 1) * pageSize;
     return legalAndInvoiceDeals.slice(start, start + pageSize);
-  }, [legalAndInvoiceDeals, legalPage, pageSize]);
+  }, [legalAndInvoiceDeals, legalPage, pageSize, allViewCap]);
 
   const paginatedInvoiceDeals = useMemo(() => {
-    if (pageSize <= 0) return legalAndInvoiceDeals;
+    if (pageSize <= 0) return legalAndInvoiceDeals.slice(0, allViewCap);
     const totalPages = Math.max(1, Math.ceil(legalAndInvoiceDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, invoicePage), totalPages);
     const start = (safePage - 1) * pageSize;
     return legalAndInvoiceDeals.slice(start, start + pageSize);
-  }, [legalAndInvoiceDeals, invoicePage, pageSize]);
+  }, [legalAndInvoiceDeals, invoicePage, pageSize, allViewCap]);
 
   const paginatedCycleDeals = useMemo(() => {
-    if (pageSize <= 0) return activeClientCycleDeals;
+    if (pageSize <= 0) return activeClientCycleDeals.slice(0, allViewCap);
     const totalPages = Math.max(1, Math.ceil(activeClientCycleDeals.length / pageSize));
     const safePage = Math.min(Math.max(1, cyclePage), totalPages);
     const start = (safePage - 1) * pageSize;
     return activeClientCycleDeals.slice(start, start + pageSize);
-  }, [activeClientCycleDeals, cyclePage, pageSize]);
+  }, [activeClientCycleDeals, cyclePage, pageSize, allViewCap]);
+
+  const handleExpandAllViewCap = useCallback(() => {
+    setAllViewCap((prev) => prev + 100);
+  }, []);
 
   const kanbanBuckets = useMemo(() => {
     const map = new Map();
@@ -1365,13 +1391,20 @@ export default function SalesPipeline() {
     (nextPipelineId) => {
       const targetId = String(nextPipelineId || "default").trim() || "default";
       if (targetId === activePipelineId) return;
-      const cachedNext = readCachedSalesOverview(currentUserId, targetId);
-      if (cachedNext) {
-        setOverview(cachedNext);
-        setLoading(false);
-        setIsSwitchingPipeline(false);
+      const targetMeta = effectivePipelines.find((p) => p.id === targetId);
+      if (targetMeta?.pipeline_mode === "b2c") {
+        const cachedB2c = readCachedBookingOverview(currentUserId);
+        setIsSwitchingPipeline(!cachedB2c);
       } else {
-        setIsSwitchingPipeline(true);
+        const cachedNext = readCachedSalesOverview(currentUserId, targetId);
+        if (cachedNext) {
+          setOverview(cachedNext);
+          setLoading(false);
+          setIsSwitchingPipeline(false);
+        } else {
+          setOverview(null);
+          setIsSwitchingPipeline(true);
+        }
       }
       const nextParams = new URLSearchParams(searchParams);
       if (targetId === "default") {
@@ -1382,7 +1415,7 @@ export default function SalesPipeline() {
       nextParams.delete("deal");
       setSearchParams(nextParams);
     },
-    [activePipelineId, currentUserId, searchParams, setSearchParams]
+    [activePipelineId, effectivePipelines, currentUserId, searchParams, setSearchParams]
   );
 
   const handleExportDeals = (format) => {
@@ -1537,13 +1570,29 @@ export default function SalesPipeline() {
   const defaultFinanceSenderName = me?.name || t("sales_default_finance_sender", "Tim Finance ASLI RI");
   const customBottlenecksList = overview?.settings?.custom_bottlenecks;
 
+  const isB2cView = activePipelineMeta?.pipeline_mode === "b2c" || activePipelineMode === "b2c";
+
   return (
-    <div
-      ref={containerRef}
-      data-wide={wideLayout ? "true" : "false"}
-      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 animate-crossfade"
-      data-testid="sales-pipeline-page"
-    >
+    <>
+      {isB2cView ? (
+        <BookingHub
+          embeddedPipeline={activePipelineMeta}
+          pipelines={effectivePipelines}
+          activePipelineId={activePipelineId}
+          onSelectPipeline={handleSelectActivePipeline}
+          canManagePipelines={canManagePipelines}
+          onOpenPipelineManager={() => setPipelineManagerOpen(true)}
+          isSwitchingPipeline={isSwitchingPipeline}
+          wideLayout={wideLayout}
+          onToggleWideLayout={toggleWideLayout}
+        />
+      ) : (
+      <div
+        ref={containerRef}
+        data-wide={wideLayout ? "true" : "false"}
+        className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5"
+        data-testid="sales-pipeline-page"
+      >
       <PageHeader
         icon={TrendingUp}
         title={
@@ -1636,11 +1685,14 @@ export default function SalesPipeline() {
             </span>
             {effectivePipelines.map((p) => {
               const active = p.id === activePipelineId;
+              const isB2c = p.pipeline_mode === "b2c";
               return (
                 <button
                   key={p.id}
                   type="button"
                   onClick={() => handleSelectActivePipeline(p.id)}
+                  onMouseEnter={() => prefetchPipelineSibling(p)}
+                  onFocus={() => prefetchPipelineSibling(p)}
                   data-testid={`sales-pipeline-tab-${p.id}`}
                   className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                     active
@@ -1649,6 +1701,17 @@ export default function SalesPipeline() {
                   }`}
                 >
                   <span className="truncate max-w-[200px]">{p.name}</span>
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : isB2c
+                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                        : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                    }`}
+                  >
+                    {isB2c ? "B2C" : "B2B"}
+                  </span>
                   {p.company_label && (
                     <span
                       className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[140px] ${
@@ -2405,10 +2468,12 @@ export default function SalesPipeline() {
               </div>
               <SalesTablePagination
                 totalItems={filteredDeals.length}
+                renderedCount={paginatedDeals.length}
                 page={pipelinePage}
                 pageSize={pageSize}
                 onPageChange={setPipelinePage}
                 onPageSizeChange={handlePageSizeChange}
+                onExpandAllCap={handleExpandAllViewCap}
                 t={t}
               />
             </div>
@@ -2622,10 +2687,12 @@ export default function SalesPipeline() {
             </div>
             <SalesTablePagination
               totalItems={legalAndInvoiceDeals.length}
+              renderedCount={paginatedLegalDeals.length}
               page={legalPage}
               pageSize={pageSize}
               onPageChange={setLegalPage}
               onPageSizeChange={handlePageSizeChange}
+              onExpandAllCap={handleExpandAllViewCap}
               t={t}
             />
           </div>
@@ -2675,10 +2742,12 @@ export default function SalesPipeline() {
             </div>
             <SalesTablePagination
               totalItems={legalAndInvoiceDeals.length}
+              renderedCount={paginatedInvoiceDeals.length}
               page={invoicePage}
               pageSize={pageSize}
               onPageChange={setInvoicePage}
               onPageSizeChange={handlePageSizeChange}
+              onExpandAllCap={handleExpandAllViewCap}
               t={t}
             />
           </div>
@@ -2733,10 +2802,12 @@ export default function SalesPipeline() {
           </div>
           <SalesTablePagination
             totalItems={activeClientCycleDeals.length}
+            renderedCount={paginatedCycleDeals.length}
             page={cyclePage}
             pageSize={pageSize}
             onPageChange={setCyclePage}
             onPageSizeChange={handlePageSizeChange}
+            onExpandAllCap={handleExpandAllViewCap}
             t={t}
           />
         </div>
@@ -3264,6 +3335,9 @@ export default function SalesPipeline() {
         </DialogContent>
       </Dialog>
 
+      </div>
+      )}
+
       <SalesPipelineManagerModal
         open={pipelineManagerOpen}
         onOpenChange={setPipelineManagerOpen}
@@ -3277,6 +3351,6 @@ export default function SalesPipeline() {
           loadOverview({ silent: true, bypassCache: true });
         }}
       />
-    </div>
+    </>
   );
 }

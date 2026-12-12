@@ -4,7 +4,7 @@ import {
   ChevronDown, ChevronRight, Inbox, Trash2, CheckSquare, Square, ShieldAlert, Check
 } from "lucide-react";
 import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
@@ -29,7 +29,7 @@ function formatMonthFolder(monthKey, tr) {
 }
 
 const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects }) {
-  const { users, me, subscribe, t: tr } = useApp();
+  const { users, userMap, me, subscribe, t: tr } = useApp();
   const [search, setSearch] = useState("");
   const [selectedMonth, setSelectedMonth] = useState("");
   const [selectedAssignee, setSelectedAssignee] = useState("");
@@ -592,7 +592,7 @@ const ArchiveView = memo(function ArchiveView({ tasks, onOpen, reload, projects 
                 {isOpen && (
                   <div className="divide-y p-1">
                     {folderTasks.map((task) => {
-                      const user = users.find((u) => u.user_id === task.assignee_id);
+                      const user = userMap?.[task.assignee_id] || users.find((u) => u.user_id === task.assignee_id);
                       const project = projects?.[task.project_id];
                       const isChecked = selectedIds.includes(task.id);
 

@@ -3,6 +3,8 @@ import type { Express, Request, Response } from "express";
 import { buildSummaryReportPayload } from "./assistantReports";
 import { resolveAssistantAccessScope, isSameDivision } from "./assistantAccess";
 import { syncSalesDailyTaskFromQuickFollowup } from "./salesDailyTask";
+import { getDeletedUsersList, resolveUserFromDb } from "./deletedUsers";
+import { createBookingOutlet, ensureBookingState } from "./bookingHub";
 
 export interface SalesPipelineDeps {
   db: Record<string, any>;
@@ -122,10 +124,14 @@ function buildPackagedTaskPreviews(db: Record<string, any>, deal: any, packagedT
   });
 }
 
+export type SalesPipelineMode = "b2b" | "b2c";
+
 export interface SalesPipelineConfig {
   id: string;
   name: string;
   company_label: string;
+  pipeline_mode: SalesPipelineMode;
+  booking_outlet_id: string;
   is_default: boolean;
   restrict_members: boolean;
   member_ids: string[];
@@ -180,12 +186,19 @@ export function ensureSalesPipelines(db: Record<string, any>): SalesPipelineConf
           )
         )
       : [];
+    const pipelineMode: SalesPipelineMode = isDefault
+      ? "b2b"
+      : p.pipeline_mode === "b2c"
+      ? "b2c"
+      : "b2b";
     normalized.push({
       id: isDefault ? "default" : id,
       name:
         String(p.name || (isDefault ? "Sales Pipeline" : "Pipeline Baru")).trim().slice(0, 60) ||
         "Sales Pipeline",
       company_label: String(p.company_label || "").trim().slice(0, 80),
+      pipeline_mode: pipelineMode,
+      booking_outlet_id: String(p.booking_outlet_id || "").trim(),
       is_default: isDefault,
       restrict_members: p.restrict_members !== undefined ? Boolean(p.restrict_members) : !isDefault,
       member_ids: memberIds,
@@ -200,6 +213,8 @@ export function ensureSalesPipelines(db: Record<string, any>): SalesPipelineConf
       id: "default",
       name: "Sales Pipeline",
       company_label: "",
+      pipeline_mode: "b2b",
+      booking_outlet_id: "",
       is_default: true,
       restrict_members: false,
       member_ids: [],
@@ -207,6 +222,27 @@ export function ensureSalesPipelines(db: Record<string, any>): SalesPipelineConf
       created_at: nowIso,
       updated_at: nowIso,
     });
+  }
+
+  if (!db.workspace.b2c_fnb_pipeline_initialized) {
+    if (!normalized.some((p) => p.id === "b2c_fnb" || p.pipeline_mode === "b2c")) {
+      const outlets = Array.isArray(db.booking_outlets) ? db.booking_outlets : [];
+      const beezy = outlets.find((o: any) => o && !o.deleted);
+      normalized.push({
+        id: "b2c_fnb",
+        name: "Booking F&B",
+        company_label: beezy?.name || "Beezy Coffee Space",
+        pipeline_mode: "b2c",
+        booking_outlet_id: "",
+        is_default: false,
+        restrict_members: false,
+        member_ids: [],
+        order: normalized.length,
+        created_at: nowIso,
+        updated_at: nowIso,
+      });
+    }
+    db.workspace.b2c_fnb_pipeline_initialized = true;
   }
 
   normalized.sort((a, b) => {
@@ -1191,7 +1227,7 @@ export function evaluateSalesDocApproval(
     uid
       ? ctx
         ? ctx.userById.get(String(uid)) || null
-        : users.find((u: any) => u && u.user_id === uid) || null
+        : (db ? resolveUserFromDb(db, uid) : null)
       : null;
   const meta = resolveSalesDocTargetMeta(deal, target, false);
   const docObj = meta?.docObj || getSalesDocObject(deal, target, false) || {};
@@ -2714,9 +2750,8 @@ function buildDepartmentTaskBriefHtml(
   deadline: string | null,
   extraNote?: string
 ): string {
-  const users = Array.isArray(db.users) ? db.users : [];
-  const salesOwner = users.find((u: any) => u && u.user_id === deal.sales_owner_id);
-  const salesOwnerLabel = escapeHtml(salesOwner?.name || "Tim Sales");
+  const salesOwner = resolveUserFromDb(db, deal.sales_owner_id);
+  const salesOwnerLabel = escapeHtml(salesOwner?.name || deal.sales_owner_name || "Tim Sales");
   const company = escapeHtml(deal.company_name || "-");
   const clientPic = escapeHtml(deal.client_pic_name || "-");
   const clientPhone = escapeHtml(deal.client_pic_phone || "-");
@@ -2733,7 +2768,7 @@ function buildDepartmentTaskBriefHtml(
 
   if (canonicalKind === "legal_nda") {
     const nda = deal.legal_tracker?.nda || {};
-    const ndaPic = users.find((u: any) => u && u.user_id === nda.pic_user_id);
+    const ndaPic = resolveUserFromDb(db, nda.pic_user_id);
     const statusLabel = escapeHtml(LEGAL_STATUS_LABEL_MAP[nda.status || "not_started"] || nda.status || "Drafting");
     const ver = escapeHtml(nda.draft_version || "v1.0");
     const pos = nda.last_position === "client" ? "Di Pihak Klien" : "Di Legal Internal";
@@ -2764,7 +2799,7 @@ function buildDepartmentTaskBriefHtml(
   if (canonicalKind === "legal_pks") {
     const pks = deal.legal_tracker?.pks || {};
     const nda = deal.legal_tracker?.nda || {};
-    const pksPic = users.find((u: any) => u && u.user_id === pks.pic_user_id);
+    const pksPic = resolveUserFromDb(db, pks.pic_user_id);
     const statusLabel = escapeHtml(LEGAL_STATUS_LABEL_MAP[pks.status || "not_started"] || pks.status || "Drafting");
     const ndaStatusLabel = escapeHtml(LEGAL_STATUS_LABEL_MAP[nda.status || "not_started"] || nda.status || "-");
     const ver = escapeHtml(pks.draft_version || "v1.0");
@@ -2800,7 +2835,7 @@ function buildDepartmentTaskBriefHtml(
 
   if (canonicalKind === "finance") {
     const inv = deal.invoice_tracker || {};
-    const finPic = users.find((u: any) => u && u.user_id === inv.pic_finance_id);
+    const finPic = resolveUserFromDb(db, inv.pic_finance_id);
     const invNo = escapeHtml(inv.invoice_number || "Belum terbit (Mohon diterbitkan)");
     const invAmtStr = escapeHtml(formatRupiahNatural(inv.amount || deal.deal_value));
     const invStatusLabel = escapeHtml(INVOICE_STATUS_LABEL_MAP[inv.status || "not_sent"] || inv.status || "-");
@@ -5024,18 +5059,26 @@ export interface SalesLookupContext {
   taskByDealAndCustomDocActive: Map<string, any>;
   taskByDealAndCustomDocAny: Map<string, any>;
   settingsByPipeline: Map<string, any>;
+  pipelineById: Map<string, any>;
   boardStatusLabelCache: Map<string, string>;
 }
 
 export function buildSalesLookupContext(db: Record<string, any>): SalesLookupContext {
   ensureSalesCollections(db);
   const userById = new Map<string, any>();
+  for (const du of getDeletedUsersList(db)) {
+    if (du?.user_id) userById.set(String(du.user_id), du);
+  }
   for (const u of Array.isArray(db.users) ? db.users : []) {
     if (u?.user_id) userById.set(String(u.user_id), u);
   }
   const boardById = new Map<string, any>();
   for (const b of Array.isArray(db.boards) ? db.boards : []) {
     if (b?.id) boardById.set(String(b.id), b);
+  }
+  const pipelineById = new Map<string, any>();
+  for (const p of ensureSalesPipelines(db)) {
+    if (p?.id) pipelineById.set(String(p.id), p);
   }
   const taskById = new Map<string, any>();
   const activeTaskById = new Map<string, any>();
@@ -5095,6 +5138,7 @@ export function buildSalesLookupContext(db: Record<string, any>): SalesLookupCon
     taskByDealAndCustomDocActive,
     taskByDealAndCustomDocAny,
     settingsByPipeline: new Map<string, any>(),
+    pipelineById,
     boardStatusLabelCache: new Map<string, string>(),
   };
 }
@@ -5113,12 +5157,11 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>, ctx?: Sale
     settings = getSalesSettingsForPipeline(db, pipeId);
     ctx?.settingsByPipeline.set(pipeId, settings);
   }
-  const users = Array.isArray(db.users) ? db.users : [];
   const getUserById = (uid: any) =>
     uid
       ? ctx
         ? ctx.userById.get(String(uid))
-        : users.find((u: any) => u && u.user_id === uid)
+        : resolveUserFromDb(db, uid)
       : undefined;
   const owner = getUserById(deal.sales_owner_id);
   const legalNdaPic = getUserById(deal.legal_tracker?.nda?.pic_user_id);
@@ -5561,8 +5604,8 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>, ctx?: Sale
     ...deal,
     is_nurture: inNurture,
     in_nurture: inNurture,
-    sales_owner_name: owner?.name || "Tim Sales",
-    sales_owner_avatar: owner?.avatar || owner?.picture || "",
+    sales_owner_name: owner?.name || deal.sales_owner_name || "Tim Sales",
+    sales_owner_avatar: owner?.avatar || owner?.picture || deal.sales_owner_avatar || "",
     legal_nda_pic_name:
       ndaPicMeta.acceptedPics.length > 0
         ? ndaPicMeta.acceptedPics.map((p) => p.name).join(", ")
@@ -5759,7 +5802,7 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>, ctx?: Sale
     client_message: String(deal.client_message || ""),
     // Per-stage bottleneck checklist history
     bottleneck_type: deal.bottleneck_type === "no_reply" ? "no_response" : (deal.bottleneck_type || "none"),
-    bottleneck_label: resolveBottleneckLabel(deal.bottleneck_type || "none", db, getDealPipelineId(deal)),
+    bottleneck_label: resolveBottleneckLabel(deal.bottleneck_type || "none", db, pipeId),
     bottleneck_history: normalizeBottleneckHistoryList(deal, db),
     // Expected close date & month for forecasting
     expected_close_date: deal.expected_close_date || "",
@@ -5781,9 +5824,11 @@ export function decorateSalesDeal(deal: any, db: Record<string, any>, ctx?: Sale
       linkedTaskList[0] ? linkedTaskList[0].status === "done" : rawLinked.next_action_task_done
     ),
     email_thread: normalizeSalesEmailThread(deal.email_thread),
-    pipeline_id: getDealPipelineId(deal),
+    pipeline_id: pipeId,
     pipeline_name:
-      ensureSalesPipelines(db).find((p) => p.id === getDealPipelineId(deal))?.name ||
+      (ctx
+        ? ctx.pipelineById.get(pipeId)?.name
+        : ensureSalesPipelines(db).find((p) => p.id === pipeId)?.name) ||
       "Sales Pipeline",
   };
 }
@@ -7885,7 +7930,8 @@ export function buildSalesOverviewForUser(
   const rawTasks = Array.isArray(db.tasks) ? db.tasks : [];
   const rawUsers = Array.isArray(db.users) ? db.users : [];
   const rawBoards = Array.isArray(db.boards) ? db.boards : [];
-  const sig = `${Number(db.revision || 0)}:${salesMemoEpoch}:${rawDeals.length}:${rawTasks.length}:${rawUsers.length}:${rawBoards.length}:${todayIso()}`;
+  const rawBookings = Array.isArray(db.bookings) ? db.bookings.filter((b: any) => b && !b.deleted) : [];
+  const sig = `${Number(db.revision || 0)}:${salesMemoEpoch}:${rawDeals.length}:${rawBookings.length}:${rawTasks.length}:${rawUsers.length}:${rawBoards.length}:${todayIso()}`;
   let dbCache = salesOverviewMemo.get(db);
   if (!dbCache) {
     dbCache = new Map();
@@ -7915,11 +7961,26 @@ export function buildSalesOverviewForUser(
       activeCountByPipeline.set(pid, (activeCountByPipeline.get(pid) || 0) + 1);
     }
   }
-  const enrichPipelineMeta = (p: SalesPipelineConfig) => ({
-    ...p,
-    deals_count: totalCountByPipeline.get(p.id) || 0,
-    active_deals_count: activeCountByPipeline.get(p.id) || 0,
-  });
+  const enrichPipelineMeta = (p: SalesPipelineConfig) => {
+    if (p.pipeline_mode === "b2c") {
+      const scoped = p.booking_outlet_id
+        ? rawBookings.filter((b: any) => String(b.outlet_id || "") === p.booking_outlet_id)
+        : rawBookings;
+      const activeB2c = scoped.filter(
+        (b: any) => b.stage !== "cancelled" && b.stage !== "completed"
+      ).length;
+      return {
+        ...p,
+        deals_count: scoped.length,
+        active_deals_count: activeB2c,
+      };
+    }
+    return {
+      ...p,
+      deals_count: totalCountByPipeline.get(p.id) || 0,
+      active_deals_count: activeCountByPipeline.get(p.id) || 0,
+    };
+  };
 
   const allDecorated = rawDeals
     .filter((d: any) => d && !isSalesDealTrashed(d) && getDealPipelineId(d) === activePipeline.id)
@@ -8155,6 +8216,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     const allPipelines = ensureSalesPipelines(db);
     const accessiblePipelines = getAccessibleSalesPipelines(db, reqUser);
     const rawDeals = Array.isArray(db.sales_deals) ? db.sales_deals : [];
+    const rawBookings = Array.isArray(db.bookings) ? db.bookings.filter((b: any) => b && !b.deleted) : [];
     const activeByPipe = new Map<string, number>();
     const totalByPipe = new Map<string, number>();
     for (const d of rawDeals) {
@@ -8165,18 +8227,32 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         activeByPipe.set(pid, (activeByPipe.get(pid) || 0) + 1);
       }
     }
-    const enrich = (p: SalesPipelineConfig) => ({
-      ...p,
-      deals_count: totalByPipe.get(p.id) || 0,
-      active_deals_count: activeByPipe.get(p.id) || 0,
-    });
+    const enrich = (p: SalesPipelineConfig) => {
+      if (p.pipeline_mode === "b2c") {
+        const scoped = p.booking_outlet_id
+          ? rawBookings.filter((b: any) => String(b.outlet_id || "") === p.booking_outlet_id)
+          : rawBookings;
+        return {
+          ...p,
+          deals_count: scoped.length,
+          active_deals_count: scoped.filter(
+            (b: any) => b.stage !== "cancelled" && b.stage !== "completed"
+          ).length,
+        };
+      }
+      return {
+        ...p,
+        deals_count: totalByPipe.get(p.id) || 0,
+        active_deals_count: activeByPipe.get(p.id) || 0,
+      };
+    };
     res.json({
       pipelines: accessiblePipelines.map(enrich),
       all_pipelines: (roleInfo.canManageSettings ? allPipelines : accessiblePipelines).map(enrich),
     });
   });
 
-  // POST /api/sales/pipelines — Create new custom Sales Pipeline sub-menu & assign members
+  // POST /api/sales/pipelines — Create new custom Sales Pipeline sub-menu (B2B or B2C) & assign members
   app.post("/api/sales/pipelines", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
@@ -8196,6 +8272,8 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       return res.status(400).json({ detail: "Nama Sales Pipeline maksimal 60 karakter." });
     }
     const companyLabel = String(body.company_label || "").trim().slice(0, 80);
+    const pipelineMode: SalesPipelineMode = body.pipeline_mode === "b2c" ? "b2c" : "b2b";
+    let bookingOutletId = String(body.booking_outlet_id || "").trim();
     const restrictMembers = body.restrict_members !== undefined ? Boolean(body.restrict_members) : true;
     const validHumanIds = new Set(
       (Array.isArray(db.users) ? db.users : [])
@@ -8212,12 +8290,33 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         )
       : [];
 
+    let createdOutletId = "";
+    if (pipelineMode === "b2c") {
+      ensureBookingState(db);
+      if (bookingOutletId === "__create__" || (!bookingOutletId && body.create_outlet !== false)) {
+        const outletName = companyLabel || name;
+        const createdOutlet = createBookingOutlet(db, {
+          name: outletName,
+          created_by_id: reqUser.user_id,
+          created_by_name: reqUser.name || "",
+        });
+        bookingOutletId = createdOutlet.id;
+        createdOutletId = createdOutlet.id;
+      } else if (bookingOutletId === "__all__") {
+        bookingOutletId = "";
+      }
+    } else {
+      bookingOutletId = "";
+    }
+
     const nowIso = new Date().toISOString();
     const pipelines = ensureSalesPipelines(db);
     const newPipe: SalesPipelineConfig = {
       id: `pipe_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`,
       name,
       company_label: companyLabel,
+      pipeline_mode: pipelineMode,
+      booking_outlet_id: bookingOutletId,
       is_default: false,
       restrict_members: restrictMembers,
       member_ids: memberIds,
@@ -8241,10 +8340,11 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       }
     }
 
-    createAuditLog?.(reqUser.user_id, `membuat sub-menu Sales Pipeline baru: "${name}"`);
+    createAuditLog?.(reqUser.user_id, `membuat sub-menu Sales Pipeline (${pipelineMode.toUpperCase()}): "${name}"`);
     saveDbToFile(true);
     broadcast({ type: "workspace:changed", workspace: db.workspace });
     if (usersTouched) broadcast({ type: "users:changed" });
+    if (createdOutletId) broadcast({ type: "booking_updated", outlet_id: createdOutletId });
     broadcast({ type: "sales:changed" });
 
     res.status(201).json({
@@ -8253,7 +8353,7 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     });
   });
 
-  // PATCH /api/sales/pipelines/:id — Rename pipeline, update company label, or assign/unassign members
+  // PATCH /api/sales/pipelines/:id — Rename pipeline, update mode/company label, or assign/unassign members
   app.patch("/api/sales/pipelines/:id", (req, res) => {
     const auth = requireSalesAccess(req, res);
     if (!auth) return;
@@ -8279,6 +8379,13 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
     }
     if (body.company_label !== undefined) {
       target.company_label = String(body.company_label || "").trim().slice(0, 80);
+    }
+    if (body.pipeline_mode !== undefined && !target.is_default && target.id !== "default") {
+      target.pipeline_mode = body.pipeline_mode === "b2c" ? "b2c" : "b2b";
+    }
+    if (body.booking_outlet_id !== undefined) {
+      const nextOutlet = String(body.booking_outlet_id || "").trim();
+      target.booking_outlet_id = nextOutlet === "__all__" ? "" : nextOutlet;
     }
     if (body.restrict_members !== undefined) {
       target.restrict_members = Boolean(body.restrict_members);

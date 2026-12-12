@@ -2,7 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, Search, PanelRight, BellOff, Bell, X, Pin, FileText, CheckSquare, UserPlus, MailPlus, Lock, LogOut, Archive, Trash2, Shield, MapPin, ShieldCheck, Sparkles, Check, Upload } from "lucide-react";
 import { format, isToday, isYesterday, isThisYear } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import { toast } from "sonner";
 import { api, errMsg, fileUrl } from "../../lib/api";
 import { getActiveRoomSlug, roomStorageKey } from "../../lib/roomContext";
@@ -31,13 +31,14 @@ import {
   scheduleStorageWrite,
 } from "../../lib/workspaceCaches";
 import { playSound } from "../../lib/sound";
+import { lazyWithRetry } from "../../lib/lazyWithRetry";
 
-const CreatePollDialog = lazy(() => import("./CreatePollDialog"));
-const CreateApprovalDialog = lazy(() => import("./CreateApprovalDialog"));
-const TaskCreate = lazy(() => import("../tasks/TaskCreate"));
-const GroupDialog = lazy(() => import("./GroupDialog").then((m) => ({ default: m.GroupDialog })));
-const MemberPicker = lazy(() => import("./GroupDialog").then((m) => ({ default: m.MemberPicker })));
-const CircleFeatureHub = lazy(() => import("./CircleFeatureHub"));
+const CreatePollDialog = lazyWithRetry(() => import("./CreatePollDialog"), "chat_poll");
+const CreateApprovalDialog = lazyWithRetry(() => import("./CreateApprovalDialog"), "chat_approval");
+const TaskCreate = lazyWithRetry(() => import("../tasks/TaskCreate"), "task_create");
+const GroupDialog = lazyWithRetry(() => import("./GroupDialog").then((m) => ({ default: m.GroupDialog })), "chat_group");
+const MemberPicker = lazyWithRetry(() => import("./GroupDialog").then((m) => ({ default: m.MemberPicker })), "chat_members");
+const CircleFeatureHub = lazyWithRetry(() => import("./CircleFeatureHub"), "chat_hub");
 
 export {
   CHAT_CACHE,

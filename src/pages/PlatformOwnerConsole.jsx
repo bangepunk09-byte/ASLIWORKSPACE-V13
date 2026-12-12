@@ -1,7 +1,8 @@
 import { Suspense, lazy, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
+import { ProgressLoader } from "../components/ProgressLoader";
 import {
   Activity,
   AlertTriangle,
@@ -76,9 +77,10 @@ import { ExpandWidthButton, SearchBar } from "../components/common";
 import { SidebarAdCard, resolveAdImageSrc } from "../components/SidebarAdPlacement";
 import { DEFAULT_BG, bgLayer } from "../lib/theme";
 import { useSmoothExpandWidth } from "../lib/useSmoothExpandWidth";
+import { lazyWithRetry } from "../lib/lazyWithRetry";
 
 const loadPlatformCopywritingPanelModule = () => import("./platform/PlatformCopywritingPanel");
-const PlatformCopywritingPanel = lazy(loadPlatformCopywritingPanelModule);
+const PlatformCopywritingPanel = lazyWithRetry(loadPlatformCopywritingPanelModule, "platform_copywriting");
 
 const SIDEBAR_GROUPS = [
   {
@@ -248,30 +250,42 @@ function getIndoGreeting(tr = (_k, fb) => fb) {
 }
 
 const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
-  realtimeSeries = [],
-  hourlySeries = [],
+  activitySeries = [],
+  revenueSeries = [],
   rooms = [],
+  kpis = {},
   lastUpdatedAt,
   chartRange,
   onChangeRange,
   compact = false,
   tr = (_k, fb) => fb,
 }) {
-  const activeSeries = chartRange === "hourly" ? hourlySeries : realtimeSeries;
   const roomChartData = useMemo(
     () =>
       rooms.map((r) => ({
         name: r.name?.length > 14 ? `${r.name.slice(0, 14)}…` : r.name || r.slug,
-        requests: Number(r.telemetry?.req_24h || 0),
         members: Number(r.active_members || 0),
-        storage_kb: Number(r.storage_kb || 0),
+        tasks: Number(r.tasks_count || 0),
+        posts: Number(r.posts_count || 0),
       })),
     [rooms]
   );
 
-  const totalWindowReq = activeSeries.reduce((s, p) => s + Number(p.requests || 0), 0);
-  const peakOnline = activeSeries.reduce((m, p) => Math.max(m, Number(p.online_users || 0)), 0);
-  const totalWindowErr = activeSeries.reduce((s, p) => s + Number(p.errors || 0), 0);
+  const totalWork7d = activitySeries.reduce((s, p) => s + Number(p.work_actions || 0), 0);
+  const totalCollab7d = activitySeries.reduce((s, p) => s + Number(p.collaboration || 0), 0);
+  const totalRev6m = revenueSeries.reduce((s, p) => s + Number(p.revenue || 0), 0);
+  const totalPaid6m = revenueSeries.reduce((s, p) => s + Number(p.paid_count || 0), 0);
+  const totalTasksAll = rooms.reduce((s, r) => s + Number(r.tasks_count || 0), 0);
+  const activeRoomsCount = Number(kpis?.active_rooms ?? rooms.filter((r) => r.status === "active").length);
+  const totalUsersAll = Number(kpis?.total_users ?? rooms.reduce((s, r) => s + Number(r.active_members || 0), 0));
+  const onlineUsersNow = Number(kpis?.online_users ?? 0);
+
+  const formatCompactIdr = (v) => {
+    const n = Number(v || 0);
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}jt`;
+    if (n >= 1_000) return `${Math.round(n / 1_000)}rb`;
+    return String(n);
+  };
 
   return (
     <section
@@ -286,23 +300,26 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-extrabold text-ink">
-                {tr("admin_owner_chart_title", "Grafik Analitik Penggunaan Realtime")}
+                {tr("admin_owner_chart_title_v2", "Analitik Aktivitas & Pertumbuhan Platform")}
               </h2>
               <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
                 · {tr("admin_owner_chart_live", "Live")}{lastUpdatedAt ? ` · ${lastUpdatedAt}` : ""}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-sub">
-              {tr("admin_owner_chart_sub", "Pantau trafik request API, pengguna online, serta distribusi beban per workspace room secara langsung.")}
+              {tr(
+                "admin_owner_chart_sub_v2",
+                "Pantau aktivitas kerja harian (tugas, postingan & pesan), adopsi anggota tiap workspace room, dan tren pendapatan langganan."
+              )}
             </p>
           </div>
         </div>
 
         <div className="inline-flex rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/70 p-1">
           {[
-            { id: "realtime", label: tr("admin_owner_chart_range_realtime", "Realtime (20m)") },
-            { id: "hourly", label: tr("admin_owner_chart_range_hourly", "Per Jam (12j)") },
-            { id: "rooms", label: tr("admin_owner_chart_range_rooms", "Per Room") },
+            { id: "activity", label: tr("admin_owner_chart_range_activity", "Aktivitas (7 Hari)") },
+            { id: "rooms", label: tr("admin_owner_chart_range_rooms_v2", "Adopsi per Room") },
+            { id: "revenue", label: tr("admin_owner_chart_range_revenue", "Pendapatan (6 Bln)") },
           ].map((tab) => (
             <button
               key={tab.id}
@@ -321,30 +338,70 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
         </div>
       </div>
 
-      <div className="grid grid-cols-3 gap-3">
-        <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
-          <p className="text-[11px] font-semibold text-sub">
-            {chartRange === "hourly"
-              ? tr("admin_owner_chart_req_12h", "Request (12 Jam)")
-              : tr("admin_owner_chart_req_20m", "Request (20 Menit)")}
-          </p>
-          <p className="mt-0.5 text-lg font-extrabold text-ink font-sans tabular-nums">
-            {totalWindowReq} {tr("admin_owner_unit_req", "req")}
-          </p>
+      {chartRange === "revenue" ? (
+        <div className="grid grid-cols-3 gap-3">
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Pendapatan (6 Bulan)</p>
+            <p className="mt-0.5 text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums">
+              {formatIdr(totalRev6m)}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Transaksi Lunas</p>
+            <p className="mt-0.5 text-lg font-extrabold text-ink font-sans tabular-nums">
+              {totalPaid6m} transaksi
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Workspace Aktif</p>
+            <p className="mt-0.5 text-lg font-extrabold text-blue-600 dark:text-blue-400 font-sans tabular-nums">
+              {activeRoomsCount} / {rooms.length} room
+            </p>
+          </div>
         </div>
-        <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
-          <p className="text-[11px] font-semibold text-sub">{tr("admin_owner_chart_peak_online", "Puncak Online")}</p>
-          <p className="mt-0.5 text-lg font-extrabold text-blue-600 dark:text-blue-400 font-sans tabular-nums">
-            {peakOnline} {tr("admin_owner_unit_user", "user")}
-          </p>
+      ) : chartRange === "rooms" ? (
+        <div className="grid grid-cols-3 gap-3">
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Total Anggota Aktif</p>
+            <p className="mt-0.5 text-lg font-extrabold text-blue-600 dark:text-blue-400 font-sans tabular-nums">
+              {totalUsersAll} user
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Total Tugas Lintas Room</p>
+            <p className="mt-0.5 text-lg font-extrabold text-ink font-sans tabular-nums">
+              {totalTasksAll} tugas
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Workspace Aktif</p>
+            <p className="mt-0.5 text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums">
+              {activeRoomsCount} / {rooms.length} room
+            </p>
+          </div>
         </div>
-        <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
-          <p className="text-[11px] font-semibold text-sub">{tr("admin_owner_chart_errors", "Error (4xx/5xx)")}</p>
-          <p className="mt-0.5 text-lg font-extrabold text-amber-600 dark:text-amber-400 font-sans tabular-nums">
-            {totalWindowErr}
-          </p>
+      ) : (
+        <div className="grid grid-cols-3 gap-3">
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Tugas &amp; Postingan (7 Hari)</p>
+            <p className="mt-0.5 text-lg font-extrabold text-ink font-sans tabular-nums">
+              {totalWork7d} aktivitas
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Pesan &amp; Kolaborasi (7 Hari)</p>
+            <p className="mt-0.5 text-lg font-extrabold text-blue-600 dark:text-blue-400 font-sans tabular-nums">
+              {totalCollab7d} pesan
+            </p>
+          </div>
+          <div className="rounded-2xl border border-slate-200/70 dark:border-slate-800 bg-surface2/40 px-3.5 py-2.5">
+            <p className="text-[11px] font-semibold text-sub">Pengguna Online Saat Ini</p>
+            <p className="mt-0.5 text-lg font-extrabold text-emerald-600 dark:text-emerald-400 font-sans tabular-nums">
+              {onlineUsersNow} / {totalUsersAll} user
+            </p>
+          </div>
         </div>
-      </div>
+      )}
 
       <div className={compact ? "h-[240px] w-full" : "h-[290px] w-full"}>
         <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={compact ? 220 : 260} debounce={0}>
@@ -372,28 +429,69 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
                   fontFamily: '"Plus Jakarta Sans", sans-serif',
                 }}
               />
-              <Bar dataKey="requests" name={tr("admin_owner_chart_series_req24h", "Request 24j")} fill="#FF5364" radius={[8, 8, 0, 0]} maxBarSize={42} isAnimationActive={false} />
-              <Bar dataKey="members" name={tr("admin_owner_chart_series_members", "Anggota Aktif")} fill="#3B82F6" radius={[8, 8, 0, 0]} maxBarSize={42} isAnimationActive={false} />
+              <Bar dataKey="members" name="Anggota Aktif" fill="#3B82F6" radius={[8, 8, 0, 0]} maxBarSize={42} isAnimationActive={false} />
+              <Bar dataKey="tasks" name="Total Tugas" fill="#FF5364" radius={[8, 8, 0, 0]} maxBarSize={42} isAnimationActive={false} />
             </BarChart>
-          ) : (
-            <AreaChart data={activeSeries} margin={{ top: 10, right: 16, left: -12, bottom: 0 }}>
+          ) : chartRange === "revenue" ? (
+            <AreaChart data={revenueSeries} margin={{ top: 10, right: 16, left: 0, bottom: 0 }}>
               <defs>
-                <linearGradient id="gradOwnerRequests" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id="gradOwnerRevenue" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#10B981" stopOpacity={0.28} />
+                  <stop offset="95%" stopColor="#10B981" stopOpacity={0.0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+              <XAxis
+                dataKey="label"
+                tick={{ fontSize: 11, fill: "#64748B", fontWeight: 600, fontFamily: '"Plus Jakarta Sans", sans-serif' }}
+                axisLine={false}
+                tickLine={false}
+              />
+              <YAxis
+                tick={{ fontSize: 11, fill: "#64748B", fontFamily: '"Plus Jakarta Sans", sans-serif' }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={formatCompactIdr}
+              />
+              <Tooltip
+                formatter={(value) => [formatIdr(value), "Pendapatan Langganan"]}
+                contentStyle={{
+                  borderRadius: "16px",
+                  border: "1px solid #E2E8F0",
+                  boxShadow: "0 10px 25px rgba(15,23,42,0.08)",
+                  fontSize: "12px",
+                  fontFamily: '"Plus Jakarta Sans", sans-serif',
+                }}
+              />
+              <Area
+                type="monotone"
+                dataKey="revenue"
+                name="Pendapatan Langganan"
+                stroke="#10B981"
+                strokeWidth={2.5}
+                fillOpacity={1}
+                fill="url(#gradOwnerRevenue)"
+                isAnimationActive={false}
+              />
+            </AreaChart>
+          ) : (
+            <AreaChart data={activitySeries} margin={{ top: 10, right: 16, left: -12, bottom: 0 }}>
+              <defs>
+                <linearGradient id="gradOwnerWork" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#FF5364" stopOpacity={0.28} />
                   <stop offset="95%" stopColor="#FF5364" stopOpacity={0.0} />
                 </linearGradient>
-                <linearGradient id="gradOwnerOnline" x1="0" y1="0" x2="0" y2="1">
+                <linearGradient id="gradOwnerCollab" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#3B82F6" stopOpacity={0.22} />
                   <stop offset="95%" stopColor="#3B82F6" stopOpacity={0.0} />
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
               <XAxis
-                dataKey="time"
+                dataKey="label"
                 tick={{ fontSize: 11, fill: "#64748B", fontWeight: 600, fontFamily: '"Plus Jakarta Sans", sans-serif' }}
                 axisLine={false}
                 tickLine={false}
-                minTickGap={16}
               />
               <YAxis
                 tick={{ fontSize: 11, fill: "#64748B", fontFamily: '"Plus Jakarta Sans", sans-serif' }}
@@ -412,22 +510,22 @@ const RealtimeAnalyticsCard = memo(function RealtimeAnalyticsCard({
               />
               <Area
                 type="monotone"
-                dataKey="requests"
-                name={tr("admin_owner_chart_series_api", "Request API")}
+                dataKey="work_actions"
+                name="Tugas & Postingan"
                 stroke="#FF5364"
                 strokeWidth={2.5}
                 fillOpacity={1}
-                fill="url(#gradOwnerRequests)"
+                fill="url(#gradOwnerWork)"
                 isAnimationActive={false}
               />
               <Area
                 type="monotone"
-                dataKey="online_users"
-                name={tr("admin_owner_chart_series_online", "Pengguna Online")}
+                dataKey="collaboration"
+                name="Pesan Tim"
                 stroke="#3B82F6"
                 strokeWidth={2}
                 fillOpacity={1}
-                fill="url(#gradOwnerOnline)"
+                fill="url(#gradOwnerCollab)"
                 isAnimationActive={false}
               />
             </AreaChart>
@@ -466,7 +564,7 @@ export default function PlatformOwnerConsole() {
   });
   const [busyAction, setBusyAction] = useState("");
   const [copiedWebhook, setCopiedWebhook] = useState(false);
-  const [chartRange, setChartRange] = useState("realtime");
+  const [chartRange, setChartRange] = useState("activity");
   const [lastUpdatedAt, setLastUpdatedAt] = useState("");
 
   // Rooms tab filters & inline delete confirmation
@@ -1838,14 +1936,24 @@ export default function PlatformOwnerConsole() {
     [data?.rooms]
   );
 
+  const indoDate = useMemo(() => format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId }), []);
+  const consoleBgStyle = useMemo(
+    () =>
+      bgLayer(
+        DEFAULT_BG,
+        null,
+        typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+          ? "dark"
+          : "light"
+      ).base,
+    []
+  );
+
   // Neutral minimal loading screen (never leaks admin copy while checking)
   if (!ownerToken && authState === "checking") {
     return (
-      <div
-        className="flex min-h-screen w-full items-center justify-center bg-background"
-        data-testid="owner-auth-checking"
-      >
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-slate-300 border-t-brand" />
+      <div data-testid="owner-auth-checking">
+        <ProgressLoader label="aslispace" inheritBoot fullScreen />
       </div>
     );
   }
@@ -1925,8 +2033,8 @@ export default function PlatformOwnerConsole() {
     active_announcements_count: 0,
   };
   const rooms = data?.rooms || [];
-  const realtimeSeries = data?.realtime_series || [];
-  const hourlySeries = data?.hourly_series || [];
+  const activitySeries = data?.activity_series || [];
+  const revenueSeries = data?.revenue_series || [];
   const transactions = data?.transactions || [];
   const governance = data?.governance || {};
   const snapshots = data?.snapshots || [];
@@ -1935,18 +2043,6 @@ export default function PlatformOwnerConsole() {
   const isSuperpowerAdmin = ownerUser?.role === "superpower_admin";
   const platformOwners = data?.platform_owners || [];
   const ownerDisplayName = ownerUser?.name?.split(" ")?.[0] || tr("admin_owner_default_name", "Owner");
-  const indoDate = useMemo(() => format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId }), []);
-  const consoleBgStyle = useMemo(
-    () =>
-      bgLayer(
-        DEFAULT_BG,
-        null,
-        typeof document !== "undefined" && document.documentElement.classList.contains("dark")
-          ? "dark"
-          : "light"
-      ).base,
-    []
-  );
 
   return (
     <div
@@ -2206,9 +2302,10 @@ export default function PlatformOwnerConsole() {
                   {activeTab === "rooms" && (
                     <div className="space-y-6">
                   <RealtimeAnalyticsCard
-                    realtimeSeries={realtimeSeries}
-                    hourlySeries={hourlySeries}
+                    activitySeries={activitySeries}
+                    revenueSeries={revenueSeries}
                     rooms={rooms}
+                    kpis={kpis}
                     lastUpdatedAt={lastUpdatedAt}
                     chartRange={chartRange}
                     onChangeRange={setChartRange}
@@ -4219,9 +4316,10 @@ export default function PlatformOwnerConsole() {
                   </section>
 
                   <RealtimeAnalyticsCard
-                    realtimeSeries={realtimeSeries}
-                    hourlySeries={hourlySeries}
+                    activitySeries={activitySeries}
+                    revenueSeries={revenueSeries}
                     rooms={rooms}
+                    kpis={kpis}
                     lastUpdatedAt={lastUpdatedAt}
                     chartRange={chartRange}
                     onChangeRange={setChartRange}

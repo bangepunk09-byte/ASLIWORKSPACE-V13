@@ -43,12 +43,14 @@ import { api, fileUrl } from "../lib/api";
 import { readCachedSalesOverview } from "../lib/salesCache";
 import SeasonalAmbientOverlay from "./SeasonalAmbientOverlay";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
+import { lazyWithRetry } from "../lib/lazyWithRetry";
 
-const SearchDialog = lazy(() => import("./SearchDialog"));
-const TaskDetail = lazy(() => import("../pages/tasks/TaskDetail"));
-const SalesDealDrawer = lazy(() => import("../pages/sales/SalesDealDrawer"));
-const SidebarOrderDialog = lazy(() =>
-  import("./SidebarOrderEditor").then((m) => ({ default: m.SidebarOrderDialog }))
+const SearchDialog = lazyWithRetry(() => import("./SearchDialog"), "search_dialog");
+const TaskDetail = lazyWithRetry(() => import("../pages/tasks/TaskDetail"), "task_detail");
+const SalesDealDrawer = lazyWithRetry(() => import("../pages/sales/SalesDealDrawer"), "sales_deal_drawer");
+const SidebarOrderDialog = lazyWithRetry(
+  () => import("./SidebarOrderEditor").then((m) => ({ default: m.SidebarOrderDialog })),
+  "sidebar_order"
 );
 
 const warmNavTarget = (path) => {
@@ -329,11 +331,12 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
                         <NavLink
                           key={pipe.id}
                           to={pipePath}
+                          end
                           onClick={() => playSound("tab")}
-                          onMouseEnter={() => {
-                            preloadRoute(pipePath);
-                            prefetchRouteData(pipePath);
-                          }}
+                          onMouseEnter={() => warmNavTarget(pipePath)}
+                          onFocus={() => warmNavTarget(pipePath)}
+                          onPointerDown={() => warmNavTarget(pipePath)}
+                          onTouchStart={() => warmNavTarget(pipePath)}
                           data-testid={`sidebar-sales-sub-${pipe.id}`}
                           title={pipe.company_label ? `${pipe.name} · ${pipe.company_label}` : pipe.name}
                           className={`flex h-9 items-center gap-2 rounded-lg px-2.5 text-xs transition-colors ${
@@ -348,6 +351,19 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
                             }`}
                           />
                           <span className="truncate flex-1">{pipe.name}</span>
+                          <span
+                            className={`shrink-0 rounded px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wider ${
+                              pipe.pipeline_mode === "b2c"
+                                ? isSubActive
+                                  ? "bg-brand/15 text-brand"
+                                  : "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                : isSubActive
+                                ? "bg-brand/15 text-brand"
+                                : "bg-surface2 text-sub"
+                            }`}
+                          >
+                            {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
+                          </span>
                         </NavLink>
                       );
                     })}
@@ -892,9 +908,20 @@ function MobileNav({ openSearch }) {
                             }`}
                           >
                             <span className="truncate">{pipe.name}</span>
-                            {pipe.company_label && (
-                              <span className="truncate text-[10.5px] text-sub">{pipe.company_label}</span>
-                            )}
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {pipe.company_label && (
+                                <span className="truncate max-w-[120px] text-[10.5px] text-sub">{pipe.company_label}</span>
+                              )}
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+                                  pipe.pipeline_mode === "b2c"
+                                    ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                    : "bg-surface2 text-sub"
+                                }`}
+                              >
+                                {pipe.pipeline_mode === "b2c" ? "B2C" : "B2B"}
+                              </span>
+                            </div>
                           </NavLink>
                         );
                       })}

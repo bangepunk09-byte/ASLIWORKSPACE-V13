@@ -23,10 +23,12 @@ import {
   Building2,
   Users,
   Filter,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import { useApp } from "../context/AppContext";
 import { api, downloadAttachment, errMsg, fileUrl, uploadFile } from "../lib/api";
 import { playSound } from "../lib/sound";
@@ -1284,10 +1286,19 @@ export default function EmployeeArchives() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [monthFilter, setMonthFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [allCap, setAllCap] = useState(100);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedItem, setSelectedItem] = useState(null);
   const [lightboxImg, setLightboxImg] = useState(null);
+
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedSearch(search), 140);
+    return () => clearTimeout(id);
+  }, [search]);
 
   const localHasAccess = useMemo(
     () => canAccessArchives || canAccessEmployeeArchives(me, { users }),
@@ -1393,7 +1404,7 @@ export default function EmployeeArchives() {
   }, [items, activeDivision]);
 
   const filteredItems = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = debouncedSearch.trim().toLowerCase();
     return divisionScopedItems.filter((it) => {
       if (categoryFilter !== "all" && it.category !== categoryFilter) return false;
       if (statusFilter !== "all" && it.status !== statusFilter) return false;
@@ -1418,7 +1429,23 @@ export default function EmployeeArchives() {
       }
       return true;
     });
-  }, [divisionScopedItems, categoryFilter, statusFilter, monthFilter, search]);
+  }, [divisionScopedItems, categoryFilter, statusFilter, monthFilter, debouncedSearch]);
+
+  useEffect(() => {
+    setPage(1);
+    setAllCap(100);
+  }, [activeDivision, categoryFilter, statusFilter, monthFilter, debouncedSearch]);
+
+  const totalArchivePages = useMemo(
+    () => (pageSize > 0 ? Math.max(1, Math.ceil(filteredItems.length / pageSize)) : 1),
+    [filteredItems.length, pageSize]
+  );
+  const safeArchivePage = Math.min(page, totalArchivePages);
+  const paginatedItems = useMemo(() => {
+    if (pageSize <= 0) return filteredItems.slice(0, allCap);
+    const start = (safeArchivePage - 1) * pageSize;
+    return filteredItems.slice(start, start + pageSize);
+  }, [filteredItems, pageSize, safeArchivePage, allCap]);
 
   const kpis = useMemo(() => {
     let leaveCount = 0;
@@ -1840,7 +1867,7 @@ export default function EmployeeArchives() {
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {filteredItems.map((it) => {
+                  {paginatedItems.map((it) => {
                     const catMeta = CATEGORY_MAP[it.category] || ARCHIVE_CATEGORIES[3];
                     const CatIcon = catMeta.icon;
                     const stMeta = STATUS_META[it.status] || STATUS_META.pending;
@@ -2019,7 +2046,7 @@ export default function EmployeeArchives() {
 
             {/* Mobile Card List */}
             <div className="md:hidden divide-y">
-              {filteredItems.map((it) => {
+              {paginatedItems.map((it) => {
                 const catMeta = CATEGORY_MAP[it.category] || ARCHIVE_CATEGORIES[3];
                 const CatIcon = catMeta.icon;
                 const stMeta = STATUS_META[it.status] || STATUS_META.pending;
@@ -2067,6 +2094,80 @@ export default function EmployeeArchives() {
                   </button>
                 );
               })}
+            </div>
+
+            {/* Pagination Footer */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t bg-surface2/30 px-4 py-2.5 text-xs text-sub">
+              <div className="flex items-center gap-2">
+                <span className="tabular-nums">
+                  {pageSize <= 0
+                    ? `Menampilkan ${paginatedItems.length} dari ${filteredItems.length} arsip`
+                    : `Menampilkan ${((safeArchivePage - 1) * pageSize) + 1}–${Math.min(safeArchivePage * pageSize, filteredItems.length)} dari ${filteredItems.length} arsip`}
+                </span>
+                {pageSize <= 0 && paginatedItems.length < filteredItems.length && (
+                  <button
+                    type="button"
+                    onClick={() => setAllCap((n) => n + 100)}
+                    className="rounded-lg border bg-surface px-2 py-0.5 text-[11px] font-bold text-ink hover:bg-surface2 cursor-pointer"
+                  >
+                    +100 lagi
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <div className="inline-flex items-center gap-1 rounded-lg border bg-surface p-0.5">
+                  {[
+                    { value: 25, label: "25" },
+                    { value: 50, label: "50" },
+                    { value: 100, label: "100" },
+                    { value: 0, label: "Semua" },
+                  ].map((opt) => (
+                    <button
+                      key={opt.label}
+                      type="button"
+                      onClick={() => {
+                        setPageSize(opt.value);
+                        setPage(1);
+                        setAllCap(100);
+                      }}
+                      className={`rounded-md px-2 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                        pageSize === opt.value
+                          ? "bg-brand text-white"
+                          : "text-sub hover:text-ink"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {pageSize > 0 && totalArchivePages > 1 && (
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safeArchivePage <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border bg-surface text-ink disabled:opacity-40 cursor-pointer"
+                      aria-label="Halaman sebelumnya"
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    <span className="px-1.5 text-[11px] font-bold tabular-nums text-ink">
+                      {safeArchivePage}/{totalArchivePages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeArchivePage >= totalArchivePages}
+                      onClick={() => setPage((p) => Math.min(totalArchivePages, p + 1))}
+                      className="flex h-7 w-7 items-center justify-center rounded-lg border bg-surface text-ink disabled:opacity-40 cursor-pointer"
+                      aria-label="Halaman berikutnya"
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}

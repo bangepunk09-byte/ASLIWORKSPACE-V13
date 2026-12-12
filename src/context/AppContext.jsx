@@ -84,7 +84,7 @@ import {
   setBootstrapInFlight,
 } from "../lib/bootstrapCaches";
 import { setTopQuickActionNotifActive } from "../lib/sonnerCompat";
-import { hasTopNotifQuickAction } from "../components/TopNotificationPopup";
+import { hasTopNotifQuickAction } from "../lib/notifHelpers";
 import { enforceTaskApprovalInvariant, mergeTasksArrayNonDestructive } from "../lib/snapshotMerge";
 import {
   autoActivateLocationOnOpen,
@@ -258,6 +258,42 @@ export function AppProvider({ children }) {
     },
     [sortUsersAlphabetically]
   );
+
+  const [deletedUsers, setDeletedUsersState] = useState(() => {
+    try {
+      const rid = getActiveRoomSlug();
+      const cached = localStorage.getItem(roomStorageKey("circle_deleted_users_cache", rid));
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((u) => u && u.user_id && u.name);
+        }
+      }
+    } catch {}
+    return [];
+  });
+  const deletedUsersRef = useRef(deletedUsers);
+  deletedUsersRef.current = deletedUsers;
+
+  const setDeletedUsers = useCallback((nextOrUpdater, ridOverride) => {
+    setDeletedUsersState((prev) => {
+      const rawNext = typeof nextOrUpdater === "function" ? nextOrUpdater(prev) : nextOrUpdater;
+      const byId = new Map();
+      for (const u of Array.isArray(rawNext) ? rawNext : []) {
+        if (!u || !u.user_id || !u.name) continue;
+        byId.set(u.user_id, {
+          ...u,
+          status: "deleted",
+          is_deleted: true,
+          online: false,
+        });
+      }
+      const list = Array.from(byId.values());
+      deletedUsersRef.current = list;
+      scheduleJsonStorageWrite(roomStorageKey("circle_deleted_users_cache", ridOverride), list);
+      return list;
+    });
+  }, []);
   const [labels, setLabels] = useState(() => {
     try {
       const rid = getActiveRoomSlug();
@@ -595,6 +631,7 @@ export function AppProvider({ children }) {
           const headers = !force && lastBootstrapEtagRef.current ? { "If-None-Match": lastBootstrapEtagRef.current } : {};
           const res = await api.get("/bootstrap?stage=core", {
             headers,
+            timeout: 18000,
             validateStatus: (s) => (s >= 200 && s < 300) || s === 304,
           });
           if (res.status === 304) {
@@ -664,6 +701,9 @@ export function AppProvider({ children }) {
           }
         } else {
           setOnline((prev) => (prev.has(currentUid) ? prev : new Set([...prev, currentUid])));
+        }
+        if (Array.isArray(bootData.deleted_users)) {
+          setDeletedUsers(bootData.deleted_users, rid);
         }
         if (Array.isArray(bootData.labels)) {
           setLabels(bootData.labels);
@@ -826,7 +866,7 @@ export function AppProvider({ children }) {
       cachedPrefs = JSON.parse(localStorage.getItem(roomStorageKey("circle_user_prefs", rid)) || "{}");
     } catch {}
     try {
-      const { data } = await api.get("/auth/me");
+      const { data } = await api.get("/auth/me", { timeout: 15000 });
       const mergedPrefs = { ...cachedPrefs, ...(data.prefs || {}) };
       const resolvedToken = data.token || getAuthToken();
       if (resolvedToken) setAuthToken(resolvedToken);
@@ -854,6 +894,9 @@ export function AppProvider({ children }) {
         upsertAccountsListInVault(cleanUsers);
         setOnline(new Set(cleanUsers.filter((x) => x.online).map((x) => x.user_id)));
         scheduleJsonStorageWrite(roomStorageKey("circle_users_cache", rid), cleanUsers);
+      }
+      if (Array.isArray(data.deleted_users)) {
+        setDeletedUsers(data.deleted_users, rid);
       }
       if (Array.isArray(data.labels) && data.labels.length > 0) {
         setLabels(data.labels);
@@ -921,6 +964,8 @@ export function AppProvider({ children }) {
             if (curMe) removeAccountFromVault(curMe);
           }
         }
+        setSession(null);
+      } else if (!sessionRef.current?.user?.user_id) {
         setSession(null);
       }
     }
@@ -1442,9 +1487,13 @@ export function AppProvider({ children }) {
             );
             if (!isCurrentlyInThisChat) {
               const curUsers = usersRef.current || users;
+              const curDeleted = deletedUsersRef.current || [];
               const curWs = wsRef.current || ws;
               const curPrefs = prefsRef.current || prefs;
-              const userMapObj = Object.fromEntries((Array.isArray(curUsers) ? curUsers : []).map((u) => [u.user_id, u]));
+              const userMapObj = Object.fromEntries([
+                ...(Array.isArray(curDeleted) ? curDeleted : []).map((u) => [u.user_id, u]),
+                ...(Array.isArray(curUsers) ? curUsers : []).map((u) => [u.user_id, u]),
+              ]);
               const sender = userMapObj[evt.data.sender_id] || (evt.data.sender_id === "user_circle_assistant" ? { name: curWs?.assistant_name || "Asli", avatar: curWs?.assistant_avatar } : null);
               const msgTitle = evt.data.conversation_type === "group" && evt.data.conversation_name
                 ? `${sender?.name || "Rekan Kerja"} di ${evt.data.conversation_name}`
@@ -1725,6 +1774,34 @@ export function AppProvider({ children }) {
           const remEmail = String(evt.email || "").toLowerCase().trim();
           if (remUid || remEmail) {
             removeAccountFromVault({ user_id: remUid, email: remEmail });
+            // Capture the deleted user's display profile before removing from active users so historical
+            // ownership (tasks, deals, posts, logs, etc.) keeps showing their real name instead of "?".
+            const existingRemoved = (Array.isArray(usersRef.current) ? usersRef.current : []).find(
+              (u) =>
+                u &&
+                ((remUid && u.user_id === remUid) ||
+                  (remEmail && String(u.email || "").toLowerCase().trim() === remEmail))
+            );
+            const tombstone = evt.deleted_profile && evt.deleted_profile.user_id
+              ? evt.deleted_profile
+              : existingRemoved && existingRemoved.user_id && existingRemoved.name
+                ? {
+                    user_id: existingRemoved.user_id,
+                    name: existingRemoved.name,
+                    email: existingRemoved.email,
+                    avatar: existingRemoved.avatar || existingRemoved.picture,
+                    picture: existingRemoved.picture || existingRemoved.avatar,
+                    department: existingRemoved.department,
+                    job_title: existingRemoved.job_title,
+                    role: existingRemoved.role,
+                    deleted_at: new Date().toISOString(),
+                    status: "deleted",
+                    is_deleted: true,
+                  }
+                : null;
+            if (tombstone) {
+              setDeletedUsers((prev) => [...(Array.isArray(prev) ? prev : []), tombstone]);
+            }
             setUsers((prev) => {
               const next = (Array.isArray(prev) ? prev : []).filter(
                 (u) =>
@@ -1769,6 +1846,11 @@ export function AppProvider({ children }) {
                 if (!updatedMe) return s;
                 return { ...s, user: { ...s.user, ...updatedMe } };
               });
+            }
+          }).catch(() => {});
+          api.get("/users/deleted").then((r) => {
+            if (Array.isArray(r.data)) {
+              setDeletedUsers(r.data);
             }
           }).catch(() => {});
         }
@@ -1946,10 +2028,20 @@ export function AppProvider({ children }) {
     };
   }, [me?.user_id, currentRoomSlug]);
 
-  const userMap = useMemo(
-    () => Object.fromEntries((Array.isArray(users) ? users : []).map((u) => [u.user_id, u])),
-    [users]
-  );
+  const userMap = useMemo(() => {
+    const map = {};
+    if (Array.isArray(deletedUsers)) {
+      for (const u of deletedUsers) {
+        if (u?.user_id) map[u.user_id] = u;
+      }
+    }
+    if (Array.isArray(users)) {
+      for (const u of users) {
+        if (u?.user_id) map[u.user_id] = u;
+      }
+    }
+    return map;
+  }, [users, deletedUsers]);
   const labelMap = useMemo(
     () => Object.fromEntries((Array.isArray(labels) ? labels : []).map((l) => [l.id, l])),
     [labels]
@@ -1991,13 +2083,17 @@ export function AppProvider({ children }) {
     setTopNotif(null);
   }, []);
 
-  const reloadUsers = useCallback(() => api.get("/users").then((r) => {
-    if (Array.isArray(r.data)) {
-      const curUid = meRef.current?.user_id;
-      const synced = r.data
-        .filter((u) => u && u.user_id && u.status !== "deleted")
-        .map((u) => (u.user_id === curUid ? { ...u, online: true } : u));
-      setUsers(synced);
+  const reloadUsers = useCallback(() => {
+    api.get("/users/deleted").then((r) => {
+      if (Array.isArray(r.data)) setDeletedUsers(r.data);
+    }).catch(() => {});
+    return api.get("/users").then((r) => {
+      if (Array.isArray(r.data)) {
+        const curUid = meRef.current?.user_id;
+        const synced = r.data
+          .filter((u) => u && u.user_id && u.status !== "deleted")
+          .map((u) => (u.user_id === curUid ? { ...u, online: true } : u));
+        setUsers(synced);
       setOnline(new Set([...synced.filter((x) => x.online).map((x) => x.user_id), ...(curUid ? [curUid] : [])]));
       scheduleJsonStorageWrite(roomStorageKey("circle_users_cache"), synced);
       setSession((s) => {
@@ -2007,7 +2103,8 @@ export function AppProvider({ children }) {
         return { ...s, user: { ...s.user, ...updatedMe } };
       });
     }
-  }), [setSession]);
+    });
+  }, [setSession, setDeletedUsers, setUsers]);
 
   const reloadLabels = useCallback(() => api.get("/labels").then((r) => {
     if (Array.isArray(r.data)) {
@@ -2105,6 +2202,13 @@ export function AppProvider({ children }) {
     setCurrentRoomSlug(cleanSlug);
     const initialUsers = sessionPayload?.user?.user_id ? [sessionPayload.user] : [];
     setUsers(initialUsers);
+    try {
+      const cachedDel = localStorage.getItem(roomStorageKey("circle_deleted_users_cache", cleanSlug));
+      const parsedDel = cachedDel ? JSON.parse(cachedDel) : [];
+      setDeletedUsers(Array.isArray(parsedDel) ? parsedDel : [], cleanSlug);
+    } catch {
+      setDeletedUsers([], cleanSlug);
+    }
     setOnline(sessionPayload?.user?.user_id ? new Set([sessionPayload.user.user_id]) : new Set());
     setLabels([]);
     setTasks([]);
@@ -2335,7 +2439,7 @@ export function AppProvider({ children }) {
   const value = useMemo(() => {
     return {
       session, setSession, currentRoomSlug, enterRoomSession,
-      me, ws, prefs, users, userMap, labels, labelMap, online, unread, setUnread,
+      me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, online, unread, setUnread,
       tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday,
       reloadTasks,
       topNotif,
@@ -2380,7 +2484,7 @@ export function AppProvider({ children }) {
       dismissedAnnouncementIds,
       dismissPlatformAnnouncement,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

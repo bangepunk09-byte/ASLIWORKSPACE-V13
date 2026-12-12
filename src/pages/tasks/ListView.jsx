@@ -14,6 +14,8 @@ import { ItemPicker, ItemChip, getItemMeta, getItemTypesForDivision, itemStyle, 
 import { getBoardAssigneeScope } from "./boardScope";
 import { resolveMode } from "../../lib/theme";
 
+const COLLATOR_ID = new Intl.Collator("id", { sensitivity: "base", numeric: true });
+
 const MONTH_OPTIONS = [
   ["01", "Januari"], ["02", "Februari"], ["03", "Maret"], ["04", "April"],
   ["05", "Mei"], ["06", "Juni"], ["07", "Juli"], ["08", "Agustus"],
@@ -1403,7 +1405,7 @@ const ListView = memo(function ListView({
         } else {
           const x = String(val(a, sort.k) ?? "");
           const y = String(val(b, sort.k) ?? "");
-          cmp = x.localeCompare(y, "id", { sensitivity: "base", numeric: true });
+          cmp = COLLATOR_ID.compare(x, y);
         }
         if (cmp !== 0) return cmp * sort.dir;
         const tsDiff = getTaskTimestamp(b.task, "created_at") - getTaskTimestamp(a.task, "created_at");
@@ -1415,44 +1417,115 @@ const ListView = memo(function ListView({
 
   const groups = useMemo(() => {
     if (groupBy === "status") {
-      return statuses.map((s) => [s.key, s.name, s.color, sortedRows.filter((r) => r.task.status === s.key)]);
+      const buckets = new Map();
+      for (let i = 0; i < statuses.length; i += 1) buckets.set(statuses[i].key, []);
+      for (let i = 0; i < sortedRows.length; i += 1) {
+        const r = sortedRows[i];
+        const bucket = buckets.get(r.task.status);
+        if (bucket) bucket.push(r);
+      }
+      return statuses.map((s) => [s.key, s.name, s.color, buckets.get(s.key) || []]);
     }
     if (groupBy === "assignee") {
-      const ids = [
-        ...new Set(
-          sortedRows.flatMap((r) => {
-            const uids = r.cp ? getEffectiveCheckpointAssignees(r.cp, r.task) : getAssigneeIds(r.task);
-            return uids.length ? uids : [""];
-          })
-        )
-      ];
-      return ids.map((id) => [
+      const buckets = new Map();
+      for (let i = 0; i < sortedRows.length; i += 1) {
+        const r = sortedRows[i];
+        const uids = r.cp ? getEffectiveCheckpointAssignees(r.cp, r.task) : getAssigneeIds(r.task);
+        if (!uids.length) {
+          let b = buckets.get("");
+          if (!b) {
+            b = [];
+            buckets.set("", b);
+          }
+          b.push(r);
+        } else {
+          for (let j = 0; j < uids.length; j += 1) {
+            const uid = uids[j];
+            let b = buckets.get(uid);
+            if (!b) {
+              b = [];
+              buckets.set(uid, b);
+            }
+            b.push(r);
+          }
+        }
+      }
+      return Array.from(buckets.entries()).map(([id, rows]) => [
         id || "none",
         userMap[id]?.name || t("table_unassigned", "Belum Ditugaskan"),
         "var(--s-blue)",
-        sortedRows.filter((r) => {
-          const uids = r.cp ? getEffectiveCheckpointAssignees(r.cp, r.task) : getAssigneeIds(r.task);
-          return id ? uids.includes(id) : !uids.length;
-        })
+        rows,
       ]);
     }
     if (groupBy === "department") {
-      const ds = [...new Set(sortedRows.map((r) => r.task.department || ""))];
-      return ds.map((d) => [d || "none", d || t("table_no_division", "Tanpa Divisi"), "var(--s-green)", sortedRows.filter((r) => (r.task.department || "") === d)]);
+      const buckets = new Map();
+      for (let i = 0; i < sortedRows.length; i += 1) {
+        const r = sortedRows[i];
+        const d = r.task.department || "";
+        let b = buckets.get(d);
+        if (!b) {
+          b = [];
+          buckets.set(d, b);
+        }
+        b.push(r);
+      }
+      return Array.from(buckets.entries()).map(([d, rows]) => [
+        d || "none",
+        d || t("table_no_division", "Tanpa Divisi"),
+        "var(--s-green)",
+        rows,
+      ]);
     }
     if (groupBy === "label") {
-      const ls = [...new Set(sortedRows.flatMap((r) => (r.task.label_ids?.length ? r.task.label_ids : [""])))];
-      return ls.map((l) => [l || "none", labelMap[l]?.name || t("table_no_brand", "Tanpa Brand"), labelMap[l] ? `${labelMap[l].color}33` : "var(--s-yellow)", sortedRows.filter((r) => (l ? r.task.label_ids?.includes(l) : !r.task.label_ids?.length))]);
+      const buckets = new Map();
+      for (let i = 0; i < sortedRows.length; i += 1) {
+        const r = sortedRows[i];
+        const lids = r.task.label_ids;
+        if (!lids || !lids.length) {
+          let b = buckets.get("");
+          if (!b) {
+            b = [];
+            buckets.set("", b);
+          }
+          b.push(r);
+        } else {
+          for (let j = 0; j < lids.length; j += 1) {
+            const l = lids[j];
+            let b = buckets.get(l);
+            if (!b) {
+              b = [];
+              buckets.set(l, b);
+            }
+            b.push(r);
+          }
+        }
+      }
+      return Array.from(buckets.entries()).map(([l, rows]) => [
+        l || "none",
+        labelMap[l]?.name || t("table_no_brand", "Tanpa Brand"),
+        labelMap[l] ? `${labelMap[l].color}33` : "var(--s-yellow)",
+        rows,
+      ]);
     }
     if (groupBy === "item_type") {
-      const types = [...new Set(sortedRows.map((r) => r.task.item_type || ""))];
-      return types.map((it) => {
+      const buckets = new Map();
+      for (let i = 0; i < sortedRows.length; i += 1) {
+        const r = sortedRows[i];
+        const it = r.task.item_type || "";
+        let b = buckets.get(it);
+        if (!b) {
+          b = [];
+          buckets.set(it, b);
+        }
+        b.push(r);
+      }
+      return Array.from(buckets.entries()).map(([it, rows]) => {
         const meta = it ? getItemMeta(it, ws?.item_types) : null;
         return [
           it || "none",
           meta?.name || it || t("table_no_item_type", "Tanpa Jenis Item"),
           meta?.color || "var(--s-blue)",
-          sortedRows.filter((r) => (r.task.item_type || "") === it)
+          rows,
         ];
       });
     }
@@ -1644,7 +1717,7 @@ const ListView = memo(function ListView({
       )}
       <div className="space-y-5">
         {groups.map(([key, name, color, rows]) => {
-          const lim = limit[key] || 200;
+          const lim = limit[key] || 80;
           const uniqueTaskIds = [...new Set(rows.map((r) => r.task.id))];
           const headerBg =
             isDarkMode && typeof color === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())
@@ -1723,8 +1796,8 @@ const ListView = memo(function ListView({
                     </table>
                   </div>
                   {rows.length > lim && (
-                    <GhostButton type="button" onClick={() => setLimit({ ...limit, [key]: lim + 200 })} className="mt-2 h-9 rounded-full px-4 text-xs font-semibold text-brand print:hidden">
-                      {t("table_show_more_prefix", "Tampilkan")} {rows.length - lim} {t("table_more_suffix", "lainnya")}
+                    <GhostButton type="button" onClick={() => setLimit({ ...limit, [key]: lim + 100 })} className="mt-2 h-9 rounded-full px-4 text-xs font-semibold text-brand print:hidden">
+                      {t("table_show_more_prefix", "Tampilkan")} {Math.min(100, rows.length - lim)} {t("table_more_suffix", "lainnya")} ({rows.length - lim})
                     </GhostButton>
                   )}
                 </>

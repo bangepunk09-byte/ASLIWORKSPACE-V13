@@ -1970,8 +1970,6 @@ export default function SalesDealDrawer({
       setLocalDeadlines({});
       setLocalCustomDocs(null);
       setLocalEmailThread(undefined);
-      setGmailModalTarget(null);
-      setGmailModalDocUrl("");
       setSharePickerTarget(null);
       setForm(hydrated);
       setCreatedQuickMeeting(null);

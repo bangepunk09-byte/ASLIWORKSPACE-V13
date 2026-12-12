@@ -238,6 +238,10 @@ html[data-shape="sharp"] .rounded-md {
   border-radius: var(--btn-radius);
   transition: background 120ms cubic-bezier(0.22, 1, 0.36, 1), color 120ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.btn-ghost.border,
+.btn-ghost[class*="border-"] {
+  background: var(--c-surface);
+}
 .btn-ghost:hover { background: var(--c-surface2); }
 .btn-ghost:active { transform: scale(.98); transition-duration: 100ms; }
 

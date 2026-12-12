@@ -1064,6 +1064,9 @@ export async function saveMirrorSnapshot(envelope: PersistentMirrorEnvelope): Pr
   );
   mergedData.deleted_user_ids = allDeletedUserIds;
   mergedData.deleted_user_emails = allDeletedUserEmails;
+  if (!mergedData.deleted_user_profiles || typeof mergedData.deleted_user_profiles !== 'object' || Array.isArray(mergedData.deleted_user_profiles)) {
+    mergedData.deleted_user_profiles = {};
+  }
   const delUserIdSet = new Set(allDeletedUserIds);
   if (Array.isArray(mergedData.users)) {
     mergedData.users = deduplicateUsersList(

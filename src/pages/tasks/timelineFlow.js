@@ -1,5 +1,5 @@
 import { addDays, differenceInCalendarDays, format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 
 export function toDayDate(val) {
   if (!val) return null;

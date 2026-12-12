@@ -730,8 +730,9 @@ export default function Profile() {
     }
   };
   const mgr = userMap[p.manager_id];
-  const isDeadlineToday = Boolean(hasDeadlineToday?.(p.user_id));
-  const canEdit = Boolean(uid && me?.user_id && uid === me.user_id);
+  const isDeletedProfile = Boolean(p?.is_deleted || p?.status === "deleted");
+  const isDeadlineToday = Boolean(!isDeletedProfile && hasDeadlineToday?.(p.user_id));
+  const canEdit = Boolean(!isDeletedProfile && uid && me?.user_id && uid === me.user_id);
   const profileComp = useMemo(() => getProfileCompletion(p), [p]);
 
   // Compute weekly & monthly meeting statistics for this profile user
@@ -984,7 +985,12 @@ export default function Profile() {
                   })()}
                 </div>
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
-                  {(() => {
+                  {isDeletedProfile ? (
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface2 px-2.5 py-0.5 font-semibold text-sub">
+                      <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
+                      {tr("common_deleted_account", "Akun Dihapus")}
+                    </span>
+                  ) : (() => {
                     const statusMeta = getAvailabilityStatusMeta(p.availability_status);
                     if (statusMeta.value !== "online") {
                       return (
@@ -1005,7 +1011,7 @@ export default function Profile() {
               </div>
             </div>
             <div className="flex w-full lg:w-auto flex-wrap items-center gap-2 shrink-0 lg:pt-0.5">
-              {uid !== me.user_id && <>
+              {!isDeletedProfile && uid !== me.user_id && <>
                 <AccentButton className="flex-1 lg:flex-initial justify-center" onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
               </>}
               {canEdit && <GhostButton className="flex-1 lg:flex-initial justify-center" onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}

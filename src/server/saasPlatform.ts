@@ -668,6 +668,7 @@ export function createFreshRoomDb(params: {
     password_reset_secrets: {},
     deleted_user_ids: [],
     deleted_user_emails: [],
+    deleted_user_profiles: {},
     deleted_task_ids: [],
     deleted_entity_ids: [],
     deleted_marketplace_listing_ids: [],
@@ -2424,6 +2425,7 @@ export class SaaSPlatformManager {
         online_members: onlineUsers.length,
         pending_approvals: pendingApprovals,
         tasks_count: Array.isArray(rdb.tasks) ? rdb.tasks.length : 0,
+        posts_count: Array.isArray(rdb.posts) ? rdb.posts.length : 0,
         boards_count: Array.isArray(rdb.boards) ? rdb.boards.length : 0,
         messages_count: Array.isArray(rdb.messages) ? rdb.messages.length : 0,
         storage_mb: storageMb,
@@ -2483,6 +2485,100 @@ export class SaaSPlatformManager {
       });
     }
 
+    // 7-day real workspace activity series (tasks + posts vs messages across all rooms)
+    const MONTH_SHORT_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+    const toLocalDayKey = (raw: unknown): string | null => {
+      if (!raw) return null;
+      const dt = new Date(raw as string | number);
+      if (Number.isNaN(dt.getTime())) return null;
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+    };
+
+    const activityBucketMap = new Map<
+      string,
+      { label: string; tasks: number; posts: number; messages: number; work_actions: number; collaboration: number; total_actions: number }
+    >();
+    const activityOrder: string[] = [];
+    const todayBase = new Date(nowMs);
+    todayBase.setHours(0, 0, 0, 0);
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(todayBase.getTime() - i * 86400000);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      activityOrder.push(key);
+      activityBucketMap.set(key, {
+        label: `${d.getDate()} ${MONTH_SHORT_ID[d.getMonth()]}`,
+        tasks: 0,
+        posts: 0,
+        messages: 0,
+        work_actions: 0,
+        collaboration: 0,
+        total_actions: 0,
+      });
+    }
+
+    for (const slug of Object.keys(this.roomsMeta)) {
+      const rdb = this.getRoomDb(slug);
+      if (Array.isArray(rdb.tasks)) {
+        for (const t of rdb.tasks) {
+          const dk = toLocalDayKey(t?.created_at || t?.updated_at);
+          const b = dk ? activityBucketMap.get(dk) : undefined;
+          if (b) {
+            b.tasks += 1;
+            b.work_actions += 1;
+            b.total_actions += 1;
+          }
+        }
+      }
+      if (Array.isArray(rdb.posts)) {
+        for (const p of rdb.posts) {
+          const dk = toLocalDayKey(p?.created_at);
+          const b = dk ? activityBucketMap.get(dk) : undefined;
+          if (b) {
+            b.posts += 1;
+            b.work_actions += 1;
+            b.total_actions += 1;
+          }
+        }
+      }
+      if (Array.isArray(rdb.messages)) {
+        for (const m of rdb.messages) {
+          const dk = toLocalDayKey(m?.created_at || m?.timestamp);
+          const b = dk ? activityBucketMap.get(dk) : undefined;
+          if (b) {
+            b.messages += 1;
+            b.collaboration += 1;
+            b.total_actions += 1;
+          }
+        }
+      }
+    }
+    const activitySeries = activityOrder.map((k) => activityBucketMap.get(k)!);
+
+    // 6-month subscription revenue trend from real paid transactions
+    const revenueBucketMap = new Map<string, { label: string; revenue: number; paid_count: number }>();
+    const revenueOrder: string[] = [];
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(todayBase.getFullYear(), todayBase.getMonth() - i, 1);
+      const mk = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+      revenueOrder.push(mk);
+      revenueBucketMap.set(mk, {
+        label: `${MONTH_SHORT_ID[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`,
+        revenue: 0,
+        paid_count: 0,
+      });
+    }
+    for (const tx of paidTxs) {
+      const dt = new Date(tx.paid_at || tx.created_at);
+      if (Number.isNaN(dt.getTime())) continue;
+      const mk = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+      const b = revenueBucketMap.get(mk);
+      if (b) {
+        b.revenue += Number(tx.amount || 0);
+        b.paid_count += 1;
+      }
+    }
+    const revenueSeries = revenueOrder.map((k) => revenueBucketMap.get(k)!);
+
     return {
       kpis: {
         total_rooms: roomRows.length,
@@ -2506,6 +2602,8 @@ export class SaaSPlatformManager {
       },
       realtime_series: realtimeSeries,
       hourly_series: hourlySeries,
+      activity_series: activitySeries,
+      revenue_series: revenueSeries,
       rooms: roomRows,
       plans: this.plans,
       transactions: this.transactions,

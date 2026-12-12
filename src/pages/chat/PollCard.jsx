@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { BarChart3, Lock, Clock } from "lucide-react";
 import { toast } from "sonner";
 import { formatDistanceToNowStrict } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import { api, errMsg } from "../../lib/api";
 import { playSound } from "../../lib/sound";
 import { useApp } from "../../context/AppContext";

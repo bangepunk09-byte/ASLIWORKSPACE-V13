@@ -534,10 +534,21 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
   const [saved, setSaved] = useState(params.get("view") || "all");
   const [view, setView] = useState(params.get("timeline") ? "timeline" : params.get("kanban") ? "board" : prefs.task_view || "board");
   const [f, setF] = useState({ q: "", label: params.get("label") || "", assignee_id: params.get("assignee") || "", priority: "", department: "", item_type: "" });
+  const [debouncedQ, setDebouncedQ] = useState("");
   const [groupBy, setGroupBy] = useState("none");
   const [selected, setSelected] = useState([]);
   const [create, setCreate] = useState(null);
   const [showFilters, setShowFilters] = useState(false);
+
+  useEffect(() => {
+    const clean = String(f.q || "").trim();
+    if (!clean) {
+      setDebouncedQ("");
+      return undefined;
+    }
+    const timer = setTimeout(() => setDebouncedQ(f.q), 140);
+    return () => clearTimeout(timer);
+  }, [f.q]);
   const [reportMode, setReportMode] = useState("checkpoint");
   const currentPeriod = useMemo(() => getCurrentWibPeriod(), []);
   const [reportYear, setReportYear] = useState(() => getCurrentWibPeriod().year);
@@ -633,6 +644,20 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     return false;
   }, []);
 
+  const { boardById, boardByProjectId, accessibleBoardIdSet } = useMemo(() => {
+    const byId = new Map();
+    const byProject = new Map();
+    const accSet = new Set();
+    for (let i = 0; i < boards.length; i += 1) {
+      const b = boards[i];
+      if (!b?.id) continue;
+      byId.set(b.id, b);
+      if (b.project_id && !byProject.has(b.project_id)) byProject.set(b.project_id, b);
+      if (b.is_accessible) accSet.add(b.id);
+    }
+    return { boardById: byId, boardByProjectId: byProject, accessibleBoardIdSet: accSet };
+  }, [boards]);
+
   const shouldShowTask = useCallback((t) => {
     if (!t || !t.id) return false;
     const isArchive = view === "archive" || saved === "archived";
@@ -654,12 +679,12 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       }
     }
     if (projectId) {
-      const linkedBoard = boards.find((b) => b.project_id === projectId);
+      const linkedBoard = boardByProjectId.get(projectId);
       if (t.project_id !== projectId && (!linkedBoard || t.board_id !== linkedBoard.id)) return false;
     }
     if (boardId) {
       if (t.board_id !== boardId) {
-        const selectedBoard = boards.find((b) => b.id === boardId);
+        const selectedBoard = boardById.get(boardId);
         const matchesProjectBoardFallback = Boolean(
           projectId &&
           selectedBoard &&
@@ -683,8 +708,8 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     if (f.label && !(t.label_ids || []).includes(f.label)) return false;
     if (f.department && t.department !== f.department) return false;
     if (f.item_type && String(t.item_type || "").toLowerCase() !== String(f.item_type).toLowerCase()) return false;
-    if (f.q) {
-      const qLower = String(f.q).toLowerCase();
+    if (debouncedQ) {
+      const qLower = String(debouncedQ).toLowerCase();
       const hit =
         (t.title || "").toLowerCase().includes(qLower) ||
         (t.description || "").toLowerCase().includes(qLower) ||
@@ -701,11 +726,29 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
         me.department && t.department &&
         String(me.department).trim().toLowerCase() === String(t.department).trim().toLowerCase()
       );
-      const accessibleBoard = boards.some((b) => b.id === t.board_id && b.is_accessible);
+      const accessibleBoard = accessibleBoardIdSet.has(t.board_id);
       if (!involved && !sameDept && !accessibleBoard) return false;
     }
     return true;
-  }, [view, saved, projectId, boardId, boards, me?.user_id, me?.department, isAdmin, f, isTaskAssignedToMe]);
+  }, [
+    view,
+    saved,
+    projectId,
+    boardId,
+    boardById,
+    boardByProjectId,
+    accessibleBoardIdSet,
+    me?.user_id,
+    me?.department,
+    isAdmin,
+    f.assignee_id,
+    f.priority,
+    f.label,
+    f.department,
+    f.item_type,
+    debouncedQ,
+    isTaskAssignedToMe,
+  ]);
 
   useEffect(() => {
     if (didAutoSelectBoardRef.current) return;
@@ -1126,27 +1169,32 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     if (!Array.isArray(source) || !Array.isArray(boards)) return null;
     if (source.length === 0 && !hasCompletedInitialHydrate()) return null;
 
-    const counts = new Map();
-    const activeItems = source.filter((item) => {
-      if (!item || item.archived) return false;
-      if (projectId && item.project_id !== projectId) return false;
-      return true;
-    });
-
-    for (const b of boards) {
-      if (!b?.id) continue;
-      const bDept = String(b.department || "").trim().toLowerCase();
-      const isCollab = isBoardCollaborative(b);
-      let c = 0;
-      for (const item of activeItems) {
-        if (item.board_id === b.id) {
-          c += 1;
-        } else if (!item.board_id && !isCollab && bDept) {
-          const tDept = String(item.department || "").trim().toLowerCase();
-          if (tDept && tDept === bDept) c += 1;
+    const boardCounts = new Map();
+    const fallbackDeptCounts = new Map();
+    for (let i = 0; i < source.length; i += 1) {
+      const item = source[i];
+      if (!item || item.archived) continue;
+      if (projectId && item.project_id !== projectId) continue;
+      if (item.board_id) {
+        boardCounts.set(item.board_id, (boardCounts.get(item.board_id) || 0) + 1);
+      } else {
+        const tDept = String(item.department || "").trim().toLowerCase();
+        if (tDept) {
+          fallbackDeptCounts.set(tDept, (fallbackDeptCounts.get(tDept) || 0) + 1);
         }
       }
-      counts.set(b.id, c);
+    }
+
+    const counts = new Map();
+    for (let i = 0; i < boards.length; i += 1) {
+      const b = boards[i];
+      if (!b?.id) continue;
+      let total = boardCounts.get(b.id) || 0;
+      if (!isBoardCollaborative(b)) {
+        const bDept = String(b.department || "").trim().toLowerCase();
+        if (bDept) total += fallbackDeptCounts.get(bDept) || 0;
+      }
+      counts.set(b.id, total);
     }
     return counts;
   }, [isArchiveMode, tasks, ctxTasks, boards, projectId]);

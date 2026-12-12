@@ -632,7 +632,7 @@ export default function Messages() {
         </div>
       </aside>
       <section className={`${cid ? "flex" : "hidden lg:flex"} h-full max-h-full min-w-0 flex-1 overflow-hidden`}>
-        {cid ? <ChatView cid={cid} initialConv={activeConvHint} onChange={load} onRead={handleRead} onLeft={handleLeftGroup} /> : <div className="flex flex-1 items-center justify-center"><Empty icon={MessageCircle} title={t("messages_empty_title", "Pilih obrolan")} text={t("messages_empty_desc", "Pesan Anda bersifat privat untuk anggota dalam obrolan terkait.")} /></div>}
+        {cid ? <ChatView cid={cid} initialConv={activeConvHint} onChange={load} onRead={handleRead} onLeft={handleLeftGroup} /> : <div className="flex flex-1 items-center justify-center px-6"><Empty icon={MessageCircle} title={t("messages_empty_title", "Pilih obrolan")} text={t("messages_empty_desc", "Pesan Anda bersifat privat untuk anggota dalam obrolan terkait.")} textClassName="max-w-none sm:whitespace-nowrap" /></div>}
       </section>
       <NewDM open={dm} onOpenChange={setDm} convs={convs} onCreated={(newConv) => setConvs((prev) => [newConv, ...(prev || []).filter((c) => c.id !== newConv.id)])} />
 

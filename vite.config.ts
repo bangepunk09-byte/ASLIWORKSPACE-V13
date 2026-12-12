@@ -70,18 +70,18 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'html-nav-cache',
-                networkTimeoutSeconds: 10,
+                networkTimeoutSeconds: 8,
                 expiration: {
-                  maxEntries: 6,
-                  maxAgeSeconds: 60 * 5,
+                  maxEntries: 4,
+                  maxAgeSeconds: 60,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
               },
             },
             {
-              // Content-hashed Vite JS/CSS chunks are immutable — cache on first visit with zero revalidation latency
+              // Content-hashed Vite JS/CSS chunks are immutable — cache only valid non-HTML responses
               urlPattern: ({ url }) =>
                 url.pathname.startsWith('/assets/') &&
                 (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')),
@@ -95,6 +95,16 @@ export default defineConfig(() => {
                 cacheableResponse: {
                   statuses: [0, 200],
                 },
+                plugins: [
+                  {
+                    cacheWillUpdate: async ({ response }: { response: Response }) => {
+                      if (!response || !response.ok) return null;
+                      const ct = (response.headers.get('content-type') || '').toLowerCase();
+                      if (ct.includes('text/html')) return null;
+                      return response;
+                    },
+                  },
+                ],
               },
             },
             {
@@ -113,6 +123,16 @@ export default defineConfig(() => {
                 cacheableResponse: {
                   statuses: [0, 200],
                 },
+                plugins: [
+                  {
+                    cacheWillUpdate: async ({ response }: { response: Response }) => {
+                      if (!response || !response.ok) return null;
+                      const ct = (response.headers.get('content-type') || '').toLowerCase();
+                      if (ct.includes('text/html')) return null;
+                      return response;
+                    },
+                  },
+                ],
               },
             },
             {
@@ -180,25 +200,52 @@ export default defineConfig(() => {
         'tailwind-merge',
         'class-variance-authority',
         'date-fns',
-        'date-fns/locale',
+        'date-fns/locale/id',
         'dayjs',
         'dompurify',
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
         'recharts',
+        '@radix-ui/react-accordion',
+        '@radix-ui/react-alert-dialog',
+        '@radix-ui/react-aspect-ratio',
+        '@radix-ui/react-avatar',
         '@radix-ui/react-checkbox',
+        '@radix-ui/react-collapsible',
         '@radix-ui/react-context-menu',
         '@radix-ui/react-dialog',
         '@radix-ui/react-dropdown-menu',
+        '@radix-ui/react-hover-card',
+        '@radix-ui/react-label',
+        '@radix-ui/react-menubar',
+        '@radix-ui/react-navigation-menu',
         '@radix-ui/react-popover',
+        '@radix-ui/react-progress',
+        '@radix-ui/react-radio-group',
         '@radix-ui/react-scroll-area',
         '@radix-ui/react-select',
         '@radix-ui/react-separator',
+        '@radix-ui/react-slider',
         '@radix-ui/react-slot',
         '@radix-ui/react-switch',
         '@radix-ui/react-tabs',
+        '@radix-ui/react-toast',
+        '@radix-ui/react-toggle',
+        '@radix-ui/react-toggle-group',
         '@radix-ui/react-tooltip',
+        'cmdk',
+        'embla-carousel-react',
+        'input-otp',
+        'react-hook-form',
+        'react-resizable-panels',
+        'vaul',
+        'jspdf',
+        'jspdf-autotable',
+        'xlsx',
+        'jszip',
+        'mammoth',
+        'pdfjs-dist',
       ],
     },
     resolve: {

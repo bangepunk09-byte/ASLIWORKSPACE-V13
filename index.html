@@ -121,19 +121,183 @@
       })();
     </script>
     <style>
-      #boot-splash{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#F5F7FB;color:#20283B;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif}
+      #boot-splash{min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#F5F7FB;color:#20283B;font-family:'Plus Jakarta Sans',system-ui,-apple-system,sans-serif}
       .dark #boot-splash{background:#101522;color:#F4F6FC}
-      .boot-ring{width:34px;height:34px;border-radius:9999px;border:3px solid rgba(255,83,100,.2);border-top-color:#FF5364;animation:bootSpin .7s linear infinite}
+      .boot-ring-wrap{position:relative;width:60px;height:60px;display:flex;align-items:center;justify-content:center}
+      .boot-ring-svg{width:60px;height:60px;transform:rotate(-90deg)}
+      .boot-ring-track{fill:none;stroke:rgba(255,83,100,.16);stroke-width:3}
+      .boot-ring-fill{fill:none;stroke:#FF5364;stroke-width:3;stroke-linecap:round;stroke-dasharray:150.8;stroke-dashoffset:138.7;transition:stroke-dashoffset 160ms ease-out}
+      .boot-ring-sheen{fill:none;stroke:rgba(255,83,100,.32);stroke-width:3;stroke-linecap:round;stroke-dasharray:20 131;transform-origin:30px 30px;animation:bootSpin 1.15s linear infinite}
+      .boot-pct{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:9.5px;font-weight:600;letter-spacing:-0.01em;color:#94A3B8;font-variant-numeric:tabular-nums}
+      .dark .boot-pct{color:#94A3B8}
+      .boot-reload{display:none;margin-top:4px;padding:6px 14px;border-radius:9999px;border:1px solid rgba(100,116,139,.25);background:#FFFFFF;color:#20283B;font-size:11px;font-weight:600;cursor:pointer}
+      .dark .boot-reload{background:#171E2E;color:#F4F6FC;border-color:rgba(148,163,184,.25)}
       @keyframes bootSpin{to{transform:rotate(360deg)}}
     </style>
   </head>
   <body>
     <div id="root">
       <div id="boot-splash" aria-busy="true">
-        <div class="boot-ring"></div>
-        <div style="font-size:13px;font-weight:700;letter-spacing:-0.01em;opacity:.8">aslispace</div>
+        <div class="boot-ring-wrap">
+          <svg class="boot-ring-svg" viewBox="0 0 60 60" aria-hidden="true">
+            <circle class="boot-ring-track" cx="30" cy="30" r="24"></circle>
+            <circle class="boot-ring-sheen" cx="30" cy="30" r="24"></circle>
+            <circle id="boot-ring-fill" class="boot-ring-fill" cx="30" cy="30" r="24"></circle>
+          </svg>
+          <span id="boot-pct" class="boot-pct">8%</span>
+        </div>
+        <div style="font-size:13px;font-weight:700;letter-spacing:-0.01em;opacity:.82">aslispace</div>
+        <button id="boot-reload" type="button" class="boot-reload" onclick="window.__asliHardReload ? window.__asliHardReload() : window.location.reload()">Muat ulang halaman</button>
       </div>
     </div>
+    <script>
+      (function() {
+        var CIRC = 2 * Math.PI * 24;
+        var started = Date.now();
+        var pct = 8;
+        window.__asliBootStart = started;
+        window.__asliBootProgress = pct;
+        window.__asliAppMounted = false;
+
+        var RELOAD_GUARD_KEY = 'asli_boot_autorecover_ts';
+        var hardReloading = false;
+        window.__asliHardReload = function(isAuto) {
+          if (hardReloading) return;
+          hardReloading = true;
+          var btn = document.getElementById('boot-reload');
+          if (btn) {
+            btn.disabled = true;
+            btn.textContent = 'Memuat ulang...';
+          }
+          setTimeout(function() {
+            hardReloading = false;
+            var b = document.getElementById('boot-reload');
+            if (b) {
+              b.disabled = false;
+              b.style.display = 'inline-flex';
+              b.textContent = 'Muat ulang halaman';
+            }
+          }, 4000);
+          var finish = function() {
+            try {
+              window.location.reload();
+            } catch (e) {
+              window.location.href = window.location.href;
+            }
+          };
+          var tasks = [];
+          try {
+            if (typeof caches !== 'undefined' && typeof caches.keys === 'function') {
+              tasks.push(
+                caches.keys().then(function(keys) {
+                  return Promise.all(
+                    keys
+                      .filter(function(k) {
+                        return /html-nav-cache|workbox-precache|vite-immutable-chunks/i.test(k);
+                      })
+                      .map(function(k) {
+                        return caches.delete(k).catch(function() { return false; });
+                      })
+                  );
+                }).catch(function() {})
+              );
+            }
+          } catch (e) {}
+          try {
+            if (typeof navigator !== 'undefined' && navigator.serviceWorker && typeof navigator.serviceWorker.getRegistrations === 'function') {
+              tasks.push(
+                navigator.serviceWorker.getRegistrations().then(function(regs) {
+                  return Promise.all(
+                    regs.map(function(r) {
+                      return r.unregister().catch(function() { return false; });
+                    })
+                  );
+                }).catch(function() {})
+              );
+            }
+          } catch (e) {}
+          Promise.race([
+            Promise.all(tasks),
+            new Promise(function(resolve) { setTimeout(resolve, isAuto ? 800 : 1200); })
+          ]).finally(finish);
+        };
+
+        var triggerPreMountRecovery = function(reason) {
+          if (window.__asliAppMounted) return;
+          var msg = String(reason || '');
+          var isScriptOrModuleFailure =
+            !msg ||
+            /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Expected a JavaScript module script|Outdated Optimize Dep|ChunkLoadError|text\/html/i.test(msg);
+          if (!isScriptOrModuleFailure) return;
+          try {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+              var offBtn = document.getElementById('boot-reload');
+              if (offBtn) offBtn.style.display = 'inline-flex';
+              return;
+            }
+            var lastTs = Number(sessionStorage.getItem(RELOAD_GUARD_KEY) || '0');
+            if (Date.now() - lastTs > 25000) {
+              sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()));
+              window.__asliHardReload(true);
+              return;
+            }
+          } catch (e) {}
+          var btn = document.getElementById('boot-reload');
+          if (btn) btn.style.display = 'inline-flex';
+        };
+
+        window.addEventListener('error', function(event) {
+          if (window.__asliAppMounted) return;
+          var target = event && event.target;
+          if (target && (target.tagName === 'SCRIPT' || (target.tagName === 'LINK' && target.rel === 'modulepreload'))) {
+            var src = target.src || target.href || '';
+            if (src && (src.indexOf('/assets/') !== -1 || src.indexOf('/src/') !== -1 || src.indexOf('node_modules/.vite') !== -1)) {
+              triggerPreMountRecovery('Module load failed: ' + src);
+              return;
+            }
+          }
+          if (event && event.message) {
+            triggerPreMountRecovery(event.message);
+          }
+        }, true);
+
+        window.addEventListener('unhandledrejection', function(event) {
+          if (window.__asliAppMounted) return;
+          var reason = event && (event.reason && event.reason.message ? event.reason.message : event.reason);
+          if (reason) {
+            triggerPreMountRecovery(reason);
+          }
+        });
+
+        var timer = setInterval(function() {
+          var splash = document.getElementById('boot-splash');
+          if (!splash || window.__asliAppMounted) {
+            clearInterval(timer);
+            return;
+          }
+          var targetFloor = document.readyState === 'complete' ? 56 : document.readyState === 'interactive' ? 30 : 12;
+          try {
+            var resCount = performance.getEntriesByType ? performance.getEntriesByType('resource').length : 0;
+            targetFloor = Math.min(78, targetFloor + Math.min(28, resCount * 2));
+          } catch (e) {}
+          if (pct < targetFloor) {
+            pct = Math.min(targetFloor, pct + Math.max(2, (targetFloor - pct) * 0.35));
+          } else if (pct < 92) {
+            pct = Math.min(92, pct + (pct < 70 ? 2.2 : pct < 84 ? 1.0 : 0.35));
+          }
+          window.__asliBootProgress = pct;
+          var rounded = Math.min(95, Math.max(1, Math.round(pct)));
+          var fillEl = document.getElementById('boot-ring-fill');
+          var pctEl = document.getElementById('boot-pct');
+          if (fillEl) fillEl.style.strokeDashoffset = String(CIRC * (1 - rounded / 100));
+          if (pctEl) pctEl.textContent = rounded + '%';
+          if (Date.now() - started >= 5000) {
+            var btn = document.getElementById('boot-reload');
+            if (btn) btn.style.display = 'inline-flex';
+          }
+        }, 100);
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

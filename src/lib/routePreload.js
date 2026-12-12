@@ -3,6 +3,7 @@ import { hydratePostsCache } from "./workspaceCaches";
 import { prewarmImages } from "./imagePreloader";
 import { OWNER_CONSOLE_PATH } from "./roomContext";
 import { writeCachedSalesOverview } from "./salesCache";
+import { writeCachedBookingOverview } from "./bookingCache";
 import { writeCachedMarketingOverview } from "./marketingCache";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
@@ -24,6 +25,7 @@ export const routeLoaders = {
   "/archives": () => import("../pages/EmployeeArchives"),
   "/hr": () => import("../pages/hr/HRHub"),
   "/sales": () => import("../pages/sales/SalesPipeline"),
+  "/bookings": () => import("../pages/booking/BookingHub"),
   "/marketing": () => import("../pages/marketing/MarketingHub"),
   "/settings": () => import("../pages/Settings"),
   "/onboarding": () => import("../pages/Onboarding"),
@@ -36,7 +38,12 @@ const dataPrefetchTimestamps = new Map();
 
 function normalizeRoutePath(path) {
   if (!path || typeof path !== "string") return "";
-  const noQuery = path.split("?")[0];
+  if (path === "__shell__") return "__shell__";
+  const noQuery = path.split("?")[0].replace(/\/+$/, "") || "/";
+  if (routeLoaders[noQuery]) return noQuery;
+  if (noQuery === OWNER_CONSOLE_PATH || noQuery.startsWith(`${OWNER_CONSOLE_PATH}/`)) {
+    return OWNER_CONSOLE_PATH;
+  }
   const cleaned = noQuery.replace(/^\/w\/[a-z0-9-]+(?=\/|$)/i, "") || "/";
   return cleaned === "/" ? "/" : `/${cleaned.split("/").filter(Boolean)[0] || ""}`;
 }
@@ -53,6 +60,28 @@ export function preloadRoute(path) {
     });
   } catch {
     prefetched.delete(normalized);
+  }
+}
+
+/**
+ * Kick off Shell + active route chunk downloads in parallel right when the entry script
+ * starts, eliminating the sequential index -> Shell -> Page lazy-loading waterfall.
+ */
+export function preloadInitialRoute(pathname) {
+  if (!pathname || typeof pathname !== "string") return;
+  const normalized = normalizeRoutePath(pathname);
+  const standaloneRoutes = new Set(["/login", "/setup", "/onboarding", OWNER_CONSOLE_PATH]);
+  const isPublicStandalone =
+    pathname.startsWith("/offer/") ||
+    pathname === "/book" ||
+    pathname.startsWith("/book/") ||
+    pathname === "/formbooking" ||
+    pathname.startsWith("/formbooking/");
+  if (!isPublicStandalone && !standaloneRoutes.has(normalized)) {
+    preloadRoute("__shell__");
+  }
+  if (normalized && routeLoaders[normalized]) {
+    preloadRoute(normalized);
   }
 }
 
@@ -130,6 +159,15 @@ export function prefetchRouteData(path) {
       warm("/hr/overview", { year: new Date().getFullYear() });
       break;
     case "/sales":
+      if (pipeId.startsWith("b2c")) {
+        api
+          .get("/bookings/overview")
+          .then((r) => {
+            if (r?.data) writeCachedBookingOverview(r.data, null);
+          })
+          .catch(() => {});
+        break;
+      }
       api
         .get("/sales/overview", pipeId !== "default" ? { params: { pipeline_id: pipeId } } : undefined)
         .then((r) => {
@@ -141,11 +179,19 @@ export function prefetchRouteData(path) {
       break;
     case "/marketing":
       api
-        .get("/marketing/overview", { params: { range: "4w", brand: "all" } })
+        .get("/marketing/social-dashboard")
         .then((r) => {
           if (r?.data) {
-            writeCachedMarketingOverview(r.data, null, "4w", "all");
+            writeCachedMarketingOverview(r.data, null);
           }
+        })
+        .catch(() => {});
+      break;
+    case "/bookings":
+      api
+        .get("/bookings/overview")
+        .then((r) => {
+          if (r?.data) writeCachedBookingOverview(r.data, null);
         })
         .catch(() => {});
       break;

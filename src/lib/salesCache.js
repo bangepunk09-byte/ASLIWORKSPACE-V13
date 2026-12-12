@@ -99,12 +99,47 @@ export function readCachedSalesOverview(uid = null, pipelineId = "default") {
   return null;
 }
 
+const MAX_SALES_MEM_ENTRIES = 12;
+const LOCAL_DEALS_PERSIST_LIMIT = 250;
+
+function trimLogList(list, max = 3) {
+  return Array.isArray(list) && list.length > max ? list.slice(-max) : list;
+}
+
+function compactSalesOverviewForStorage(latest) {
+  if (!latest || !Array.isArray(latest.deals)) return latest;
+  if (latest.deals.length <= 120) return latest;
+  return {
+    ...latest,
+    deals: latest.deals.slice(0, LOCAL_DEALS_PERSIST_LIMIT).map((d) => {
+      if (!d || typeof d !== "object") return d;
+      return {
+        ...d,
+        activities: trimLogList(d.activities, 3),
+        nda_feedback_log: trimLogList(d.nda_feedback_log, 2),
+        pks_feedback_log: trimLogList(d.pks_feedback_log, 2),
+        invoice_feedback_log: trimLogList(d.invoice_feedback_log, 2),
+        bottleneck_history: trimLogList(d.bottleneck_history, 3),
+      };
+    }),
+  };
+}
+
 export function writeCachedSalesOverview(data, uid = null, pipelineId = null) {
   if (!data || !Array.isArray(data.deals)) return;
   const rid = getActiveRoomSlug();
   const userScope = uid ? String(uid).trim() : "anon";
   const pipeScope = normalizePipelineKey(pipelineId || data.active_pipeline_id || "default");
   const memKey = `${rid}::${userScope}::${pipeScope}`;
+  if (SALES_OVERVIEW_SHARED_MEM.has(memKey)) {
+    SALES_OVERVIEW_SHARED_MEM.delete(memKey);
+  } else if (SALES_OVERVIEW_SHARED_MEM.size >= MAX_SALES_MEM_ENTRIES) {
+    const oldestKey = SALES_OVERVIEW_SHARED_MEM.keys().next().value;
+    if (oldestKey) {
+      SALES_OVERVIEW_SHARED_MEM.delete(oldestKey);
+      cancelPendingPersist(oldestKey);
+    }
+  }
   SALES_OVERVIEW_SHARED_MEM.set(memKey, {
     room: rid,
     uid: userScope,
@@ -124,7 +159,7 @@ export function writeCachedSalesOverview(data, uid = null, pipelineId = null) {
         localStorage.removeItem("asli_sales_overview_cache_v3");
         cleanedLegacyV3 = true;
       }
-      localStorage.setItem(storageKey, JSON.stringify(latest));
+      localStorage.setItem(storageKey, JSON.stringify(compactSalesOverviewForStorage(latest)));
     } catch {
       // ignore storage errors
     }

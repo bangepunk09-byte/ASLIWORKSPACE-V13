@@ -57,6 +57,10 @@ import {
   evaluateDailySocialAccountSync,
 } from './src/server/marketingHub.js';
 import {
+  registerBookingHubRoutes,
+  ensureBookingState,
+} from './src/server/bookingHub.js';
+import {
   makeMeetingKey,
   extractCanonicalGcalId,
   extractCanonicalIcalUid,
@@ -127,6 +131,15 @@ import {
   sanitizePlatformLoginBrandingUrl,
   normalizePlatformLoginBranding,
 } from './src/server/saasPlatform.ts';
+import {
+  recordDeletedUserProfile,
+  removeDeletedUserProfile,
+  getDeletedUsersList,
+  getAllKnownUsersForLookup,
+  mergeDeletedUserProfilesMap,
+  backfillDeletedUserProfiles,
+  sanitizeDeletedUserProfile,
+} from './src/server/deletedUsers.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MASTER_KEY = getMasterKey(__dirname);
@@ -525,11 +538,17 @@ async function startServer() {
         if (hostname === 'localhost' || hostname === '127.0.0.1') return true;
         if (
           /^ais-(?:dev|pre)-[a-z0-9-]+\.run\.app$/i.test(hostname) ||
+          hostname === 'aistudio.google.com' ||
           hostname.endsWith('.aistudio.google.com') ||
+          hostname === 'asliri.id' ||
           hostname.endsWith('.asliri.id') ||
+          hostname === 'asliworkspace.id' ||
           hostname.endsWith('.asliworkspace.id') ||
+          hostname === 'aslispace.id' ||
           hostname.endsWith('.aslispace.id') ||
+          hostname === 'aslispace.tech' ||
           hostname.endsWith('.aslispace.tech') ||
+          hostname === 'aslispace.app' ||
           hostname.endsWith('.aslispace.app')
         ) {
           return true;
@@ -774,8 +793,12 @@ async function startServer() {
     sales_deals: [],
     sales_daily_tasks: [],
     sales_daily_weekly_recaps: [],
+    booking_outlets: [],
+    bookings: [],
+    booking_invoices: [],
     deleted_user_ids: [],
     deleted_user_emails: [],
+    deleted_user_profiles: {},
     deleted_task_ids: [],
     deleted_sales_deal_ids: [],
     deleted_marketplace_listing_ids: [],
@@ -1307,9 +1330,12 @@ async function startServer() {
               if (!su.org_unit_id) su.org_unit_id = "unit_mgmt";
             }
           }
+          backfillDeletedUserProfiles(db);
           db.revision = Math.max(Number(db.revision || 0), Number(loaded.revision || 0));
           serverBootedFreshSeed = isDatabaseInEmptySeedState();
-          flushDbToFileSync();
+          setImmediate(() => {
+            try { flushDbToFileSync(); } catch {}
+          });
           console.log(
             `[PostgreSQL] Hydrated aslispace (rev ${db.revision}, users=${db.users.length}, tasks=${db.tasks.length}, messages=${db.messages.length}).`
           );
@@ -2379,6 +2405,12 @@ async function startServer() {
 
     if (!Array.isArray(db.deleted_user_ids)) db.deleted_user_ids = [];
     if (!Array.isArray(db.deleted_user_emails)) db.deleted_user_emails = [];
+    if (!db.deleted_user_profiles || typeof db.deleted_user_profiles !== "object" || Array.isArray(db.deleted_user_profiles)) {
+      db.deleted_user_profiles = {};
+    }
+    if (backfillDeletedUserProfiles(db)) {
+      changed = true;
+    }
     if (!Array.isArray(db.deleted_entity_ids)) db.deleted_entity_ids = [];
 
     const prevDelIdCount = db.deleted_user_ids.length;
@@ -2436,6 +2468,7 @@ async function startServer() {
           uid !== "user_superadmin_saeful" &&
           ((uid && delIdSet.has(uid)) || (email && delEmailSet.has(email)))
         ) {
+          recordDeletedUserProfile(db, u);
           changed = true;
           continue;
         }
@@ -3993,11 +4026,13 @@ async function startServer() {
     });
   }
 
-  function isTaskAccessible(t: any, user: any): boolean {
+  function isTaskAccessible(t: any, user: any, boardById?: Map<string, any>): boolean {
     if (!user) return false;
     // Super Admin has unrestricted access
     if (user.role === "super_admin") return true;
-    const taskBoard = t.board_id ? db.boards?.find((b: any) => b.id === t.board_id) : null;
+    const taskBoard = t.board_id
+      ? (boardById ? boardById.get(t.board_id) : db.boards?.find((b: any) => b.id === t.board_id))
+      : null;
     if (isProtectedSalesPipelineBoard(taskBoard)) {
       return canAccessSalesPipelineServer(user, db);
     }
@@ -4013,31 +4048,28 @@ async function startServer() {
     if (Array.isArray(t.pending_assignees) && t.pending_assignees.some((p: any) => p && p.user_id === user.user_id && p.status === "pending")) return true;
     if (Array.isArray(t.comments) && t.comments.some((c: any) => Array.isArray(c?.mention_ids) && c.mention_ids.includes(user.user_id))) return true;
 
-    // Check board permission
-    if (t.board_id) {
-      const board = db.boards?.find((b: any) => b.id === t.board_id);
-      if (board) {
-        const boardDept = String(board.department || "").trim().toLowerCase();
-        const isCollabBoard = Boolean(
-          board.is_collaborative ||
-          board.board_type === "collaborative" ||
-          board.board_type === "project" ||
-          board.project_id ||
-          !boardDept ||
-          boardDept === "semua divisi" ||
-          boardDept === "all"
-        );
-        if (isCollabBoard) {
-          if (board.all_workspace_members !== false || boardDept === "semua divisi") return true;
-          if (Array.isArray(board.member_ids) && board.member_ids.includes(user.user_id)) return true;
-        }
-        // 1. Division member automatic access
-        if (userDept && boardDept === userDept) return true;
-        // 2. Explicitly invited cross-division collaborator
-        if (Array.isArray(board.invited_member_ids) && board.invited_member_ids.includes(user.user_id)) return true;
-        if (board.created_by === user.user_id) return true;
-        return false;
+    // Check board permission (reuse taskBoard lookup)
+    if (taskBoard) {
+      const boardDept = String(taskBoard.department || "").trim().toLowerCase();
+      const isCollabBoard = Boolean(
+        taskBoard.is_collaborative ||
+        taskBoard.board_type === "collaborative" ||
+        taskBoard.board_type === "project" ||
+        taskBoard.project_id ||
+        !boardDept ||
+        boardDept === "semua divisi" ||
+        boardDept === "all"
+      );
+      if (isCollabBoard) {
+        if (taskBoard.all_workspace_members !== false || boardDept === "semua divisi") return true;
+        if (Array.isArray(taskBoard.member_ids) && taskBoard.member_ids.includes(user.user_id)) return true;
       }
+      // 1. Division member automatic access
+      if (userDept && boardDept === userDept) return true;
+      // 2. Explicitly invited cross-division collaborator
+      if (Array.isArray(taskBoard.invited_member_ids) && taskBoard.invited_member_ids.includes(user.user_id)) return true;
+      if (taskBoard.created_by === user.user_id) return true;
+      return false;
     }
 
     // Fallback: task department match
@@ -4491,6 +4523,7 @@ async function startServer() {
         (e: any) => String(e || "").toLowerCase().trim() !== cleanEmail
       );
     }
+    removeDeletedUserProfile(db, cleanUid, cleanEmail);
   }
 
   function isUserExplicitlyDeleted(userId?: string, email?: string): boolean {
@@ -4737,6 +4770,9 @@ async function startServer() {
 
   // Per-request cryptographic session binding middleware (never trusts raw spoofable user_id headers)
   app.use((req, _res, next) => {
+    if (!req.path.startsWith('/api/')) {
+      return next();
+    }
     const verified = getReqUser(req);
     if (verified) {
       if (!verified.online && req.path !== "/api/auth/logout" && req.path !== "/api/presence/offline") {
@@ -5035,11 +5071,68 @@ async function startServer() {
 
     if (!Array.isArray(db.deleted_user_ids)) db.deleted_user_ids = [];
     if (!Array.isArray(db.deleted_user_emails)) db.deleted_user_emails = [];
+    if (!db.deleted_user_profiles || typeof db.deleted_user_profiles !== "object" || Array.isArray(db.deleted_user_profiles)) {
+      db.deleted_user_profiles = {};
+    }
     if (delUid && !db.deleted_user_ids.includes(delUid)) {
       db.deleted_user_ids.push(delUid);
     }
     if (delEmail && !db.deleted_user_emails.includes(delEmail)) {
       db.deleted_user_emails.push(delEmail);
+    }
+
+    // Preserve display profile (name, avatar, department, role) BEFORE removing the account so all
+    // historical tasks, sales deals, posts, comments, messages, and logs retain the former owner's name.
+    let savedDeletedProfile: any = null;
+    const matchedTargets = (db.users || []).filter(
+      (u: any) =>
+        u &&
+        !u.is_bot &&
+        u.user_id !== CIRCLE_BOT_ID &&
+        ((delUid && u.user_id === delUid) ||
+          (delEmail && String(u.email || "").toLowerCase().trim() === delEmail))
+    );
+    const nowDeletedIso = new Date().toISOString();
+    for (const target of matchedTargets) {
+      const rec = recordDeletedUserProfile(db, target, { deletedAt: nowDeletedIso });
+      if (rec && (!savedDeletedProfile || rec.user_id === delUid)) {
+        savedDeletedProfile = rec;
+      }
+    }
+    if (!savedDeletedProfile && delUid) {
+      const reqMatch = (Array.isArray(db.access_requests) ? db.access_requests : []).find(
+        (r: any) =>
+          r &&
+          ((r.target_user_id && String(r.target_user_id).trim() === delUid) ||
+            (delEmail && String(r.email || "").toLowerCase().trim() === delEmail))
+      );
+      if (reqMatch) {
+        savedDeletedProfile = recordDeletedUserProfile(
+          db,
+          {
+            user_id: delUid,
+            name: reqMatch.name,
+            email: reqMatch.email || delEmail,
+            department: reqMatch.department,
+          },
+          { deletedAt: nowDeletedIso }
+        );
+      } else if (delEmail) {
+        savedDeletedProfile = recordDeletedUserProfile(
+          db,
+          { user_id: delUid, email: delEmail },
+          { deletedAt: nowDeletedIso }
+        );
+      }
+    }
+    // Stamp owner name onto any sales deals owned by this user so snapshots always retain the name
+    if (delUid && savedDeletedProfile?.name && Array.isArray(db.sales_deals)) {
+      db.sales_deals.forEach((d: any) => {
+        if (!d || typeof d !== "object") return;
+        if (d.sales_owner_id === delUid && !d.sales_owner_name) {
+          d.sales_owner_name = savedDeletedProfile.name;
+        }
+      });
     }
 
     db.users = (db.users || []).filter(
@@ -5191,7 +5284,12 @@ async function startServer() {
     if (options?.broadcastRemoved) {
       const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
       if (delUid) {
-        broadcast({ type: "user:removed", user_id: delUid, email: delEmail });
+        broadcast({
+          type: "user:removed",
+          user_id: delUid,
+          email: delEmail,
+          deleted_profile: savedDeletedProfile || undefined,
+        });
         broadcast({ type: "user:force_logout", user_id: delUid, reason: "deleted" });
       }
       for (const dm of removedDms) {
@@ -5299,6 +5397,7 @@ async function startServer() {
       "sales_pipeline_settings",
       "deleted_user_ids",
       "deleted_user_emails",
+      "deleted_user_profiles",
       "deleted_task_ids",
       "deleted_sales_deal_ids",
       "deleted_checkpoint_template_ids",
@@ -5874,6 +5973,11 @@ async function startServer() {
     for (const tk of tombstoneArrayKeys) {
       db[tk] = Array.isArray(rawData[tk]) ? JSON.parse(JSON.stringify(rawData[tk])) : [];
     }
+    db.deleted_user_profiles =
+      rawData.deleted_user_profiles && typeof rawData.deleted_user_profiles === "object" && !Array.isArray(rawData.deleted_user_profiles)
+        ? JSON.parse(JSON.stringify(rawData.deleted_user_profiles))
+        : {};
+    backfillDeletedUserProfiles(db);
 
     if (rawData.workspace && typeof rawData.workspace === "object") {
       db.workspace = JSON.parse(JSON.stringify(rawData.workspace));
@@ -6260,6 +6364,11 @@ async function startServer() {
           .filter((e: string) => Boolean(e) && (PURGED_TESTER_USER_EMAILS.has(e) || !protectedActiveEmails.has(e)))
       )
     );
+    db.deleted_user_profiles = mergeDeletedUserProfilesMap(
+      db.deleted_user_profiles,
+      rawData.deleted_user_profiles,
+      protectedActiveIds
+    );
 
     const prevDelMktIds = Array.isArray(db.deleted_marketplace_listing_ids) ? db.deleted_marketplace_listing_ids : [];
     const nextDelMktIds = Array.isArray(rawData.deleted_marketplace_listing_ids) ? rawData.deleted_marketplace_listing_ids : [];
@@ -6611,6 +6720,11 @@ async function startServer() {
           .map((e: any) => String(e || "").toLowerCase().trim())
           .filter((e: string) => Boolean(e) && (PURGED_TESTER_USER_EMAILS.has(e) || !protectedActiveEmails.has(e)))
       )
+    );
+    db.deleted_user_profiles = mergeDeletedUserProfilesMap(
+      db.deleted_user_profiles,
+      rawData.deleted_user_profiles,
+      protectedActiveIds
     );
 
     const prevDelMktIds = Array.isArray(db.deleted_marketplace_listing_ids) ? db.deleted_marketplace_listing_ids : [];
@@ -7325,6 +7439,7 @@ async function startServer() {
       workspace: db.workspace,
       prefs: db.prefs[latestUser.user_id] || { theme_mode: "light" },
       users: sanitizeUsersList(db.users, latestUser),
+      deleted_users: getDeletedUsersList(db),
       labels: db.labels,
       org_units: db.org_units || [],
       drive_shortcuts: db.drive_shortcuts || [],
@@ -9374,6 +9489,12 @@ async function startServer() {
     res.json(list);
   });
 
+  app.get("/api/users/deleted", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser) return res.status(401).json({ detail: "Silakan login terlebih dahulu." });
+    res.json(getDeletedUsersList(db));
+  });
+
   const reverseGeoCache = new Map<string, { label: string; full_address: string; city: string; expiresAt: number }>();
 
   async function reverseGeocodeCoords(lat: number, lng: number) {
@@ -9615,7 +9736,21 @@ async function startServer() {
     const reqUser = getReqUser(req);
     if (!reqUser) return res.status(401).json({ detail: "Silakan login terlebih dahulu." });
     const user = db.users.find((u: any) => u.user_id === req.params.id);
-    if (!user) return res.status(404).json({ detail: "User not found" });
+    if (!user) {
+      const deletedProfile = sanitizeDeletedUserProfile(
+        db.deleted_user_profiles?.[req.params.id],
+        req.params.id
+      );
+      if (deletedProfile) {
+        return res.json({
+          ...deletedProfile,
+          online: false,
+          live_location: null,
+          can_edit: false,
+        });
+      }
+      return res.status(404).json({ detail: "User not found" });
+    }
     const canEdit = user.user_id === reqUser.user_id;
     const sanitized = sanitizeUser(user);
     if (!canAccessLocationTrackingServer(reqUser)) {
@@ -9631,7 +9766,7 @@ async function startServer() {
     const reqUid = reqUser.user_id;
     const allPosts = Array.isArray(db.posts) ? db.posts : [];
     const postById = new Map(allPosts.map((item: any) => [item.id, item]));
-    const userById = new Map((db.users || []).map((u: any) => [u.user_id, u]));
+    const userById = new Map(getAllKnownUsersForLookup(db).map((u: any) => [u.user_id, u]));
 
     const userHistory = allPosts
       .filter((p: any) => p.author_id === targetId)
@@ -10596,9 +10731,15 @@ async function startServer() {
     }
 
     // Access control: Division-restricted access + invited board members + assigned users
-    list = list.filter((t: any) => isTaskAccessible(t, user));
+    const boardById = new Map<string, any>();
+    for (const b of Array.isArray(db.boards) ? db.boards : []) {
+      if (b?.id) boardById.set(b.id, b);
+    }
+    list = list.filter((t: any) => isTaskAccessible(t, user, boardById));
 
     // Always compute status compliance automatically (if Done after deadline -> Overdue) and normalize requestor & 2/2 approval fields
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     list.forEach((t: any) => {
       const reqIds = Array.isArray(t.requestor_ids) && t.requestor_ids.length
         ? t.requestor_ids
@@ -10614,7 +10755,7 @@ async function startServer() {
       if (approvedArr.length >= 2 && t.status !== "done") {
         t.status = "done";
         t.progress = 100;
-        t.completed_at = t.completed_at || t.updated_at || new Date().toISOString();
+        t.completed_at = t.completed_at || t.updated_at || nowIso;
         t.approvals = {
           needed: 2,
           ...(t.approvals || t.approval || {}),
@@ -10626,14 +10767,14 @@ async function startServer() {
 
       const isDone = t.status === "done";
       if (isDone) {
-        if (!t.completed_at) t.completed_at = t.updated_at || new Date().toISOString();
+        if (!t.completed_at) t.completed_at = t.updated_at || nowIso;
         if (t.deadline) {
-          t.deadline_compliance = new Date(t.completed_at) > new Date(t.deadline) ? "Overdue" : "On time";
+          t.deadline_compliance = new Date(t.completed_at).getTime() > new Date(t.deadline).getTime() ? "Overdue" : "On time";
         } else {
           t.deadline_compliance = "On time";
         }
       } else {
-        if (t.deadline && new Date() > new Date(t.deadline)) {
+        if (t.deadline && nowMs > new Date(t.deadline).getTime()) {
           t.deadline_compliance = "Overdue";
         } else {
           t.deadline_compliance = "In Progress";
@@ -17292,6 +17433,18 @@ async function startServer() {
     for (const o of db.hr_offerings || []) {
       if (o && (extractLocalFileId(o.company_logo_url) === fileId || extractLocalFileId(o.signature_image_url) === fileId)) return true;
     }
+    for (const bo of db.booking_outlets || []) {
+      if (!bo || bo.deleted) continue;
+      if (
+        extractLocalFileId(bo.logo_url) === fileId ||
+        extractLocalFileId(bo.cover_image) === fileId
+      ) {
+        return true;
+      }
+      if (Array.isArray(bo.rooms) && bo.rooms.some((r: any) => extractLocalFileId(r?.image_url) === fileId)) {
+        return true;
+      }
+    }
     return false;
   }
 
@@ -18813,9 +18966,14 @@ async function startServer() {
     const myNotifs = (db.notifications || []).filter((n: any) => n.user_id === uid);
     const unreadNotifs = myNotifs.filter((n: any) => !n.read).length;
 
+    const bootBoardById = new Map<string, any>();
+    for (const b of Array.isArray(db.boards) ? db.boards : []) {
+      if (b?.id) bootBoardById.set(b.id, b);
+    }
+
     const mapAccessibleTasks = (slimForCore: boolean) =>
       (db.tasks || [])
-        .filter((t: any) => !t.archived && !isTaskSalesTrashed(t) && isTaskAccessible(t, reqUser))
+        .filter((t: any) => !t.archived && !isTaskSalesTrashed(t) && isTaskAccessible(t, reqUser, bootBoardById))
         .map((t: any) => {
           const reqIds = Array.isArray(t.requestor_ids) && t.requestor_ids.length
             ? t.requestor_ids
@@ -18974,6 +19132,7 @@ async function startServer() {
         workspace: db.workspace,
         prefs: db.prefs?.[uid] && typeof db.prefs[uid] === "object" ? db.prefs[uid] : { theme_mode: "light" },
         users: safeBoot("users", () => sanitizeUsersList(db.users, reqUser), []),
+        deleted_users: safeBoot("deleted_users", () => getDeletedUsersList(db), []),
         labels: db.labels || [],
         notifications: {
           items: myNotifs.slice(0, 25),
@@ -19034,11 +19193,14 @@ async function startServer() {
                 (t: any) => t && !isTaskSalesTrashed(t) && t.status !== "done" && !t.archived && t.deadline && new Date(t.deadline).getTime() < nowMs
               ).length,
             },
-            audit_logs: (db.audit_logs || []).slice(0, 100).map((log: any) => ({
-              ...log,
-              actor_name: resolveActorName(log?.actor_id, log?.actor_name, db.users),
-              action: humanizeLogAction(log?.action || "", db.users),
-            })),
+            audit_logs: (() => {
+              const allKnown = getAllKnownUsersForLookup(db);
+              return (db.audit_logs || []).slice(0, 100).map((log: any) => ({
+                ...log,
+                actor_name: resolveActorName(log?.actor_id, log?.actor_name, allKnown),
+                action: humanizeLogAction(log?.action || "", allKnown),
+              }));
+            })(),
             invitations: db.invitations || [],
             access_requests: db.access_requests || [],
             ...(isSuper ? { recovery_key: getDecryptedRecoveryKey() } : {}),
@@ -19083,6 +19245,7 @@ async function startServer() {
           workspace: db.workspace,
           prefs: db.prefs?.[uid] && typeof db.prefs[uid] === "object" ? db.prefs[uid] : { theme_mode: "light" },
           users: safeBoot("users", () => sanitizeUsersList(db.users, reqUser), []),
+          deleted_users: safeBoot("deleted_users", () => getDeletedUsersList(db), []),
           labels: db.labels || [],
           notifications: {
             items: myNotifs.slice(0, 60),
@@ -21532,10 +21695,11 @@ async function startServer() {
     if (!reqUser || !["super_admin", "workspace_admin", "department_manager", "project_manager"].includes(reqUser.role)) {
       return res.status(403).json({ detail: "Hanya Admin / Manajer yang dapat melihat log audit." });
     }
+    const allKnown = getAllKnownUsersForLookup(db);
     const cleanLogs = (db.audit_logs || []).map((log: any) => ({
       ...log,
-      actor_name: resolveActorName(log?.actor_id, log?.actor_name, db.users),
-      action: humanizeLogAction(log?.action || "", db.users),
+      actor_name: resolveActorName(log?.actor_id, log?.actor_name, allKnown),
+      action: humanizeLogAction(log?.action || "", allKnown),
     }));
     res.json(cleanLogs);
   });
@@ -24285,6 +24449,92 @@ async function startServer() {
   registerSalesPipelineRoutes(app, salesPipelineDepsRef);
   registerSalesDailyTaskRoutes(app, salesPipelineDepsRef);
   registerMarketingHubRoutes(app, salesPipelineDepsRef);
+  registerBookingHubRoutes(app, {
+    db,
+    getReqUser,
+    sanitizeUser,
+    saveDbToFile,
+    broadcast,
+    createNotification,
+    getActiveRoomSlug: () => roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG,
+    resolvePublicBookingRoom: (outletSlug: string, hintRoomSlug?: string) => {
+      const cleanOutletSlug = String(outletSlug || "").trim().toLowerCase().replace(/^\/+|\/+$/g, "");
+      const isDefaultLookup = !cleanOutletSlug || cleanOutletSlug === "default" || cleanOutletSlug === "formbooking";
+      const candidateSlugs: string[] = [];
+      if (hintRoomSlug && /^[a-z0-9-]+$/i.test(hintRoomSlug)) {
+        candidateSlugs.push(hintRoomSlug.toLowerCase());
+      }
+      candidateSlugs.push(DEFAULT_ROOM_SLUG);
+      for (const s of Object.keys(saas?.roomsMeta || {})) {
+        if (!candidateSlugs.includes(s)) candidateSlugs.push(s);
+      }
+      for (const rSlug of candidateSlugs) {
+        const rDb = saas.getRoomDb(rSlug);
+        if (!rDb) continue;
+        ensureBookingState(rDb);
+        const outlets = (rDb.booking_outlets || []).filter((o: any) => o && !o.deleted);
+        const match = isDefaultLookup
+          ? outlets.find((o: any) => String(o.public_path || "").replace(/^\/+|\/+$/g, "").toLowerCase() === "formbooking") ||
+            outlets.find((o: any) => String(o.slug || "").toLowerCase() === "beezy-coffee-space") ||
+            outlets.find((o: any) => o.public_form_enabled !== false) ||
+            outlets[0]
+          : outlets.find((o: any) => {
+              const s = String(o.slug || "").toLowerCase();
+              const p = String(o.public_path || "").replace(/^\/+|\/+$/g, "").toLowerCase();
+              return s === cleanOutletSlug || p === cleanOutletSlug || p === `formbooking/${cleanOutletSlug}`;
+            });
+        if (match) {
+          return {
+            roomSlug: rSlug,
+            roomDb: rDb,
+            runInRoom: <T>(fn: () => T) => roomAls.run({ slug: rSlug, db: rDb }, fn),
+          };
+        }
+      }
+      return null;
+    },
+    savePublicUploadedFile: async (roomDb, file) => {
+      const fileId = `file_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      const rawExt = path.extname(path.basename(String(file.originalname || ""))).toLowerCase();
+      const ext = /^\.[a-z0-9]{1,10}$/.test(rawExt) ? rawExt : ".bin";
+      const filename = `${fileId}${ext}`;
+      const uploadsRoot = path.resolve(UPLOADS_DIR);
+      const diskPath = path.resolve(uploadsRoot, filename);
+      if (!diskPath.startsWith(uploadsRoot + path.sep)) {
+        throw new Error("Nama file tidak valid.");
+      }
+      putHotFileCache(fileId, file.buffer, file.mimetype || "application/octet-stream", file.originalname);
+      try {
+        await fs.promises.mkdir(uploadsRoot, { recursive: true });
+        await fs.promises.writeFile(diskPath, file.buffer);
+      } catch {}
+      if (!roomDb.files || typeof roomDb.files !== "object") roomDb.files = {};
+      roomDb.files[fileId] = {
+        id: fileId,
+        name: file.originalname,
+        filename,
+        mimetype: file.mimetype || "application/octet-stream",
+        size: file.size,
+      };
+      invalidateUploadedFilesCache();
+      void saveUploadedFileToPostgres({
+        id: fileId,
+        filename,
+        originalName: file.originalname,
+        mimetype: file.mimetype || "application/octet-stream",
+        sizeBytes: file.size,
+        buffer: file.buffer,
+      }).catch(() => {});
+      saveDbToFile();
+      return {
+        id: fileId,
+        name: file.originalname,
+        url: `/api/files/${fileId}`,
+        mimetype: file.mimetype,
+        size: file.size,
+      };
+    },
+  });
 
   // Periodic HR contract/probation expiry & Sales pipeline reminder sweep
   setTimeout(() => {
@@ -29581,7 +29831,14 @@ async function startServer() {
       }
     }));
     app.get('*', (req, res, next) => {
-      if (req.path.endsWith('.webmanifest') || req.path === '/sw.js' || req.path === '/registerSW.js') {
+      if (
+        req.path.startsWith('/assets/') ||
+        req.path.startsWith('/uploads/') ||
+        req.path.startsWith('/api/') ||
+        req.path === '/sw.js' ||
+        req.path === '/registerSW.js' ||
+        /\.(?:js|mjs|css|map|json|webmanifest|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot)$/i.test(req.path)
+      ) {
         return res.status(404).end();
       }
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

@@ -110,10 +110,12 @@ const SalesStageSelector = memo(function SalesStageSelector({
 
 export const SalesTablePagination = memo(function SalesTablePagination({
   totalItems,
+  renderedCount,
   page,
   pageSize,
   onPageChange,
   onPageSizeChange,
+  onExpandAllCap,
   t,
 }) {
   if (!totalItems || totalItems <= 0) return null;
@@ -123,7 +125,11 @@ export const SalesTablePagination = memo(function SalesTablePagination({
   const totalPages = Math.max(1, Math.ceil(totalItems / effectiveSize));
   const safePage = Math.min(Math.max(1, page), totalPages);
   const startIdx = isAll ? 1 : (safePage - 1) * effectiveSize + 1;
-  const endIdx = isAll ? totalItems : Math.min(totalItems, safePage * effectiveSize);
+  const endIdx = isAll
+    ? typeof renderedCount === "number"
+      ? renderedCount
+      : totalItems
+    : Math.min(totalItems, safePage * effectiveSize);
 
   return (
     <div className="flex flex-col gap-2.5 border-t border-border bg-surface2/35 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
@@ -151,6 +157,16 @@ export const SalesTablePagination = memo(function SalesTablePagination({
             <option value="0">{t("sales_pagination_all", "Semua")}</option>
           </select>
         </label>
+        {isAll && onExpandAllCap && endIdx < totalItems && (
+          <button
+            type="button"
+            onClick={onExpandAllCap}
+            className="rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1 text-[11px] font-bold text-brand hover:bg-brand/15 cursor-pointer"
+          >
+            {t("sales_pagination_load_more", "Muat")} +{Math.min(100, totalItems - endIdx)}{" "}
+            {t("sales_pagination_remaining", "lagi (tersisa")} {totalItems - endIdx})
+          </button>
+        )}
       </div>
 
       {totalPages > 1 && (

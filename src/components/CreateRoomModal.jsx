@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Building2, Globe, Link2, ShieldCheck, Upload, Image as ImageIcon, ArrowRight, Layers } from "lucide-react";
+import { Building2, Globe, Link2, ShieldCheck, Upload, ArrowRight, Layers } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 import { Switch } from "./ui/switch";
@@ -10,7 +10,6 @@ import { slugifyWorkspaceName } from "../lib/roomContext";
 import { preloadRoute } from "../lib/routePreload";
 
 const DEFAULT_LOGO = "/assets/aistudio/657343220_18309991366279811_6828424809008890253_n_c00cf220.png";
-const DEFAULT_LOGIN_IMG = "/assets/aistudio/SIGN_DEPAN_2_86dd649d.jpg";
 
 export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = null, lockGoogleEmail = false, onCreated }) {
   const navigate = useNavigate();
@@ -31,7 +30,6 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
   const [superAdminEmail, setSuperAdminEmail] = useState("");
 
   const [logoFileId, setLogoFileId] = useState("");
-  const [loginImageFileId, setLoginImageFileId] = useState("");
   const [uploadingSlot, setUploadingSlot] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -70,14 +68,7 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
     setUploadingSlot(slot);
     try {
       const prepared =
-        slot === "login"
-          ? await compressImageForUpload(file, {
-              maxDim: 2880,
-              quality: 0.93,
-              minBytesToCompress: 600 * 1024,
-              preservePngThresholdBytes: 2 * 1024 * 1024,
-            })
-          : slot === "logo"
+        slot === "logo"
           ? await compressImageForUpload(file, {
               maxDim: 1024,
               quality: 0.92,
@@ -91,7 +82,6 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
       const { data } = await api.post("/saas/upload-branding", fd, headers ? { headers } : undefined);
       if (data?.id) {
         if (slot === "logo") setLogoFileId(data.id);
-        if (slot === "login") setLoginImageFileId(data.id);
         toast.success(tr("admin_room_toast_branding_uploaded", "Aset branding berhasil diunggah!"));
       }
     } catch (err) {
@@ -106,7 +96,6 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
     setOrgLevels("Executive, Division, Department, Team");
     setDivisions("");
     setLogoFileId("");
-    setLoginImageFileId("");
     toast.info(tr("admin_room_toast_reset_defaults", "Pengaturan awal room dikembalikan ke kondisi kosong & bersih."));
   };
 
@@ -137,7 +126,6 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
         org_levels: orgLevels.split(",").map((s) => s.trim()).filter(Boolean),
         divisions: divisions.split(",").map((s) => s.trim()).filter(Boolean),
         logo_file_id: logoFileId || null,
-        login_image_file_id: loginImageFileId || null,
         custom_domain: customDomain.trim().toLowerCase(),
         allowed_domains: allowedDomains.split(",").map((d) => d.trim().replace(/^@/, "").toLowerCase()).filter(Boolean),
         auto_join_domain: autoJoinDomain,
@@ -166,7 +154,6 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
   const origin = typeof window !== "undefined" ? window.location.origin : "https://aslispace.app";
   const previewSlug = slugifyWorkspaceName(slug || workspaceName || "workspace-baru");
   const logoSrc = logoFileId ? fileUrl(logoFileId) : DEFAULT_LOGO;
-  const loginImgSrc = loginImageFileId ? `/api/public/login-image/${loginImageFileId}` : DEFAULT_LOGIN_IMG;
 
   return (
     <Dialog open={open} onOpenChange={(v) => !busy && onOpenChange(v)}>
@@ -207,48 +194,24 @@ export default function CreateRoomModal({ open, onOpenChange, prefillGoogle = nu
               </button>
             </div>
 
-            {/* 2 Upload Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Logo Workspace */}
-              <div className="rounded-2xl border border-border bg-surface2/40 p-3 flex flex-col justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={logoSrc}
-                    alt={tr("admin_room_logo_title", "Logo Workspace")}
-                    className="h-11 w-11 rounded-full object-cover border border-border shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-ink leading-tight">{tr("admin_room_logo_title", "Logo Workspace")}</p>
-                    <p className="text-[11px] text-sub leading-snug mt-0.5">{tr("admin_room_logo_sub", "Header sidebar & room")}</p>
-                  </div>
+            {/* Logo Workspace */}
+            <div className="rounded-2xl border border-border bg-surface2/40 p-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <img
+                  src={logoSrc}
+                  alt={tr("admin_room_logo_title", "Logo Workspace")}
+                  className="h-11 w-11 rounded-full object-cover border border-border shrink-0"
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-ink leading-tight">{tr("admin_room_logo_title", "Logo Workspace")}</p>
+                  <p className="text-[11px] text-sub leading-snug mt-0.5">{tr("admin_room_logo_sub", "Header sidebar & room")}</p>
                 </div>
-                <label className="btn-accent h-9 w-full rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
-                  <Upload size={13} />
-                  <span>{uploadingSlot === "logo" ? tr("common_uploading", "Mengunggah...") : tr("admin_room_upload_logo", "Unggah Logo")}</span>
-                  <input type="file" accept="image/*" hidden onChange={(e) => handleUploadBranding("logo", e)} />
-                </label>
               </div>
-
-              {/* Gambar Login */}
-              <div className="rounded-2xl border border-border bg-surface2/40 p-3 flex flex-col justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <img
-                    src={loginImgSrc}
-                    alt={tr("admin_room_login_img_title", "Gambar Login")}
-                    onError={(e) => { e.currentTarget.src = DEFAULT_LOGIN_IMG; }}
-                    className="h-11 w-14 rounded-xl object-cover border border-border shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-xs font-extrabold text-ink leading-tight">{tr("admin_room_login_img_title", "Gambar Login")}</p>
-                    <p className="text-[11px] text-sub leading-snug mt-0.5">{tr("admin_room_login_img_sub", "Banner sisi kiri masuk")}</p>
-                  </div>
-                </div>
-                <label className="btn-accent h-9 w-full rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs">
-                  <ImageIcon size={13} />
-                  <span>{uploadingSlot === "login" ? tr("common_uploading", "Mengunggah...") : tr("admin_room_upload_photo", "Unggah Foto")}</span>
-                  <input type="file" accept="image/*" hidden onChange={(e) => handleUploadBranding("login", e)} />
-                </label>
-              </div>
+              <label className="btn-accent h-9 w-full sm:w-auto sm:px-5 rounded-full text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-xs shrink-0">
+                <Upload size={13} />
+                <span>{uploadingSlot === "logo" ? tr("common_uploading", "Mengunggah...") : tr("admin_room_upload_logo", "Unggah Logo")}</span>
+                <input type="file" accept="image/*" hidden onChange={(e) => handleUploadBranding("logo", e)} />
+              </label>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { Calendar as CalendarIcon, Clock, Video, Plus, MapPin, CheckCircle2, Trash2, ExternalLink, RefreshCw, Upload, Link2, Check } from "lucide-react";
 import { format, parseISO, addDays, startOfWeek } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import { toast } from "sonner";
 import { api, errMsg } from "../lib/api";
 import { getActiveRoomSlug, roomStorageKey } from "../lib/roomContext";

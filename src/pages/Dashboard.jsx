@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { format } from "date-fns";
-import { id as localeId } from "date-fns/locale";
+import { id as localeId } from "date-fns/locale/id";
 import {
   CheckSquare,
   Clock,
@@ -60,13 +60,14 @@ import { playSound } from "../lib/sound";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 import MonthlyStats from "./dashboard/MonthlyStats";
 import SalesDashboardOverview from "./dashboard/SalesDashboardOverview";
+import { lazyWithRetry } from "../lib/lazyWithRetry";
 
-const BackgroundEditor = lazy(() => import("./settings/BackgroundEditor"));
-const TaskCreate = lazy(() => import("./tasks/TaskCreate"));
-const TaskDetail = lazy(() => import("./tasks/TaskDetail"));
-const DriveShortcutDialog = lazy(() => import("./Directory").then((m) => ({ default: m.DriveShortcutDialog })));
-const DriveAccessDialog = lazy(() => import("./Directory").then((m) => ({ default: m.DriveAccessDialog })));
-const GoogleDriveBrowserDialog = lazy(() => import("./Directory").then((m) => ({ default: m.GoogleDriveBrowserDialog })));
+const BackgroundEditor = lazyWithRetry(() => import("./settings/BackgroundEditor"), "bg_editor");
+const TaskCreate = lazyWithRetry(() => import("./tasks/TaskCreate"), "task_create");
+const TaskDetail = lazyWithRetry(() => import("./tasks/TaskDetail"), "task_detail");
+const DriveShortcutDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.DriveShortcutDialog })), "drive_shortcut");
+const DriveAccessDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.DriveAccessDialog })), "drive_access");
+const GoogleDriveBrowserDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.GoogleDriveBrowserDialog })), "drive_browser");
 
 const DEFAULT_WIDGET_CONFIG = {
   columns: ["meetings", "tasks", "messages"],

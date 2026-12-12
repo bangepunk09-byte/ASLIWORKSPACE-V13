@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  Briefcase,
   Building2,
+  CalendarCheck,
   Check,
   Lock,
   Plus,
+  Store,
   Trash2,
   TrendingUp,
   Users,
@@ -13,6 +16,7 @@ import { useApp } from "../../context/AppContext";
 import { api, errMsg, invalidateApiGetCache } from "../../lib/api";
 import { Avatar, SearchBar } from "../../components/common";
 import { Switch } from "../../components/ui/switch";
+import { AppSelect } from "../../components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -23,6 +27,25 @@ import {
 } from "../../components/ui/dialog";
 import { getWorkspaceSalesPipelines } from "../../lib/orgLevels";
 import { clearCachedSalesOverview } from "../../lib/salesCache";
+
+const MODE_OPTIONS = [
+  {
+    key: "b2b",
+    title: "Mode B2B (Enterprise / Korporat)",
+    short: "B2B",
+    description:
+      "Deal perusahaan: tahap Prospek → NDA → POC → Proposal → PKS → PO/Invoice, tracking Legal/Finance, & thread Gmail.",
+    icon: Briefcase,
+  },
+  {
+    key: "b2c",
+    title: "Mode B2C (Booking F&B / Event Venue)",
+    short: "B2C",
+    description:
+      "Reservasi client & ruangan: Kalender Ruangan anti-bentrok, Hold & DP lock, Form Publik (/formbooking), & Invoice Studio PDF.",
+    icon: CalendarCheck,
+  },
+];
 
 export default function SalesPipelineManagerModal({
   open,
@@ -36,12 +59,17 @@ export default function SalesPipelineManagerModal({
   const { ws, users: ctxUsers, me, setSession, reloadUsers, t } = useApp();
   const tr = typeof t === "function" ? t : (_k, fb) => fb;
 
+  const [fetchedPipelines, setFetchedPipelines] = useState(null);
+
   const basePipelines = useMemo(() => {
+    if (Array.isArray(fetchedPipelines) && fetchedPipelines.length > 0) {
+      return fetchedPipelines;
+    }
     if (Array.isArray(propPipelines) && propPipelines.length > 0) {
       return propPipelines;
     }
     return getWorkspaceSalesPipelines(ws);
-  }, [propPipelines, ws]);
+  }, [fetchedPipelines, propPipelines, ws]);
 
   const humanUsers = useMemo(() => {
     const src = Array.isArray(propUsers) && propUsers.length > 0 ? propUsers : ctxUsers || [];
@@ -60,6 +88,9 @@ export default function SalesPipelineManagerModal({
 
   const [selectedId, setSelectedId] = useState("default");
   const [creatingNew, setCreatingNew] = useState(false);
+  const [pipelineMode, setPipelineMode] = useState("b2b");
+  const [bookingOutletId, setBookingOutletId] = useState("__create__");
+  const [bookingOutlets, setBookingOutlets] = useState([]);
   const [name, setName] = useState("");
   const [companyLabel, setCompanyLabel] = useState("");
   const [restrictMembers, setRestrictMembers] = useState(true);
@@ -73,6 +104,33 @@ export default function SalesPipelineManagerModal({
     () => basePipelines.find((p) => p.id === selectedId) || basePipelines[0] || null,
     [basePipelines, selectedId]
   );
+
+  useEffect(() => {
+    if (!open) {
+      setFetchedPipelines(null);
+      return;
+    }
+    let cancelled = false;
+    api
+      .get("/bookings/overview")
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data?.outlets)) {
+          setBookingOutlets(res.data.outlets);
+        }
+      })
+      .catch(() => {});
+    api
+      .get("/sales/pipelines")
+      .then((res) => {
+        if (!cancelled && Array.isArray(res.data?.pipelines)) {
+          setFetchedPipelines(res.data.pipelines);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -91,6 +149,8 @@ export default function SalesPipelineManagerModal({
     if (creatingNew) {
       setName("");
       setCompanyLabel("");
+      setPipelineMode("b2b");
+      setBookingOutletId("__create__");
       setRestrictMembers(true);
       setMemberIds(me?.user_id && me?.role !== "super_admin" ? [me.user_id] : []);
       setConfirmDelete(false);
@@ -99,6 +159,8 @@ export default function SalesPipelineManagerModal({
     if (selectedPipeline) {
       setName(selectedPipeline.name || "Sales Pipeline");
       setCompanyLabel(selectedPipeline.company_label || "");
+      setPipelineMode(selectedPipeline.pipeline_mode === "b2c" ? "b2c" : "b2b");
+      setBookingOutletId(selectedPipeline.booking_outlet_id || "__all__");
       setRestrictMembers(
         selectedPipeline.restrict_members !== undefined
           ? Boolean(selectedPipeline.restrict_members)
@@ -156,6 +218,8 @@ export default function SalesPipelineManagerModal({
         resp = await api.post("/sales/pipelines", {
           name: cleanName,
           company_label: companyLabel.trim(),
+          pipeline_mode: pipelineMode,
+          booking_outlet_id: pipelineMode === "b2c" ? bookingOutletId : "",
           restrict_members: restrictMembers,
           member_ids: memberIds,
         });
@@ -163,6 +227,8 @@ export default function SalesPipelineManagerModal({
         resp = await api.patch(`/sales/pipelines/${encodeURIComponent(selectedPipeline.id)}`, {
           name: cleanName,
           company_label: companyLabel.trim(),
+          pipeline_mode: selectedPipeline.is_default ? "b2b" : pipelineMode,
+          booking_outlet_id: pipelineMode === "b2c" ? bookingOutletId : "",
           restrict_members: restrictMembers,
           member_ids: memberIds,
         });
@@ -172,6 +238,7 @@ export default function SalesPipelineManagerModal({
         syncWorkspacePipelines(data.all_pipelines);
       }
       invalidateApiGetCache("/sales");
+      invalidateApiGetCache("/bookings");
       clearCachedSalesOverview();
       reloadUsers?.();
       toast.success(
@@ -223,6 +290,28 @@ export default function SalesPipelineManagerModal({
   };
 
   const assignedCount = memberIds.length;
+  const isDefaultEditing = !creatingNew && Boolean(selectedPipeline?.is_default);
+  const isB2cSelected = pipelineMode === "b2c";
+
+  const outletSelectOptions = useMemo(() => {
+    const base = [];
+    if (creatingNew) {
+      base.push({
+        value: "__create__",
+        label: "Buat Outlet F&B Baru Otomatis (dari Nama Brand)",
+      });
+    }
+    base.push({
+      value: "__all__",
+      label: "Semua Outlet F&B (Multi-Outlet)",
+    });
+    for (const o of bookingOutlets) {
+      if (o && !o.deleted) {
+        base.push({ value: o.id, label: `Outlet: ${o.name}` });
+      }
+    }
+    return base;
+  }, [creatingNew, bookingOutlets]);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -237,10 +326,8 @@ export default function SalesPipelineManagerModal({
                 {tr("sales_pipe_mgr_title", "Kelola Sub-Menu Sales Pipeline & Akses Tim")}
               </DialogTitle>
               <DialogDescription className="text-xs text-sub mt-1 leading-relaxed">
-                {tr(
-                  "sales_pipe_mgr_desc",
-                  "Buat beberapa Sales Pipeline dengan nama kustom (misal untuk beda perusahaan/PT) dan atur siapa saja sales yang bisa masuk ke masing-masing pipeline. Jika hanya punya 1 akses, menu tetap tampil ringkas tanpa dropdown."
-                )}
+                Buat pipeline baru dengan pilihan mode <strong className="text-ink">B2B</strong> (Enterprise Deals) atau{" "}
+                <strong className="text-ink">B2C</strong> (Booking Ruangan F&amp;B / Event Venue) beserta pengaturan akses tim per sub-menu.
               </DialogDescription>
             </div>
           </div>
@@ -268,6 +355,7 @@ export default function SalesPipelineManagerModal({
               {basePipelines.map((p) => {
                 const isSelected = !creatingNew && selectedPipeline?.id === p.id;
                 const memCount = Array.isArray(p.member_ids) ? p.member_ids.length : 0;
+                const isB2c = p.pipeline_mode === "b2c";
                 return (
                   <button
                     key={p.id}
@@ -287,6 +375,15 @@ export default function SalesPipelineManagerModal({
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="truncate text-xs font-extrabold text-ink">{p.name}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+                              isB2c
+                                ? "bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                                : "bg-sky-500/12 text-sky-700 dark:text-sky-300"
+                            }`}
+                          >
+                            {isB2c ? "B2C" : "B2B"}
+                          </span>
                           {p.is_default && (
                             <span className="rounded bg-surface2 px-1.5 py-0.5 text-[10px] font-bold text-sub">
                               Utama
@@ -295,14 +392,18 @@ export default function SalesPipelineManagerModal({
                         </div>
                         {p.company_label && (
                           <p className="mt-0.5 truncate text-[11px] text-sub flex items-center gap-1">
-                            <Building2 className="h-3 w-3 shrink-0 opacity-70" />
+                            {isB2c ? (
+                              <Store className="h-3 w-3 shrink-0 opacity-70" />
+                            ) : (
+                              <Building2 className="h-3 w-3 shrink-0 opacity-70" />
+                            )}
                             <span className="truncate">{p.company_label}</span>
                           </p>
                         )}
                       </div>
                       {Number.isFinite(Number(p.deals_count)) && (
                         <span className="shrink-0 rounded-md bg-surface2 px-1.5 py-0.5 text-[10px] font-bold text-sub tabular-nums">
-                          {p.deals_count} deal
+                          {p.deals_count} {isB2c ? "booking" : "deal"}
                         </span>
                       )}
                     </div>
@@ -351,6 +452,70 @@ export default function SalesPipelineManagerModal({
                 )}
               </div>
 
+              {/* 2-Mode Selector: B2B vs B2C */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold text-sub">
+                    Mode Sales Pipeline <span className="text-rose-500">*</span>
+                  </label>
+                  {isDefaultEditing && (
+                    <span className="text-[10.5px] font-semibold text-sub">
+                      Pipeline utama terkunci di Mode B2B
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {MODE_OPTIONS.map((opt) => {
+                    const ModeIcon = opt.icon;
+                    const active = pipelineMode === opt.key;
+                    const disabled = isDefaultEditing;
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          if (disabled) return;
+                          setPipelineMode(opt.key);
+                          if (opt.key === "b2c" && creatingNew && !bookingOutletId) {
+                            setBookingOutletId("__create__");
+                          }
+                        }}
+                        data-testid={`pipeline-mode-option-${opt.key}`}
+                        className={`rounded-xl border p-3 text-left transition ${
+                          disabled ? "opacity-65 cursor-not-allowed" : "cursor-pointer"
+                        } ${
+                          active
+                            ? "border-brand bg-brand/8 shadow-2xs"
+                            : "border-border bg-surface hover:bg-surface2/60"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                                active ? "bg-brand text-white" : "bg-surface2 text-sub"
+                              }`}
+                            >
+                              <ModeIcon className="h-3.5 w-3.5" />
+                            </span>
+                            <span className="text-xs font-extrabold text-ink truncate">
+                              Mode {opt.short}
+                            </span>
+                          </div>
+                          {active && (
+                            <span className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-brand text-white">
+                              <Check className="h-2.5 w-2.5" />
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1.5 text-[11px] leading-snug text-sub">{opt.description}</p>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
                 <div className="min-w-0">
                   <label className="mb-1.5 block truncate text-xs font-semibold text-sub">
@@ -363,26 +528,53 @@ export default function SalesPipelineManagerModal({
                     maxLength={60}
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder="Misal: PT ASLI Solusi"
+                    placeholder={
+                      isB2cSelected
+                        ? "Misal: Booking F&B / Cafe"
+                        : "Misal: PT ASLI Solusi"
+                    }
                     data-testid="sales-pipeline-name-input"
                     className="h-9 w-full rounded-xl border border-border bg-surface px-3.5 text-xs font-semibold text-ink outline-none focus:border-brand"
                   />
                 </div>
                 <div className="min-w-0">
                   <label className="mb-1.5 block truncate text-xs font-semibold text-sub">
-                    {tr("sales_pipe_lbl_company_clean", "Nama Perusahaan")}
+                    {isB2cSelected
+                      ? "Nama Brand / Outlet F&B"
+                      : tr("sales_pipe_lbl_company_clean", "Nama Perusahaan")}
                   </label>
                   <input
                     type="text"
                     maxLength={80}
                     value={companyLabel}
                     onChange={(e) => setCompanyLabel(e.target.value)}
-                    placeholder="Misal: PT Digital Nusantara"
+                    placeholder={
+                      isB2cSelected
+                        ? "Misal: Beezy Coffee Space"
+                        : "Misal: PT Digital Nusantara"
+                    }
                     data-testid="sales-pipeline-company-input"
                     className="h-9 w-full rounded-xl border border-border bg-surface px-3.5 text-xs font-medium text-ink outline-none focus:border-brand"
                   />
                 </div>
               </div>
+
+              {isB2cSelected && (
+                <div className="rounded-xl border border-amber-200/80 bg-amber-50/50 p-3 space-y-2 dark:border-amber-800/50 dark:bg-amber-950/25">
+                  <label className="block text-xs font-bold text-ink">
+                    Cakupan Outlet / Venue Booking (Mode B2C)
+                  </label>
+                  <AppSelect
+                    value={bookingOutletId || "__all__"}
+                    onValueChange={setBookingOutletId}
+                    options={outletSelectOptions}
+                    className="h-9 w-full rounded-xl border border-border bg-surface px-3 text-xs font-medium"
+                  />
+                  <p className="text-[11px] text-sub leading-snug">
+                    Mode B2C mengaktifkan Pipeline Reservasi Client, Kalender Ruangan anti-bentrok, Form Publik (/formbooking), DP &amp; Pelunasan, dan Invoice Studio PDF.
+                  </p>
+                </div>
+              )}
 
               <label className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface2/40 p-3 cursor-pointer">
                 <div className="min-w-0">
@@ -391,8 +583,8 @@ export default function SalesPipelineManagerModal({
                   </p>
                   <p className="text-[11px] text-sub mt-0.5 leading-snug">
                     {restrictMembers
-                      ? "Hanya sales/anggota yang dicentang di bawah (plus Super Admin) yang dapat masuk ke pipeline ini."
-                      : "Semua pengguna yang memiliki akses modul Sales dapat melihat pipeline ini."}
+                      ? "Hanya tim/sales yang dicentang di bawah (plus Super Admin) yang dapat masuk ke pipeline ini."
+                      : "Semua pengguna yang memiliki akses modul Sales Pipeline dapat melihat pipeline ini."}
                   </p>
                 </div>
                 <Switch
@@ -488,7 +680,9 @@ export default function SalesPipelineManagerModal({
                   confirmDelete ? (
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-[11px] font-semibold text-rose-600 dark:text-rose-400">
-                        Hapus & pindahkan semua deal ke utama?
+                        {selectedPipeline.pipeline_mode === "b2c"
+                          ? "Hapus sub-menu B2C ini? (Data booking tetap aman)"
+                          : "Hapus & pindahkan semua deal ke utama?"}
                       </span>
                       <button
                         type="button"
@@ -539,7 +733,7 @@ export default function SalesPipelineManagerModal({
                     {saving
                       ? "Menyimpan..."
                       : creatingNew
-                      ? "Buat Sub-Menu"
+                      ? `Buat Pipeline ${isB2cSelected ? "B2C" : "B2B"}`
                       : "Simpan Perubahan"}
                   </span>
                 </button>

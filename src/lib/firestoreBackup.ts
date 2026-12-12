@@ -680,6 +680,7 @@ function buildChunksFromBackup(backupPayload: any): PreparedChunk[] {
       marketplace_wishlists: data.marketplace_wishlists || {},
       deleted_user_ids: data.deleted_user_ids || [],
       deleted_user_emails: data.deleted_user_emails || [],
+      deleted_user_profiles: data.deleted_user_profiles || {},
       deleted_task_ids: data.deleted_task_ids || [],
     }) as Record<string, unknown>,
   });
@@ -705,7 +706,10 @@ function buildChunksFromBackup(backupPayload: any): PreparedChunk[] {
     ...splitArrayIntoChunks('extra', 'marketplace_listings', data.marketplace_listings || []),
     ...splitArrayIntoChunks('extra', 'marketplace_orders', data.marketplace_orders || []),
     ...splitArrayIntoChunks('extra', 'marketplace_reviews', data.marketplace_reviews || []),
-    ...splitArrayIntoChunks('extra', 'marketplace_vouchers', data.marketplace_vouchers || [])
+    ...splitArrayIntoChunks('extra', 'marketplace_vouchers', data.marketplace_vouchers || []),
+    ...splitArrayIntoChunks('extra', 'booking_outlets', data.booking_outlets || []),
+    ...splitArrayIntoChunks('extra', 'bookings', data.bookings || []),
+    ...splitArrayIntoChunks('extra', 'booking_invoices', data.booking_invoices || [])
   );
 
   const uploadsObj = backupPayload?.uploaded_files_base64 || {};
@@ -1448,6 +1452,7 @@ async function loadBackupFromFirestoreOptional(
     circle_notes: [],
     deleted_user_ids: [],
     deleted_user_emails: [],
+    deleted_user_profiles: {},
     deleted_task_ids: [],
     marketplace_listings: [],
     marketplace_orders: [],
@@ -1455,6 +1460,9 @@ async function loadBackupFromFirestoreOptional(
     marketplace_vouchers: [],
     marketplace_carts: {},
     marketplace_wishlists: {},
+    booking_outlets: [],
+    bookings: [],
+    booking_invoices: [],
   };
   const uploadedFilesBase64: Record<string, string> = {};
 

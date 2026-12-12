@@ -533,6 +533,31 @@ export function mergeTwoSnapshotsNonDestructive(primarySnap: any, secondarySnap:
 
   const deletedUserIdSet = new Set<string>(pRoot.deleted_user_ids);
   const deletedUserEmailSet = new Set<string>(pRoot.deleted_user_emails);
+  const mergedDelProfiles: Record<string, any> = {};
+  const ingestDelProfiles = (src: any) => {
+    if (!src || typeof src !== 'object' || Array.isArray(src)) return;
+    for (const [k, v] of Object.entries<any>(src)) {
+      if (!v || typeof v !== 'object') continue;
+      const uid = String(v.user_id || k || '').trim();
+      if (!uid || primaryActiveUserIdSet.has(uid)) continue;
+      const prev = mergedDelProfiles[uid];
+      mergedDelProfiles[uid] = prev
+        ? {
+            ...prev,
+            ...v,
+            user_id: uid,
+            name: v.name || prev.name,
+            avatar: v.avatar || prev.avatar,
+            picture: v.picture || prev.picture,
+            status: 'deleted',
+            is_deleted: true,
+          }
+        : { ...v, user_id: uid, status: 'deleted', is_deleted: true };
+    }
+  };
+  ingestDelProfiles(sRoot.deleted_user_profiles);
+  ingestDelProfiles(pRoot.deleted_user_profiles);
+  pRoot.deleted_user_profiles = mergedDelProfiles;
   pRoot.users = deduplicateUsersList(
     pRoot.users || [],
     sRoot.users || [],
@@ -676,6 +701,15 @@ export function mergeTwoSnapshotsNonDestructive(primarySnap: any, secondarySnap:
   pRoot.sales_deals = mergeItemsById(pRoot.sales_deals || [], sRoot.sales_deals || []).filter(
     notDeleted()
   );
+  pRoot.booking_outlets = mergeItemsById(
+    pRoot.booking_outlets || [],
+    sRoot.booking_outlets || []
+  ).filter(notDeleted());
+  pRoot.bookings = mergeItemsById(pRoot.bookings || [], sRoot.bookings || []).filter(notDeleted());
+  pRoot.booking_invoices = mergeItemsById(
+    pRoot.booking_invoices || [],
+    sRoot.booking_invoices || []
+  ).filter(notDeleted());
   if (sRoot.sales_settings || pRoot.sales_settings) {
     const pTime = new Date(pRoot.sales_settings?.updated_at || 0).getTime() || 0;
     const sTime = new Date(sRoot.sales_settings?.updated_at || 0).getTime() || 0;

@@ -344,6 +344,8 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
   );
 });
 
+const BOARD_INITIAL_COL_LIMIT = 20;
+
 const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, board, onInvite, statuses: propStatuses }) {
   const { statuses: wsStatuses, getStatusesForDivision, t: tr } = useApp();
   const statuses = Array.isArray(propStatuses) && propStatuses.length > 0
@@ -351,10 +353,33 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
     : (getStatusesForDivision ? getStatusesForDivision(board?.department) : wsStatuses);
   const [over, setOver] = useState(null);
   const [draggingId, setDraggingId] = useState(null);
+  const [expandedCols, setExpandedCols] = useState({});
   const dark = document.documentElement.classList.contains("dark");
 
+  const { tasksByStatus, tasksById } = useMemo(() => {
+    const buckets = new Map();
+    for (const s of statuses) buckets.set(s.key, []);
+    const firstKey = statuses[0]?.key;
+    const idMap = new Map();
+    for (const t of tasks) {
+      idMap.set(t.id, t);
+      const targetKey = t.status && buckets.has(t.status) ? t.status : firstKey;
+      if (targetKey !== undefined) {
+        buckets.get(targetKey).push(t);
+      }
+    }
+    return { tasksByStatus: buckets, tasksById: idMap };
+  }, [tasks, statuses]);
+
+  const draggingBucketKey = useMemo(() => {
+    if (!draggingId) return null;
+    const dt = tasksById.get(draggingId);
+    if (!dt) return null;
+    return dt.status && tasksByStatus.has(dt.status) ? dt.status : (statuses[0]?.key || null);
+  }, [draggingId, tasksById, tasksByStatus, statuses]);
+
   const moveTaskToStatus = useCallback(async (id, key) => {
-    const t = tasks.find((x) => x.id === id);
+    const t = tasksById.get(id);
     if (!t || t.status === key) return;
 
     const approvalCount = (t.approvals?.approved_by || t.approval?.approved_by || []).length;
@@ -410,7 +435,7 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
       }
       toast.error(errMsg(er, tr("board_move_err", "Gagal memindahkan tugas")));
     }
-  }, [tasks, statuses, onMoveTask, tr]);
+  }, [tasksById, statuses, onMoveTask, tr]);
 
   const drop = async (e, key) => {
     e.preventDefault();
@@ -436,12 +461,8 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
     <div className="w-full min-w-0">
       {/* Mobile Status Quick-Jump Strip */}
       <div className="md:hidden mb-3 flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-        {statuses.map((s, idx) => {
-          const count = tasks.filter((t) => {
-            if (t.status === s.key) return true;
-            if (idx === 0 && (!t.status || !statuses.some((st) => st.key === t.status))) return true;
-            return false;
-          }).length;
+        {statuses.map((s) => {
+          const count = (tasksByStatus.get(s.key) || []).length;
           return (
             <button
               key={s.key}
@@ -468,12 +489,11 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
         style={{ "--cols": statuses.length }}
         data-testid="task-board"
       >
-      {statuses.map((s, idx) => {
-        const col = tasks.filter((t) => {
-          if (t.status === s.key) return true;
-          if (idx === 0 && (!t.status || !statuses.some((st) => st.key === t.status))) return true;
-          return false;
-        });
+      {statuses.map((s) => {
+        const col = tasksByStatus.get(s.key) || [];
+        const colLimit = expandedCols[s.key] || BOARD_INITIAL_COL_LIMIT;
+        const visibleCol = col.length > colLimit ? col.slice(0, colLimit) : col;
+        const hiddenCount = col.length - visibleCol.length;
         const isColumnOver = over === s.key;
         return (
           <div
@@ -520,7 +540,7 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
 
             {/* Column Task List */}
             <div className="flex min-h-[120px] flex-1 flex-col gap-3">
-              {col.map((t) => (
+              {visibleCol.map((t) => (
                 <TaskCard
                   key={t.id}
                   t={t}
@@ -535,8 +555,23 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
                 />
               ))}
 
+              {hiddenCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setExpandedCols((prev) => ({
+                      ...prev,
+                      [s.key]: (prev[s.key] || BOARD_INITIAL_COL_LIMIT) + 30,
+                    }))
+                  }
+                  className="flex h-9 items-center justify-center rounded-xl border bg-surface/80 text-xs font-bold text-ink hover:bg-surface transition-colors cursor-pointer"
+                >
+                  Tampilkan +{Math.min(30, hiddenCount)} tugas lagi (tersisa {hiddenCount})
+                </button>
+              )}
+
               {/* Drop Target Helper when dragging over empty column */}
-              {isColumnOver && draggingId && !col.some((x) => x.id === draggingId) && (
+              {isColumnOver && draggingId && draggingBucketKey !== s.key && (
                 <div className="pointer-events-none rounded-2xl border-2 border-dashed border-brand/60 bg-brand/5 p-4 text-center text-xs font-bold text-brand animate-pulse">
                   {tr("board_drop_move_prefix", "Lepas untuk pindahkan ke")} {s.name}
                 </div>
