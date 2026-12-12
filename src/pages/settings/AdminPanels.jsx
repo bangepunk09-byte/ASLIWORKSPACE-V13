@@ -52,6 +52,11 @@ import {
 
 const inp = "h-10 rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
 const run = async (fn, msg) => { try { await fn(); if (msg) toast.success(msg); return true; } catch (e) { toast.error(errMsg(e)); return false; } };
+const sameJson = (a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  try { return JSON.stringify(a) === JSON.stringify(b); } catch { return false; }
+};
 export const Card = ({ title, children, testid }) => <section className="card p-4 sm:p-5" data-testid={testid}><h3 className="mb-3.5 sm:mb-4 font-bold">{title}</h3>{children}</section>;
 
 const EMPTY_ADMIN_STATS = {
@@ -141,6 +146,7 @@ let USERS_CACHE = null;
 let INVITES_CACHE = null;
 let ACCESS_REQ_CACHE = null;
 let DIVISIONS_CACHE = null;
+let BOARDS_ADMIN_CACHE = null;
 let STICKERS_CACHE = DEFAULT_STICKERS_DATA;
 let RECOVERY_KEY_CACHE = "";
 let ROOM_INVITE_CODE_CACHE = "";
@@ -160,6 +166,7 @@ function ensureAdminCacheRoom() {
   INVITES_CACHE = ADMIN_PANELS_CACHE_BOX.invites;
   ACCESS_REQ_CACHE = ADMIN_PANELS_CACHE_BOX.accessReqs;
   DIVISIONS_CACHE = ADMIN_PANELS_CACHE_BOX.divisions;
+  BOARDS_ADMIN_CACHE = null;
   STICKERS_CACHE = ADMIN_PANELS_CACHE_BOX.stickers || DEFAULT_STICKERS_DATA;
   RECOVERY_KEY_CACHE = ADMIN_PANELS_CACHE_BOX.recoveryKey || "";
   ROOM_INVITE_CODE_CACHE = "";
@@ -309,15 +316,17 @@ export function AdminOverview() {
     const activeSlug = ensureAdminCacheRoom();
     api.get("/admin/stats").then((r) => { 
       if (r.data && getActiveRoomSlug() === activeSlug) { 
+        const changed = !sameJson(ADMIN_STATS_CACHE, r.data);
         ADMIN_STATS_CACHE = r.data; 
-        setS(r.data); 
+        if (changed) setS(r.data); 
         try { localStorage.setItem(roomStorageKey("circle_admin_stats", activeSlug), JSON.stringify(r.data)); } catch {}
       } 
     }).catch(() => {});
     api.get("/admin/audit").then((r) => { 
       if (Array.isArray(r.data) && getActiveRoomSlug() === activeSlug) { 
+        const changed = !sameJson(AUDIT_LOGS_CACHE, r.data);
         AUDIT_LOGS_CACHE = r.data; 
-        setLogs(r.data); 
+        if (changed) setLogs(r.data); 
         try { localStorage.setItem(roomStorageKey("circle_admin_audit", activeSlug), JSON.stringify(r.data)); } catch {}
       } 
     }).catch(() => {}).finally(() => setLoading(false));
@@ -335,12 +344,12 @@ export function AdminOverview() {
   ] : [];
 
   return (
-    <div className="space-y-5 animate-crossfade">
+    <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4" data-testid="admin-stats">
         {stats.map(([l, v], i) => (
           <div
             key={l}
-            className={`rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 transition-all duration-200 hover:shadow-sm ${
+            className={`rounded-2xl sm:rounded-3xl p-3.5 sm:p-4 transition-shadow duration-200 hover:shadow-sm ${
               ["bg-soft-red", "bg-soft-blue", "bg-soft-yellow", "bg-soft-purple", "bg-soft-green"][i % 5]
             }`}
           >
@@ -472,35 +481,40 @@ export function PeopleAccess() {
     api.get("/admin/users").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
       const sorted = sortUsersAlpha(r.data);
+      const changed = !sameJson(USERS_CACHE, sorted);
       USERS_CACHE = sorted; 
-      setUsers(sorted); 
+      if (changed) setUsers(sorted); 
       try { localStorage.setItem(roomStorageKey("circle_admin_users", activeSlug), JSON.stringify(sorted)); } catch {}
     }).catch(() => {});
     api.get("/admin/invitations").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
+      const changed = !sameJson(INVITES_CACHE, r.data);
       INVITES_CACHE = r.data; 
-      setInvites(r.data); 
+      if (changed) setInvites(r.data); 
       try { localStorage.setItem(roomStorageKey("circle_admin_invites", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {});
     api.get("/admin/access-requests").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
+      const changed = !sameJson(ACCESS_REQ_CACHE, r.data);
       ACCESS_REQ_CACHE = r.data; 
-      setAccessRequests(r.data); 
+      if (changed) setAccessRequests(r.data); 
       try { localStorage.setItem(roomStorageKey("circle_admin_access_reqs", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {}).finally(() => setLoading(false));
     api.get("/admin/room-invite-code").then((r) => {
       if (r.data?.invite_code && getActiveRoomSlug() === activeSlug) {
+        const changed = ROOM_INVITE_CODE_CACHE !== r.data.invite_code;
         ROOM_INVITE_CODE_CACHE = r.data.invite_code;
         try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", activeSlug), r.data.invite_code); } catch {}
-        setRoomInviteCode(r.data.invite_code);
+        if (changed) setRoomInviteCode(r.data.invite_code);
       }
     }).catch(() => {});
     if (isTopAdmin) {
       api.get("/admin/recovery-key").then((r) => {
         if (r.data?.recovery_key && getActiveRoomSlug() === activeSlug) {
+          const changed = RECOVERY_KEY_CACHE !== r.data.recovery_key;
           RECOVERY_KEY_CACHE = r.data.recovery_key;
           try { localStorage.setItem(roomStorageKey("circle_admin_recovery_key", activeSlug), r.data.recovery_key); } catch {}
-          setRecoveryKey(r.data.recovery_key);
+          if (changed) setRecoveryKey(r.data.recovery_key);
         }
       }).catch(() => {});
     }
@@ -639,7 +653,7 @@ export function PeopleAccess() {
   });
 
   return (
-    <div className="space-y-5 animate-crossfade">
+    <div className="space-y-5">
       {/* 1. Access Requests & Password Resets from "Circle" Assistant */}
       <Card title={tr("admin_req_title", "Permintaan Akses & Reset Password")} testid="access-requests-card">
         <div className="flex flex-col gap-3">
@@ -1047,7 +1061,7 @@ export function PeopleAccess() {
                       type="button"
                       disabled={u.user_id === me?.user_id || !canManageTarget}
                       onClick={() => canManageTarget && handleDeleteClick(u)}
-                      className={`h-9 w-9 shrink-0 rounded-xl flex items-center justify-center transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                      className={`h-9 w-9 shrink-0 rounded-xl flex items-center justify-center transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                         u.user_id === me?.user_id || !canManageTarget
                           ? "text-slate-300 dark:text-slate-600 hover:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
                           : "text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 border border-transparent hover:border-rose-200 dark:hover:border-rose-900/50"
@@ -1304,8 +1318,9 @@ export function FeatureAccessAdmin() {
       .then((r) => {
         if (getActiveRoomSlug() !== activeSlug) return;
         const sorted = sortUsersAlpha(r.data);
+        const changed = !sameJson(USERS_CACHE, sorted);
         USERS_CACHE = sorted;
-        setUsers(sorted);
+        if (changed) setUsers(sorted);
         try {
           localStorage.setItem(roomStorageKey("circle_admin_users", activeSlug), JSON.stringify(sorted));
         } catch {}
@@ -1455,7 +1470,7 @@ export function FeatureAccessAdmin() {
   };
 
   return (
-    <div className="space-y-5 animate-crossfade" data-testid="feature-access-admin">
+    <div className="space-y-5" data-testid="feature-access-admin">
       {me?.role === "super_admin" && (
         <section className="card p-4 sm:p-5 space-y-3.5" data-testid="workspace-hr-sales-module-toggles">
           <div>
@@ -1542,7 +1557,7 @@ export function FeatureAccessAdmin() {
             type="button"
             onClick={() => setPipelineManagerOpen(true)}
             data-testid="admin-open-sales-pipeline-manager"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface2/60 px-3.5 text-xs font-bold text-ink transition hover:border-brand/40 hover:bg-surface2 cursor-pointer"
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-border bg-surface2/60 px-3.5 text-xs font-bold text-ink transition-colors hover:border-brand/40 hover:bg-surface2 cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5 text-brand" />
             <span>{tr("admin_feat_sales_submenus_btn", "Kelola Sub-Menu Pipeline")}</span>
@@ -1668,7 +1683,7 @@ export function FeatureAccessAdmin() {
                                     ? `Klik untuk melepas akses ke ${p.name}`
                                     : `Klik untuk memberi akses ke ${p.name}`
                                 }
-                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                                className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-semibold transition-colors cursor-pointer ${
                                   assigned
                                     ? "border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800/70 dark:bg-emerald-950/45 dark:text-emerald-300"
                                     : "border-border bg-surface2/60 text-sub hover:border-brand/40 hover:text-ink"
@@ -2002,7 +2017,7 @@ export function WeeklyReportCard() {
                 key={roleKey}
                 type="button"
                 onClick={() => toggleRole(roleKey)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
                   active
                     ? "bg-brand text-white border-brand shadow-xs"
                     : "bg-surface2 text-sub border-transparent hover:text-ink"
@@ -2416,9 +2431,21 @@ export function DivisionsAdmin() {
 
 export function BoardsNameAdmin() {
   const { boards: ctxBoards, reloadAll, reloadTasks, t: tr } = useApp();
-  const [boards, setBoards] = useState(() => (Array.isArray(ctxBoards) ? ctxBoards : []));
-  const [drafts, setDrafts] = useState({});
-  const [loading, setLoading] = useState(() => !Array.isArray(ctxBoards) || ctxBoards.length === 0);
+  const initialBoards =
+    Array.isArray(BOARDS_ADMIN_CACHE) && BOARDS_ADMIN_CACHE.length > 0
+      ? BOARDS_ADMIN_CACHE
+      : Array.isArray(ctxBoards)
+      ? ctxBoards.filter((b) => b && b.id !== "brd_1")
+      : [];
+  const [boards, setBoards] = useState(initialBoards);
+  const [drafts, setDrafts] = useState(() => {
+    const next = {};
+    initialBoards.forEach((b) => {
+      if (b?.id) next[b.id] = b.name || "";
+    });
+    return next;
+  });
+  const [loading, setLoading] = useState(() => initialBoards.length === 0);
   const [savingId, setSavingId] = useState(null);
 
   const syncDraftsFromList = (list) => {
@@ -2433,13 +2460,21 @@ export function BoardsNameAdmin() {
 
   useEffect(() => {
     if (Array.isArray(ctxBoards) && ctxBoards.length > 0) {
-      setBoards(ctxBoards);
+      const clean = ctxBoards.filter((b) => b && b.id !== "brd_1");
+      if (!sameJson(BOARDS_ADMIN_CACHE, clean)) {
+        BOARDS_ADMIN_CACHE = clean;
+        setBoards(clean);
+      }
       setDrafts((prev) => {
         const next = { ...prev };
-        ctxBoards.forEach((b) => {
-          if (b?.id && next[b.id] === undefined) next[b.id] = b.name || "";
+        let dirty = false;
+        clean.forEach((b) => {
+          if (b?.id && next[b.id] === undefined) {
+            next[b.id] = b.name || "";
+            dirty = true;
+          }
         });
-        return next;
+        return dirty ? next : prev;
       });
       setLoading(false);
     }
@@ -2449,8 +2484,11 @@ export function BoardsNameAdmin() {
     try {
       const { data } = await api.get("/boards?all=1");
       const list = Array.isArray(data) ? data.filter((b) => b && b.id !== "brd_1") : [];
-      setBoards(list);
-      syncDraftsFromList(list);
+      if (!sameJson(BOARDS_ADMIN_CACHE, list)) {
+        BOARDS_ADMIN_CACHE = list;
+        setBoards(list);
+        syncDraftsFromList(list);
+      }
     } catch (e) {
       toast.error(errMsg(e, tr("admin_boards_load_err", "Gagal memuat daftar board.")));
     } finally {
@@ -3084,8 +3122,9 @@ export function StickersAdmin() {
     const activeSlug = ensureAdminCacheRoom();
     api.get("/stickers").then((r) => { 
       if (getActiveRoomSlug() !== activeSlug) return;
-      setData(r.data); 
+      const changed = !sameJson(STICKERS_CACHE, r.data);
       STICKERS_CACHE = r.data;
+      if (changed) setData(r.data); 
       try { localStorage.setItem(roomStorageKey("circle_admin_stickers_data", activeSlug), JSON.stringify(r.data)); } catch {}
     }).catch(() => {});
   };

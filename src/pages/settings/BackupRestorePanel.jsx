@@ -882,7 +882,7 @@ export default function BackupRestorePanel() {
   const lastRunWib = autoConfig?.last_run_at ? getWibDateParts(autoConfig.last_run_at) : null;
 
   return (
-    <div className="space-y-5 animate-crossfade" data-testid="backup-restore-panel">
+    <div className="space-y-5" data-testid="backup-restore-panel">
       {/* Live Inventory */}
       <Card title={t("backup_summary_card_title", "Data Workspace Saat Ini")} testid="backup-summary-card">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5">

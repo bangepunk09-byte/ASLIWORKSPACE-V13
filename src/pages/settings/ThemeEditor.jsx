@@ -130,7 +130,7 @@ export default function ThemeEditor({ scope }) {
                   type="button"
                   key={preset.id}
                   onClick={() => applyChatPreset(preset)}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-all cursor-pointer ${
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
                     isSelected
                       ? "border-[var(--c-accent)] bg-surface shadow-xs text-ink"
                       : "bg-surface/70 text-sub hover:bg-surface hover:text-ink"
@@ -252,7 +252,7 @@ export default function ThemeEditor({ scope }) {
                 style={{
                   borderRadius: k === "pill" ? "9999px" : k === "sharp" ? "4px" : `${activeRadius}px`,
                 }}
-                className={`flex flex-col items-center justify-center gap-1 border px-4 py-2.5 text-center transition-all cursor-pointer ${
+                className={`flex flex-col items-center justify-center gap-1 border px-4 py-2.5 text-center transition-colors cursor-pointer ${
                   isSelected
                     ? "btn-accent shadow-sm"
                     : "bg-surface text-ink hover:bg-surface2"

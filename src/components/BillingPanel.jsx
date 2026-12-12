@@ -636,7 +636,7 @@ export default function BillingPanel() {
             <button
               type="button"
               onClick={() => setCycle("monthly")}
-              className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+              className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                 cycle === "monthly" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
@@ -645,7 +645,7 @@ export default function BillingPanel() {
             <button
               type="button"
               onClick={() => setCycle("annual")}
-              className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+              className={`whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                 cycle === "annual" ? "bg-surface text-ink shadow-xs" : "text-sub hover:text-ink"
               }`}
             >
@@ -666,7 +666,7 @@ export default function BillingPanel() {
             return (
               <div
                 key={p.id}
-                className={`rounded-2xl border p-5 flex flex-col justify-between transition-all ${
+                className={`rounded-2xl border p-5 flex flex-col justify-between transition-colors ${
                   isPopular
                     ? "border-brand/70 ring-1 ring-brand/15 bg-surface"
                     : "border-border bg-surface"
@@ -737,7 +737,7 @@ export default function BillingPanel() {
                       type="button"
                       disabled={!isAdmin}
                       onClick={() => handleOpenUpgrade(p)}
-                      className={`h-10 w-full rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50 ${
+                      className={`h-10 w-full rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-50 ${
                         isPopular
                           ? "btn-accent shadow-xs"
                           : "bg-ink text-surface hover:opacity-90"
@@ -880,7 +880,7 @@ export default function BillingPanel() {
                         key={ch.id}
                         type="button"
                         onClick={() => setSelectedChannel(ch.id)}
-                        className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                        className={`flex items-center gap-2.5 rounded-xl border p-3 text-left transition-colors cursor-pointer ${
                           active
                             ? "border-brand bg-brand/5 ring-1 ring-brand/20"
                             : "border-border bg-surface hover:bg-surface2/50"

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Settings as Cog, Sun, Moon, Monitor, Upload, Volume2, Music, Play, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -65,7 +65,7 @@ function Appearance() {
                 savePrefs({ theme_mode: k });
                 toast.success(`${t("settings_theme_mode_changed", "Mode tampilan diubah ke")} ${l}`);
               }}
-              className={`flex h-16 sm:h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-xs sm:text-sm font-semibold ${(prefs.theme_mode || "light") === k ? "border-[var(--c-accent)] bg-soft-red" : ""}`}
+              className={`flex h-16 sm:h-20 flex-col items-center justify-center gap-1.5 rounded-2xl border text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${(prefs.theme_mode || "light") === k ? "border-[var(--c-accent)] bg-soft-red" : "border-border hover:bg-surface2/50"}`}
               data-testid={`theme-mode-${k}`}
             >
               <I size={18} />
@@ -93,7 +93,9 @@ function Appearance() {
             ))}
           </div>
         )}
-        <ThemeEditor key={scope} scope={scope} />
+        <div key={scope} className="animate-tab-in">
+          <ThemeEditor scope={scope} />
+        </div>
       </Card>
     </div>
   );
@@ -756,59 +758,64 @@ export default function Settings() {
   );
 
   const validTabKeys = useMemo(() => new Set(tabs.map(([k]) => k)), [tabs]);
+  const defaultTab = isSuperAdmin ? "billing" : "profile";
+  const rawTabParam = searchParams.get("tab");
 
-  const resolveTabParam = (rawParam) => {
-    const param = String(rawParam || "").trim();
-    if (!param) return "";
+  const tab = useMemo(() => {
+    const param = String(rawTabParam || "").trim();
+    if (!param) return defaultTab;
     if (param === "boards" || param === "labels" || param === "statuses") {
-      return validTabKeys.has("workspace") ? "workspace" : "";
+      return validTabKeys.has("workspace") ? "workspace" : defaultTab;
     }
-    return validTabKeys.has(param) ? param : "";
-  };
+    return validTabKeys.has(param) ? param : defaultTab;
+  }, [rawTabParam, validTabKeys, defaultTab]);
 
-  const [tab, setTab] = useState(() => {
-    const resolved = resolveTabParam(searchParams.get("tab"));
-    return resolved || (me?.role === "super_admin" ? "billing" : "profile");
-  });
+  const navRef = useRef(null);
 
+  const handleSelectTab = useCallback(
+    (nextKey) => {
+      if (!validTabKeys.has(nextKey) || nextKey === tab) return;
+      const scrollEl = document.querySelector('[data-scroll-container="workspace"]');
+      if (scrollEl && scrollEl.scrollTop > 120) {
+        scrollEl.scrollTo({ top: 0, behavior: "instant" });
+      }
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set("tab", nextKey);
+      setSearchParams(nextParams, { replace: true });
+    },
+    [validTabKeys, tab, searchParams, setSearchParams]
+  );
+
+  // Keep selected mobile tab pill comfortably visible inside horizontal nav without disturbing page scroll
   useEffect(() => {
-    const resolved = resolveTabParam(searchParams.get("tab"));
-    if (resolved && resolved !== tab) {
-      setTab(resolved);
+    const navEl = navRef.current;
+    if (!navEl || navEl.scrollWidth <= navEl.clientWidth + 4) return;
+    const activeBtn = navEl.querySelector(`[data-testid="settings-tab-${tab}"]`);
+    if (!activeBtn) return;
+    const navRect = navEl.getBoundingClientRect();
+    const btnRect = activeBtn.getBoundingClientRect();
+    if (btnRect.left < navRect.left + 8 || btnRect.right > navRect.right - 8) {
+      activeBtn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
     }
-  }, [searchParams, validTabKeys, tab]);
-
-  useEffect(() => {
-    if (!validTabKeys.has(tab)) {
-      setTab(isSuperAdmin ? "billing" : "profile");
-    }
-  }, [validTabKeys, tab, isSuperAdmin]);
-
-  const handleSelectTab = (nextKey) => {
-    setTab(nextKey);
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.set("tab", nextKey);
-    setSearchParams(nextParams, { replace: true });
-  };
+  }, [tab]);
 
   const isTopAdmin = me?.role === "super_admin" || me?.role === "workspace_admin";
 
-  const warmSettingsTab = (tabKey) => {
-    if (tabKey === "billing" && isSuperAdmin) prefetchBillingOverview();
-    else if (tabKey === "backup" && isAdmin) prefetchBackupSummary();
-    else if ((tabKey === "access" || tabKey === "features") && isAdmin) prefetchAdminAccessData(isTopAdmin);
-    else if (tabKey === "admin" && isAdmin) prefetchAdminOverviewData();
-  };
-
-  useEffect(() => {
-    warmSettingsTab(tab);
-  }, [tab, isAdmin, isSuperAdmin, isTopAdmin]);
+  const warmSettingsTab = useCallback(
+    (tabKey) => {
+      if (tabKey === "billing" && isSuperAdmin) prefetchBillingOverview();
+      else if (tabKey === "backup" && isAdmin) prefetchBackupSummary();
+      else if ((tabKey === "access" || tabKey === "features") && isAdmin) prefetchAdminAccessData(isTopAdmin);
+      else if (tabKey === "admin" && isAdmin) prefetchAdminOverviewData();
+    },
+    [isAdmin, isSuperAdmin, isTopAdmin]
+  );
 
   return (
     <div
       ref={containerRef}
       data-wide={wideLayout ? "true" : "false"}
-      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-crossfade"
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10"
       data-testid="settings-page"
     >
       <PageHeader
@@ -818,25 +825,37 @@ export default function Settings() {
         actions={<ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />}
       />
       <div className="flex w-full min-w-0 flex-col gap-4 sm:gap-6 lg:flex-row">
-        <nav className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 lg:w-56 lg:shrink-0 lg:flex-col lg:pb-0">
-          {tabs.map(([k, l]) => (
-            <button
-              key={k}
-              onClick={() => handleSelectTab(k)}
-              onMouseEnter={() => warmSettingsTab(k)}
-              onPointerDown={() => warmSettingsTab(k)}
-              className={`h-10 shrink-0 whitespace-nowrap rounded-xl px-3.5 text-left text-xs sm:text-sm font-semibold transition-colors ${
-                tab === k
-                  ? "bg-brand text-white shadow-xs lg:bg-surface lg:text-ink lg:border"
-                  : "border lg:border-0 bg-surface lg:bg-transparent text-sub hover:bg-surface2 hover:text-ink"
-              }`}
-              data-testid={`settings-tab-${k}`}
-            >
-              {l}
-            </button>
-          ))}
+        <nav
+          ref={navRef}
+          className="flex gap-1.5 overflow-x-auto no-scrollbar pb-1 lg:w-56 lg:shrink-0 lg:flex-col lg:pb-0 lg:sticky lg:top-6 lg:self-start"
+        >
+          {tabs.map(([k, l]) => {
+            const active = tab === k;
+            return (
+              <button
+                key={k}
+                type="button"
+                onClick={() => handleSelectTab(k)}
+                onMouseEnter={() => warmSettingsTab(k)}
+                onPointerDown={() => warmSettingsTab(k)}
+                onFocus={() => warmSettingsTab(k)}
+                className={`flex h-10 shrink-0 items-center whitespace-nowrap rounded-xl border px-3.5 text-left text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? "border-brand bg-brand text-white shadow-xs lg:border-border lg:bg-surface lg:text-ink"
+                    : "border-border/70 bg-surface text-sub hover:bg-surface2 hover:text-ink lg:border-transparent lg:bg-transparent"
+                }`}
+                data-testid={`settings-tab-${k}`}
+              >
+                {l}
+              </button>
+            );
+          })}
         </nav>
-        <div key={tab} data-tab-panel className="min-w-0 flex-1 animate-tab-in">
+        <div
+          key={tab}
+          data-tab-panel
+          className="min-w-0 flex-1 min-h-[420px] [overflow-anchor:none] animate-tab-in"
+        >
           {tab === "billing" && isSuperAdmin && <BillingPanel />}
           {tab === "profile" && <UserProfileSettings />}
           {tab === "appearance" && <Appearance />}
