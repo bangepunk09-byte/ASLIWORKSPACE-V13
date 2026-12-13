@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Plus, Search, MessageCircle, ShieldCheck, Trash2, LogOut, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
@@ -23,7 +23,7 @@ const ConversationRow = memo(function ConversationRow({ c, active, onSelect, onC
       onFocus={() => prefetchConversation(c.id)}
       onContextMenu={(e) => onContextMenu(e, c)}
       data-testid={`conversation-item-${c.id}`}
-      className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition-colors cursor-pointer ${active ? "bg-soft-red" : "hover:bg-surface2"}`}
+      className={`cv-auto flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition-colors cursor-pointer ${active ? "bg-soft-red" : "hover:bg-surface2"}`}
     >
       {c.other ? <Avatar user={c.other} size={42} /> : <GroupIcon c={c} size={42} />}
       <span className="min-w-0 flex-1">
@@ -149,7 +149,9 @@ export default function Messages() {
     return getDefaultConvsForUser(me);
   });
   const [q, setQ] = useState("");
+  const deferredQ = useDeferredValue(q);
   const [tab, setTab] = useState("all");
+  const [convVisibleLimit, setConvVisibleLimit] = useState(60);
   const [dm, setDm] = useState(false);
   const [ctxMenu, setCtxMenu] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -448,9 +450,18 @@ export default function Messages() {
       return (a.title || "").localeCompare(b.title || "");
     }), [safeConvs, userMap, me, ws?.assistant_name, ws?.assistant_avatar, t]);
 
-  const list = useMemo(
-    () => named.filter((c) => (tab === "all" || (tab === "dm" ? c.type === "dm" : c.type === "group")) && (c.title || "").toLowerCase().includes(q.toLowerCase())),
-    [named, tab, q]
+  const list = useMemo(() => {
+    const qNorm = deferredQ.trim().toLowerCase();
+    return named.filter((c) => (tab === "all" || (tab === "dm" ? c.type === "dm" : c.type === "group")) && (!qNorm || (c.title || "").toLowerCase().includes(qNorm)));
+  }, [named, tab, deferredQ]);
+
+  useEffect(() => {
+    setConvVisibleLimit(60);
+  }, [tab, deferredQ]);
+
+  const visibleList = useMemo(
+    () => (list.length > convVisibleLimit ? list.slice(0, convVisibleLimit) : list),
+    [list, convVisibleLimit]
   );
 
   const activeConvHint = useMemo(() => (cid ? named.find((c) => c.id === cid) || null : null), [cid, named]);
@@ -616,7 +627,7 @@ export default function Messages() {
           </div>
         </div>
         <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 pb-2 scroll-thin">
-          {list.map((c) => (
+          {visibleList.map((c) => (
             <ConversationRow
               key={c.id}
               c={c}
@@ -628,6 +639,18 @@ export default function Messages() {
               draftPrefix={t("messages_draft_prefix", "Draf")}
             />
           ))}
+          {list.length > visibleList.length && (
+            <div className="py-2 text-center">
+              <button
+                type="button"
+                onClick={() => setConvVisibleLimit((n) => n + 60)}
+                className="rounded-full border border-border bg-surface2/70 px-3.5 py-1.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                data-testid="messages-load-more-convs"
+              >
+                Tampilkan +{Math.min(60, list.length - visibleList.length)} obrolan lainnya ({list.length - visibleList.length} tersisa)
+              </button>
+            </div>
+          )}
           {!list.length && <Empty icon={MessageCircle} title={t("messages_empty_list_title", "Belum ada obrolan")} text={t("messages_empty_list_desc", "Mulai pesan langsung atau gabung ke grup.")} />}
         </div>
       </aside>

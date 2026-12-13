@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { Trash2, Plus, ArrowUp, ArrowDown, Upload, KeyRound, Eye, EyeOff, RefreshCw, Copy, Check, Pencil, ShieldCheck, Zap, Webhook, CheckCircle2, RotateCcw, Building2, Lock } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
@@ -310,6 +310,7 @@ export function AdminOverview() {
     if (Array.isArray(AUDIT_LOGS_CACHE)) return AUDIT_LOGS_CACHE;
     return isDefaultRoom ? INITIAL_AUDIT_LOGS : [];
   });
+  const [logsLimit, setLogsLimit] = useState(40);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -361,11 +362,11 @@ export function AdminOverview() {
 
       <Card title={tr("admin_audit_title", "Aktivitas Workspace Terbaru")} testid="audit-log">
         <ul className="max-h-96 space-y-2 overflow-y-auto px-2 py-1 -mx-1">
-          {logs.map((l) => {
+          {logs.slice(0, logsLimit).map((l) => {
             const displayActor = resolveActorName(l.actor_id, l.actor_name, userMap);
             const displayAction = humanizeLogAction(l.action, userMap);
             return (
-              <li key={l.id} className="flex items-start gap-3 text-sm py-2.5 border-b border-slate-100 dark:border-slate-800/60 last:border-0">
+              <li key={l.id} className="cv-row flex items-start gap-3 text-sm py-2.5 border-b border-slate-100 dark:border-slate-800/60 last:border-0">
                 <div className="mt-0.5 shrink-0 pl-0.5">
                   <Avatar user={userMap[l.actor_id] || { name: displayActor }} size={24} showStatus={false} />
                 </div>
@@ -379,6 +380,18 @@ export function AdminOverview() {
           })}
           {!logs.length && <li className="text-sm text-sub">{tr("admin_audit_empty", "Belum ada aktivitas workspace.")}</li>}
         </ul>
+        {logs.length > logsLimit && (
+          <div className="mt-2 pt-2 border-t border-border/60 text-center">
+            <button
+              type="button"
+              onClick={() => setLogsLimit((n) => n + 40)}
+              className="rounded-full border border-border bg-surface2/70 px-3.5 py-1 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+              data-testid="audit-log-load-more"
+            >
+              Tampilkan +{Math.min(40, logs.length - logsLimit)} aktivitas lainnya ({logs.length - logsLimit} tersisa)
+            </button>
+          </div>
+        )}
       </Card>
     </div>
   );
@@ -392,6 +405,10 @@ export function PeopleAccess() {
   const [accessRequests, setAccessRequests] = useState(() => ACCESS_REQ_CACHE || []);
   const [loading, setLoading] = useState(false);
   const [reqFilter, setReqFilter] = useState("pending");
+  const [userSearch, setUserSearch] = useState("");
+  const deferredUserSearch = useDeferredValue(userSearch);
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersPageSize, setUsersPageSize] = useState(25);
   const [inv, setInv] = useState({ email: "", role: "employee" });
   const formatDomains = (raw) => {
     if (Array.isArray(raw) && raw.length > 0) return raw.join(", ");
@@ -651,6 +668,33 @@ export function PeopleAccess() {
     if (reqFilter === "rejected") return r.status === "rejected";
     return true;
   });
+
+  useEffect(() => {
+    setUsersPage(1);
+  }, [deferredUserSearch, usersPageSize]);
+
+  const sortedAdminUsers = useMemo(
+    () =>
+      sortUsersAlpha(
+        users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
+      ),
+    [users]
+  );
+
+  const filteredAdminUsers = useMemo(() => {
+    const qNorm = deferredUserSearch.trim().toLowerCase();
+    if (!qNorm) return sortedAdminUsers;
+    return sortedAdminUsers.filter((u) =>
+      `${u.name || ""} ${u.email || ""} ${u.department || ""} ${u.job_title || ""}`.toLowerCase().includes(qNorm)
+    );
+  }, [sortedAdminUsers, deferredUserSearch]);
+
+  const usersTotalPages = Math.max(1, Math.ceil(filteredAdminUsers.length / usersPageSize));
+  const safeUsersPage = Math.min(usersPage, usersTotalPages);
+  const pagedAdminUsers = useMemo(() => {
+    const start = (safeUsersPage - 1) * usersPageSize;
+    return filteredAdminUsers.slice(start, start + usersPageSize);
+  }, [filteredAdminUsers, safeUsersPage, usersPageSize]);
 
   return (
     <div className="space-y-5">
@@ -969,18 +1013,34 @@ export function PeopleAccess() {
       </Card>
 
       <Card title={tr("admin_users_title", "Tim, Divisi & Akses")} testid="users-admin">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <SearchBar
+            value={userSearch}
+            onChange={setUserSearch}
+            placeholder="Cari nama, email, divisi, atau jabatan..."
+            className="flex-1 min-w-[200px]"
+            data-testid="admin-users-search"
+          />
+          <span className="text-xs text-sub tabular-nums">
+            {filteredAdminUsers.length} dari {sortedAdminUsers.length} anggota
+          </span>
+        </div>
         <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
           {(() => {
-            const sortedAdminUsers = sortUsersAlpha(
-              users.filter((u) => !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant")
-            );
             const wsDivs = Array.isArray(ws?.divisions)
               ? ws.divisions.map((d) => String(d || "").trim()).filter(Boolean)
               : [];
             const fallbackDivs = wsDivs.length > 0
               ? wsDivs
               : Array.from(new Set(sortedAdminUsers.map((x) => String(x.department || "").trim()).filter(Boolean)));
-            return sortedAdminUsers.map((u) => {
+            if (pagedAdminUsers.length === 0) {
+              return (
+                <div className="py-6 text-center text-xs text-sub">
+                  Tidak ada anggota yang cocok dengan pencarian.
+                </div>
+              );
+            }
+            return pagedAdminUsers.map((u) => {
               const allDivs = Array.from(
                 new Set([
                   ...fallbackDivs,
@@ -993,7 +1053,7 @@ export function PeopleAccess() {
               return (
                 <div
                   key={u.user_id}
-                  className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 py-3"
+                  className="cv-row flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 py-3"
                   data-testid={`admin-user-${u.user_id}`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1083,6 +1143,48 @@ export function PeopleAccess() {
             });
           })()}
         </div>
+        {filteredAdminUsers.length > 0 && (
+          <div className="mt-3 pt-3 border-t border-border/60 flex flex-wrap items-center justify-between gap-2 text-xs text-sub" data-testid="admin-users-pagination">
+            <span className="tabular-nums">
+              Menampilkan {(safeUsersPage - 1) * usersPageSize + 1}–{Math.min(safeUsersPage * usersPageSize, filteredAdminUsers.length)} dari {filteredAdminUsers.length} anggota
+            </span>
+            <div className="flex items-center gap-2">
+              <select
+                value={usersPageSize}
+                onChange={(e) => setUsersPageSize(Number(e.target.value))}
+                aria-label="Anggota per halaman"
+                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+              >
+                {[25, 50, 100].map((n) => (
+                  <option key={n} value={n}>{n} / hal</option>
+                ))}
+              </select>
+              {usersTotalPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safeUsersPage <= 1}
+                    onClick={() => setUsersPage((p) => Math.max(1, p - 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="px-2 font-semibold text-ink tabular-nums">
+                    {safeUsersPage} / {usersTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeUsersPage >= usersTotalPages}
+                    onClick={() => setUsersPage((p) => Math.min(usersTotalPages, p + 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </Card>
 
       {/* Dialog Konfirmasi Penghapusan Employee */}
@@ -1289,6 +1391,9 @@ export function FeatureAccessAdmin() {
   const [users, setUsers] = useState(() => (Array.isArray(appUsers) && appUsers.length > 0 ? appUsers : USERS_CACHE || []));
   const [featureAccessFilter, setFeatureAccessFilter] = useState("all");
   const [featureAccessSearch, setFeatureAccessSearch] = useState("");
+  const deferredFeatureSearch = useDeferredValue(featureAccessSearch);
+  const [featPage, setFeatPage] = useState(1);
+  const [featPageSize, setFeatPageSize] = useState(25);
   const [pipelineManagerOpen, setPipelineManagerOpen] = useState(false);
   const [busyPipelineMemberKey, setBusyPipelineMemberKey] = useState(null);
 
@@ -1351,6 +1456,49 @@ export function FeatureAccessAdmin() {
     return ok;
   };
 
+  useEffect(() => {
+    setFeatPage(1);
+  }, [featureAccessFilter, deferredFeatureSearch, featPageSize]);
+
+  const humanUsers = useMemo(
+    () =>
+      sortUsersAlpha(
+        users.filter(
+          (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
+        )
+      ),
+    [users]
+  );
+  const wsPipelines = getWorkspaceSalesPipelines(ws);
+  const hrUsersCount = useMemo(() => humanUsers.filter((u) => canAccessHrHub(u)).length, [humanUsers]);
+  const salesUsersCount = useMemo(() => humanUsers.filter((u) => canAccessSalesPipeline(u, ws)).length, [humanUsers, ws]);
+  const marketingUsersCount = useMemo(() => humanUsers.filter((u) => canAccessMarketingHub(u)).length, [humanUsers]);
+
+  const qNorm = deferredFeatureSearch.trim().toLowerCase();
+  const filteredFeatureUsers = useMemo(
+    () =>
+      humanUsers.filter((u) => {
+        if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
+        if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u, ws)) return false;
+        if (featureAccessFilter === "marketing" && !canAccessMarketingHub(u)) return false;
+        if (!qNorm) return true;
+        return (
+          String(u.name || "").toLowerCase().includes(qNorm) ||
+          String(u.department || "").toLowerCase().includes(qNorm) ||
+          String(u.job_title || "").toLowerCase().includes(qNorm) ||
+          String(u.email || "").toLowerCase().includes(qNorm)
+        );
+      }),
+    [humanUsers, featureAccessFilter, ws, qNorm]
+  );
+
+  const featTotalPages = Math.max(1, Math.ceil(filteredFeatureUsers.length / featPageSize));
+  const safeFeatPage = Math.min(featPage, featTotalPages);
+  const pagedFeatureUsers = useMemo(() => {
+    const start = (safeFeatPage - 1) * featPageSize;
+    return filteredFeatureUsers.slice(start, start + featPageSize);
+  }, [filteredFeatureUsers, safeFeatPage, featPageSize]);
+
   if (!isTopAdmin) {
     return (
       <Card title={tr("admin_feat_page_title", "Akses Fitur Khusus")} testid="feature-access-admin">
@@ -1366,30 +1514,6 @@ export function FeatureAccessAdmin() {
       </Card>
     );
   }
-
-  const humanUsers = sortUsersAlpha(
-    users.filter(
-      (u) => u && !u.is_bot && u.role !== "assistant" && u.user_id !== "user_circle_assistant"
-    )
-  );
-  const wsPipelines = getWorkspaceSalesPipelines(ws);
-  const hrUsersCount = humanUsers.filter((u) => canAccessHrHub(u)).length;
-  const salesUsersCount = humanUsers.filter((u) => canAccessSalesPipeline(u, ws)).length;
-  const marketingUsersCount = humanUsers.filter((u) => canAccessMarketingHub(u)).length;
-
-  const qNorm = featureAccessSearch.trim().toLowerCase();
-  const filteredFeatureUsers = humanUsers.filter((u) => {
-    if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
-    if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u, ws)) return false;
-    if (featureAccessFilter === "marketing" && !canAccessMarketingHub(u)) return false;
-    if (!qNorm) return true;
-    return (
-      String(u.name || "").toLowerCase().includes(qNorm) ||
-      String(u.department || "").toLowerCase().includes(qNorm) ||
-      String(u.job_title || "").toLowerCase().includes(qNorm) ||
-      String(u.email || "").toLowerCase().includes(qNorm)
-    );
-  });
 
   const toggleUserInPipeline = async (pipeline, targetUser) => {
     if (!pipeline?.id || !targetUser?.user_id || busyPipelineMemberKey) return;
@@ -1632,7 +1756,7 @@ export function FeatureAccessAdmin() {
           </div>
         ) : (
           <div className="divide-y divide-border rounded-2xl border border-border bg-surface overflow-hidden">
-            {filteredFeatureUsers.map((u) => {
+            {pagedFeatureUsers.map((u) => {
               const isSuper = u.role === "super_admin";
               const canManageTarget = me?.role === "super_admin" || !isSuper;
               const hasHr = canAccessHrHub(u);
@@ -1645,7 +1769,7 @@ export function FeatureAccessAdmin() {
               return (
                 <div
                   key={`feat_${u.user_id}`}
-                  className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 px-4 py-3.5 text-xs hover:bg-surface2/30 transition-colors"
+                  className="cv-row flex flex-col xl:flex-row xl:items-center justify-between gap-4 px-4 py-3.5 text-xs hover:bg-surface2/30 transition-colors"
                   data-testid={`feature-access-row-${u.user_id}`}
                 >
                   <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -1832,6 +1956,48 @@ export function FeatureAccessAdmin() {
                 </div>
               );
             })}
+          </div>
+        )}
+        {filteredFeatureUsers.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-sub" data-testid="feature-access-pagination">
+            <span className="tabular-nums">
+              Menampilkan {(safeFeatPage - 1) * featPageSize + 1}–{Math.min(safeFeatPage * featPageSize, filteredFeatureUsers.length)} dari {filteredFeatureUsers.length} anggota
+            </span>
+            <div className="flex items-center gap-2">
+              <select
+                value={featPageSize}
+                onChange={(e) => setFeatPageSize(Number(e.target.value))}
+                aria-label="Anggota per halaman"
+                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+              >
+                {[25, 50, 100].map((n) => (
+                  <option key={n} value={n}>{n} / hal</option>
+                ))}
+              </select>
+              {featTotalPages > 1 && (
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={safeFeatPage <= 1}
+                    onClick={() => setFeatPage((p) => Math.max(1, p - 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Sebelumnya
+                  </button>
+                  <span className="px-2 font-semibold text-ink tabular-nums">
+                    {safeFeatPage} / {featTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safeFeatPage >= featTotalPages}
+                    onClick={() => setFeatPage((p) => Math.min(featTotalPages, p + 1))}
+                    className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                  >
+                    Berikutnya
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </section>

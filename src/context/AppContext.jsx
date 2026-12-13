@@ -1631,11 +1631,13 @@ export function AppProvider({ children }) {
               const curDeleted = deletedUsersRef.current || [];
               const curWs = wsRef.current || ws;
               const curPrefs = prefsRef.current || prefs;
-              const userMapObj = Object.fromEntries([
-                ...(Array.isArray(curDeleted) ? curDeleted : []).map((u) => [u.user_id, u]),
-                ...(Array.isArray(curUsers) ? curUsers : []).map((u) => [u.user_id, u]),
-              ]);
-              const sender = userMapObj[evt.data.sender_id] || (evt.data.sender_id === "user_circle_assistant" ? { name: curWs?.assistant_name || "Asli", avatar: curWs?.assistant_avatar } : null);
+              const sid = evt.data.sender_id;
+              const sender =
+                (sid === "user_circle_assistant"
+                  ? { name: curWs?.assistant_name || "Asli", avatar: curWs?.assistant_avatar }
+                  : null) ||
+                (Array.isArray(curUsers) ? curUsers.find((u) => u && u.user_id === sid) : null) ||
+                (Array.isArray(curDeleted) ? curDeleted.find((u) => u && u.user_id === sid) : null);
               const msgTitle = evt.data.conversation_type === "group" && evt.data.conversation_name
                 ? `${sender?.name || "Rekan Kerja"} di ${evt.data.conversation_name}`
                 : `Pesan Baru dari ${sender?.name || "Asli"}`;
@@ -1727,19 +1729,28 @@ export function AppProvider({ children }) {
             playBookingRegisterSoundOnce();
           }
         }
-        if (
-          evt.type === "tasks:changed" ||
-          evt.type === "boards:changed" ||
-          evt.type === "post:updated" ||
-          evt.type === "post:created" ||
-          evt.type === "post:deleted" ||
-          evt.type === "meeting:new" ||
-          evt.type === "meeting:updated" ||
-          evt.type === "meeting:delete" ||
-          evt.type === "projects:changed" ||
-          evt.type === "drive_shortcuts:changed" ||
-          evt.type === "marketplace:changed" ||
-          evt.type === "users:changed" ||
+        if (evt.type === "tasks:changed" || evt.type === "boards:changed") {
+          invalidateApiGetCache("/tasks");
+          invalidateApiGetCache("/boards");
+          invalidateApiGetCache("/stats/team");
+          invalidateApiGetCache("/projects");
+          invalidateApiGetCache("/sales");
+        } else if (evt.type === "post:updated" || evt.type === "post:created" || evt.type === "post:deleted") {
+          invalidateApiGetCache("/posts");
+        } else if (evt.type === "meeting:new" || evt.type === "meeting:updated" || evt.type === "meeting:delete") {
+          invalidateApiGetCache("/meetings");
+        } else if (evt.type === "projects:changed") {
+          invalidateApiGetCache("/projects");
+        } else if (evt.type === "drive_shortcuts:changed") {
+          invalidateApiGetCache("/drive-shortcuts");
+        } else if (evt.type === "marketplace:changed") {
+          invalidateApiGetCache("/marketplace");
+        } else if (evt.type === "users:changed") {
+          invalidateApiGetCache("/users");
+          invalidateApiGetCache("/admin/users");
+          invalidateApiGetCache("/hr");
+          invalidateApiGetCache("/org");
+        } else if (
           evt.type === "workspace:changed" ||
           evt.type === "workspace:updated" ||
           evt.type === "workspace:restored"

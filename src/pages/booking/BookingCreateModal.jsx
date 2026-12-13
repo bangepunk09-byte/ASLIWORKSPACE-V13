@@ -119,8 +119,8 @@ export default function BookingCreateModal({
       stage: fromCalendar ? "hold_slot" : "lead_in",
       pic_user_id: out?.default_pic_id || currentUserId || "",
       referred_by_id: currentUserId || "",
-      total_amount: Number(room?.base_price || room?.min_spend || 0),
-      dp_amount: Number(room?.dp_default || 0),
+      total_amount: 0,
+      dp_amount: 0,
       attachments: [],
       notes: "",
       source: fromCalendar ? "calendar_direct" : "internal_referral",
@@ -168,18 +168,13 @@ export default function BookingCreateModal({
       outlet_id: outletId,
       room_id: firstRoom?.id || "",
       pic_user_id: nextOut?.default_pic_id || p.pic_user_id,
-      total_amount: Number(firstRoom?.base_price || firstRoom?.min_spend || 0),
-      dp_amount: Number(firstRoom?.dp_default || 0),
     }));
   };
 
   const handleRoomChange = (roomId) => {
-    const r = activeRooms.find((x) => x.id === roomId);
     setForm((p) => ({
       ...p,
       room_id: roomId,
-      total_amount: r ? Number(r.base_price || r.min_spend || 0) : p.total_amount,
-      dp_amount: r ? Number(r.dp_default || 0) : p.dp_amount,
     }));
   };
 

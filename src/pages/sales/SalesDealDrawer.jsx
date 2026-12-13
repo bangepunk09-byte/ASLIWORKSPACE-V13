@@ -98,6 +98,7 @@ import {
   resolveDealFollowUpTarget,
   buildSalesLegalFollowUpMessage,
   clearCachedSalesOverview,
+  resolveSalesTeamCcEmails,
 } from "../../lib/salesUtils";
 import {
   partitionSalesDirectory,
@@ -3793,12 +3794,33 @@ export default function SalesDealDrawer({
     me?.name || tr("sales_default_sender", "Tim ASLI RI"),
     tr
   );
+  const followUpSalesOwner = useMemo(() => {
+    const ownerId = form.sales_owner_id || deal?.sales_owner_id;
+    if (!ownerId) return null;
+    return (
+      meetingParticipantCandidates.find((u) => u?.user_id === ownerId) || null
+    );
+  }, [form.sales_owner_id, deal?.sales_owner_id, meetingParticipantCandidates]);
+
+  const followUpCcEmails = useMemo(
+    () =>
+      resolveSalesTeamCcEmails({
+        deal: mergedDealForCopy,
+        salesOwnerUser: followUpSalesOwner,
+        salesTeam,
+        currentUserEmail: me?.email || "",
+        clientEmail: mergedDealForCopy?.client_pic_email || "",
+      }),
+    [mergedDealForCopy, followUpSalesOwner, salesTeam, me?.email]
+  );
+
   const mailUrl = buildSalesMailtoUrl(
     mergedDealForCopy,
     me?.name || tr("sales_default_sender", "Tim ASLI RI"),
     tr,
     {
       linkedThread: activeEmailThread,
+      cc: followUpCcEmails,
       currentUserEmail: me?.email || "",
       currentUserId: me?.user_id || "",
     }
@@ -5495,6 +5517,8 @@ export default function SalesDealDrawer({
                 localizedStatuses={localizedLegalStatuses}
                 localizedPositions={localizedLegalPositions}
                 deal={deal}
+                salesTeam={salesTeam}
+                onGmailSent={syncDealDocStateFromServer}
               />
 
               <UnifiedDocumentCard
@@ -5555,6 +5579,8 @@ export default function SalesDealDrawer({
                 localizedStatuses={localizedLegalStatuses}
                 localizedPositions={localizedLegalPositions}
                 deal={deal}
+                salesTeam={salesTeam}
+                onGmailSent={syncDealDocStateFromServer}
               />
 
               {legalCustomDocs.map((cdoc) => {
@@ -5639,6 +5665,8 @@ export default function SalesDealDrawer({
                     localizedStatuses={localizedLegalStatuses}
                     localizedPositions={localizedLegalPositions}
                     deal={deal}
+                    salesTeam={salesTeam}
+                    onGmailSent={syncDealDocStateFromServer}
                   />
                 );
               })}
@@ -5713,6 +5741,8 @@ export default function SalesDealDrawer({
                 isCreate={isCreate}
                 localizedStatuses={localizedInvoiceStatuses}
                 deal={deal}
+                salesTeam={salesTeam}
+                onGmailSent={syncDealDocStateFromServer}
                 extraContent={
                   <div className="border-t border-border/70 pt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                     <div>
@@ -5877,6 +5907,8 @@ export default function SalesDealDrawer({
                     isCreate={isCreate}
                     localizedStatuses={localizedInvoiceStatuses}
                     deal={deal}
+                    salesTeam={salesTeam}
+                    onGmailSent={syncDealDocStateFromServer}
                   />
                 );
               })}

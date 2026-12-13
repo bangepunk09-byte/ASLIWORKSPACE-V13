@@ -1387,6 +1387,7 @@ export default function Shell() {
   useLayoutEffect(() => {
     const el = mainScrollRef.current;
     if (el && !chatOpen && !isMessagesRoot) {
+      el.scrollTo?.({ top: 0, behavior: "instant" });
       el.scrollTop = 0;
     }
     setHeaderScrolled(false);
@@ -1433,53 +1434,6 @@ export default function Shell() {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
   }, [loc.pathname, chatOpen, isMessagesRoot]);
-
-  // Lightweight GPU scroll-reveal strictly for far below-the-fold cards (never hides visible/near-fold cards or tab panels)
-  useEffect(() => {
-    const rootEl = mainScrollRef.current;
-    if (!rootEl || chatOpen || isMessagesRoot || typeof window === "undefined") return undefined;
-    if (typeof window.IntersectionObserver !== "function") return undefined;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return undefined;
-
-    const observed = new WeakSet();
-    const io = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add("asli-scroll-reveal-in");
-            io.unobserve(entry.target);
-          }
-        }
-      },
-      { root: rootEl, rootMargin: "0px 0px -16px 0px", threshold: 0.02 }
-    );
-
-    const scan = () => {
-      if ((rootEl.scrollTop || 0) > 40) return;
-      const rootRect = rootEl.getBoundingClientRect();
-      const candidates = rootEl.querySelectorAll(".card, section[data-scroll-reveal], [data-scroll-reveal]");
-      let count = 0;
-      for (const node of candidates) {
-        if (count >= 36) break;
-        if (observed.has(node)) continue;
-        if (node.closest("table, [data-no-scroll-reveal], [role='tabpanel'], [data-tab-panel]")) continue;
-        observed.add(node);
-        count += 1;
-        const rect = node.getBoundingClientRect();
-        // Strictly hide only cards comfortably below the fold (+64px) so visible cards never flash invisible
-        if (rect.height > 0 && rect.top > rootRect.bottom + 64) {
-          node.classList.add("asli-scroll-reveal");
-          io.observe(node);
-        }
-      }
-    };
-
-    const t1 = setTimeout(scan, 100);
-    return () => {
-      clearTimeout(t1);
-      io.disconnect();
-    };
-  }, [pageTransitionKey, chatOpen, isMessagesRoot]);
 
   return (
     <>

@@ -349,8 +349,13 @@ const TaskPreview = memo(function TaskPreview({ m }) {
   const approvedList = Array.isArray(approval.approved_by) ? approval.approved_by : [];
   const salesSlots = approval.sales_slots && typeof approval.sales_slots === "object" ? approval.sales_slots : null;
   const isSalesDocApproval =
-    Boolean(salesSlots) || ["legal_nda", "legal_pks", "legal", "finance"].includes(t.sales_task_kind);
-  const slot1Label = t.sales_task_kind === "finance" ? "Manager Finance" : "Manager Legal";
+    Boolean(salesSlots) ||
+    ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(t.sales_task_kind);
+  const isLegalCard =
+    ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(String(t?.sales_task_kind || "").toLowerCase()) ||
+    t?.board_id === "brd_div_legal" ||
+    String(t?.department || t?.board?.department || "").trim().toLowerCase() === "legal";
+  const slot1Label = String(t.sales_task_kind || "").startsWith("finance") ? "Manager Finance" : "Manager Legal";
   const slot2Label = "PIC Sales";
   const slot1Done = Boolean(salesSlots?.dept_manager?.user_id);
   const slot2Done = Boolean(salesSlots?.sales_pic?.user_id);
@@ -362,7 +367,7 @@ const TaskPreview = memo(function TaskPreview({ m }) {
     : approvedList.length;
   const isApprovedFull = salesSlots
     ? Boolean(slot1Done && slot2Done) || approval.status === "approved"
-    : approvedCount >= 2 || approval.status === "approved" || t.status === "done";
+    : approvedCount >= 2 || approval.status === "approved" || t.status === "signing" || t.status === "done";
 
   // 1 approval = 50%, 2 or more = 100%
   const progressPercent = isApprovedFull ? 100 : approvedCount === 1 ? 50 : 0;
@@ -390,12 +395,17 @@ const TaskPreview = memo(function TaskPreview({ m }) {
           updatedTask?.approvals?.approved_by ||
           [];
         const nextSlots = res.data?.approvals?.sales_slots || updatedTask?.approvals?.sales_slots;
+        const nextStatus = updatedTask?.status;
         const doneNow = nextSlots
           ? Boolean(nextSlots.dept_manager?.user_id && nextSlots.sales_pic?.user_id)
-          : updatedTask?.status === "done" || nextApproved.length >= 2;
+          : nextStatus === "done" || nextStatus === "signing" || nextApproved.length >= 2;
         if (doneNow) {
           playSound("task_done");
-          toast.success(tr("chat_task_approved_done_toast", "Approval tercapai 2/2 (100%)! Tugas otomatis pindah ke Done."));
+          if (nextStatus === "signing" || (isLegalCard && nextStatus !== "done")) {
+            toast.success(tr("chat_task_approved_signing_toast", "Approval tercapai 2/2 (100%)! Tugas otomatis pindah ke Signing."));
+          } else {
+            toast.success(tr("chat_task_approved_done_toast", "Approval tercapai 2/2 (100%)! Tugas otomatis pindah ke Done."));
+          }
         } else {
           playSound("click");
           toast.success(tr("chat_task_approved_one_toast", "Approval 1/2 tercatat. Menunggu 1 orang lagi."));
@@ -674,8 +684,16 @@ const TaskPreview = memo(function TaskPreview({ m }) {
         )
       ) : (
         <div className="mt-3 space-y-2">
-          <div className="rounded-xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 p-2 text-center text-xs font-bold text-emerald-700 dark:text-emerald-300">
-            {tr("chat_task_approved_done_banner", "✓ Approved 100% · Status: Done")}
+          <div
+            className={`rounded-xl border p-2 text-center text-xs font-bold ${
+              t.status === "signing" || (isLegalCard && t.status !== "done")
+                ? "bg-indigo-50 dark:bg-indigo-950/30 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300"
+                : "bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300"
+            }`}
+          >
+            {t.status === "signing" || (isLegalCard && t.status !== "done")
+              ? tr("chat_task_approved_signing_banner", "✓ Approved 100% · Status: Signing")
+              : tr("chat_task_approved_done_banner", "✓ Approved 100% · Status: Done")}
           </div>
           {/* Allow additional approvals beyond 2 people */}
           {!alreadyApproved ? (

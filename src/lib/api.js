@@ -31,6 +31,7 @@ export function invalidateProfileHeaderCache() {
 }
 
 const CACHEABLE_GET_PREFIXES = [
+  "/tasks",
   "/groups/browse",
   "/projects",
   "/boards",

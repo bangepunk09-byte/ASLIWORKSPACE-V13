@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Users,
@@ -1218,19 +1218,32 @@ export default function Directory() {
     [shortcuts, me]
   );
 
+  const deferredDriveSearch = useDeferredValue(driveSearch);
+  const [visibleLimit, setVisibleLimit] = useState(36);
+
   const filteredShortcuts = useMemo(() => {
+    const qNorm = deferredDriveSearch.trim().toLowerCase();
     return shortcuts
       .filter((s) => {
         if (accessFilter.trim() === "accessible" && !hasShortcutAccess(s, me)) return false;
         if (selectedCategory !== "ALL" && (s.category || "General") !== selectedCategory) return false;
-        if (driveSearch.trim()) {
+        if (qNorm) {
           const hay = `${s.name} ${s.description || ""} ${s.category || ""} ${s.badge || ""}`.toLowerCase();
-          if (!hay.includes(driveSearch.toLowerCase())) return false;
+          if (!hay.includes(qNorm)) return false;
         }
         return true;
       })
       .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
-  }, [shortcuts, accessFilter, selectedCategory, driveSearch, me]);
+  }, [shortcuts, accessFilter, selectedCategory, deferredDriveSearch, me]);
+
+  useEffect(() => {
+    setVisibleLimit(36);
+  }, [accessFilter, selectedCategory, deferredDriveSearch]);
+
+  const visibleShortcuts = useMemo(
+    () => (filteredShortcuts.length > visibleLimit ? filteredShortcuts.slice(0, visibleLimit) : filteredShortcuts),
+    [filteredShortcuts, visibleLimit]
+  );
 
   const chip = (on) =>
     `h-10 whitespace-nowrap rounded-full px-4 text-sm font-semibold transition-colors ${
@@ -1441,7 +1454,7 @@ export default function Directory() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-3.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 min-w-0">
-          {filteredShortcuts.map((s) => {
+          {visibleShortcuts.map((s) => {
             const userHasAccess = hasShortcutAccess(s, me);
             const memberIds = getAccessibleMemberIds(s);
             const accentColor = s.color || "#FF5364";
@@ -1450,7 +1463,7 @@ export default function Directory() {
             return (
               <div
                 key={s.id}
-                className="card group relative flex min-w-0 w-full flex-col justify-between overflow-hidden p-4 sm:p-5 transition-all hover:shadow-md"
+                className="card cv-auto group relative flex min-w-0 w-full flex-col justify-between overflow-hidden p-4 sm:p-5 transition-all hover:shadow-md"
                 style={{
                   borderTopWidth: cardStyle === "accent_top" ? "4px" : undefined,
                   borderTopColor: cardStyle === "accent_top" ? accentColor : undefined,
@@ -1624,6 +1637,18 @@ export default function Directory() {
               </div>
             );
           })}
+        </div>
+      )}
+      {filteredShortcuts.length > visibleShortcuts.length && (
+        <div className="mt-5 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setVisibleLimit((n) => n + 36)}
+            className="rounded-full border border-border bg-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+            data-testid="directory-load-more-btn"
+          >
+            Tampilkan +{Math.min(36, filteredShortcuts.length - visibleShortcuts.length)} folder lainnya ({filteredShortcuts.length - visibleShortcuts.length} tersisa)
+          </button>
         </div>
       )}
 

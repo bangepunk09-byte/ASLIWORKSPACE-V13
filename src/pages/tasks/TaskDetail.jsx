@@ -538,8 +538,9 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   const salesSlots =
     approvalObj.sales_slots && typeof approvalObj.sales_slots === "object" ? approvalObj.sales_slots : null;
   const isSalesDocApproval =
-    Boolean(salesSlots) || ["legal_nda", "legal_pks", "legal", "finance"].includes(t?.sales_task_kind);
-  const slot1Label = t?.sales_task_kind === "finance" ? "Manager Finance" : "Manager Legal";
+    Boolean(salesSlots) ||
+    ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(t?.sales_task_kind);
+  const slot1Label = String(t?.sales_task_kind || "").startsWith("finance") ? "Manager Finance" : "Manager Legal";
   const slot2Label = "PIC Sales";
   const slot1Done = Boolean(salesSlots?.dept_manager?.user_id);
   const slot2Done = Boolean(salesSlots?.sales_pic?.user_id);
@@ -561,6 +562,12 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
   const activeBoardObj = t?.board
     ? { ...(cachedBoardObj || {}), ...t.board }
     : cachedBoardObj;
+  const isLegalSigningCard =
+    ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(String(t?.sales_task_kind || "").toLowerCase()) ||
+    t?.board_id === "brd_div_legal" ||
+    String(activeBoardObj?.department || t?.department || "").trim().toLowerCase() === "legal" ||
+    String(activeBoardObj?.name || "").trim().toLowerCase() === "legal";
+  const isSigningStage = isApprovedFull && !done && (t?.status === "signing" || isLegalSigningCard);
   const assigneeScope = getBoardAssigneeScope({
     board: activeBoardObj,
     boards,
@@ -620,7 +627,11 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
       if (updatedTask && updatedTask.id) {
         setT((prev) => ({ ...(prev || {}), ...updatedTask }));
       }
-      if (updatedTask?.status === "done" || nextApproved.length >= 2) {
+      const nextStatus = updatedTask?.status;
+      if (nextStatus === "signing" || (isLegalSigningCard && nextApproved.length >= 2 && nextStatus !== "done")) {
+        playSound("task_done");
+        toast.success(tr("task_approved_signing_toast", "Tugas di-approve 2/2 (100%) dan otomatis masuk ke Signing!"));
+      } else if (nextStatus === "done" || nextApproved.length >= 2) {
         playSound("task_done");
         toast.success(tr("task_approved_full_toast", "Tugas di-approve 2/2 (100%) dan otomatis dipindah ke Done!"));
       } else {
@@ -713,10 +724,12 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
               )}
               
               {/* Approval status banner */}
-              {(t.status === "in_review" || approvedCount > 0) && (
+              {(t.status === "in_review" || t.status === "signing" || approvedCount > 0) && (
                 <div
                   className={`rounded-2xl border p-3.5 sm:p-4 space-y-3 transition-colors ${
-                    isApprovedFull
+                    isSigningStage
+                      ? "bg-indigo-50/80 dark:bg-indigo-950/25 border-indigo-200 dark:border-indigo-800"
+                      : isApprovedFull
                       ? "bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-800"
                       : "bg-amber-50 dark:bg-amber-500/10 border-amber-200 dark:border-amber-800"
                   }`}
@@ -725,16 +738,24 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span
                       className={`text-xs sm:text-sm font-bold ${
-                        isApprovedFull
+                        isSigningStage
+                          ? "text-indigo-800 dark:text-indigo-200"
+                          : isApprovedFull
                           ? "text-emerald-800 dark:text-emerald-200"
                           : "text-amber-800 dark:text-amber-200"
                       }`}
                     >
-                      {isApprovedFull ? tr("task_approval_done_banner", "✓ Approved 100% · Status: Done") : tr("task_approval_waiting_banner", "Menunggu Approval")}
+                      {isSigningStage
+                        ? tr("task_approval_signing_banner", "✓ Approved 100% · Status: Signing")
+                        : isApprovedFull
+                        ? tr("task_approval_done_banner", "✓ Approved 100% · Status: Done")
+                        : tr("task_approval_waiting_banner", "Menunggu Approval")}
                     </span>
                     <span
                       className={`rounded-full px-2.5 py-0.5 text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 ${
-                        isApprovedFull
+                        isSigningStage
+                          ? "bg-indigo-200/70 dark:bg-indigo-900/50 text-indigo-900 dark:text-indigo-200"
+                          : isApprovedFull
                           ? "bg-emerald-200/70 dark:bg-emerald-900/50 text-emerald-900 dark:text-emerald-200"
                           : "bg-amber-200/60 dark:bg-amber-900/40 text-amber-900 dark:text-amber-200"
                       }`}
@@ -746,12 +767,16 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                   </div>
                   <div
                     className={`h-2.5 w-full overflow-hidden rounded-full ${
-                      isApprovedFull ? "bg-emerald-200/50 dark:bg-emerald-950" : "bg-amber-200/50 dark:bg-amber-950"
+                      isSigningStage
+                        ? "bg-indigo-200/50 dark:bg-indigo-950"
+                        : isApprovedFull
+                        ? "bg-emerald-200/50 dark:bg-emerald-950"
+                        : "bg-amber-200/50 dark:bg-amber-950"
                     }`}
                   >
                     <div
                       className={`h-full transition-all duration-500 ${
-                        isApprovedFull ? "bg-emerald-500" : "bg-amber-500"
+                        isSigningStage ? "bg-indigo-500" : isApprovedFull ? "bg-emerald-500" : "bg-amber-500"
                       }`}
                       style={{ width: `${approvalProgressPct}%` }}
                       data-testid="review-approval-progress-bar"
@@ -877,12 +902,19 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                   <div className="space-y-1.5 w-full">
                     <Select
                       value={t.status}
-                      disabled={ro || approvedCount >= 2}
+                      disabled={ro || (approvedCount >= 2 && (!isLegalSigningCard || Boolean(done)))}
                       onValueChange={(val) => {
                         const targetDone = val === "done" || statuses.find((s) => s.key === val)?.is_done;
-                        if (approvedCount >= 2 && !targetDone) {
-                          toast.error("Tugas sudah 2/2 Approved (100%) dan terkunci saklek di Done.");
-                          return;
+                        if (approvedCount >= 2) {
+                          if (isLegalSigningCard && !done) {
+                            if (val !== "signing" && !targetDone) {
+                              toast.error("Dokumen Legal sudah 2/2 Approved — hanya dapat berada di Signing atau dipindahkan ke Done.");
+                              return;
+                            }
+                          } else if (!targetDone) {
+                            toast.error("Tugas sudah 2/2 Approved (100%) dan terkunci saklek di Done.");
+                            return;
+                          }
                         }
                         patch({ status: val });
                       }}
@@ -899,9 +931,15 @@ export default function TaskDetail({ id, initialTask = null, boards: propBoards 
                       </SelectContent>
                     </Select>
                     {approvedCount >= 2 && (
-                      <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400" data-testid="task-detail-status-locked">
-                        ✓ Terkunci saklek di Done (2/2 Approved · 100%)
-                      </p>
+                      isLegalSigningCard && !done ? (
+                        <p className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300" data-testid="task-detail-status-locked">
+                          ✓ 2/2 Approved · Tahap Signing (pindahkan ke Done setelah tanda tangan selesai)
+                        </p>
+                      ) : (
+                        <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400" data-testid="task-detail-status-locked">
+                          ✓ Terkunci saklek di Done (2/2 Approved · 100%)
+                        </p>
+                      )
                     )}
                     {(() => {
                       const comp = getTaskCompliance(t);

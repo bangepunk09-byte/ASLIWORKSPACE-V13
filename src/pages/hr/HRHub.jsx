@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   UserCheck,
@@ -237,17 +237,23 @@ export default function HRHub() {
   const [error, setError] = useState("");
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_hr_wide_layout");
 
-  // Employee sheet filters
+  // Employee sheet filters & pagination
   const [empSearch, setEmpSearch] = useState("");
+  const deferredEmpSearch = useDeferredValue(empSearch);
   const [empDiv, setEmpDiv] = useState("all");
   const [empStatus, setEmpStatus] = useState("all");
   const [empRole, setEmpRole] = useState("all");
   const [onlyExpiring, setOnlyExpiring] = useState(false);
+  const [empPage, setEmpPage] = useState(1);
+  const [empPageSize, setEmpPageSize] = useState(50);
 
-  // Recruitment filters
+  // Recruitment filters & pagination
   const [candSearch, setCandSearch] = useState("");
+  const deferredCandSearch = useDeferredValue(candSearch);
   const [candStage, setCandStage] = useState("all");
   const [candDiv, setCandDiv] = useState("all");
+  const [candPage, setCandPage] = useState(1);
+  const [candPageSize, setCandPageSize] = useState(50);
 
   // Adjustable / Resizable table column widths (in px)
   const DEFAULT_EMP_COLS = useMemo(
@@ -474,7 +480,7 @@ export default function HRHub() {
   }, [candDrawer.candidate, overview.candidates]);
 
   const filteredEmployees = useMemo(() => {
-    const q = empSearch.trim().toLowerCase();
+    const q = deferredEmpSearch.trim().toLowerCase();
     return overview.employees.filter((e) => {
       if (empDiv !== "all" && (e.department || "") !== empDiv) return false;
       if (empStatus !== "all") {
@@ -504,10 +510,21 @@ export default function HRHub() {
         .trim()
         .localeCompare(String(b?.name || b?.email || "").trim(), "id", { sensitivity: "base" })
     );
-  }, [overview.employees, empSearch, empDiv, empStatus, empRole, onlyExpiring]);
+  }, [overview.employees, deferredEmpSearch, empDiv, empStatus, empRole, onlyExpiring, t]);
+
+  useEffect(() => {
+    setEmpPage(1);
+  }, [deferredEmpSearch, empDiv, empStatus, empRole, onlyExpiring, empPageSize]);
+
+  const empTotalPages = Math.max(1, Math.ceil(filteredEmployees.length / empPageSize));
+  const safeEmpPage = Math.min(empPage, empTotalPages);
+  const pagedEmployees = useMemo(() => {
+    const start = (safeEmpPage - 1) * empPageSize;
+    return filteredEmployees.slice(start, start + empPageSize);
+  }, [filteredEmployees, safeEmpPage, empPageSize]);
 
   const filteredCandidates = useMemo(() => {
-    const q = candSearch.trim().toLowerCase();
+    const q = deferredCandSearch.trim().toLowerCase();
     return overview.candidates.filter((c) => {
       if (candStage !== "all" && c.stage !== candStage) return false;
       if (candDiv !== "all" && (c.department || "") !== candDiv) return false;
@@ -517,7 +534,18 @@ export default function HRHub() {
       }
       return true;
     });
-  }, [overview.candidates, candSearch, candStage, candDiv]);
+  }, [overview.candidates, deferredCandSearch, candStage, candDiv]);
+
+  useEffect(() => {
+    setCandPage(1);
+  }, [deferredCandSearch, candStage, candDiv, candPageSize]);
+
+  const candTotalPages = Math.max(1, Math.ceil(filteredCandidates.length / candPageSize));
+  const safeCandPage = Math.min(candPage, candTotalPages);
+  const pagedCandidates = useMemo(() => {
+    const start = (safeCandPage - 1) * candPageSize;
+    return filteredCandidates.slice(start, start + candPageSize);
+  }, [filteredCandidates, safeCandPage, candPageSize]);
 
   const stageCounts = useMemo(() => {
     const map = { all: overview.candidates.length };
@@ -1162,7 +1190,7 @@ export default function HRHub() {
                     </td>
                   </tr>
                 ) : (
-                  filteredEmployees.map((emp) => {
+                  pagedEmployees.map((emp) => {
                     const ls = emp.leave_stats || {};
                     const isContract = isContractOrProbation(emp.employment_status);
                     const cd = isContract ? formatContractCountdown(emp.contract_days_remaining, t) : null;
@@ -1185,7 +1213,7 @@ export default function HRHub() {
                     return (
                       <tr
                         key={emp.user_id}
-                        className={`hover:bg-surface2/45 transition-colors ${
+                        className={`cv-row hover:bg-surface2/45 transition-colors ${
                           isHighlighted ? "bg-amber-50/60 dark:bg-amber-950/20" : ""
                         }`}
                         data-testid={`hr-emp-row-${emp.user_id}`}
@@ -1354,6 +1382,48 @@ export default function HRHub() {
               </tbody>
             </table>
           </div>
+          {filteredEmployees.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-sub" data-testid="hr-emp-pagination">
+              <span className="tabular-nums">
+                Menampilkan {(safeEmpPage - 1) * empPageSize + 1}–{Math.min(safeEmpPage * empPageSize, filteredEmployees.length)} dari {filteredEmployees.length} karyawan
+              </span>
+              <div className="flex items-center gap-2">
+                <select
+                  value={empPageSize}
+                  onChange={(e) => setEmpPageSize(Number(e.target.value))}
+                  aria-label="Baris per halaman"
+                  className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+                >
+                  {[25, 50, 100, 200].map((n) => (
+                    <option key={n} value={n}>{n} / hal</option>
+                  ))}
+                </select>
+                {empTotalPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safeEmpPage <= 1}
+                      onClick={() => setEmpPage((p) => Math.max(1, p - 1))}
+                      className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                    >
+                      Sebelumnya
+                    </button>
+                    <span className="px-2 font-semibold text-ink tabular-nums">
+                      {safeEmpPage} / {empTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeEmpPage >= empTotalPages}
+                      onClick={() => setEmpPage((p) => Math.min(empTotalPages, p + 1))}
+                      className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                    >
+                      Berikutnya
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         /* ======================== TAB 2: RECRUITMENT & MOM ======================== */
@@ -1483,11 +1553,11 @@ export default function HRHub() {
                     </td>
                   </tr>
                 ) : (
-                  filteredCandidates.map((cand) => {
+                  pagedCandidates.map((cand) => {
                     const latestOff = cand.latest_offering;
                     const avg = Number(cand.scores?.average || 0);
                     return (
-                      <tr key={cand.id} className="hover:bg-surface2/45 transition-colors" data-testid={`hr-cand-row-${cand.id}`}>
+                      <tr key={cand.id} className="cv-row hover:bg-surface2/45 transition-colors" data-testid={`hr-cand-row-${cand.id}`}>
                         <td className="px-3.5 py-2.5 align-middle overflow-hidden">
                           <p className="font-semibold text-ink break-words leading-snug">{cand.name}</p>
                           <p className="text-[11px] text-sub break-words leading-snug">
@@ -1637,6 +1707,48 @@ export default function HRHub() {
               </tbody>
             </table>
           </div>
+          {filteredCandidates.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-sub" data-testid="hr-cand-pagination">
+              <span className="tabular-nums">
+                Menampilkan {(safeCandPage - 1) * candPageSize + 1}–{Math.min(safeCandPage * candPageSize, filteredCandidates.length)} dari {filteredCandidates.length} kandidat
+              </span>
+              <div className="flex items-center gap-2">
+                <select
+                  value={candPageSize}
+                  onChange={(e) => setCandPageSize(Number(e.target.value))}
+                  aria-label="Kandidat per halaman"
+                  className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+                >
+                  {[25, 50, 100, 200].map((n) => (
+                    <option key={n} value={n}>{n} / hal</option>
+                  ))}
+                </select>
+                {candTotalPages > 1 && (
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      disabled={safeCandPage <= 1}
+                      onClick={() => setCandPage((p) => Math.max(1, p - 1))}
+                      className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                    >
+                      Sebelumnya
+                    </button>
+                    <span className="px-2 font-semibold text-ink tabular-nums">
+                      {safeCandPage} / {candTotalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={safeCandPage >= candTotalPages}
+                      onClick={() => setCandPage((p) => Math.min(candTotalPages, p + 1))}
+                      className="h-8 rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-40 cursor-pointer"
+                    >
+                      Berikutnya
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 

@@ -6181,6 +6181,55 @@ async function startServer() {
     );
   }
 
+  function isLegalSigningTaskFn(task: any): boolean {
+    if (!task || typeof task !== "object") return false;
+    const salesKind = String(task.sales_task_kind || "").trim().toLowerCase();
+    if (["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKind)) {
+      return true;
+    }
+    const board = task.board_id && Array.isArray(db.boards)
+      ? db.boards.find((b: any) => b && b.id === task.board_id)
+      : null;
+    if (
+      task.board_id === "brd_div_legal" ||
+      String(board?.department || "").trim().toLowerCase() === "legal" ||
+      String(board?.name || "").trim().toLowerCase() === "legal" ||
+      String(task.department || "").trim().toLowerCase() === "legal"
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function resolveTaskBoardStatusKey(task: any, desiredKey: string): string {
+    const board = task?.board_id && Array.isArray(db.boards)
+      ? db.boards.find((b: any) => b && b.id === task.board_id)
+      : null;
+    const divName = String(board?.department || task?.department || "").trim().toLowerCase();
+    const divMap = db.workspace?.division_task_statuses && typeof db.workspace.division_task_statuses === "object"
+      ? db.workspace.division_task_statuses
+      : {};
+    const matchedKey = divName
+      ? Object.keys(divMap).find((k) => String(k || "").trim().toLowerCase() === divName)
+      : undefined;
+    const rawList: any[] =
+      matchedKey && Array.isArray(divMap[matchedKey]) && divMap[matchedKey].length > 0
+        ? divMap[matchedKey]
+        : isLegalSigningTaskFn(task)
+        ? DEFAULT_LEGAL_STATUS_COLUMNS
+        : Array.isArray(db.workspace?.task_statuses) && db.workspace.task_statuses.length > 0
+        ? db.workspace.task_statuses
+        : [];
+    const keys = rawList
+      .map((s: any) => String(typeof s === "string" ? s : s?.key || "").trim())
+      .filter(Boolean);
+    if (keys.includes(desiredKey)) return desiredKey;
+    const desiredLower = desiredKey.toLowerCase();
+    const caseInsensitive = keys.find((k) => k.toLowerCase() === desiredLower);
+    if (caseInsensitive) return caseInsensitive;
+    return desiredKey;
+  }
+
   function enforceTaskSaklekDone(task: any, extraApproved: string[] = []): boolean {
     if (!task || typeof task !== "object") return false;
     let changed = false;
@@ -6199,7 +6248,7 @@ async function startServer() {
     const isSalesSlotApproval =
       Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
       ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(salesKind);
-    const isLegalSigningKind = ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKind);
+    const isLegalSigningKind = isLegalSigningTaskFn(task);
     const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
     const hasBothSalesSlots = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
     const hasFullApproval = isSalesSlotApproval
@@ -6214,13 +6263,14 @@ async function startServer() {
 
     if (hasFullApproval) {
       if (isLegalSigningKind) {
-        // Legal docs (NDA, PKS, Custom Legal): 2/2 Approval moves task to Signing, NOT Done.
+        // Legal cards (NDA, PKS, Custom Legal, & Legal Board cards): 2/2 Approval moves task to Signing, NOT Done.
         // Legal moves Signing -> Done in Menu Tugas only after signatures are completed.
-        if (task.status !== "done" && task.status !== "signing") {
-          task.status = "signing";
+        const signingKey = resolveTaskBoardStatusKey(task, "signing");
+        if (task.status !== "done" && task.status !== signingKey) {
+          task.status = signingKey;
           changed = true;
         }
-        if (task.status === "signing" && Number(task.progress) < 85) {
+        if (task.status === signingKey && Number(task.progress) < 85) {
           task.progress = 85;
           changed = true;
         } else if (task.status === "done" && Number(task.progress) !== 100) {
@@ -12172,6 +12222,7 @@ async function startServer() {
     }
     enforceTaskSaklekDone(t);
     const isLockedByApproval = getTaskApprovedList(t).length >= 2;
+    const isLegalLockedCard = isLegalSigningTaskFn(t);
     const getTaskDivisionStatuses = () => {
       const divMap = db.workspace?.division_task_statuses && typeof db.workspace.division_task_statuses === "object"
         ? db.workspace.division_task_statuses
@@ -12198,9 +12249,15 @@ async function startServer() {
       const wsSt = (db.workspace?.task_statuses || []).find((s: any) => (typeof s === "string" ? s : s?.key) === key);
       return Boolean(wsSt && typeof wsSt === "object" && wsSt.is_done);
     };
-    if (isLockedByApproval && req.body?.status !== undefined && !isTaskStatusDone(req.body.status)) {
+    const isSigningStatusAllowed =
+      isLegalLockedCard &&
+      !isTaskStatusDone(t.status) &&
+      String(req.body?.status || "").trim().toLowerCase() === resolveTaskBoardStatusKey(t, "signing").toLowerCase();
+    if (isLockedByApproval && req.body?.status !== undefined && !isTaskStatusDone(req.body.status) && !isSigningStatusAllowed) {
       return res.status(409).json({
-        detail: "Tugas sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
+        detail: isLegalLockedCard && !isTaskStatusDone(t.status)
+          ? "Kartu Legal sudah mencapai 2/2 Approval (100%) — hanya dapat berada di Signing atau dipindahkan ke Done."
+          : "Tugas sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
       });
     }
 
@@ -12729,9 +12786,14 @@ async function startServer() {
       // Recalculate progress percentage and auto-sync status when checkpoints complete
       const doneTotal = newCheckpoints.filter((c: any) => c.done).length;
       if (isLockedByApproval) {
-        req.body.progress = 100;
-        req.body.status = "done";
-        req.body.completed_at = t.completed_at || patchNowIso;
+        if (isLegalLockedCard && !isTaskStatusDone(t.status)) {
+          req.body.status = resolveTaskBoardStatusKey(t, "signing");
+          req.body.progress = Math.max(Number(t.progress) || 0, 85);
+        } else {
+          req.body.progress = 100;
+          req.body.status = "done";
+          req.body.completed_at = t.completed_at || patchNowIso;
+        }
       } else {
         req.body.progress = newCheckpoints.length > 0 ? Math.round((doneTotal / newCheckpoints.length) * 100) : (t.status === "done" ? 100 : 0);
         if (newCheckpoints.length > 0 && req.body.status === undefined) {
@@ -21156,7 +21218,7 @@ async function startServer() {
     const isSalesSlotTask =
       Boolean(task.approvals?.sales_slots || task.approval?.sales_slots) ||
       ["legal_nda", "legal_pks", "legal", "legal_custom", "finance", "finance_custom"].includes(salesKindLower);
-    const isLegalSigningTask = ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(salesKindLower);
+    const isLegalSigningTask = isLegalSigningTaskFn(task);
     const salesSlots = task.approvals?.sales_slots || task.approval?.sales_slots;
     const hasFullSalesApproval = Boolean(salesSlots?.dept_manager?.user_id && salesSlots?.sales_pic?.user_id);
     const isFullyDone = isSalesSlotTask ? (hasFullSalesApproval && existingApproved.length >= 2) : existingApproved.length >= 2;
@@ -21164,11 +21226,11 @@ async function startServer() {
     if (isFullyDone) {
       if (isLegalSigningTask) {
         if (task.status !== "done") {
-          task.status = "signing";
+          task.status = resolveTaskBoardStatusKey(task, "signing");
           task.progress = Math.max(Number(task.progress) || 0, 85);
         }
       } else {
-        task.status = "done";
+        task.status = resolveTaskBoardStatusKey(task, "done");
         task.progress = 100;
         task.completed_at = task.completed_at || new Date().toISOString();
         task.deadline_compliance = task.deadline
@@ -21176,7 +21238,8 @@ async function startServer() {
           : "On time";
       }
     } else {
-      task.status = "in_review";
+      task.status = resolveTaskBoardStatusKey(task, "in_review");
+      task.progress = Math.max(Number(task.progress) || 0, 50);
       task.deadline_compliance = task.deadline && new Date() > new Date(task.deadline) ? "Overdue" : "In Progress";
     }
     task.approvals = {
@@ -21191,6 +21254,7 @@ async function startServer() {
     task.updated_at = new Date().toISOString();
     if (task.status !== prevStatusBeforeShare) {
       syncSalesDealOnTaskStatusChange(db, task, actor, task.status === "done", broadcast);
+      broadcast({ type: "boards:changed" });
     }
 
     let resolvedConvId = conversation_id ? String(conversation_id).trim() : "";
@@ -21401,6 +21465,7 @@ async function startServer() {
 
     task.activity = Array.isArray(task.activity) ? task.activity : [];
 
+    const isLegalCard = isLegalSigningTaskFn(task);
     if (decision === "approve") {
       if (!task.approvals.approved_by.includes(userId)) {
         task.approvals.approved_by.push(userId);
@@ -21409,55 +21474,109 @@ async function startServer() {
 
       if (count >= 2) {
         const nowIso = new Date().toISOString();
+        const prevStatusBeforeApp = task.status;
         const wasAlreadyDone = task.status === "done";
-        task.status = "done";
-        if (!wasAlreadyDone || !task.completed_at) {
-          task.completed_at = nowIso;
-        }
-        if (!wasAlreadyDone || !task.completed_by) {
-          task.completed_by = userId;
-        }
-        task.progress = 100;
-        task.approvals.status = "approved";
-        task.deadline_compliance = task.deadline
-          ? (new Date(task.completed_at) > new Date(task.deadline) ? "Overdue" : "On time")
-          : "On time";
-        if (Array.isArray(task.checkpoints) && task.checkpoints.length > 0) {
-          task.checkpoints = task.checkpoints.map((cp: any) =>
-            cp && !cp.done
-              ? { ...cp, done: true, done_at: cp.done_at || nowIso, done_by: userId }
-              : cp
-          );
-        }
+        if (isLegalCard) {
+          const signingKey = resolveTaskBoardStatusKey(task, "signing");
+          if (!wasAlreadyDone) {
+            task.status = signingKey;
+            task.completed_at = null;
+            task.completed_by = null;
+            task.progress = Math.max(Number(task.progress) || 0, 85);
+            task.deadline_compliance =
+              task.deadline && new Date() > new Date(task.deadline) ? "Overdue" : "In Progress";
+          } else {
+            task.progress = 100;
+          }
+          task.approvals.status = "approved";
 
-        const finalAct = {
-          id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          actor_id: userId,
-          action: count === 2
-            ? `memberikan approval (2/2) untuk tugas. Tugas otomatis selesai (Done)!`
-            : `memberikan approval tambahan (${count} orang) untuk tugas.`,
-          task_id: task.id,
-          task_title: task.title,
-          created_at: nowIso
-        };
-        task.activity.unshift(finalAct);
-        db.activity.unshift(finalAct);
+          const finalAct = {
+            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            actor_id: userId,
+            action: count === 2
+              ? `memberikan approval (2/2) untuk tugas Legal. Status otomatis masuk Signing!`
+              : `memberikan approval tambahan (${count} orang) untuk tugas Legal.`,
+            task_id: task.id,
+            task_title: task.title,
+            created_at: nowIso
+          };
+          task.activity.unshift(finalAct);
+          db.activity.unshift(finalAct);
 
-        db.audit_logs.unshift({
-          id: `log_${Date.now()}`,
-          actor_id: userId,
-          actor_name: actorName,
-          action: count === 2
-            ? `meng-approve (2/2) tugas ${task.number_str} (status otomatis Done)`
-            : `meng-approve tambahan (${count} orang) tugas ${task.number_str}`,
-          created_at: nowIso
-        });
+          db.audit_logs.unshift({
+            id: `log_${Date.now()}`,
+            actor_id: userId,
+            actor_name: actorName,
+            action: count === 2
+              ? `meng-approve (2/2) tugas Legal ${task.number_str} (status otomatis Signing)`
+              : `meng-approve tambahan (${count} orang) tugas Legal ${task.number_str}`,
+            created_at: nowIso
+          });
 
-        if (!wasAlreadyDone) {
-          syncSalesDealOnTaskStatusChange(db, task, actor, true, broadcast);
+          if (task.status !== prevStatusBeforeApp) {
+            syncSalesDealOnTaskStatusChange(db, task, actor, task.status === "done", broadcast);
+            broadcast({ type: "boards:changed" });
+          }
+        } else {
+          task.status = resolveTaskBoardStatusKey(task, "done");
+          if (!wasAlreadyDone || !task.completed_at) {
+            task.completed_at = nowIso;
+          }
+          if (!wasAlreadyDone || !task.completed_by) {
+            task.completed_by = userId;
+          }
+          task.progress = 100;
+          task.approvals.status = "approved";
+          task.deadline_compliance = task.deadline
+            ? (new Date(task.completed_at) > new Date(task.deadline) ? "Overdue" : "On time")
+            : "On time";
+          if (Array.isArray(task.checkpoints) && task.checkpoints.length > 0) {
+            task.checkpoints = task.checkpoints.map((cp: any) =>
+              cp && !cp.done
+                ? { ...cp, done: true, done_at: cp.done_at || nowIso, done_by: userId }
+                : cp
+            );
+          }
+
+          const finalAct = {
+            id: `act_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            actor_id: userId,
+            action: count === 2
+              ? `memberikan approval (2/2) untuk tugas. Tugas otomatis selesai (Done)!`
+              : `memberikan approval tambahan (${count} orang) untuk tugas.`,
+            task_id: task.id,
+            task_title: task.title,
+            created_at: nowIso
+          };
+          task.activity.unshift(finalAct);
+          db.activity.unshift(finalAct);
+
+          db.audit_logs.unshift({
+            id: `log_${Date.now()}`,
+            actor_id: userId,
+            actor_name: actorName,
+            action: count === 2
+              ? `meng-approve (2/2) tugas ${task.number_str} (status otomatis Done)`
+              : `meng-approve tambahan (${count} orang) tugas ${task.number_str}`,
+            created_at: nowIso
+          });
+
+          if (!wasAlreadyDone) {
+            syncSalesDealOnTaskStatusChange(db, task, actor, true, broadcast);
+            broadcast({ type: "boards:changed" });
+          }
         }
       } else {
         task.approvals.status = "partial";
+        const signingKey = resolveTaskBoardStatusKey(task, "signing");
+        if (task.status !== "done" && task.status !== signingKey) {
+          const prevStatusBeforePart = task.status;
+          task.status = resolveTaskBoardStatusKey(task, "in_review");
+          if (task.status !== prevStatusBeforePart) {
+            syncSalesDealOnTaskStatusChange(db, task, actor, false, broadcast);
+            broadcast({ type: "boards:changed" });
+          }
+        }
         if (!Array.isArray(task.checkpoints) || task.checkpoints.length === 0) {
           task.progress = Math.max(Number(task.progress) || 0, 50);
         }
@@ -21475,7 +21594,9 @@ async function startServer() {
     } else if (decision === "revise") {
       if (prevApproved.length >= 2) {
         return res.status(409).json({
-          detail: "Tugas ini sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
+          detail: isLegalCard
+            ? "Kartu Legal ini sudah mencapai 2/2 Approval (100%) dan berada di Signing / Done."
+            : "Tugas ini sudah mencapai 2/2 Approval (100%) dan terkunci saklek di Done."
         });
       }
       const reviseNowIso = new Date().toISOString();

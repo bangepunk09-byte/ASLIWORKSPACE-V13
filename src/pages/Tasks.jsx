@@ -1104,38 +1104,78 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     return Array.from(byId.values());
   }, [isListReportMode, tasks, archivedTasks]);
 
-  const listBaseTasks = useMemo(() => {
+  const listBaseWithPeriod = useMemo(() => {
     if (!isListReportMode) return [];
-    return listCombinedTasks.filter(shouldShowTask);
+    return listCombinedTasks
+      .filter(shouldShowTask)
+      .map((taskItem) => ({ task: taskItem, ym: resolveTaskReportYearMonth(taskItem) }));
   }, [isListReportMode, listCombinedTasks, shouldShowTask]);
 
   const { availableReportYears, yearCounts, monthCounts } = useMemo(() => {
     const yearsSet = new Set([currentPeriod.year, String(Number(currentPeriod.year) - 1)]);
     const yCounts = {};
     const mCounts = {};
-    listBaseTasks.forEach((taskItem) => {
-      const ym = resolveTaskReportYearMonth(taskItem);
-      if (!ym) return;
+    for (let i = 0; i < listBaseWithPeriod.length; i += 1) {
+      const ym = listBaseWithPeriod[i].ym;
+      if (!ym) continue;
       yearsSet.add(ym.year);
       yCounts[ym.year] = (yCounts[ym.year] || 0) + 1;
       if (ym.year === reportYear) {
         mCounts[ym.month] = (mCounts[ym.month] || 0) + 1;
       }
-    });
+    }
     const sortedYears = Array.from(yearsSet).sort((a, b) => Number(b) - Number(a));
     return { availableReportYears: sortedYears, yearCounts: yCounts, monthCounts: mCounts };
-  }, [listBaseTasks, currentPeriod.year, reportYear]);
+  }, [listBaseWithPeriod, currentPeriod.year, reportYear]);
 
   const visibleTasks = useMemo(() => {
     if (!isListReportMode) return tasks.filter(shouldShowTask);
-    return listBaseTasks.filter((taskItem) => {
-      const ym = resolveTaskReportYearMonth(taskItem);
-      if (!ym) return false;
-      if (reportYear && reportYear !== "all" && ym.year !== reportYear) return false;
-      if (reportMonth && reportMonth !== "all" && ym.month !== reportMonth) return false;
+    const out = [];
+    for (let i = 0; i < listBaseWithPeriod.length; i += 1) {
+      const { task: taskItem, ym } = listBaseWithPeriod[i];
+      if (!ym) continue;
+      if (reportYear && reportYear !== "all" && ym.year !== reportYear) continue;
+      if (reportMonth && reportMonth !== "all" && ym.month !== reportMonth) continue;
+      out.push(taskItem);
+    }
+    return out;
+  }, [isListReportMode, tasks, listBaseWithPeriod, shouldShowTask, reportYear, reportMonth]);
+
+  const listColumnMenuCols = useMemo(() => {
+    if (view !== "list") return [];
+    const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
+    const standardNames = new Set(COLS.map((c) => c[1].toLowerCase()));
+    const customCols = (ws.task_fields || [])
+      .filter((field) => {
+        const k = (field.key || field.name || "").toLowerCase();
+        const n = (field.name || "").toLowerCase();
+        return n !== "estimate" && !standardKeys.has(k) && !standardNames.has(n);
+      })
+      .map((field) => [field.key || field.name, field.name, 10]);
+
+    const rawCols = [...COLS, ...customCols];
+    const seen = new Set();
+    const allCols = rawCols.filter(([k]) => {
+      if (seen.has(k)) return false;
+      seen.add(k);
       return true;
     });
-  }, [isListReportMode, tasks, listBaseTasks, shouldShowTask, reportYear, reportMonth]);
+
+    const targetPrefix = ["requestor_id", "assignee_id", "label_ids", "item_type", "title", "priority", "link_url", "status"];
+    const order = prefs.task_sheet?.order;
+    const isOutdatedOrder =
+      !order ||
+      order.includes("deadline_compliance") ||
+      order.indexOf("link_url") > order.indexOf("status") ||
+      order.indexOf("priority") > order.indexOf("link_url") ||
+      order.filter((x) => x === "priority").length > 1;
+
+    const effectiveOrder = isOutdatedOrder ? targetPrefix : order;
+    return [
+      ...(effectiveOrder || []).map((k) => allCols.find((c) => c[0] === k)).filter(Boolean),
+      ...allCols.filter((c) => !(effectiveOrder || []).includes(c[0]))
+    ];
+  }, [view, ws?.task_fields, prefs.task_sheet?.order]);
 
   const handleReportMonthChange = useCallback((m) => {
     setReportMonth(m);
@@ -1645,42 +1685,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             <span>Invite</span>
           </GhostButton>
 
-          {view === "list" && (() => {
-            const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
-            const standardNames = new Set(COLS.map((c) => c[1].toLowerCase()));
-            const customCols = (ws.task_fields || [])
-              .filter((field) => {
-                const k = (field.key || field.name || "").toLowerCase();
-                const n = (field.name || "").toLowerCase();
-                return n !== "estimate" && !standardKeys.has(k) && !standardNames.has(n);
-              })
-              .map((field) => [field.key || field.name, field.name, 10]);
-
-            const rawCols = [...COLS, ...customCols];
-            const seen = new Set();
-            const allCols = rawCols.filter(([k]) => {
-              if (seen.has(k)) return false;
-              seen.add(k);
-              return true;
-            });
-
-            const targetPrefix = ["requestor_id", "assignee_id", "label_ids", "item_type", "title", "priority", "link_url", "status"];
-            const isOutdatedOrder =
-              !prefs.task_sheet?.order ||
-              prefs.task_sheet.order.includes("deadline_compliance") ||
-              prefs.task_sheet.order.indexOf("link_url") > prefs.task_sheet.order.indexOf("status") ||
-              prefs.task_sheet.order.indexOf("priority") > prefs.task_sheet.order.indexOf("link_url") ||
-              prefs.task_sheet.order.filter((x) => x === "priority").length > 1;
-
-            const effectiveOrder = isOutdatedOrder ? targetPrefix : prefs.task_sheet.order;
-            const sheetCols = [
-              ...(effectiveOrder || []).map((k) => allCols.find((c) => c[0] === k)).filter(Boolean),
-              ...allCols.filter((c) => !(effectiveOrder || []).includes(c[0]))
-            ];
-            return (
-              <ColumnMenu cols={sheetCols} cfg={prefs.task_sheet || { hidden: DEFAULT_HIDDEN }} save={(c) => savePrefs({ task_sheet: c })} />
-            );
-          })()}
+          {view === "list" && (
+            <ColumnMenu cols={listColumnMenuCols} cfg={prefs.task_sheet || { hidden: DEFAULT_HIDDEN }} save={(c) => savePrefs({ task_sheet: c })} />
+          )}
         </div>
 
         {/* Display Modes (Board, List, Timeline, Calendar) on Right */}

@@ -39,7 +39,16 @@ function formatUpdatedAgo(iso, tr) {
   }
 }
 
-export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onDragStart, onDragEnd, isDragging, reload, onMoveTask }) {
+function isLegalSigningTask(t, board) {
+  return (
+    ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(String(t?.sales_task_kind || "").toLowerCase()) ||
+    t?.board_id === "brd_div_legal" ||
+    String(board?.department || t?.department || "").trim().toLowerCase() === "legal" ||
+    String(board?.name || t?.board?.name || "").trim().toLowerCase() === "legal"
+  );
+}
+
+export const TaskCard = memo(function TaskCard({ t, board, onOpen, done, draggable, onDragStart, onDragEnd, isDragging, reload, onMoveTask }) {
   const { me, t: tr } = useApp();
   const [refreshing, setRefreshing] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -54,8 +63,10 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
   }, [me?.user_id, t]);
 
   const approvalCount = (t.approvals?.approved_by || t.approval?.approved_by || []).length;
-  const approvalPct = t.status === "done" || done || approvalCount >= 2 ? 100 : approvalCount === 1 ? 50 : 0;
-  const progressVal = approvalCount >= 2
+  const isLegalCard = isLegalSigningTask(t, board);
+  const isDoneStatus = Boolean(done || t.status === "done");
+  const approvalPct = isDoneStatus || (approvalCount >= 2 && !isLegalCard) ? 100 : approvalCount >= 2 ? 85 : approvalCount === 1 ? 50 : 0;
+  const progressVal = approvalCount >= 2 && (!isLegalCard || isDoneStatus)
     ? 100
     : Math.round(
         (t.checkpoints?.length || 0) > 0
@@ -133,7 +144,7 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
     toast.success(`ID ${textToCopy} berhasil disalin`);
   };
 
-  const isLockedDone = approvalCount >= 2;
+  const isLockedDone = approvalCount >= 2 && (!isLegalCard || isDoneStatus);
   const canDrag = Boolean(draggable && !isLockedDone);
 
   return (
@@ -143,7 +154,7 @@ export const TaskCard = memo(function TaskCard({ t, onOpen, done, draggable, onD
       onDragEnd={canDrag ? onDragEnd : undefined}
       onClick={() => onOpen(t.id)}
       data-testid={`task-card-${t.id}`}
-      className={`group relative w-full min-w-0 overflow-hidden ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} rounded-2xl sm:rounded-[26px] border border-slate-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 text-left shadow-[0_4px_20px_rgba(0,0,0,0.03)] transition-[transform,box-shadow,opacity] duration-150 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_30px_rgba(0,0,0,0.08)] ${
+      className={`cv-auto group relative w-full min-w-0 overflow-hidden ${canDrag ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} rounded-2xl sm:rounded-[26px] border border-slate-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 text-left shadow-[0_4px_20px_rgba(0,0,0,0.03)] transition-[transform,box-shadow,opacity] duration-150 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_30px_rgba(0,0,0,0.08)] ${
         isDragging ? "opacity-30 scale-95 shadow-none border-dashed border-brand" : "opacity-100 scale-100"
       }`}
       style={t.card_color ? { borderTop: `4px solid ${t.card_color}` } : undefined}
@@ -386,9 +397,18 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
     const prevStatus = t.status;
     const targetStatus = statuses.find((s) => s.key === key);
     const isDone = key === "done" || targetStatus?.is_done;
-    if (approvalCount >= 2 && !isDone) {
-      toast.error("Tugas sudah 2/2 Approved (100%) dan terkunci saklek di Done.");
-      return;
+    const isLegalCard = isLegalSigningTask(t, board);
+    const prevDone = prevStatus === "done" || Boolean(statuses.find((s) => s.key === prevStatus)?.is_done);
+    if (approvalCount >= 2) {
+      if (isLegalCard && !prevDone) {
+        if (key !== "signing" && !isDone) {
+          toast.error("Dokumen Legal sudah 2/2 Approved — hanya dapat berada di Signing atau dipindahkan ke Done.");
+          return;
+        }
+      } else if (!isDone) {
+        toast.error("Tugas sudah 2/2 Approved (100%) dan terkunci saklek di Done.");
+        return;
+      }
     }
     const nowIso = new Date().toISOString();
 
@@ -544,6 +564,7 @@ const Board = memo(function Board({ tasks, onOpen, onNew, reload, onMoveTask, bo
                 <TaskCard
                   key={t.id}
                   t={t}
+                  board={board}
                   onOpen={onOpen}
                   done={s.is_done}
                   draggable

@@ -1505,6 +1505,7 @@ export function recordSalesDocApproval(
     };
     linkedTask.approvals = syncedApprovals;
     linkedTask.approval = syncedApprovals;
+    const prevLinkedTaskStatus = linkedTask.status;
 
     if (reachedFullApproval) {
       if (isLegalDoc) {
@@ -1656,7 +1657,9 @@ export function recordSalesDocApproval(
     }
 
     broadcast?.({ type: "tasks:changed", task: linkedTask });
-    if (reachedFullApproval) broadcast?.({ type: "boards:changed" });
+    if (reachedFullApproval || linkedTask.status !== prevLinkedTaskStatus) {
+      broadcast?.({ type: "boards:changed" });
+    }
   }
 
   docObj.review_approved = reachedFullApproval;
@@ -10841,21 +10844,39 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       }
       const targetBoard =
         (Array.isArray(db.boards) ? db.boards : []).find((b: any) => b && b.id === targetTask.board_id) || null;
+      const prevUploadTaskStatus = targetTask.status;
       if (targetTask.status !== "done" && targetTask.status !== "signing") {
         const nextRevKey = resolveBoardStatusKey(db, targetBoard, "in_review");
+        const nextRevLabel = getBoardStatusLabel(db, targetBoard, nextRevKey);
+        const boardNameNow = targetBoard?.name || targetBoard?.department || targetTask.department || "Board";
         targetTask.status = nextRevKey;
         targetTask.progress = Math.max(Number(targetTask.progress) || 0, 50);
         if (!deal.linked_tasks || typeof deal.linked_tasks !== "object") deal.linked_tasks = {};
         if (!targetMeta.isCustom) {
           deal.linked_tasks[`${canonicalKind}_task_status`] = nextRevKey;
-          deal.linked_tasks[`${canonicalKind}_task_status_label`] = getBoardStatusLabel(db, targetBoard, nextRevKey);
+          deal.linked_tasks[`${canonicalKind}_task_status_label`] = nextRevLabel;
           if (canonicalKind === "legal_nda" || canonicalKind === "legal_pks") {
             deal.linked_tasks.legal_task_status = nextRevKey;
           }
         } else {
           docObj.task_status = nextRevKey;
-          docObj.task_status_label = getBoardStatusLabel(db, targetBoard, nextRevKey);
+          docObj.task_status_label = nextRevLabel;
         }
+        if (!deal.linked_tasks.board_statuses || typeof deal.linked_tasks.board_statuses !== "object") {
+          deal.linked_tasks.board_statuses = {};
+        }
+        deal.linked_tasks.board_statuses[targetTask.id] = {
+          task_id: targetTask.id,
+          key: taskKey || targetTask.number_str || "",
+          title: targetTask.title || "",
+          status: nextRevKey,
+          status_label: nextRevLabel,
+          board_id: targetTask.board_id || null,
+          board_name: boardNameNow,
+          department: targetBoard?.department || targetTask.department || "",
+          is_done: false,
+          updated_at: nowIso,
+        };
       }
 
       if (!Array.isArray(targetTask.comments)) targetTask.comments = [];
@@ -10912,6 +10933,9 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       }
 
       broadcast({ type: "tasks:changed", task: targetTask });
+      if (targetTask.status !== prevUploadTaskStatus) {
+        broadcast({ type: "boards:changed" });
+      }
     }
 
     const uploadRoleLabel =
@@ -11560,23 +11584,47 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
       messageText
     ).replace(/\n/g, "<br/>")}</div>`;
 
-    // Resolve uploaded document files if requested
+    // Resolve uploaded document files (latest version only unless explicit attachment_ids requested)
     const docObj = targetMeta.docObj;
-    const versionFiles = Array.isArray(docObj.versions)
-      ? docObj.versions.flatMap((v: any) => (Array.isArray(v?.files) ? v.files : []))
-      : [];
+    const versionsList = Array.isArray(docObj.versions) ? [...docObj.versions] : [];
+    const parseVerScore = (vStr: unknown) => {
+      const m = String(vStr || "").match(/v?(\d+)(?:\.(\d+))?/i);
+      if (!m) return 0;
+      return (Number(m[1]) || 0) * 1000 + (Number(m[2]) || 0);
+    };
+    versionsList.sort((a: any, b: any) => {
+      const diff = parseVerScore(b?.version) - parseVerScore(a?.version);
+      if (diff !== 0) return diff;
+      return String(b?.created_at || "").localeCompare(String(a?.created_at || ""));
+    });
+    const latestVerObj = versionsList[0] || null;
+    const latestVerTag = String(latestVerObj?.version || "").trim();
+    const latestVerFiles = Array.isArray(latestVerObj?.files) ? latestVerObj.files : [];
+    const allVersionFiles = versionsList.flatMap((v: any) => (Array.isArray(v?.files) ? v.files : []));
     const dealAtts = Array.isArray(docObj.attachments) ? docObj.attachments : [];
     const taskAtts = Array.isArray(linkedTask?.attachments) ? linkedTask.attachments : [];
+    const requestedIds = Array.isArray(body.attachment_ids)
+      ? body.attachment_ids.map((x: any) => String(x || "").trim()).filter(Boolean)
+      : null;
+
+    const candidateAtts = requestedIds
+      ? [...allVersionFiles, ...dealAtts, ...taskAtts]
+      : latestVerObj
+      ? [
+          ...latestVerFiles,
+          ...[...dealAtts, ...taskAtts].filter((a: any) => {
+            const av = String(a?.sales_version || "").trim();
+            return latestVerTag && av === latestVerTag;
+          }),
+        ]
+      : [...dealAtts, ...taskAtts];
+
     const allAttsMap = new Map<string, any>();
-    for (const a of [...versionFiles, ...dealAtts, ...taskAtts]) {
+    for (const a of candidateAtts) {
       if (!a) continue;
       const key = String(a.id || a.url || a.name || "");
       if (key && !allAttsMap.has(key)) allAttsMap.set(key, a);
     }
-
-    const requestedIds = Array.isArray(body.attachment_ids)
-      ? body.attachment_ids.map((x: any) => String(x || "").trim()).filter(Boolean)
-      : null;
     const attachFiles = body.attach_files !== false;
     const emailAttachments: Array<{ filename: string; mimetype: string; buffer: Buffer }> = [];
 
@@ -11647,16 +11695,28 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
         try {
           refreshedMeta = await fetchGmailThreadMetadata(gmailToken, resultingThreadId);
         } catch {}
+        const sameExistingThread = Boolean(
+          deal.email_thread?.thread_id && deal.email_thread.thread_id === resultingThreadId
+        );
         deal.email_thread = normalizeSalesEmailThread({
-          ...(deal.email_thread || {}),
+          ...(sameExistingThread ? deal.email_thread || {} : {}),
           ...(latestThreadMeta || {}),
           ...(refreshedMeta || {}),
           thread_id: resultingThreadId,
-          subject: refreshedMeta?.subject || latestThreadMeta?.subject || deal.email_thread?.subject || baseSubject,
-          account_email: stripEmailHeaderVal(body.account_email || deal.email_thread?.account_email || reqUser.email),
-          linked_by: deal.email_thread?.linked_by || reqUser.user_id,
-          linked_by_name: deal.email_thread?.linked_by_name || reqUser.name || "Tim Sales",
-          linked_at: deal.email_thread?.linked_at || nowIso,
+          subject:
+            refreshedMeta?.subject ||
+            latestThreadMeta?.subject ||
+            (sameExistingThread ? deal.email_thread?.subject : "") ||
+            baseSubject,
+          account_email: stripEmailHeaderVal(
+            body.account_email ||
+              (sameExistingThread ? deal.email_thread?.account_email : "") ||
+              reqUser.email
+          ),
+          linked_by: (sameExistingThread && deal.email_thread?.linked_by) || reqUser.user_id,
+          linked_by_name:
+            (sameExistingThread && deal.email_thread?.linked_by_name) || reqUser.name || "Tim Sales",
+          linked_at: (sameExistingThread && deal.email_thread?.linked_at) || nowIso,
         });
       }
 
@@ -11687,13 +11747,14 @@ export function registerSalesPipelineRoutes(app: Express, deps: SalesPipelineDep
 
       const draftVer = docObj.draft_version || "";
       const attNote = emailAttachments.length > 0 ? ` + ${emailAttachments.length} lampiran file` : "";
+      const ccNote = ccEmail ? ` (CC: ${ccEmail})` : "";
       const threadNote = threadId ? " (Balas Thread Gmail)" : " (Email Baru Gmail)";
 
       if (!Array.isArray(deal.activity_logs)) deal.activity_logs = [];
       deal.activity_logs.unshift({
         id: `act_gmail_${Date.now()}_${crypto.randomBytes(2).toString("hex")}`,
         type: "doc_sent",
-        text: `${reqUser.name || "Tim Sales"} mengirim ${docLabel}${draftVer ? ` (${draftVer})` : ""} ke ${toEmail} via Gmail${threadNote}${attNote}.`,
+        text: `${reqUser.name || "Tim Sales"} mengirim ${docLabel}${draftVer ? ` (${draftVer})` : ""} ke ${toEmail}${ccNote} via Gmail${threadNote}${attNote}.`,
         actor_id: reqUser.user_id,
         actor_name: reqUser.name || "Tim Sales",
         created_at: nowIso,

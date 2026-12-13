@@ -235,9 +235,9 @@ function makeDefaultBeezyOutlet(nowIso: string) {
           "Privat, tenang, fokus. Pas buat meeting, private dinner, atau acara intimate.",
         image_url: "preset:beezy_vip",
         color: "#7C3AED",
-        base_price: 2500000,
-        min_spend: 2000000,
-        dp_default: 1000000,
+        base_price: 0,
+        min_spend: 0,
+        dp_default: 0,
         active: true,
       },
       {
@@ -249,9 +249,9 @@ function makeDefaultBeezyOutlet(nowIso: string) {
           "Open, santai, gampang diatur. Cocok buat gathering, workshop, sampai nobar rame-rame.",
         image_url: "preset:beezy_regular",
         color: "#0EA5E9",
-        base_price: 3500000,
-        min_spend: 3000000,
-        dp_default: 1500000,
+        base_price: 0,
+        min_spend: 0,
+        dp_default: 0,
         active: true,
       },
       {
@@ -262,9 +262,9 @@ function makeDefaultBeezyOutlet(nowIso: string) {
         description: "Exhaust kencang, jadi udara tetap fresh dan nggak pengap.",
         image_url: "preset:beezy_smoking",
         color: "#D97706",
-        base_price: 2000000,
-        min_spend: 1500000,
-        dp_default: 750000,
+        base_price: 0,
+        min_spend: 0,
+        dp_default: 0,
         active: true,
       },
     ],
@@ -473,9 +473,9 @@ export function createBookingOutlet(
               description: "Ruang serbaguna untuk gathering, meeting, dan acara komunitas.",
               image_url: "preset:beezy_regular",
               color: "#0EA5E9",
-              base_price: 2500000,
-              min_spend: 2000000,
-              dp_default: 1000000,
+              base_price: 0,
+              min_spend: 0,
+              dp_default: 0,
               active: true,
             },
           ],
@@ -709,7 +709,7 @@ function buildAutoInvoiceForBooking(
           {
             id: "item_1",
             description: `Booking Fee (DP) · ${booking.room_name || "Event Space"}`,
-            details: `${scheduleDetail}${totalAmt > 0 ? ` · Total Paket Rp ${totalAmt.toLocaleString("id-ID")}` : ""}`,
+            details: scheduleDetail,
             qty: 1,
             unit_price: dpAmt,
           },
@@ -760,9 +760,9 @@ function buildAutoInvoiceForBooking(
       email: cleanStr(defaults.email || "", 120),
       website: cleanStr(defaults.website || "aslispace.id", 120),
       accent_color: cleanHexColor(defaults.accent_color, "#DC2626"),
-      bank_name: cleanStr(outlet.bank_info?.bank_name || "BCA", 60),
+      bank_name: cleanStr(outlet.bank_info?.bank_name || "", 60),
       account_number: cleanStr(outlet.bank_info?.account_number || "", 60),
-      account_holder: cleanStr(outlet.bank_info?.account_holder || outlet.name || "", 140),
+      account_holder: cleanStr(outlet.bank_info?.account_holder || "", 140),
       qris_note: cleanStr(outlet.bank_info?.qris_note || "", 300),
     },
     bill_to: {
@@ -821,9 +821,7 @@ function syncBookingToLinkedInvoices(db: Record<string, any>, booking: any): any
     if (inv.auto_generated && inv.status === "unpaid" && Array.isArray(inv.items) && inv.items.length === 1) {
       const targetPrice =
         inv.invoice_type === "dp" ? Number(booking.dp_amount || 0) : Number(booking.total_amount || 0);
-      if (targetPrice > 0) {
-        inv.items[0].unit_price = targetPrice;
-      }
+      inv.items[0].unit_price = Math.max(0, targetPrice);
       const calc = computeInvoiceTotals(inv);
       inv.items = calc.items;
       inv.subtotal = calc.subtotal;
@@ -1383,8 +1381,8 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
         pic_user_id: defaultPic?.user_id || "",
         pic_user_name: defaultPic?.name || "",
         hold_expires_at: "",
-        total_amount: Number(selectedRoom.base_price || selectedRoom.min_spend || 0),
-        dp_amount: Number(selectedRoom.dp_default || 0),
+        total_amount: Math.max(0, Number(body.total_amount ?? 0) || 0),
+        dp_amount: Math.max(0, Number(body.dp_amount ?? 0) || 0),
         dp_verified: false,
         dp_paid_at: "",
         dp_receipt_url: dp_receipt_url || attachments[0]?.url || "",
@@ -1834,8 +1832,8 @@ export function registerBookingHubRoutes(app: Express, deps: BookingHubDeps) {
       pic_user_id: picUserId,
       pic_user_name: picUser?.name || "",
       hold_expires_at: cleanStr(body.hold_expires_at, 40),
-      total_amount: Math.max(0, Number(body.total_amount ?? room.base_price ?? 0) || 0),
-      dp_amount: Math.max(0, Number(body.dp_amount ?? room.dp_default ?? 0) || 0),
+      total_amount: Math.max(0, Number(body.total_amount ?? 0) || 0),
+      dp_amount: Math.max(0, Number(body.dp_amount ?? 0) || 0),
       dp_verified: stage === "dp_verified" || stage === "paid" || stage === "completed" || Boolean(body.dp_verified),
       dp_paid_at:
         stage === "dp_verified" || stage === "paid" || stage === "completed"

@@ -7,17 +7,41 @@
     --tw-ring-color: transparent;
     --tw-ring-offset-color: transparent;
   }
+
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):not([type="submit"]):not([type="button"]),
+  textarea,
+  select {
+    background-color: var(--c-surface);
+    color: var(--c-text);
+  }
+
+  input::placeholder,
+  textarea::placeholder {
+    color: var(--c-muted);
+    opacity: 0.78;
+  }
 }
 
 :root {
+  color-scheme: light;
   --c-bg: #F5F7FB; --c-surface: #FFFFFF; --c-surface2: #F0F4FA; --c-sidebar: #FFFFFF; --c-text: #20283B; --c-muted: #778198;
   --c-border: #E6EAF1; --c-accent: #FF5364; --c-accent-hover: #F04456; --c-accent2: #6C8CFF;
+  --c-bg-rgb: 245 247 251; --c-surface-rgb: 255 255 255; --c-surface2-rgb: 240 244 250; --c-sidebar-rgb: 255 255 255; --c-text-rgb: 32 40 59; --c-muted-rgb: 119 129 152;
+  --c-border-rgb: 230 234 241; --c-accent-rgb: 255 83 100; --c-accent-hover-rgb: 240 68 86; --c-accent2-rgb: 108 140 255;
   --c-chat-mine: #0B7F52; --c-chat-mine-text: #FFFFFF; --c-chat-mine-link: #FFFFFF; --c-chat-other: #FFFFFF; --c-chat-other-text: #20283B; --c-chat-other-link: #0B7F52;
   --s-red: #FFF0F2; --s-blue: #DDEEFF; --s-purple: #EEE6FF; --s-green: #DFF7E8; --s-yellow: #FFF3C4;
+  --s-red-rgb: 255 240 242; --s-blue-rgb: 221 238 255; --s-purple-rgb: 238 230 255; --s-green-rgb: 223 247 232; --s-yellow-rgb: 255 243 196;
   --radius: 14px; --btn-radius: 9999px; --input-radius: 9999px; --chip-radius: 9999px; --card-radius: 20px;
   --shadow-card: 0 1px 2px rgba(32, 40, 59, .04), 0 8px 24px -12px rgba(32, 40, 59, .12);
 }
 .dark {
+  color-scheme: dark;
+  --c-bg: #101522; --c-surface: #171E2E; --c-surface2: #202A3D; --c-sidebar: #141B2A; --c-text: #F4F6FC; --c-muted: #A4AEC2;
+  --c-border: #2B3549; --c-accent: #FF5364; --c-accent-hover: #F04456; --c-accent2: #7C9BFF;
+  --c-bg-rgb: 16 21 34; --c-surface-rgb: 23 30 46; --c-surface2-rgb: 32 42 61; --c-sidebar-rgb: 20 27 42; --c-text-rgb: 244 246 252; --c-muted-rgb: 164 174 194;
+  --c-border-rgb: 43 53 73; --c-accent-rgb: 255 83 100; --c-accent-hover-rgb: 240 68 86; --c-accent2-rgb: 124 155 255;
+  --s-red: #3A2230; --s-blue: #1E2F4A; --s-purple: #2C2546; --s-green: #1B3A2E; --s-yellow: #3A3420;
+  --s-red-rgb: 58 34 48; --s-blue-rgb: 30 47 74; --s-purple-rgb: 44 37 70; --s-green-rgb: 27 58 46; --s-yellow-rgb: 58 52 32;
   --shadow-card: 0 1px 2px rgba(0, 0, 0, .3), 0 8px 24px -12px rgba(0, 0, 0, .5);
   --c-chat-other: #132E25; --c-chat-other-text: #F4F6FC; --c-chat-other-link: #6EE7B7;
 }
@@ -144,6 +168,22 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, [contentedita
   --tw-ring-offset-shadow: 0 0 #0000 !important;
 }
 
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+textarea:-webkit-autofill:hover,
+textarea:-webkit-autofill:focus,
+select:-webkit-autofill,
+select:-webkit-autofill:hover,
+select:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--c-text) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--c-surface2) inset !important;
+  box-shadow: 0 0 0 1000px var(--c-surface2) inset !important;
+  caret-color: var(--c-text) !important;
+  transition: background-color 9999s ease-out 0s;
+}
+
 /* UNIFIED SHAPE SYSTEM: Apply --input-radius ONLY to boxed/bordered inputs & selects so borderless/transparent inline inputs never clip the caret or text on the left */
 input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.bg-transparent):not(.border-0):not(.border-none):not(.rounded-none):not(.rounded-xl):not(.rounded-lg),
 input.border.bg-transparent:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not(.rounded-none):not(.rounded-xl):not(.rounded-lg),
@@ -175,11 +215,15 @@ select {
   transition: border-color 120ms ease, background-color 120ms ease;
 }
 
+.dark select {
+  background-image: url("data:image/svg+xml;charset=US-ASCII,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%2394A3B8%22%20stroke-width%3D%222%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%226%209%2012%2015%2018%209%22%3E%3C%2Fpolyline%3E%3C%2Fsvg%3E") !important;
+}
+
 select:hover {
   border-color: var(--c-border) !important;
 }
 
-select:focus {
+select:focus:not(.bg-transparent) {
   border-color: var(--c-border) !important;
   background-color: var(--c-surface) !important;
 }
@@ -245,15 +289,13 @@ html[data-shape="sharp"] .rounded-md {
 .btn-ghost:hover { background: var(--c-surface2); }
 .btn-ghost:active { transform: scale(.98); transition-duration: 100ms; }
 
-/* 1. MAIN NAVIGATION & WORKSPACE PAGES — SMOOTH GPU CROSSFADE (sticky/fixed safe: ends at transform: none) */
+/* 1. MAIN NAVIGATION & WORKSPACE PAGES — FAST COMPOSITOR CROSSFADE (zero layout/translate jitter) */
 @keyframes route-enter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 5px, 0);
   }
   100% {
     opacity: 1;
-    transform: none;
   }
 }
 
@@ -300,7 +342,7 @@ html[data-shape="sharp"] .rounded-md {
 .animate-route-enter,
 .animate-page-enter,
 .animate-crossfade {
-  animation: route-enter 185ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: route-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .animate-rise {
@@ -1367,10 +1409,20 @@ html, body, *, *::before, *::after {
   }
 }
 
-/* Smooth Scroll & Compositor-Only Scroll Effects */
+/* Content-visibility helpers for off-screen large list & card skipping */
+.cv-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 76px;
+}
+.cv-row {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 34px;
+}
+
+/* Instant route scroll reset; explicit smooth behavior is passed to scrollTo() where wanted */
 #root,
 [data-scroll-container="workspace"] {
-  scroll-behavior: smooth;
+  scroll-behavior: auto;
 }
 
 .asli-scroll-progress {

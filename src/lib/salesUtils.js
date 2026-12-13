@@ -865,11 +865,53 @@ export function buildGmailThreadUrl(linkedThread, opts = {}) {
   return `https://mail.google.com/mail/${authParam}#all/${encodeURIComponent(threadId)}`;
 }
 
-export function buildGmailComposeUrl({ to = "", subject = "", body = "", authUser = "" } = {}) {
+export function resolveSalesTeamCcEmails({
+  deal = null,
+  salesOwnerUser = null,
+  salesTeam = [],
+  currentUserEmail = "",
+  clientEmail = "",
+} = {}) {
+  const meLower = String(currentUserEmail || "").trim().toLowerCase();
+  const clientLower = String(clientEmail || deal?.client_pic_email || "")
+    .trim()
+    .toLowerCase();
+  const seen = new Set();
+  const result = [];
+
+  const pushEmail = (raw) => {
+    const clean = String(raw || "").trim();
+    if (!clean || !clean.includes("@")) return;
+    const lower = clean.toLowerCase();
+    if (lower === meLower || lower === clientLower || seen.has(lower)) return;
+    seen.add(lower);
+    result.push(clean);
+  };
+
+  pushEmail(salesOwnerUser?.email);
+  pushEmail(deal?.sales_owner_email);
+
+  const ownerId = String(deal?.sales_owner_id || "").trim();
+  if (ownerId && Array.isArray(salesTeam)) {
+    const matchedOwner = salesTeam.find((u) => String(u?.user_id || "") === ownerId);
+    if (matchedOwner) pushEmail(matchedOwner.email);
+  }
+
+  if (Array.isArray(salesTeam)) {
+    for (const u of salesTeam) {
+      pushEmail(u?.email);
+    }
+  }
+
+  return result.join(", ");
+}
+
+export function buildGmailComposeUrl({ to = "", cc = "", subject = "", body = "", authUser = "" } = {}) {
   const params = new URLSearchParams();
   params.set("view", "cm");
   params.set("fs", "1");
   if (to) params.set("to", String(to).trim());
+  if (cc) params.set("cc", String(cc).trim());
   if (subject) params.set("su", String(subject));
   if (body) params.set("body", String(body));
   if (authUser) params.set("authuser", String(authUser).trim());
@@ -880,13 +922,14 @@ export function buildSalesMailtoUrl(deal, senderName, t = null, opts = {}) {
   const linkedThread = opts?.linkedThread?.thread_id
     ? opts.linkedThread
     : deal?.email_thread;
-  if (linkedThread?.thread_id) {
+  if (linkedThread?.thread_id && !opts?.composeOnly) {
     return buildGmailThreadUrl(linkedThread, opts);
   }
   const email = String(deal?.client_pic_email || "").trim();
   const { subject, message } = buildSalesFollowUpCopy(deal, senderName, t);
   return buildGmailComposeUrl({
     to: email,
+    cc: opts?.cc || opts?.ccEmail || "",
     subject,
     body: message,
     authUser: opts?.currentUserEmail || "",
@@ -939,13 +982,14 @@ export function buildSalesDocumentGmailUrl(deal, opts = {}) {
   const linkedThread = opts?.linkedThread?.thread_id
     ? opts.linkedThread
     : deal?.email_thread;
-  if (linkedThread?.thread_id) {
+  if (linkedThread?.thread_id && !opts?.composeOnly) {
     return buildGmailThreadUrl(linkedThread, opts);
   }
   const email = String(deal?.client_pic_email || "").trim();
   const { subject, message } = buildSalesDocumentCopy(deal, opts);
   return buildGmailComposeUrl({
     to: email,
+    cc: opts?.cc || opts?.ccEmail || "",
     subject,
     body: message,
     authUser: opts?.currentUserEmail || "",

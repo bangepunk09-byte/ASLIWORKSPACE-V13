@@ -722,9 +722,18 @@ export async function tryExecuteCircleCommand(params: {
       : Array.isArray(task.approval?.approved_by)
       ? task.approval.approved_by.length
       : 0;
+    const isLegalTask =
+      ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(String(task.sales_task_kind || "").toLowerCase()) ||
+      task.board_id === "brd_div_legal" ||
+      String(task.department || "").trim().toLowerCase() === "legal";
     if (approvedCount >= 2) {
-      task.status = "done";
-      task.progress = 100;
+      if (isLegalTask && task.status !== "done") {
+        task.status = "signing";
+        task.progress = Math.max(Number(task.progress) || 0, 85);
+      } else {
+        task.status = "done";
+        task.progress = 100;
+      }
     } else {
       task.progress = Math.round((doneCount / task.checkpoints.length) * 100);
     }
@@ -758,30 +767,46 @@ export async function tryExecuteCircleCommand(params: {
   }
 
   // =========================================================================
-  // 6. /status [TSK-xxx] | [todo|in_progress|in_review|done]
+  // 6. /status [TSK-xxx] | [todo|in_progress|in_review|signing|done]
   // =========================================================================
   if (cmdToken === "/status") {
     const task = findTaskByRef(db, partsPipe[0]);
     const stRaw = String(partsPipe[1] || "").toLowerCase().replace(/\s+/g, "_");
-    const valid = ["todo", "in_progress", "in_review", "done"];
+    const valid = ["todo", "in_progress", "in_review", "signing", "done"];
     if (!task || !valid.includes(stRaw)) {
-      return { handled: true, text: `⚠️ Format: \`/status TSK-001 | todo|in_progress|in_review|done\`` };
+      return { handled: true, text: `⚠️ Format: \`/status TSK-001 | todo|in_progress|in_review|signing|done\`` };
     }
     const approvedCount = Array.isArray(task.approvals?.approved_by)
       ? task.approvals.approved_by.length
       : Array.isArray(task.approval?.approved_by)
       ? task.approval.approved_by.length
       : 0;
-    if (approvedCount >= 2 && stRaw !== "done") {
-      return {
-        handled: true,
-        text: `🔒 **${task.number_str} (${task.title})** sudah mendapat **2/2 Approval (100%)** dan terkunci saklek di **Done**.`
-      };
+    const isLegalTask =
+      ["legal_nda", "legal_pks", "legal", "legal_custom"].includes(String(task.sales_task_kind || "").toLowerCase()) ||
+      task.board_id === "brd_div_legal" ||
+      String(task.department || "").trim().toLowerCase() === "legal";
+    if (approvedCount >= 2) {
+      if (isLegalTask && task.status !== "done") {
+        if (stRaw !== "signing" && stRaw !== "done") {
+          return {
+            handled: true,
+            text: `🔒 **${task.number_str} (${task.title})** sudah mendapat **2/2 Approval (100%)** — hanya dapat berada di **Signing** atau dipindahkan ke **Done**.`
+          };
+        }
+      } else if (stRaw !== "done") {
+        return {
+          handled: true,
+          text: `🔒 **${task.number_str} (${task.title})** sudah mendapat **2/2 Approval (100%)** dan terkunci saklek di **Done**.`
+        };
+      }
     }
     task.status = stRaw;
     if (stRaw === "done") {
       task.progress = 100;
       task.completed_at = task.completed_at || now.toISOString();
+    } else if (stRaw === "signing") {
+      task.progress = Math.max(Number(task.progress) || 0, 85);
+      task.completed_at = null;
     }
     task.updated_at = now.toISOString();
     addTaskActivity(mutDb, task, actorId, `mengubah status tugas menjadi ${stRaw} via Asli`);

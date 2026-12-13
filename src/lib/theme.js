@@ -102,6 +102,14 @@ function parseHexRgb(hex) {
   return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
 }
 
+function toRgbTriplet(val, fallbackHex) {
+  const raw = typeof val === "string" ? val.trim() : "";
+  if (isHex(raw)) return parseHexRgb(raw).join(" ");
+  const rgbMatch = raw.match(/^rgba?\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/i);
+  if (rgbMatch) return `${rgbMatch[1]} ${rgbMatch[2]} ${rgbMatch[3]}`;
+  return parseHexRgb(fallbackHex).join(" ");
+}
+
 function mixHex(hexA, hexB, ratioB) {
   const [r1, g1, b1] = parseHexRgb(hexA);
   const [r2, g2, b2] = parseHexRgb(hexB);
@@ -161,8 +169,12 @@ export function applyTheme(t) {
   Object.entries(VAR).forEach(([k, v]) => {
     const val = typeof safeTokens[k] === "string" && safeTokens[k].trim() ? safeTokens[k] : DEFAULTS[mode][k];
     root.style.setProperty(v, val);
+    root.style.setProperty(`${v}-rgb`, toRgbTriplet(val, DEFAULTS[mode][k]));
   });
-  Object.entries(SOFT[mode]).forEach(([k, v]) => root.style.setProperty(`--s-${k}`, v));
+  Object.entries(SOFT[mode]).forEach(([k, v]) => {
+    root.style.setProperty(`--s-${k}`, v);
+    root.style.setProperty(`--s-${k}-rgb`, toRgbTriplet(v, SOFT[mode][k]));
+  });
 
   const mineBg = isHex(safeTokens.chatBubbleMine) ? safeTokens.chatBubbleMine : DEFAULTS[mode].chatBubbleMine;
   const otherBg = isHex(safeTokens.chatBubbleOther) ? safeTokens.chatBubbleOther : DEFAULTS[mode].chatBubbleOther;

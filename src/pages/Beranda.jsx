@@ -94,13 +94,20 @@ export function postMatchesTopic(p, rawFilter) {
   return txt.includes(`#${qRaw}`) || (qCompact.length > 0 && txt.includes(`#${qCompact}`));
 }
 
-function RichText({ text, mentionIds }) {
+const RichText = memo(function RichText({ text, mentionIds }) {
   const { userMap } = useApp();
-  const { pattern: mentionPattern, resolve } = buildMentionMatcher(userMap, mentionIds);
-  const allMentionPattern = "(?<![\\p{L}\\p{N}._])@semua(?![\\p{L}\\p{N}_])";
-  const combinedMention = mentionPattern ? `${allMentionPattern}|${mentionPattern}` : allMentionPattern;
-  const tag = "(?<![\\p{L}\\p{N}_#])#[\\p{L}\\p{N}_]{1,40}";
-  const rx = new RegExp(`(${combinedMention}|${tag}|${SMART_LINK_OR_URL_RX_SRC})`, "giu");
+  const mentionKey = Array.isArray(mentionIds) ? mentionIds.join(",") : "";
+  const { rx, resolve } = useMemo(() => {
+    const ids = mentionKey ? mentionKey.split(",") : undefined;
+    const { pattern: mentionPattern, resolve: resolveFn } = buildMentionMatcher(userMap, ids);
+    const allMentionPattern = "(?<![\\p{L}\\p{N}._])@semua(?![\\p{L}\\p{N}_])";
+    const combinedMention = mentionPattern ? `${allMentionPattern}|${mentionPattern}` : allMentionPattern;
+    const tag = "(?<![\\p{L}\\p{N}_#])#[\\p{L}\\p{N}_]{1,40}";
+    return {
+      rx: new RegExp(`(${combinedMention}|${tag}|${SMART_LINK_OR_URL_RX_SRC})`, "giu"),
+      resolve: resolveFn,
+    };
+  }, [userMap, mentionKey]);
   return String(text || "").split(rx).map((part, i) => {
     if (!part) return null;
     if (part.startsWith("#")) return <Link key={i} to={`/beranda?tag=${encodeURIComponent(part.slice(1).toLowerCase())}`} onClick={(e) => e.stopPropagation()} className="font-semibold text-sky-600 hover:underline dark:text-sky-400" data-testid={`hashtag-${part.slice(1).toLowerCase()}`}>{part}</Link>;
@@ -161,7 +168,7 @@ function RichText({ text, mentionIds }) {
     }
     return part;
   });
-}
+});
 
 function TopicPickerPopover({ value, onSelect, onClose, trendingItems = [] }) {
   const { t } = useApp();

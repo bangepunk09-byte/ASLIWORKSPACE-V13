@@ -28,7 +28,7 @@ import {
   appendMessageToCache,
   updateMessageInCache,
   seedPollCache,
-  scheduleStorageWrite,
+  scheduleJsonStorageWrite,
 } from "../../lib/workspaceCaches";
 import { playSound } from "../../lib/sound";
 import { lazyWithRetry } from "../../lib/lazyWithRetry";
@@ -65,7 +65,7 @@ function fetchMessagesDeduped(cid) {
       const arr = Array.isArray(r.data) ? r.data : [];
       arr.forEach((m) => { if (m?.poll) seedPollCache(m.poll); });
       CHAT_CACHE[`msgs_${rid}_${cid}`] = arr;
-      try { scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), JSON.stringify(arr)); } catch {}
+      scheduleJsonStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), arr);
       return arr;
     })
     .finally(() => {
@@ -93,7 +93,7 @@ function writeMsgsCacheDeferred(cid, arr) {
   if (!cid || !Array.isArray(arr)) return;
   const rid = getActiveRoomSlug();
   CHAT_CACHE[`msgs_${rid}_${cid}`] = arr;
-  try { scheduleStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), JSON.stringify(arr)); } catch {}
+  scheduleJsonStorageWrite(roomStorageKey(`circle_msgs_cache_${cid}`, rid), arr);
 }
 
 function areMessagesEquivalent(a, b) {
@@ -617,6 +617,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     return initM.length === 0 && Boolean(initC?.last_message_preview || initC?.last_message_at);
   });
   const [more, setMore] = useState(() => getInitialMsgs(cid).length >= 50);
+  const [renderTailCount, setRenderTailCount] = useState(100);
   const [reply, setReply] = useState(null);
   const [typing, setTyping] = useState({});
   const [panel, setPanel] = useState(false);
@@ -661,6 +662,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
     setSearch(null);
     setResults([]);
     setTyping({});
+    setRenderTailCount(100);
   }, [cid]);
 
   useEffect(() => {
@@ -1080,6 +1082,9 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       const { data } = await api.get(`/conversations/${cid}/messages`, { params: { before: msgs[0]?.created_at } });
       const arr = Array.isArray(data) ? data : [];
       setMore(arr.length >= 50);
+      if (arr.length > 0) {
+        setRenderTailCount((c) => c + arr.length + 20);
+      }
       setMsgs((x) => [...arr, ...(Array.isArray(x) ? x : [])]);
       requestAnimationFrame(() => {
         if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight - h;
@@ -1133,10 +1138,22 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       return;
     }
 
+    // Check if the target message is already loaded in memory but outside the rendered tail window
+    const curMsgsInMem = Array.isArray(msgsRef.current) ? msgsRef.current : [];
+    const loadedIdx = curMsgsInMem.findIndex((item) => item && item.id === cleanId);
+    if (loadedIdx !== -1) {
+      setRenderTailCount((c) => Math.max(c, curMsgsInMem.length - loadedIdx + 25));
+      setTimeout(() => {
+        const targetEl = findMessageElement(cleanId);
+        if (targetEl) focusAndHighlight(targetEl, cleanId);
+      }, 60);
+      return;
+    }
+
     // Target message may be in older history — fetch older pages until found
-    let curList = Array.isArray(msgsRef.current) ? [...msgsRef.current] : [];
+    let curList = [...curMsgsInMem];
     let hasMore = Boolean(moreRef.current);
-    let found = curList.some((item) => item && item.id === cleanId);
+    let found = false;
     const fetchedChunks = [];
     let pages = 0;
 
@@ -1169,6 +1186,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       shouldPinBottomRef.current = false;
       const prepended = fetchedChunks.flat();
       setMore(hasMore);
+      setRenderTailCount((prev) => Math.max(prev, curMsgsInMem.length + prepended.length + 25));
       setMsgs((prev) => {
         const base = Array.isArray(prev) ? prev : [];
         const seen = new Set(base.map((x) => x?.id).filter(Boolean));
@@ -1249,11 +1267,16 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
   }, [typing, userMap]);
 
   const safeMsgs = useMemo(() => (Array.isArray(msgs) ? msgs : []), [msgs]);
+  const hiddenOlderCount = Math.max(0, safeMsgs.length - renderTailCount);
+  const visibleMsgs = useMemo(
+    () => (hiddenOlderCount > 0 ? safeMsgs.slice(hiddenOlderCount) : safeMsgs),
+    [safeMsgs, hiddenOlderCount]
+  );
   const messageDayGroups = useMemo(() => {
     const groups = [];
     const groupMap = new Map();
-    for (let i = 0; i < safeMsgs.length; i += 1) {
-      const m = safeMsgs[i];
+    for (let i = 0; i < visibleMsgs.length; i += 1) {
+      const m = visibleMsgs[i];
       if (!m) continue;
       const d = getMessageDateObj(m);
       const dayKey = d ? format(d, "yyyy-MM-dd") : (groups[groups.length - 1]?.key || "undated");
@@ -1268,7 +1291,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
       }
     }
     return groups;
-  }, [safeMsgs]);
+  }, [visibleMsgs]);
   const myUserId = me?.user_id;
   const lastMineMsg = useMemo(() => {
     if (!myUserId) return null;
@@ -1519,11 +1542,23 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
           data-testid="message-list"
         >
           <div ref={messagesContentRef}>
-          {more && safeMsgs.length > 0 && <div className="mb-2 text-center"><button onClick={older} className="rounded-full bg-surface2 px-3 py-1 text-xs font-semibold text-sub" data-testid="load-older-btn">{tr("chat_load_older_btn", "Muat pesan sebelumnya")}</button></div>}
+          {more && safeMsgs.length > 0 && hiddenOlderCount === 0 && <div className="mb-2 text-center"><button onClick={older} className="rounded-full bg-surface2 px-3 py-1 text-xs font-semibold text-sub" data-testid="load-older-btn">{tr("chat_load_older_btn", "Muat pesan sebelumnya")}</button></div>}
+          {hiddenOlderCount > 0 && (
+            <div className="mb-2 text-center">
+              <button
+                type="button"
+                onClick={() => setRenderTailCount((c) => c + 100)}
+                className="rounded-full bg-surface2 px-3.5 py-1 text-xs font-semibold text-sub hover:text-ink cursor-pointer"
+                data-testid="expand-loaded-older-btn"
+              >
+                Tampilkan +{Math.min(100, hiddenOlderCount)} pesan lebih lama ({hiddenOlderCount} tersisa)
+              </button>
+            </div>
+          )}
           {messageDayGroups.map((group) => {
             const dateLabel = formatChatDateDivider(group.dateObj, tr);
             return (
-              <div key={group.key} data-testid={`chat-day-group-${group.key}`}>
+              <div key={group.key} className="cv-auto" data-testid={`chat-day-group-${group.key}`}>
                 {dateLabel && (
                   <div
                     className="my-3 flex justify-center"

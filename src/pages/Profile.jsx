@@ -50,7 +50,7 @@ const COVER_POSITIONS = [
 function Field({ label, children }) {
   return <div className="block text-xs font-semibold text-sub">{label}<div className="mt-1 text-sm font-normal text-ink">{children}</div></div>;
 }
-const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm outline-none";
+const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm text-ink placeholder:text-sub/75 outline-none";
 
 function CustomInput({ f, value, onChange }) {
   if (f.type === "long_text") return <textarea value={value || ""} onChange={(e) => onChange(e.target.value)} className={`${inp} h-20 py-2`} />;

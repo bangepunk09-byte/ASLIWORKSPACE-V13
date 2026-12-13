@@ -315,17 +315,18 @@ const Cell = memo(function Cell({
   patch,
   onOpen,
   userMap,
+  statusesByDept,
   wsStatuses,
   allStatuses,
-  getStatusesForDivision,
   labels,
   labelMap,
-  ws,
+  itemMetaByKey,
+  customFieldByKey,
   t
 }) {
   const taskItem = row.task;
   const cp = row.cp;
-  const statuses = getStatusesForDivision ? getStatusesForDivision(taskItem?.department) : wsStatuses;
+  const statuses = statusesByDept?.get(taskItem?.department || "") || wsStatuses;
 
   switch (k) {
     case "requestor_id": {
@@ -663,11 +664,9 @@ const Cell = memo(function Cell({
     }
     case "item_type": {
       const taskDept = taskItem.department || "";
-      const divItemTypes = getItemTypesForDivision(ws, taskDept);
-      const itemMeta = taskItem.item_type
-        ? getItemMeta(taskItem.item_type, [...divItemTypes, ...(ws?.item_types || [])])
-        : null;
-      const itemBtnStyle = itemMeta ? itemStyle(itemMeta) : undefined;
+      const cachedItem = taskItem.item_type ? itemMetaByKey?.get(`${taskDept}::${taskItem.item_type}`) : null;
+      const itemMeta = cachedItem?.itemMeta || null;
+      const itemBtnStyle = cachedItem?.itemBtnStyle;
       return (
         <LazyItemPickerCell
           value={taskItem.item_type}
@@ -873,7 +872,7 @@ const Cell = memo(function Cell({
     case "completed_at": return <span className="block truncate px-1.5 text-xs text-emerald-600">{taskItem.completed_at ? fmtDate(taskItem.completed_at, "d MMM") : "-"}</span>;
     case "updated_at": return <span className="block truncate px-1.5 text-xs text-sub">{fmtDate(taskItem.updated_at, "d MMM HH:mm")}</span>;
     default: {
-      const cf = (ws.task_fields || []).find((f) => f.key === k);
+      const cf = customFieldByKey?.get(k);
       return cf ? <input defaultValue={taskItem.custom?.[k] || ""} onBlur={(e) => e.target.value !== (taskItem.custom?.[k] || "") && patch(taskItem, { custom: { ...(taskItem.custom || {}), [k]: e.target.value } })} className={ci} /> : null;
     }
   }
@@ -918,16 +917,61 @@ export function ColumnMenu({ cols, cfg, save }) {
   );
 }
 
-function AddRow({ span, onAdd, gkey }) {
+const AddRow = memo(function AddRow({ span, onAdd, gkey }) {
   const { t } = useApp();
   const [v, setV] = useState("");
-  const submit = async () => { if (!v.trim()) return; await onAdd(v.trim()); setV(""); };
+  const submit = async () => { if (!v.trim()) return; await onAdd(gkey, v.trim()); setV(""); };
   return <tr className="print:hidden"><td className="border-r p-0 text-center text-sub"><Plus size={13} className="mx-auto" /></td><td colSpan={span} className="p-0"><input value={v} onChange={(e) => setV(e.target.value)} onKeyDown={(e) => e.key === "Enter" && submit()} onBlur={submit} placeholder={t("table_add_row", "Tambah baris baru — ketik judul lalu Enter")} className="h-9 w-full bg-transparent px-3 text-xs outline-none placeholder:text-sub focus:bg-surface2" data-testid={`sheet-add-row-${gkey}`} /></td></tr>;
-}
+});
 
 const VIRTUAL_ROW_HEIGHT = 34;
-const VIRTUAL_THRESHOLD = 36;
-const VIRTUAL_OVERSCAN = 12;
+const VIRTUAL_THRESHOLD = 28;
+const VIRTUAL_OVERSCAN = 6;
+const EMPTY_SCOPE_ENTRY = { assigneeScope: { scopeLabel: "", emptyMessage: "", ids: [] }, scopedAssignUsers: [] };
+
+const scrollCoordRegistry = new WeakMap();
+
+function subscribeSharedVerticalScroll(scrollParent, callback) {
+  let entry = scrollCoordRegistry.get(scrollParent);
+  if (!entry) {
+    entry = {
+      callbacks: new Set(),
+      rafId: 0,
+      schedule: null,
+      cleanup: null,
+    };
+    const flush = () => {
+      entry.rafId = 0;
+      const parentTop = scrollParent === window ? 0 : scrollParent.getBoundingClientRect().top;
+      const viewportH = scrollParent === window ? window.innerHeight : scrollParent.clientHeight;
+      entry.callbacks.forEach((cb) => {
+        try {
+          cb(parentTop, viewportH);
+        } catch {}
+      });
+    };
+    entry.schedule = () => {
+      if (!entry.rafId) entry.rafId = requestAnimationFrame(flush);
+    };
+    scrollParent.addEventListener("scroll", entry.schedule, { passive: true });
+    window.addEventListener("resize", entry.schedule, { passive: true });
+    entry.cleanup = () => {
+      if (entry.rafId) cancelAnimationFrame(entry.rafId);
+      scrollParent.removeEventListener("scroll", entry.schedule);
+      window.removeEventListener("resize", entry.schedule);
+      scrollCoordRegistry.delete(scrollParent);
+    };
+    scrollCoordRegistry.set(scrollParent, entry);
+  }
+  entry.callbacks.add(callback);
+  entry.schedule();
+  return () => {
+    entry.callbacks.delete(callback);
+    if (entry.callbacks.size === 0) {
+      entry.cleanup();
+    }
+  };
+}
 
 function findVerticalScrollParent(el) {
   let node = el?.parentElement;
@@ -942,6 +986,81 @@ function findVerticalScrollParent(el) {
   return window;
 }
 
+const TaskListRow = memo(function TaskListRow({
+  groupKey,
+  row,
+  rowIndex,
+  visible,
+  isSelected,
+  isCtxTarget,
+  toggleSel,
+  scopeEntry,
+  projects,
+  patch,
+  onOpen,
+  userMap,
+  statusesByDept,
+  wsStatuses,
+  allStatuses,
+  labels,
+  labelMap,
+  itemMetaByKey,
+  customFieldByKey,
+  t,
+  onRowContextMenu,
+}) {
+  const taskItem = row.task;
+  return (
+    <tr
+      onContextMenu={(e) => onRowContextMenu?.(e, row)}
+      className={`task-list-row group border-b transition-colors ${
+        isCtxTarget
+          ? "bg-brand/10 ring-1 ring-inset ring-brand/40"
+          : isSelected
+          ? "bg-soft-red"
+          : rowIndex % 2
+          ? "bg-[var(--s-blue)]/30"
+          : ""
+      } hover:bg-surface2/70`}
+      data-testid={`task-row-${row.rowKey}`}
+    >
+      <td className="relative border-r p-0 text-center">
+        <span className={`text-[11px] text-sub ${isSelected ? "opacity-0 print:opacity-100" : "group-hover:opacity-0 print:group-hover:opacity-100"}`}>{rowIndex + 1}</span>
+        <input
+          type="checkbox"
+          checked={isSelected}
+          onChange={() => toggleSel(taskItem.id)}
+          className={`absolute inset-0 m-auto h-4 w-4 accent-[var(--c-accent)] print:hidden cursor-pointer ${isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+          aria-label="Pilih tugas"
+          data-testid={`select-task-${row.rowKey}`}
+        />
+      </td>
+      {visible.map(([k], idx) => (
+        <td key={`${groupKey}_cell_${row.rowKey}_${k || idx}`} className="border-r px-1 py-0.5 last:border-r-0">
+          <Cell
+            k={k}
+            row={row}
+            projects={projects}
+            assigneeScope={scopeEntry.assigneeScope}
+            scopedAssignUsers={scopeEntry.scopedAssignUsers}
+            patch={patch}
+            onOpen={onOpen}
+            userMap={userMap}
+            statusesByDept={statusesByDept}
+            wsStatuses={wsStatuses}
+            allStatuses={allStatuses}
+            labels={labels}
+            labelMap={labelMap}
+            itemMetaByKey={itemMetaByKey}
+            customFieldByKey={customFieldByKey}
+            t={t}
+          />
+        </td>
+      ))}
+    </tr>
+  );
+});
+
 const VirtualizedGroupBody = memo(function VirtualizedGroupBody({
   groupKey,
   rows,
@@ -954,12 +1073,13 @@ const VirtualizedGroupBody = memo(function VirtualizedGroupBody({
   patch,
   onOpen,
   userMap,
+  statusesByDept,
   wsStatuses,
   allStatuses,
-  getStatusesForDivision,
   labels,
   labelMap,
-  ws,
+  itemMetaByKey,
+  customFieldByKey,
   t,
   onAddRow,
   ctxRowKey,
@@ -985,38 +1105,22 @@ const VirtualizedGroupBody = memo(function VirtualizedGroupBody({
   }, []);
 
   useEffect(() => {
-    if (!shouldVirtualize) return;
+    if (!shouldVirtualize) return undefined;
     const tbody = tbodyRef.current;
-    if (!tbody) return;
+    if (!tbody) return undefined;
     const scrollParent = findVerticalScrollParent(tbody);
-    let rafId = 0;
+    const rowLen = rows.length;
 
-    const update = () => {
-      rafId = 0;
+    return subscribeSharedVerticalScroll(scrollParent, (parentTop, viewportH) => {
       const el = tbodyRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
-      const parentTop = scrollParent === window ? 0 : scrollParent.getBoundingClientRect().top;
-      const viewportH = scrollParent === window ? window.innerHeight : scrollParent.clientHeight;
       const scrolledPast = Math.max(0, parentTop - rect.top);
       const visibleBottom = Math.max(0, scrolledPast + viewportH);
       const nextStart = Math.max(0, Math.floor(scrolledPast / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN);
-      const nextEnd = Math.min(rows.length, Math.ceil(visibleBottom / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN);
+      const nextEnd = Math.min(rowLen, Math.ceil(visibleBottom / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN);
       setRange((prev) => (prev.start === nextStart && prev.end === nextEnd ? prev : { start: nextStart, end: nextEnd }));
-    };
-
-    const schedule = () => {
-      if (!rafId) rafId = requestAnimationFrame(update);
-    };
-
-    update();
-    scrollParent.addEventListener("scroll", schedule, { passive: true });
-    window.addEventListener("resize", schedule, { passive: true });
-    return () => {
-      if (rafId) cancelAnimationFrame(rafId);
-      scrollParent.removeEventListener("scroll", schedule);
-      window.removeEventListener("resize", schedule);
-    };
+    });
   }, [shouldVirtualize, rows.length]);
 
   const startIdx = shouldVirtualize ? Math.min(range.start, rows.length) : 0;
@@ -1038,55 +1142,32 @@ const VirtualizedGroupBody = memo(function VirtualizedGroupBody({
         const on = selectedSet.has(taskItem.id);
         const isCtxTarget = ctxRowKey === row.rowKey;
         const sKey = `${taskItem.board_id || ""}::${taskItem.project_id || ""}::${taskItem.department || ""}`;
-        const scopeEntry = scopeByKey.get(sKey) || { assigneeScope: { scopeLabel: "", emptyMessage: "", ids: [] }, scopedAssignUsers: humanUsers };
+        const scopeEntry = scopeByKey.get(sKey) || { assigneeScope: EMPTY_SCOPE_ENTRY.assigneeScope, scopedAssignUsers: humanUsers };
         return (
-          <tr
+          <TaskListRow
             key={`${groupKey}_row_${row.rowKey}`}
-            onContextMenu={(e) => onRowContextMenu?.(e, row)}
-            className={`task-list-row group border-b transition-colors ${
-              isCtxTarget
-                ? "bg-brand/10 ring-1 ring-inset ring-brand/40"
-                : on
-                ? "bg-soft-red"
-                : i % 2
-                ? "bg-[var(--s-blue)]/30"
-                : ""
-            } hover:bg-surface2/70`}
-            data-testid={`task-row-${row.rowKey}`}
-          >
-            <td className="relative border-r p-0 text-center">
-              <span className={`text-[11px] text-sub ${on ? "opacity-0 print:opacity-100" : "group-hover:opacity-0 print:group-hover:opacity-100"}`}>{i + 1}</span>
-              <input
-                type="checkbox"
-                checked={on}
-                onChange={() => toggleSel(taskItem.id)}
-                className={`absolute inset-0 m-auto h-4 w-4 accent-[var(--c-accent)] print:hidden cursor-pointer ${on ? "opacity-100" : "opacity-0 group-hover:opacity-100"}`}
-                aria-label="Pilih tugas"
-                data-testid={`select-task-${row.rowKey}`}
-              />
-            </td>
-            {visible.map(([k], idx) => (
-              <td key={`${groupKey}_cell_${row.rowKey}_${k || idx}`} className="border-r px-1 py-0.5 last:border-r-0">
-                <Cell
-                  k={k}
-                  row={row}
-                  projects={projects}
-                  assigneeScope={scopeEntry.assigneeScope}
-                  scopedAssignUsers={scopeEntry.scopedAssignUsers}
-                  patch={patch}
-                  onOpen={onOpen}
-                  userMap={userMap}
-                  wsStatuses={wsStatuses}
-                  allStatuses={allStatuses}
-                  getStatusesForDivision={getStatusesForDivision}
-                  labels={labels}
-                  labelMap={labelMap}
-                  ws={ws}
-                  t={t}
-                />
-              </td>
-            ))}
-          </tr>
+            groupKey={groupKey}
+            row={row}
+            rowIndex={i}
+            visible={visible}
+            isSelected={on}
+            isCtxTarget={isCtxTarget}
+            toggleSel={toggleSel}
+            scopeEntry={scopeEntry}
+            projects={projects}
+            patch={patch}
+            onOpen={onOpen}
+            userMap={userMap}
+            statusesByDept={statusesByDept}
+            wsStatuses={wsStatuses}
+            allStatuses={allStatuses}
+            labels={labels}
+            labelMap={labelMap}
+            itemMetaByKey={itemMetaByKey}
+            customFieldByKey={customFieldByKey}
+            t={t}
+            onRowContextMenu={onRowContextMenu}
+          />
         );
       })}
       {bottomSpacer > 0 && (
@@ -1136,7 +1217,6 @@ const ListView = memo(function ListView({
     : (getStatusesForDivision ? getStatusesForDivision(activeBoardForList?.department) : wsStatuses);
   const [collapsed, setCollapsed] = useState({});
   const [sort, setSort] = useState({ k: "created_at", dir: -1 });
-  const [limit, setLimit] = useState({});
   const [localReportMode, setLocalReportMode] = useState("checkpoint"); // "checkpoint" (3 stages = 3 PIC rows) | "card" (1 card = 1 row)
   const reportMode = controlledReportMode ?? localReportMode;
   const setReportMode = onReportModeChange ?? setLocalReportMode;
@@ -1146,39 +1226,89 @@ const ListView = memo(function ListView({
   const [deletingBusy, setDeletingBusy] = useState(false);
   const cfg = prefs.task_sheet || { hidden: DEFAULT_HIDDEN };
 
-  const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
-  const standardNames = new Set(COLS.map((c) => c[1].toLowerCase()));
-  const customCols = (ws.task_fields || [])
-    .filter((f) => {
-      const k = (f.key || f.name || "").toLowerCase();
-      const n = (f.name || "").toLowerCase();
-      return n !== "estimate" && !standardKeys.has(k) && !standardNames.has(n);
-    })
-    .map((f) => [f.key || f.name, f.name, 10]);
+  const { visible, total } = useMemo(() => {
+    const standardKeys = new Set(COLS.map((c) => c[0].toLowerCase()));
+    const standardNames = new Set(COLS.map((c) => c[1].toLowerCase()));
+    const customCols = (ws.task_fields || [])
+      .filter((f) => {
+        const k = (f.key || f.name || "").toLowerCase();
+        const n = (f.name || "").toLowerCase();
+        return n !== "estimate" && !standardKeys.has(k) && !standardNames.has(n);
+      })
+      .map((f) => [f.key || f.name, f.name, 10]);
 
-  const rawAll = [...COLS, ...customCols].map(([k, l, w]) => [k, getColLabel(t, k, l), w]);
-  const seenK = new Set();
-  const all = rawAll.filter(([k]) => {
-    if (seenK.has(k)) return false;
-    seenK.add(k);
-    return true;
-  });
+    const rawAll = [...COLS, ...customCols].map(([k, l, w]) => [k, getColLabel(t, k, l), w]);
+    const seenK = new Set();
+    const all = rawAll.filter(([k]) => {
+      if (seenK.has(k)) return false;
+      seenK.add(k);
+      return true;
+    });
 
-  const targetPrefix = ["requestor_id", "assignee_id", "label_ids", "item_type", "title", "priority", "link_url", "status"];
-  const isOutdatedOrder =
-    !cfg.order ||
-    cfg.order.includes("deadline_compliance") ||
-    cfg.order.indexOf("link_url") > cfg.order.indexOf("status") ||
-    cfg.order.indexOf("priority") > cfg.order.indexOf("link_url") ||
-    cfg.order.filter((x) => x === "priority").length > 1;
+    const targetPrefix = ["requestor_id", "assignee_id", "label_ids", "item_type", "title", "priority", "link_url", "status"];
+    const isOutdatedOrder =
+      !cfg.order ||
+      cfg.order.includes("deadline_compliance") ||
+      cfg.order.indexOf("link_url") > cfg.order.indexOf("status") ||
+      cfg.order.indexOf("priority") > cfg.order.indexOf("link_url") ||
+      cfg.order.filter((x) => x === "priority").length > 1;
 
-  const effectiveOrder = isOutdatedOrder ? targetPrefix : cfg.order;
-  const cols = [
-    ...(effectiveOrder || []).map((k) => all.find((c) => c[0] === k)).filter(Boolean),
-    ...all.filter((c) => !(effectiveOrder || []).includes(c[0]))
-  ];
-  const visible = cols.filter((c) => !(cfg.hidden || []).includes(c[0]));
-  const total = 4 + visible.reduce((s, c) => s + c[2], 0);
+    const effectiveOrder = isOutdatedOrder ? targetPrefix : cfg.order;
+    const cols = [
+      ...(effectiveOrder || []).map((k) => all.find((c) => c[0] === k)).filter(Boolean),
+      ...all.filter((c) => !(effectiveOrder || []).includes(c[0]))
+    ];
+    const vis = cols.filter((c) => !(cfg.hidden || []).includes(c[0]));
+    const tot = 4 + vis.reduce((s, c) => s + c[2], 0);
+    return { visible: vis, total: tot };
+  }, [ws?.task_fields, cfg.order, cfg.hidden, t]);
+
+  const statusesByDept = useMemo(() => {
+    const map = new Map();
+    map.set("", wsStatuses);
+    for (let i = 0; i < tasks.length; i += 1) {
+      const dept = tasks[i]?.department || "";
+      if (!map.has(dept)) {
+        map.set(dept, getStatusesForDivision ? getStatusesForDivision(dept) : wsStatuses);
+      }
+    }
+    return map;
+  }, [tasks, wsStatuses, getStatusesForDivision]);
+
+  const itemMetaByKey = useMemo(() => {
+    const map = new Map();
+    const deptTypesCache = new Map();
+    const wsItemTypes = ws?.item_types || [];
+    for (let i = 0; i < tasks.length; i += 1) {
+      const taskItem = tasks[i];
+      if (!taskItem?.item_type) continue;
+      const dept = taskItem.department || "";
+      const key = `${dept}::${taskItem.item_type}`;
+      if (map.has(key)) continue;
+      let mergedTypes = deptTypesCache.get(dept);
+      if (!mergedTypes) {
+        const divTypes = getItemTypesForDivision(ws, dept);
+        mergedTypes = [...divTypes, ...wsItemTypes];
+        deptTypesCache.set(dept, mergedTypes);
+      }
+      const itemMeta = getItemMeta(taskItem.item_type, mergedTypes);
+      map.set(key, {
+        itemMeta,
+        itemBtnStyle: itemMeta ? itemStyle(itemMeta) : undefined,
+      });
+    }
+    return map;
+  }, [tasks, ws]);
+
+  const customFieldByKey = useMemo(() => {
+    const map = new Map();
+    const fields = ws?.task_fields || [];
+    for (let i = 0; i < fields.length; i += 1) {
+      const f = fields[i];
+      if (f?.key) map.set(f.key, f);
+    }
+    return map;
+  }, [ws?.task_fields]);
   const patch = useCallback(async (taskObj, body) => {
     const optimisticPatch = { ...body };
     if (body.assignee_ids !== undefined || body.assignee_id !== undefined || body.checkpoints !== undefined) {
@@ -1339,83 +1469,128 @@ const ListView = memo(function ListView({
     return map;
   }, [tasks, boards, users, humanUsers, t]);
 
+  const parseTsFast = (raw) => {
+    if (!raw) return 0;
+    const ts = Date.parse(raw);
+    return Number.isFinite(ts) ? ts : 0;
+  };
+
   const expandedRows = useMemo(() => {
     const out = [];
-    tasks.forEach((taskItem) => {
+    for (let ti = 0; ti < tasks.length; ti += 1) {
+      const taskItem = tasks[ti];
       const cps = Array.isArray(taskItem.checkpoints) ? taskItem.checkpoints : [];
+      const createdTs = parseTsFast(taskItem.created_at || taskItem.updated_at);
+      const updatedTs = parseTsFast(taskItem.updated_at || taskItem.created_at);
+      const completedTs = parseTsFast(taskItem.completed_at || taskItem.created_at || taskItem.updated_at);
+      const numVal = Number(taskItem.number) || 0;
+      const reqIds = getReqIds(taskItem);
+      const baseAssignees = getAssigneeIds(taskItem);
+
       if (reportMode === "checkpoint" && cps.length > 0) {
-        cps.forEach((cp, idx) => {
+        for (let idx = 0; idx < cps.length; idx += 1) {
+          const cp = cps[idx];
+          const effAssignees = cp.assignee_id ? [cp.assignee_id] : cp.unassigned ? [] : baseAssignees;
           out.push({
             rowKey: `${taskItem.id}__cp_${cp.id || idx}`,
             task: taskItem,
             cp,
             cpIndex: idx,
-            cpTotal: cps.length
+            cpTotal: cps.length,
+            _createdTs: createdTs,
+            _updatedTs: updatedTs,
+            _completedTs: completedTs,
+            _num: numVal,
+            _reqIds: reqIds,
+            _effAssignees: effAssignees,
           });
-        });
+        }
       } else {
         out.push({
           rowKey: taskItem.id,
           task: taskItem,
           cp: null,
           cpIndex: 0,
-          cpTotal: 0
+          cpTotal: 0,
+          _createdTs: createdTs,
+          _updatedTs: updatedTs,
+          _completedTs: completedTs,
+          _num: numVal,
+          _reqIds: reqIds,
+          _effAssignees: baseAssignees,
         });
       }
-    });
+    }
     return out;
   }, [tasks, reportMode]);
 
-  const val = (row, k) => {
-    const taskItem = row.task;
-    if (k === "requestor_id") {
-      return getReqIds(taskItem).map((id) => userMap[id]?.name).filter(Boolean).join(", ");
-    }
-    if (k === "assignee_id") {
-      const effIds = row.cp ? getEffectiveCheckpointAssignees(row.cp, taskItem) : getAssigneeIds(taskItem);
-      return effIds.map((id) => userMap[id]?.name).filter(Boolean).join(", ");
-    }
-    if (k === "label_ids") return labelMap[taskItem.label_ids?.[0]]?.name ?? "";
-    if (k === "status" || k === "deadline_compliance") {
-      return row.cp ? getCheckpointCompliance(row.cp, taskItem) : getTaskCompliance(taskItem);
-    }
-    return taskItem[k] ?? "";
-  };
+  const sortedRows = useMemo(() => {
+    const k = sort.k;
+    const dir = sort.dir;
+    const isNumericTs = k === "created_at" || k === "updated_at" || k === "completed_at";
+    const isNumberCol = k === "number";
 
-  const getTaskTimestamp = (taskItem, field = "created_at") => {
-    const raw = taskItem?.[field] || taskItem?.created_at || taskItem?.updated_at || 0;
-    const ts = raw ? new Date(raw).getTime() : 0;
-    return Number.isFinite(ts) ? ts : 0;
-  };
+    const getRowSortKey = (row) => {
+      const taskItem = row.task;
+      if (isNumericTs) {
+        return k === "updated_at" ? row._updatedTs : k === "completed_at" ? row._completedTs : row._createdTs;
+      }
+      if (isNumberCol) return row._num;
+      if (k === "requestor_id") {
+        return row._reqIds.map((id) => userMap[id]?.name).filter(Boolean).join(", ");
+      }
+      if (k === "assignee_id") {
+        return row._effAssignees.map((id) => userMap[id]?.name).filter(Boolean).join(", ");
+      }
+      if (k === "label_ids") return labelMap[taskItem.label_ids?.[0]]?.name ?? "";
+      if (k === "status" || k === "deadline_compliance") {
+        return row.cp ? getCheckpointCompliance(row.cp, taskItem) : getTaskCompliance(taskItem);
+      }
+      return String(taskItem[k] ?? "");
+    };
 
-  const sortedRows = useMemo(
-    () =>
-      [...expandedRows].sort((a, b) => {
-        if (a.task.id === b.task.id) {
-          return (a.cpIndex || 0) - (b.cpIndex || 0);
-        }
-        let cmp = 0;
-        if (sort.k === "created_at" || sort.k === "updated_at" || sort.k === "completed_at") {
-          cmp = getTaskTimestamp(a.task, sort.k) - getTaskTimestamp(b.task, sort.k);
-          if (cmp === 0) {
-            cmp = (Number(a.task.number) || 0) - (Number(b.task.number) || 0);
-          }
-        } else if (sort.k === "number") {
-          cmp = (Number(a.task.number) || 0) - (Number(b.task.number) || 0);
-        } else {
-          const x = String(val(a, sort.k) ?? "");
-          const y = String(val(b, sort.k) ?? "");
-          cmp = COLLATOR_ID.compare(x, y);
-        }
-        if (cmp !== 0) return cmp * sort.dir;
-        const tsDiff = getTaskTimestamp(b.task, "created_at") - getTaskTimestamp(a.task, "created_at");
-        if (tsDiff !== 0) return tsDiff;
-        return (Number(b.task.number) || 0) - (Number(a.task.number) || 0);
-      }),
-    [expandedRows, sort, userMap, labelMap] // eslint-disable-line
-  );
+    const keyed = expandedRows.map((row) => ({
+      row,
+      sk: getRowSortKey(row),
+    }));
+
+    keyed.sort((aObj, bObj) => {
+      const a = aObj.row;
+      const b = bObj.row;
+      if (a.task.id === b.task.id) {
+        return (a.cpIndex || 0) - (b.cpIndex || 0);
+      }
+      let cmp = 0;
+      if (isNumericTs || isNumberCol) {
+        cmp = aObj.sk - bObj.sk;
+        if (cmp === 0 && isNumericTs) cmp = a._num - b._num;
+      } else {
+        cmp = COLLATOR_ID.compare(aObj.sk, bObj.sk);
+      }
+      if (cmp !== 0) return cmp * dir;
+      const tsDiff = b._createdTs - a._createdTs;
+      if (tsDiff !== 0) return tsDiff;
+      return b._num - a._num;
+    });
+
+    return keyed.map((x) => x.row);
+  }, [expandedRows, sort.k, sort.dir, userMap, labelMap]);
 
   const groups = useMemo(() => {
+    const withUniqueIds = (arr) =>
+      arr.map(([k, name, color, rows]) => {
+        const seen = new Set();
+        const uniqueIds = [];
+        for (let i = 0; i < rows.length; i += 1) {
+          const tid = rows[i].task.id;
+          if (!seen.has(tid)) {
+            seen.add(tid);
+            uniqueIds.push(tid);
+          }
+        }
+        return [k, name, color, rows, uniqueIds];
+      });
+
     if (groupBy === "status") {
       const buckets = new Map();
       for (let i = 0; i < statuses.length; i += 1) buckets.set(statuses[i].key, []);
@@ -1424,13 +1599,13 @@ const ListView = memo(function ListView({
         const bucket = buckets.get(r.task.status);
         if (bucket) bucket.push(r);
       }
-      return statuses.map((s) => [s.key, s.name, s.color, buckets.get(s.key) || []]);
+      return withUniqueIds(statuses.map((s) => [s.key, s.name, s.color, buckets.get(s.key) || []]));
     }
     if (groupBy === "assignee") {
       const buckets = new Map();
       for (let i = 0; i < sortedRows.length; i += 1) {
         const r = sortedRows[i];
-        const uids = r.cp ? getEffectiveCheckpointAssignees(r.cp, r.task) : getAssigneeIds(r.task);
+        const uids = r._effAssignees;
         if (!uids.length) {
           let b = buckets.get("");
           if (!b) {
@@ -1450,12 +1625,14 @@ const ListView = memo(function ListView({
           }
         }
       }
-      return Array.from(buckets.entries()).map(([id, rows]) => [
-        id || "none",
-        userMap[id]?.name || t("table_unassigned", "Belum Ditugaskan"),
-        "var(--s-blue)",
-        rows,
-      ]);
+      return withUniqueIds(
+        Array.from(buckets.entries()).map(([id, rows]) => [
+          id || "none",
+          userMap[id]?.name || t("table_unassigned", "Belum Ditugaskan"),
+          "var(--s-blue)",
+          rows,
+        ])
+      );
     }
     if (groupBy === "department") {
       const buckets = new Map();
@@ -1469,12 +1646,14 @@ const ListView = memo(function ListView({
         }
         b.push(r);
       }
-      return Array.from(buckets.entries()).map(([d, rows]) => [
-        d || "none",
-        d || t("table_no_division", "Tanpa Divisi"),
-        "var(--s-green)",
-        rows,
-      ]);
+      return withUniqueIds(
+        Array.from(buckets.entries()).map(([d, rows]) => [
+          d || "none",
+          d || t("table_no_division", "Tanpa Divisi"),
+          "var(--s-green)",
+          rows,
+        ])
+      );
     }
     if (groupBy === "label") {
       const buckets = new Map();
@@ -1500,12 +1679,14 @@ const ListView = memo(function ListView({
           }
         }
       }
-      return Array.from(buckets.entries()).map(([l, rows]) => [
-        l || "none",
-        labelMap[l]?.name || t("table_no_brand", "Tanpa Brand"),
-        labelMap[l] ? `${labelMap[l].color}33` : "var(--s-yellow)",
-        rows,
-      ]);
+      return withUniqueIds(
+        Array.from(buckets.entries()).map(([l, rows]) => [
+          l || "none",
+          labelMap[l]?.name || t("table_no_brand", "Tanpa Brand"),
+          labelMap[l] ? `${labelMap[l].color}33` : "var(--s-yellow)",
+          rows,
+        ])
+      );
     }
     if (groupBy === "item_type") {
       const buckets = new Map();
@@ -1519,21 +1700,26 @@ const ListView = memo(function ListView({
         }
         b.push(r);
       }
-      return Array.from(buckets.entries()).map(([it, rows]) => {
-        const meta = it ? getItemMeta(it, ws?.item_types) : null;
-        return [
-          it || "none",
-          meta?.name || it || t("table_no_item_type", "Tanpa Jenis Item"),
-          meta?.color || "var(--s-blue)",
-          rows,
-        ];
-      });
+      return withUniqueIds(
+        Array.from(buckets.entries()).map(([it, rows]) => {
+          const meta = it ? getItemMeta(it, ws?.item_types) : null;
+          return [
+            it || "none",
+            meta?.name || it || t("table_no_item_type", "Tanpa Jenis Item"),
+            meta?.color || "var(--s-blue)",
+            rows,
+          ];
+        })
+      );
     }
-    return [["all", null, null, sortedRows]];
+    return withUniqueIds([["all", null, null, sortedRows]]);
   }, [groupBy, sortedRows, statuses, userMap, labelMap, ws?.item_types, t]);
 
-  const toggleSel = (id) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
-  const addRow = async (key, title) => {
+  const toggleSel = useCallback(
+    (id) => setSelected((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id])),
+    [setSelected]
+  );
+  const addRow = useCallback(async (key, title) => {
     const rowScope = getBoardAssigneeScope({ boards, boardId, projectId, users, tr: t });
     const body = { title, ...(boardId ? { board_id: boardId } : {}), ...(projectId ? { project_id: projectId } : {}) };
     if (groupBy === "status") body.status = key;
@@ -1550,9 +1736,12 @@ const ListView = memo(function ListView({
     if (groupBy === "label" && key !== "none") body.label_ids = [key];
     if (groupBy === "item_type" && key !== "none") body.item_type = key;
     try { await api.post("/tasks", body); reload(); } catch (e) { toast.error(errMsg(e)); }
-  };
+  }, [boards, boardId, projectId, users, t, groupBy, me?.user_id, reload]);
 
-  const checkpointTasksCount = tasks.filter((x) => Array.isArray(x.checkpoints) && x.checkpoints.length > 0).length;
+  const checkpointTasksCount = useMemo(
+    () => tasks.filter((x) => Array.isArray(x.checkpoints) && x.checkpoints.length > 0).length,
+    [tasks]
+  );
   const selectedMonthLabel =
     reportMonth === "all"
       ? t("tasks_period_all_months", "Semua Bulan")
@@ -1716,9 +1905,7 @@ const ListView = memo(function ListView({
         </div>
       )}
       <div className="space-y-5">
-        {groups.map(([key, name, color, rows]) => {
-          const lim = limit[key] || 80;
-          const uniqueTaskIds = [...new Set(rows.map((r) => r.task.id))];
+        {groups.map(([key, name, color, rows, uniqueTaskIds]) => {
           const headerBg =
             isDarkMode && typeof color === "string" && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(color.trim())
               ? `${color.trim()}24`
@@ -1728,7 +1915,7 @@ const ListView = memo(function ListView({
               {name && (
                 <button
                   type="button"
-                  onClick={() => setCollapsed({ ...collapsed, [key]: !collapsed[key] })}
+                  onClick={() => setCollapsed((prev) => ({ ...prev, [key]: !prev[key] }))}
                   className="mb-2 flex w-full items-center gap-2 rounded-xl px-2 py-1.5 text-left text-[#20283B] dark:text-ink cursor-pointer"
                   style={{ background: headerBg }}
                 >
@@ -1738,69 +1925,63 @@ const ListView = memo(function ListView({
                 </button>
               )}
               {!collapsed[key] && (
-                <>
-                  <div className="overflow-x-auto rounded-xl border bg-surface">
-                    <table className="task-list-table w-full min-w-[780px] md:min-w-0 table-fixed border-collapse text-left" data-testid={`task-sheet-${key}`}>
-                      <colgroup>
-                        <col key={`${key}_col_num`} style={{ width: `${(4 / total) * 100}%` }} />
-                        {visible.map(([k, , w], idx) => (
-                          <col key={`${key}_col_${k || idx}`} style={{ width: `${(w / total) * 100}%` }} />
-                        ))}
-                      </colgroup>
-                      <thead>
-                        <tr className="bg-surface2">
-                          <th className="border-b border-r p-0 text-center">
-                            <input
-                              type="checkbox"
-                              checked={uniqueTaskIds.length > 0 && uniqueTaskIds.every((id) => selectedSet.has(id))}
-                              onChange={(e) => setSelected(e.target.checked ? [...new Set([...selected, ...uniqueTaskIds])] : selected.filter((x) => !uniqueTaskIds.includes(x)))}
-                              className="accent-[var(--c-accent)] print:hidden cursor-pointer"
-                              aria-label="Pilih semua"
-                              data-testid={`select-all-${key}`}
-                            />
-                            <span className="hidden text-[11px] font-bold text-sub print:inline">#</span>
+                <div className="overflow-x-auto rounded-xl border bg-surface">
+                  <table className="task-list-table w-full min-w-[780px] md:min-w-0 table-fixed border-collapse text-left" data-testid={`task-sheet-${key}`}>
+                    <colgroup>
+                      <col key={`${key}_col_num`} style={{ width: `${(4 / total) * 100}%` }} />
+                      {visible.map(([k, , w], idx) => (
+                        <col key={`${key}_col_${k || idx}`} style={{ width: `${(w / total) * 100}%` }} />
+                      ))}
+                    </colgroup>
+                    <thead>
+                      <tr className="bg-surface2">
+                        <th className="border-b border-r p-0 text-center">
+                          <input
+                            type="checkbox"
+                            checked={uniqueTaskIds.length > 0 && uniqueTaskIds.every((id) => selectedSet.has(id))}
+                            onChange={(e) => setSelected((prev) => e.target.checked ? [...new Set([...prev, ...uniqueTaskIds])] : prev.filter((x) => !uniqueTaskIds.includes(x)))}
+                            className="accent-[var(--c-accent)] print:hidden cursor-pointer"
+                            aria-label="Pilih semua"
+                            data-testid={`select-all-${key}`}
+                          />
+                          <span className="hidden text-[11px] font-bold text-sub print:inline">#</span>
+                        </th>
+                        {visible.map(([k, l], idx) => (
+                          <th key={`${key}_th_${k || idx}`} className="border-b border-r px-2 py-2 last:border-r-0">
+                            <button type="button" onClick={() => setSort((prev) => ({ k, dir: prev.k === k ? -prev.dir : 1 }))} className="flex w-full min-w-0 items-center gap-1 text-xs font-bold text-ink cursor-pointer" data-testid={`sort-${k}`}>
+                              <span className="truncate">{l}</span>
+                              <ArrowUpDown size={10} className={`shrink-0 print:hidden ${sort.k === k ? "text-brand" : "opacity-30"}`} />
+                            </button>
                           </th>
-                          {visible.map(([k, l], idx) => (
-                            <th key={`${key}_th_${k || idx}`} className="border-b border-r px-2 py-2 last:border-r-0">
-                              <button type="button" onClick={() => setSort({ k, dir: sort.k === k ? -sort.dir : 1 })} className="flex w-full min-w-0 items-center gap-1 text-xs font-bold text-ink cursor-pointer" data-testid={`sort-${k}`}>
-                                <span className="truncate">{l}</span>
-                                <ArrowUpDown size={10} className={`shrink-0 print:hidden ${sort.k === k ? "text-brand" : "opacity-30"}`} />
-                              </button>
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <VirtualizedGroupBody
-                        groupKey={key}
-                        rows={rows.slice(0, lim)}
-                        visible={visible}
-                        selectedSet={selectedSet}
-                        toggleSel={toggleSel}
-                        scopeByKey={scopeByKey}
-                        humanUsers={humanUsers}
-                        projects={projects}
-                        patch={patch}
-                        onOpen={onOpen}
-                        userMap={userMap}
-                        wsStatuses={wsStatuses}
-                        allStatuses={allStatuses}
-                        getStatusesForDivision={getStatusesForDivision}
-                        labels={labels}
-                        labelMap={labelMap}
-                        ws={ws}
-                        t={t}
-                        onAddRow={(title) => addRow(key, title)}
-                        ctxRowKey={ctxMenu?.rowKey || null}
-                        onRowContextMenu={handleRowContextMenu}
-                      />
-                    </table>
-                  </div>
-                  {rows.length > lim && (
-                    <GhostButton type="button" onClick={() => setLimit({ ...limit, [key]: lim + 100 })} className="mt-2 h-9 rounded-full px-4 text-xs font-semibold text-brand print:hidden">
-                      {t("table_show_more_prefix", "Tampilkan")} {Math.min(100, rows.length - lim)} {t("table_more_suffix", "lainnya")} ({rows.length - lim})
-                    </GhostButton>
-                  )}
-                </>
+                        ))}
+                      </tr>
+                    </thead>
+                    <VirtualizedGroupBody
+                      groupKey={key}
+                      rows={rows}
+                      visible={visible}
+                      selectedSet={selectedSet}
+                      toggleSel={toggleSel}
+                      scopeByKey={scopeByKey}
+                      humanUsers={humanUsers}
+                      projects={projects}
+                      patch={patch}
+                      onOpen={onOpen}
+                      userMap={userMap}
+                      statusesByDept={statusesByDept}
+                      wsStatuses={wsStatuses}
+                      allStatuses={allStatuses}
+                      labels={labels}
+                      labelMap={labelMap}
+                      itemMetaByKey={itemMetaByKey}
+                      customFieldByKey={customFieldByKey}
+                      t={t}
+                      onAddRow={addRow}
+                      ctxRowKey={ctxMenu?.rowKey || null}
+                      onRowContextMenu={handleRowContextMenu}
+                    />
+                  </table>
+                </div>
               )}
             </section>
           );

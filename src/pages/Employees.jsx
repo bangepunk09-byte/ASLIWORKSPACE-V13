@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Users, MessageCircle, MapPin, Briefcase, Mail } from "lucide-react";
 import { toast } from "sonner";
@@ -12,7 +12,9 @@ export function EmployeesPanel({ embedded = false }) {
   const { me, users, online, t } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_employees_wide_layout");
   const [q, setQ] = useState("");
+  const deferredQ = useDeferredValue(q);
   const [sel, setSel] = useState([]);
+  const [visibleLimit, setVisibleLimit] = useState(48);
   const dmBusyRef = useRef(false);
   const navigate = useNavigate();
 
@@ -28,20 +30,39 @@ export function EmployeesPanel({ embedded = false }) {
     [users]
   );
   const fallbackDeptLabel = t("employee_division_other", "Lainnya");
+  const divisionCounts = useMemo(() => {
+    const map = new Map();
+    for (const u of humanUsers) {
+      const dept = u.department || fallbackDeptLabel;
+      map.set(dept, (map.get(dept) || 0) + 1);
+    }
+    return map;
+  }, [humanUsers, fallbackDeptLabel]);
+
   const divisions = useMemo(
-    () => [...new Set(humanUsers.map((u) => u.department || fallbackDeptLabel))].sort(),
-    [humanUsers, fallbackDeptLabel]
+    () => Array.from(divisionCounts.keys()).sort(),
+    [divisionCounts]
   );
-  const list = useMemo(
-    () =>
-      humanUsers.filter(
-        (u) =>
-          (!sel.length || sel.includes(u.department || fallbackDeptLabel)) &&
+
+  const list = useMemo(() => {
+    const qNorm = deferredQ.trim().toLowerCase();
+    return humanUsers.filter(
+      (u) =>
+        (!sel.length || sel.includes(u.department || fallbackDeptLabel)) &&
+        (!qNorm ||
           `${u.name} ${u.job_title || ""} ${u.email || ""} ${u.department || ""}`
             .toLowerCase()
-            .includes(q.toLowerCase())
-      ),
-    [humanUsers, sel, q, fallbackDeptLabel]
+            .includes(qNorm))
+    );
+  }, [humanUsers, sel, deferredQ, fallbackDeptLabel]);
+
+  useEffect(() => {
+    setVisibleLimit(48);
+  }, [sel, deferredQ]);
+
+  const visibleList = useMemo(
+    () => (list.length > visibleLimit ? list.slice(0, visibleLimit) : list),
+    [list, visibleLimit]
   );
 
   const toggle = (d) => setSel(sel.includes(d) ? sel.filter((x) => x !== d) : [...sel, d]);
@@ -90,7 +111,7 @@ export function EmployeesPanel({ embedded = false }) {
             >
               {d}{" "}
               <span className="opacity-70 tabular-nums">
-                {humanUsers.filter((u) => (u.department || fallbackDeptLabel) === d).length}
+                {divisionCounts.get(d) || 0}
               </span>
             </button>
           ))}
@@ -109,8 +130,8 @@ export function EmployeesPanel({ embedded = false }) {
         <Empty icon={Users} title={t("employee_empty_title", "Tidak ada employee")} text={t("employee_empty_desc", "Coba ubah kata kunci pencarian atau filter divisi.")} />
       ) : (
         <div className="grid grid-cols-1 gap-3.5 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 min-w-0">
-          {list.map((u) => (
-            <div key={u.user_id} className="card flex min-w-0 w-full flex-col justify-between overflow-hidden p-4 sm:p-5" data-testid={`employee-card-${u.user_id}`}>
+          {visibleList.map((u) => (
+            <div key={u.user_id} className="card cv-auto flex min-w-0 w-full flex-col justify-between overflow-hidden p-4 sm:p-5" data-testid={`employee-card-${u.user_id}`}>
               <div>
                 <button
                   onClick={() => navigate(`/people/${u.user_id}`)}
@@ -203,6 +224,18 @@ export function EmployeesPanel({ embedded = false }) {
               </div>
             </div>
           ))}
+        </div>
+      )}
+      {list.length > visibleList.length && (
+        <div className="mt-5 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setVisibleLimit((n) => n + 48)}
+            className="rounded-full border border-border bg-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+            data-testid="employees-load-more-btn"
+          >
+            Tampilkan +{Math.min(48, list.length - visibleList.length)} employee lainnya ({list.length - visibleList.length} tersisa)
+          </button>
         </div>
       )}
     </>
