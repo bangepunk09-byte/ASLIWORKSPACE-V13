@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { format, formatDistanceToNowStrict, isToday, isPast, differenceInHours } from "date-fns";
@@ -848,7 +848,7 @@ export const MentionText = memo(function MentionText({
   mentionIds = [],
   linkClassName = "font-semibold text-brand hover:underline",
 }) {
-  const { userMap } = useApp() || {};
+  const { userMap, currentRoomSlug } = useApp() || {};
   const str = String(text || "");
   const mentionKey = Array.isArray(mentionIds) ? mentionIds.join(",") : "";
   const { resolve, rx } = useMemo(() => {
@@ -910,10 +910,13 @@ export const MentionText = memo(function MentionText({
       }
       const u = resolve(part);
       if (u?.user_id) {
+        const profileHref = currentRoomSlug
+          ? `/w/${currentRoomSlug}/people/${u.user_id}`
+          : `/people/${u.user_id}`;
         return (
           <Link
             key={i}
-            to={`/people/${u.user_id}`}
+            to={profileHref}
             onClick={(e) => e.stopPropagation()}
             className={linkClassName}
             title={`Lihat profil ${u.name}`}

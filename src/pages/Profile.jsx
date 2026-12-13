@@ -876,13 +876,24 @@ export default function Profile() {
     }
   }, [searchParams, canEdit, setSearchParams]);
 
-  const postItems = useMemo(() => feedHistory.filter((item) => !item.parent_id), [feedHistory]);
-  const replyItems = useMemo(() => feedHistory.filter((item) => Boolean(item.parent_id)), [feedHistory]);
+  const safeFeedHistory = useMemo(
+    () => (Array.isArray(feedHistory) ? feedHistory.filter((item) => item && typeof item === "object") : []),
+    [feedHistory]
+  );
+  const postItems = useMemo(() => safeFeedHistory.filter((item) => !item.parent_id), [safeFeedHistory]);
+  const replyItems = useMemo(() => safeFeedHistory.filter((item) => Boolean(item.parent_id)), [safeFeedHistory]);
   const filteredFeed = useMemo(() => {
     if (feedTab === "posts") return postItems;
     if (feedTab === "replies") return replyItems;
-    return feedHistory;
-  }, [feedHistory, postItems, replyItems, feedTab]);
+    return safeFeedHistory;
+  }, [safeFeedHistory, postItems, replyItems, feedTab]);
+
+  const safeScalar = (val) => {
+    if (val === null || val === undefined) return "";
+    if (typeof val === "string" || typeof val === "number") return String(val);
+    if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString().slice(0, 10);
+    return "";
+  };
 
   const canSeeField = (vis) => {
     if (!vis || vis === "everyone") return true;
@@ -892,16 +903,16 @@ export default function Profile() {
   };
   const fv = ws?.field_visibility || {};
   const info = [
-    [Mail, tr("profile_info_email", "Email"), p.email, "email"],
-    [Phone, tr("profile_info_phone", "Telepon"), p.phone, "phone"],
-    [IdCard, tr("profile_info_empid", "ID Employee"), p.employee_id, "employee_id"],
-    [Briefcase, tr("profile_info_employment", "Kepegawaian"), EMPLOYMENT_LABELS[p.employment_status] || p.employment_status, "employment_status"],
+    [Mail, tr("profile_info_email", "Email"), safeScalar(p.email), "email"],
+    [Phone, tr("profile_info_phone", "Telepon"), safeScalar(p.phone), "phone"],
+    [IdCard, tr("profile_info_empid", "ID Employee"), safeScalar(p.employee_id), "employee_id"],
+    [Briefcase, tr("profile_info_employment", "Kepegawaian"), safeScalar(EMPLOYMENT_LABELS[p.employment_status] || p.employment_status), "employment_status"],
     ...(isContractOrProbation(p.employment_status) && (p.contract_start || p.contract_end)
       ? [[Calendar, `Periode ${getContractPeriodLabel(p.employment_status)}`, `${formatShortDateId(p.contract_start)} – ${formatShortDateId(p.contract_end)}`, "employment_status"]]
       : []),
-    [Calendar, tr("profile_info_join", "Bergabung"), p.join_date, "join_date"],
-    [MapPin, tr("profile_info_location", "Lokasi"), [p.office, p.city, (p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode].filter(Boolean).join(" · ")],
-    [Users2, tr("profile_info_division", "Divisi / Tim"), [p.division, p.team].filter(Boolean).join(" / ")],
+    [Calendar, tr("profile_info_join", "Bergabung"), safeScalar(p.join_date), "join_date"],
+    [MapPin, tr("profile_info_location", "Lokasi"), [safeScalar(p.office), safeScalar(p.city), safeScalar((p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode)].filter(Boolean).join(" · ")],
+    [Users2, tr("profile_info_division", "Divisi / Tim"), [safeScalar(p.division), safeScalar(p.team)].filter(Boolean).join(" / ")],
   ].filter((x) => x[2] && canSeeField(x[3] ? fv[x[3]] : "everyone"));
   return (
     <div

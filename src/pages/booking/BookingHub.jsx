@@ -1267,7 +1267,7 @@ export default function BookingHub({
                   onMouseEnter={() => onPrefetchPipeline?.(p)}
                   onFocus={() => onPrefetchPipeline?.(p)}
                   data-testid={`sales-pipeline-tab-${p.id}`}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-all duration-200 ease-out cursor-pointer ${
                     active
                       ? "bg-brand text-white shadow-2xs"
                       : "border border-border bg-surface2/60 text-ink hover:bg-surface2"

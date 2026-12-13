@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   TrendingUp,
   Plus,
@@ -1425,7 +1425,9 @@ export default function SalesPipeline() {
         nextParams.set("pipeline", targetId);
       }
       nextParams.delete("deal");
-      setSearchParams(nextParams);
+      startTransition(() => {
+        setSearchParams(nextParams);
+      });
     },
     [activePipelineId, effectivePipelines, currentUserId, searchParams, setSearchParams]
   );
@@ -1708,7 +1710,7 @@ export default function SalesPipeline() {
                   onMouseEnter={() => prefetchPipelineSibling(p)}
                   onFocus={() => prefetchPipelineSibling(p)}
                   data-testid={`sales-pipeline-tab-${p.id}`}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
+                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-all duration-200 ease-out cursor-pointer ${
                     active
                       ? "bg-brand text-white shadow-2xs"
                       : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
@@ -1773,9 +1775,7 @@ export default function SalesPipeline() {
 
       <div
         key={`b2b-content-${activePipelineId}`}
-        className={`space-y-5 animate-pipeline-enter transition-opacity duration-150 ${
-          isSwitchingPipeline ? "opacity-85" : "opacity-100"
-        }`}
+        className="space-y-5 animate-pipeline-enter"
       >
       {/* 4 KPI Cards — Unified with SalesDashboardOverview.jsx */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">

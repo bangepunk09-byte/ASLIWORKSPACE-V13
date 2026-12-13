@@ -233,7 +233,7 @@ function playSynthNotifPreset(ctx, now, presetId = "bbm", vol = 1) {
     }
 
     case "cash_register": {
-      playCashRegisterChime(ctx, now, volScale);
+      playCashRegisterChime(ctx, now, v);
       break;
     }
   }

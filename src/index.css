@@ -356,7 +356,7 @@ html[data-shape="sharp"] .rounded-md {
 @keyframes pipeline-content-enter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 4px, 0);
+    transform: translate3d(0, 8px, 0);
   }
   100% {
     opacity: 1;
@@ -365,7 +365,7 @@ html[data-shape="sharp"] .rounded-md {
 }
 
 .animate-pipeline-enter {
-  animation: pipeline-content-enter 230ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: pipeline-content-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: opacity, transform;
 }
 

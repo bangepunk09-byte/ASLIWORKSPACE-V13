@@ -274,40 +274,29 @@ export default defineConfig(() => {
         output: {
           manualChunks(id: string) {
             if (!id.includes('node_modules')) return undefined;
+            const norm = id.replace(/\\/g, '/');
             if (
-              id.includes('react-dom') ||
-              id.includes('react-router') ||
-              id.includes('/node_modules/react/') ||
-              id.includes('scheduler')
+              norm.includes('/node_modules/react/') ||
+              norm.includes('/node_modules/react-dom/') ||
+              norm.includes('/node_modules/react-router/') ||
+              norm.includes('/node_modules/react-router-dom/') ||
+              norm.includes('/node_modules/scheduler/') ||
+              norm.includes('/node_modules/use-sync-external-store/')
             ) {
               return 'vendor-react';
             }
-            if (id.includes('@radix-ui')) {
+            if (norm.includes('/node_modules/@radix-ui/')) {
               return 'vendor-radix';
             }
-            if (id.includes('lucide-react')) {
+            if (norm.includes('/node_modules/lucide-react/')) {
               return 'vendor-icons';
             }
-            if (id.includes('framer-motion') || id.includes('/node_modules/motion/')) {
-              return 'vendor-motion';
-            }
-            if (id.includes('firebase') || id.includes('@firebase')) {
-              return 'vendor-firebase';
-            }
-            if (id.includes('recharts') || id.includes('d3-')) {
-              return 'vendor-charts';
-            }
             if (
-              id.includes('jspdf') ||
-              id.includes('pdfjs-dist') ||
-              id.includes('html2canvas') ||
-              id.includes('xlsx') ||
-              id.includes('jszip') ||
-              id.includes('mammoth')
+              norm.includes('/node_modules/date-fns/') ||
+              norm.includes('/node_modules/dayjs/') ||
+              norm.includes('/node_modules/axios/') ||
+              norm.includes('/node_modules/dompurify/')
             ) {
-              return 'vendor-docs';
-            }
-            if (id.includes('date-fns') || id.includes('dayjs') || id.includes('axios') || id.includes('dompurify')) {
               return 'vendor-utils';
             }
             return undefined;
