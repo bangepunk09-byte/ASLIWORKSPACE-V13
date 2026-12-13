@@ -548,6 +548,7 @@ export default function BookingHub({
   pipelines = [],
   activePipelineId = "b2c_fnb",
   onSelectPipeline = null,
+  onPrefetchPipeline = null,
   canManagePipelines = false,
   onOpenPipelineManager = null,
   isSwitchingPipeline = false,
@@ -1111,7 +1112,8 @@ export default function BookingHub({
   const dark =
     typeof document !== "undefined" && document.documentElement.classList.contains("dark");
 
-  if (loading && !(data.outlets || []).length) {
+  const isColdLoading = loading && !(data.outlets || []).length;
+  if (!embeddedPipeline && isColdLoading) {
     return <ProgressLoader label="Memuat Booking F&B" className="min-h-[60vh]" />;
   }
 
@@ -1262,6 +1264,8 @@ export default function BookingHub({
                   key={p.id}
                   type="button"
                   onClick={() => onSelectPipeline?.(p.id)}
+                  onMouseEnter={() => onPrefetchPipeline?.(p)}
+                  onFocus={() => onPrefetchPipeline?.(p)}
                   data-testid={`sales-pipeline-tab-${p.id}`}
                   className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors cursor-pointer ${
                     active
@@ -1326,6 +1330,14 @@ export default function BookingHub({
         </div>
       )}
 
+      <div
+        key={`b2c-content-${activePipelineId}`}
+        className="space-y-5 animate-pipeline-enter"
+      >
+      {isColdLoading ? (
+        <ProgressLoader label="Memuat Booking F&B" className="min-h-[45vh]" />
+      ) : (
+      <>
       {/* 4 KPI Cards — Mirroring SalesPipeline.jsx */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         <button
@@ -2016,6 +2028,9 @@ export default function BookingHub({
           />
         </div>
       )}
+      </>
+      )}
+      </div>
 
       {/* Create Booking Modal */}
       <BookingCreateModal

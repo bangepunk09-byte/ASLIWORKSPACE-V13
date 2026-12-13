@@ -23,7 +23,7 @@ const ConversationRow = memo(function ConversationRow({ c, active, onSelect, onC
       onFocus={() => prefetchConversation(c.id)}
       onContextMenu={(e) => onContextMenu(e, c)}
       data-testid={`conversation-item-${c.id}`}
-      className={`cv-auto flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition-colors cursor-pointer ${active ? "bg-soft-red" : "hover:bg-surface2"}`}
+      className={`flex w-full items-center gap-3 rounded-2xl p-2.5 text-left transition-colors cursor-pointer ${active ? "bg-soft-red" : "hover:bg-surface2"}`}
     >
       {c.other ? <Avatar user={c.other} size={42} /> : <GroupIcon c={c} size={42} />}
       <span className="min-w-0 flex-1">
@@ -100,7 +100,7 @@ function NewDM({ open, onOpenChange, convs, onCreated }) {
       >
         <DialogHeader><DialogTitle>{tr("messages_new_dm_title", "Pesan Baru")}</DialogTitle></DialogHeader>
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("messages_new_dm_search_ph", "Cari rekan kerja…")} className="h-11 rounded-xl border bg-surface2 px-3 text-sm outline-none" data-testid="new-dm-search" />
-        <div className="max-h-80 overflow-y-auto">
+        <div className="max-h-80 overflow-y-auto px-1.5 py-1 scroll-thin">
           {(users || [])
             .filter(
               (u) =>
@@ -626,7 +626,7 @@ export default function Messages() {
             {[["all", t("messages_tab_all", "Semua")], ["dm", t("messages_tab_dm", "Langsung")], ["group", t("messages_tab_groups", "Grup")]].map(([k, l]) => <button key={k} onClick={() => { if (tab !== k) playSound("tab"); setTab(k); }} className={`flex-1 rounded-lg py-1.5 transition-colors cursor-pointer ${tab === k ? "bg-surface text-ink shadow-sm font-bold" : "text-sub hover:text-ink"}`} data-testid={`conv-tab-${k}`}>{l}</button>)}
           </div>
         </div>
-        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2 pb-2 scroll-thin">
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2.5 py-1 pb-2 scroll-thin">
           {visibleList.map((c) => (
             <ConversationRow
               key={c.id}

@@ -353,6 +353,22 @@ html[data-shape="sharp"] .rounded-md {
   animation: fade-in-soft 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
+@keyframes pipeline-content-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-pipeline-enter {
+  animation: pipeline-content-enter 230ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  will-change: opacity, transform;
+}
+
 .animate-route-bar {
   animation: route-bar-indeterminate 950ms cubic-bezier(0.4, 0, 0.2, 1) infinite;
   will-change: transform;
@@ -1238,31 +1254,35 @@ html, body, *, *::before, *::after {
 
 @keyframes avatarDeadlinePulse {
   0%, 100% {
-    box-shadow: 0 0 0 2.5px #FF5364, 0 0 10px rgba(255, 83, 100, 0.72);
+    box-shadow: 0 0 0 2px #FF5364, 0 0 6px rgba(255, 83, 100, 0.65);
   }
   50% {
-    box-shadow: 0 0 0 3px #FF5364, 0 0 22px rgba(255, 83, 100, 1);
+    box-shadow: 0 0 0 2.5px #FF5364, 0 0 11px rgba(255, 83, 100, 0.9);
   }
 }
 @keyframes avatarStackDeadlinePulse {
   0%, 100% {
-    box-shadow: 0 0 0 2px #FF5364, 0 0 0 3.75px var(--c-surface), 0 0 10px rgba(255, 83, 100, 0.55);
+    box-shadow: 0 0 0 2px #FF5364, 0 0 0 3.5px var(--c-surface), 0 0 6px rgba(255, 83, 100, 0.55);
   }
   50% {
-    box-shadow: 0 0 0 2.5px #FF5364, 0 0 0 4px var(--c-surface), 0 0 16px rgba(255, 83, 100, 0.85);
+    box-shadow: 0 0 0 2.25px #FF5364, 0 0 0 3.75px var(--c-surface), 0 0 10px rgba(255, 83, 100, 0.85);
   }
 }
 .avatar-deadline-ring {
   animation: avatarDeadlinePulse 1.4s ease-in-out infinite;
 }
 .avatar-safe-ring {
-  box-shadow: 0 0 0 2.5px #10b981, 0 0 7px rgba(16, 185, 129, 0.28);
+  box-shadow: 0 0 0 2px #10b981, 0 0 5px rgba(16, 185, 129, 0.3);
+}
+.avatar-deadline-ring:not(.avatar-stack-item),
+.avatar-safe-ring:not(.avatar-stack-item) {
+  margin: 3px;
 }
 .avatar-stack-item {
   box-shadow: 0 0 0 2px var(--c-surface);
 }
 .avatar-stack-item.avatar-safe-ring {
-  box-shadow: 0 0 0 2px #10b981, 0 0 0 3.75px var(--c-surface);
+  box-shadow: 0 0 0 2px #10b981, 0 0 0 3.5px var(--c-surface);
 }
 .avatar-stack-item.avatar-deadline-ring {
   animation: avatarStackDeadlinePulse 1.4s ease-in-out infinite;
@@ -1484,6 +1504,7 @@ html, body, *, *::before, *::after {
   .animate-view-crossfade,
   .animate-card-fade,
   .animate-fadeIn,
+  .animate-pipeline-enter,
   .animate-route-bar,
   .nav-indicator-y,
   .nav-indicator-x {

@@ -227,7 +227,7 @@ export function preloadAllRoutes() {
   // Gently warm only the 3 highest-frequency routes during true browser idle
   // so initial load bandwidth and CPU remain dedicated to the active view.
   // All other routes preload on hover/pointerdown via Sidebar navigation.
-  const coreTargets = ["/", "/messages", "/tasks"];
+  const coreTargets = ["/", "/messages", "/tasks", "/people"];
   const scheduleIdleStart = () => {
     const warmCore = () => {
       coreTargets.forEach((route, idx) => {

@@ -1213,7 +1213,7 @@ export default function HRHub() {
                     return (
                       <tr
                         key={emp.user_id}
-                        className={`cv-row hover:bg-surface2/45 transition-colors ${
+                        className={`hover:bg-surface2/45 transition-colors ${
                           isHighlighted ? "bg-amber-50/60 dark:bg-amber-950/20" : ""
                         }`}
                         data-testid={`hr-emp-row-${emp.user_id}`}
@@ -1557,7 +1557,7 @@ export default function HRHub() {
                     const latestOff = cand.latest_offering;
                     const avg = Number(cand.scores?.average || 0);
                     return (
-                      <tr key={cand.id} className="cv-row hover:bg-surface2/45 transition-colors" data-testid={`hr-cand-row-${cand.id}`}>
+                      <tr key={cand.id} className="hover:bg-surface2/45 transition-colors" data-testid={`hr-cand-row-${cand.id}`}>
                         <td className="px-3.5 py-2.5 align-middle overflow-hidden">
                           <p className="font-semibold text-ink break-words leading-snug">{cand.name}</p>
                           <p className="text-[11px] text-sub break-words leading-snug">

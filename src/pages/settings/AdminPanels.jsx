@@ -366,7 +366,7 @@ export function AdminOverview() {
             const displayActor = resolveActorName(l.actor_id, l.actor_name, userMap);
             const displayAction = humanizeLogAction(l.action, userMap);
             return (
-              <li key={l.id} className="cv-row flex items-start gap-3 text-sm py-2.5 border-b border-slate-100 dark:border-slate-800/60 last:border-0">
+              <li key={l.id} className="flex items-start gap-3 text-sm px-1.5 py-2.5 border-b border-slate-100 dark:border-slate-800/60 last:border-0">
                 <div className="mt-0.5 shrink-0 pl-0.5">
                   <Avatar user={userMap[l.actor_id] || { name: displayActor }} size={24} showStatus={false} />
                 </div>
@@ -1025,7 +1025,7 @@ export function PeopleAccess() {
             {filteredAdminUsers.length} dari {sortedAdminUsers.length} anggota
           </span>
         </div>
-        <div className="divide-y divide-slate-100 dark:divide-slate-800/80">
+        <div className="divide-y divide-slate-100 dark:divide-slate-800/80 -mx-2">
           {(() => {
             const wsDivs = Array.isArray(ws?.divisions)
               ? ws.divisions.map((d) => String(d || "").trim()).filter(Boolean)
@@ -1053,7 +1053,7 @@ export function PeopleAccess() {
               return (
                 <div
                   key={u.user_id}
-                  className="cv-row flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 py-3"
+                  className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 px-2.5 py-3"
                   data-testid={`admin-user-${u.user_id}`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1769,7 +1769,7 @@ export function FeatureAccessAdmin() {
               return (
                 <div
                   key={`feat_${u.user_id}`}
-                  className="cv-row flex flex-col xl:flex-row xl:items-center justify-between gap-4 px-4 py-3.5 text-xs hover:bg-surface2/30 transition-colors"
+                  className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 px-4 py-3.5 text-xs hover:bg-surface2/30 transition-colors"
                   data-testid={`feature-access-row-${u.user_id}`}
                 >
                   <div className="flex items-start gap-3 min-w-0 flex-1">

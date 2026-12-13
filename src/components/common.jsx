@@ -392,7 +392,7 @@ export const AvatarStack = memo(function AvatarStack({ ids = [], max = 4, size =
   const uniqueIds = Array.from(new Set((Array.isArray(ids) ? ids : []).filter(Boolean)));
   const visible = [...uniqueIds.slice(0, max)].reverse();
   return (
-    <div className="flex items-center -space-x-1.5">
+    <div className="flex items-center -space-x-1.5 px-1 py-0.5">
       {visible.map((id, index) => (
         <Avatar
           key={`${id}-${index}`}

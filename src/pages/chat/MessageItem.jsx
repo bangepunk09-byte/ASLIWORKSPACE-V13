@@ -1519,7 +1519,7 @@ function MessageItem({ m, mine, grouped, prevIsCard = false, conv, onReply, onCr
       data-message-id={m.id}
     >
       {!isMine && (
-        <div className="w-7 sm:w-8 shrink-0">
+        <div className="flex w-9 shrink-0 justify-center pt-0.5">
           {!grouped && senderId && <Link to={`/people/${senderId}`} className="block w-fit rounded-full"><Avatar user={sender} size={28} /></Link>}
         </div>
       )}

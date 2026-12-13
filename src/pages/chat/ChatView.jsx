@@ -1501,9 +1501,9 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
             </div>
           </div>
         )}
-        <header className="flex h-14 sm:h-16 shrink-0 items-center gap-1.5 sm:gap-2 border-b bg-surface px-1.5 sm:px-4 pt-safe select-none">
+        <header className="flex h-14 sm:h-16 shrink-0 items-center gap-1.5 sm:gap-2 border-b bg-surface px-2.5 sm:px-5 pt-safe select-none">
           <button onClick={() => navigate(messagesBasePath)} className="btn-ghost flex h-10 w-10 sm:h-11 sm:w-11 shrink-0 items-center justify-center lg:hidden" aria-label={tr("common_back", "Kembali")} data-testid="chat-back-btn"><ArrowLeft size={20} /></button>
-          <button onClick={openPanel} className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 text-left">
+          <button onClick={openPanel} className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3 py-1 text-left cursor-pointer">
             {other ? <Avatar user={other} size={36} /> : <GroupIcon c={activeConv} size={36} />}
             <span className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -1538,7 +1538,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
         <div
           ref={scroller}
           onScroll={handleScrollerScroll}
-          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-2.5 py-3 sm:px-6 sm:py-4 scroll-thin"
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-y-contain px-3.5 py-3 sm:px-6 sm:py-4 scroll-thin"
           data-testid="message-list"
         >
           <div ref={messagesContentRef}>
@@ -1558,7 +1558,7 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
           {messageDayGroups.map((group) => {
             const dateLabel = formatChatDateDivider(group.dateObj, tr);
             return (
-              <div key={group.key} className="cv-auto" data-testid={`chat-day-group-${group.key}`}>
+              <div key={group.key} data-testid={`chat-day-group-${group.key}`}>
                 {dateLabel && (
                   <div
                     className="my-3 flex justify-center"

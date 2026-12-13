@@ -528,6 +528,19 @@ export default function SalesPipeline() {
     [canAccessSales, activePipelineId, currentUserId]
   );
 
+  // Gently prefetch sibling pipelines shortly after mount so switching between ASLI RI, TIXFLY, and Booking F&B is instant
+  useEffect(() => {
+    if (!canAccessSales || !Array.isArray(pipelineList) || pipelineList.length < 2) return undefined;
+    const timer = setTimeout(() => {
+      pipelineList.forEach((pipe) => {
+        if (pipe?.id && pipe.id !== activePipelineId) {
+          prefetchPipelineSibling(pipe);
+        }
+      });
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [canAccessSales, pipelineList, activePipelineId, prefetchPipelineSibling]);
+
   useEffect(() => {
     if (!canAccessSales) return;
     const isPipelineSwitch = prevPipelineIdRef.current !== activePipelineId;
@@ -1402,7 +1415,6 @@ export default function SalesPipeline() {
           setLoading(false);
           setIsSwitchingPipeline(false);
         } else {
-          setOverview(null);
           setIsSwitchingPipeline(true);
         }
       }
@@ -1575,27 +1587,24 @@ export default function SalesPipeline() {
   return (
     <>
       {isB2cView ? (
-        <div key={`b2c-${activePipelineId}`} className="animate-route-enter">
-          <BookingHub
-            embeddedPipeline={activePipelineMeta}
-            pipelines={effectivePipelines}
-            activePipelineId={activePipelineId}
-            onSelectPipeline={handleSelectActivePipeline}
-            canManagePipelines={canManagePipelines}
-            onOpenPipelineManager={() => setPipelineManagerOpen(true)}
-            isSwitchingPipeline={isSwitchingPipeline}
-            wideLayout={wideLayout}
-            onToggleWideLayout={toggleWideLayout}
-          />
-        </div>
+        <BookingHub
+          embeddedPipeline={activePipelineMeta}
+          pipelines={effectivePipelines}
+          activePipelineId={activePipelineId}
+          onSelectPipeline={handleSelectActivePipeline}
+          onPrefetchPipeline={prefetchPipelineSibling}
+          canManagePipelines={canManagePipelines}
+          onOpenPipelineManager={() => setPipelineManagerOpen(true)}
+          isSwitchingPipeline={isSwitchingPipeline}
+          wideLayout={wideLayout}
+          onToggleWideLayout={toggleWideLayout}
+        />
       ) : (
       <div
         key="b2b-pipeline-shell"
         ref={containerRef}
         data-wide={wideLayout ? "true" : "false"}
-        className={`expandable-page-container animate-route-enter mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5 transition-opacity duration-150 ${
-          isSwitchingPipeline ? "opacity-70" : "opacity-100"
-        }`}
+        className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 space-y-5"
         data-testid="sales-pipeline-page"
       >
       <PageHeader
@@ -1762,6 +1771,12 @@ export default function SalesPipeline() {
         </div>
       )}
 
+      <div
+        key={`b2b-content-${activePipelineId}`}
+        className={`space-y-5 animate-pipeline-enter transition-opacity duration-150 ${
+          isSwitchingPipeline ? "opacity-85" : "opacity-100"
+        }`}
+      >
       {/* 4 KPI Cards — Unified with SalesDashboardOverview.jsx */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         <button
@@ -2817,6 +2832,7 @@ export default function SalesPipeline() {
           />
         </div>
       )}
+      </div>
 
       {/* Deal Detail / Edit Drawer (Sheet Portal) */}
       <SalesDealDrawer

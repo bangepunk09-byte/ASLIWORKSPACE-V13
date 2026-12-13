@@ -1,4 +1,4 @@
-import { lazy } from "react";
+import { createElement, lazy } from "react";
 
 export function isChunkLoadError(err) {
   const msg = String(err?.message || err || "");
@@ -76,17 +76,19 @@ export async function recoverFromChunkError(key = "chunk") {
 }
 
 export function lazyWithRetry(loader, key = "chunk") {
-  return lazy(async () => {
-    try {
-      const mod = await loader();
+  let currentLazy = null;
+
+  const createLazy = () =>
+    lazy(async () => {
       try {
-        sessionStorage.removeItem(`chunk_retry_${key}`);
-      } catch {}
-      return mod;
-    } catch (firstErr) {
-      if (isChunkLoadError(firstErr)) {
-        // Retry twice with increasing delay in case dev server or network briefly hiccuped
-        for (const delayMs of [450, 1000]) {
+        const mod = await loader();
+        try {
+          sessionStorage.removeItem(`chunk_retry_${key}`);
+        } catch {}
+        return mod;
+      } catch (firstErr) {
+        // Retry twice with short backoff in case dev server or network briefly hiccuped
+        for (const delayMs of [350, 850]) {
           await new Promise((r) => setTimeout(r, delayMs));
           try {
             const retryMod = await loader();
@@ -96,15 +98,27 @@ export function lazyWithRetry(loader, key = "chunk") {
             return retryMod;
           } catch {}
         }
-        const reloading = await recoverFromChunkError(key);
-        if (reloading) {
-          // Keep Suspense pending while browser completes the reload so ErrorBoundary never flashes
-          return new Promise((_, reject) => {
-            setTimeout(() => reject(firstErr), 8000);
-          });
+        // Reset lazy wrapper so future navigations retry freshly instead of hitting a permanently rejected React.lazy cache
+        currentLazy = null;
+        if (isChunkLoadError(firstErr)) {
+          const reloading = await recoverFromChunkError(key);
+          if (reloading) {
+            // Keep Suspense pending while browser completes the reload so ErrorBoundary never flashes
+            return new Promise((_, reject) => {
+              setTimeout(() => reject(firstErr), 8000);
+            });
+          }
         }
+        throw firstErr;
       }
-      throw firstErr;
+    });
+
+  function RetryableLazy(props) {
+    if (!currentLazy) {
+      currentLazy = createLazy();
     }
-  });
+    return createElement(currentLazy, props);
+  }
+  RetryableLazy.displayName = `LazyRetry(${key})`;
+  return RetryableLazy;
 }

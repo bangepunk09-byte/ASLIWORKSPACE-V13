@@ -10,8 +10,6 @@ import { Avatar, Spinner, rel, AccentButton, GhostButton, ExpandWidthButton, get
 import { getProfileCompletion } from "../lib/profileCompletion";
 import { upsertAccountInVault, syncWorkspaceMirror } from "../lib/persistentMirror";
 import { upsertConversationInCache } from "../lib/workspaceCaches";
-import { createEvent } from "../lib/calendar";
-import { getAccessToken, googleCalendarOAuthSignIn, getConnectedCalendarEmail } from "../lib/auth";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { AppSelect } from "../components/ui/select";
 import { DatePicker } from "../components/ui/date-picker";
@@ -70,7 +68,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       ...p,
       org_level: inferUserOrgLevel(p, orgLevels),
       custom: { ...(p?.custom_fields || {}), ...(p?.custom || {}) },
-      skillsText: (p?.skills || []).join(", "),
+      skillsText: Array.isArray(p?.skills) ? p.skills.join(", ") : "",
     }),
     [p]
   );
@@ -263,7 +261,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
         <label className="flex items-center justify-between rounded-xl bg-surface2 p-3 text-sm">{tr("profile_share_location", "Bagikan lokasi kerja saya dengan rekan tim")}<Switch checked={f.share_location !== false} onCheckedChange={set("share_location")} data-testid="profile-share-location" /></label>
         <Field label={tr("profile_field_skills", "Keahlian")}><input value={f.skillsText || ""} onChange={set("skillsText")} placeholder={tr("profile_field_skills_ph", "Pisahkan dengan koma")} className={inp} data-testid="profile-skills-input" /></Field>
         <Field label={tr("profile_field_bio", "Biodata")}><textarea value={f.bio || ""} onChange={set("bio")} className={`${inp} h-20 py-2`} data-testid="profile-bio-input" /></Field>
-        {(ws.profile_fields || []).length > 0 && <div className="grid gap-3 sm:grid-cols-2">{ws.profile_fields.map((cf) => <Field key={cf.key} label={cf.name}><CustomInput f={cf} value={f.custom?.[cf.key]} onChange={(v) => setF({ ...f, custom: { ...(f.custom || {}), [cf.key]: v } })} /></Field>)}</div>}
+        {(ws?.profile_fields || []).length > 0 && <div className="grid gap-3 sm:grid-cols-2">{(ws?.profile_fields || []).map((cf) => <Field key={cf.key} label={cf.name}><CustomInput f={cf} value={f.custom?.[cf.key]} onChange={(v) => setF({ ...f, custom: { ...(f.custom || {}), [cf.key]: v } })} /></Field>)}</div>}
         <AccentButton onClick={save} disabled={saving} data-testid="profile-save-btn">{saving ? "Menyimpan…" : tr("profile_save_btn", "Simpan Profil")}</AccentButton>
       </DialogContent>
     </Dialog>
@@ -575,8 +573,10 @@ function readCachedUserFeedHistory(uid, userMap) {
 export default function Profile() {
   const { uid } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { me, userMap, ws, reloadUsers, setSession, hasDeadlineToday, subscribe, t: tr } = useApp();
+  const { me, userMap, ws, reloadUsers, setSession, hasDeadlineToday, subscribe, currentRoomSlug, t: tr } = useApp();
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_profile_wide_layout");
+  const roomPrefix = `/w/${currentRoomSlug || getActiveRoomSlug() || "asli-workspace"}`;
+  const withRoom = useCallback((path) => (path === "/" ? roomPrefix : `${roomPrefix}${path}`), [roomPrefix]);
   const [rawP, setP] = useState(() => userMap?.[uid] || (uid === me?.user_id ? me : null));
   const [edit, setEdit] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
@@ -633,7 +633,7 @@ export default function Profile() {
     const cachedUser = userMap?.[uid] || (uid === me?.user_id ? me : null);
     if (cachedUser) setP(cachedUser);
     api.get(`/users/${uid}`).then((r) => setP(r.data)).catch(() => {
-      if (!cachedUser) navigate("/people");
+      if (!cachedUser) navigate(withRoom("/people"));
     });
     loadFeedHistory();
     loadProfileMeetings();
@@ -721,7 +721,7 @@ export default function Profile() {
       const { data } = await api.post("/conversations/dm", { user_id: uid });
       if (data?.id) {
         upsertConversationInCache(data, me?.user_id);
-        navigate(`/messages/${data.id}`);
+        navigate(withRoom(`/messages/${data.id}`));
       }
     } catch (e) {
       toast.error(errMsg(e, "Gagal membuka pesan"));
@@ -729,7 +729,7 @@ export default function Profile() {
       setDmBusy(false);
     }
   };
-  const mgr = userMap[p.manager_id];
+  const mgr = p?.manager_id ? userMap?.[p.manager_id] : null;
   const isDeletedProfile = Boolean(p?.is_deleted || p?.status === "deleted");
   const isDeadlineToday = Boolean(!isDeletedProfile && hasDeadlineToday?.(p.user_id));
   const canEdit = Boolean(!isDeletedProfile && uid && me?.user_id && uid === me.user_id);
@@ -907,7 +907,7 @@ export default function Profile() {
     <div
       ref={containerRef}
       data-wide={wideLayout ? "true" : "false"}
-      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10 animate-subpage-enter"
+      className="expandable-page-container mx-auto w-full min-w-0 overflow-x-clip px-3.5 py-4 sm:px-6 sm:py-6 lg:px-10 lg:py-10"
       data-testid="profile-page"
     >
       <div className="card overflow-hidden">
@@ -1011,7 +1011,7 @@ export default function Profile() {
               </div>
             </div>
             <div className="flex w-full lg:w-auto flex-wrap items-center gap-2 shrink-0 lg:pt-0.5">
-              {!isDeletedProfile && uid !== me.user_id && <>
+              {!isDeletedProfile && uid !== me?.user_id && <>
                 <AccentButton className="flex-1 lg:flex-initial justify-center" onClick={openDm} disabled={dmBusy} data-testid="profile-message-btn"><MessageCircle size={16} />{tr("profile_msg_btn", "Pesan")}</AccentButton>
               </>}
               {canEdit && <GhostButton className="flex-1 lg:flex-initial justify-center" onClick={() => setEdit(true)} data-testid="profile-edit-btn"><Pencil size={15} />{tr("profile_edit_btn", "Ubah")}</GhostButton>}
@@ -1053,12 +1053,12 @@ export default function Profile() {
             </section>
           )}
           <section className="card min-w-0 overflow-hidden p-4 sm:p-5"><h3 className="mb-3 text-sm font-bold">{tr("profile_about_title", "Tentang")}</h3><p className="text-sm text-sub break-words">{p.bio || tr("profile_no_bio", "Belum ada biodata.")}</p>
-            {p.skills?.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{p.skills.map((s) => <span key={s} className="rounded-full bg-soft-purple px-2.5 py-1 text-xs font-medium">{s}</span>)}</div>}</section>
+            {Array.isArray(p.skills) && p.skills.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{p.skills.map((s) => <span key={s} className="rounded-full bg-soft-purple px-2.5 py-1 text-xs font-medium">{s}</span>)}</div>}</section>
 
           <section className="card min-w-0 overflow-hidden space-y-3 p-4 sm:p-5" data-testid="profile-contact-info">
             {info.map(([I, l, v]) => <div key={l} className="flex items-center gap-2.5 sm:gap-3 text-sm min-w-0"><I size={15} className="text-sub shrink-0" /><span className="w-24 sm:w-28 shrink-0 text-sub">{l}</span><span className="min-w-0 flex-1 truncate font-medium">{v}</span></div>)}
-            {mgr && <button onClick={() => navigate(`/people/${mgr.user_id}`)} className="flex w-full min-w-0 items-center gap-3 rounded-xl bg-surface2 p-2 text-left text-sm"><Avatar user={mgr} size={28} showStatus={false} /><span className="min-w-0"><span className="block text-[11px] text-sub">{tr("profile_reports_to", "Melapor ke")}</span><span className="block truncate font-semibold">{mgr.name}</span></span></button>}
-            {(ws.profile_fields || [])
+            {mgr && <button onClick={() => navigate(withRoom(`/people/${mgr.user_id}`))} className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl bg-surface2 p-2 text-left text-sm"><Avatar user={mgr} size={28} showStatus={false} /><span className="min-w-0"><span className="block text-[11px] text-sub">{tr("profile_reports_to", "Melapor ke")}</span><span className="block truncate font-semibold">{mgr.name}</span></span></button>}
+            {(ws?.profile_fields || [])
               .filter((cf) => canSeeField(cf.visibility) && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== undefined && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== "")
               .map((cf) => {
                 const rawVal = p.custom?.[cf.key] ?? p.custom_fields?.[cf.key];
@@ -1302,11 +1302,11 @@ export default function Profile() {
                     key={item.id}
                     role="button"
                     tabIndex={0}
-                    onClick={() => navigate(`/beranda/${targetPostId}`)}
+                    onClick={() => navigate(withRoom(`/beranda/${targetPostId}`))}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === " ") {
                         e.preventDefault();
-                        navigate(`/beranda/${targetPostId}`);
+                        navigate(withRoom(`/beranda/${targetPostId}`));
                       }
                     }}
                     data-testid={`profile-feed-item-${item.id}`}
@@ -1343,7 +1343,7 @@ export default function Profile() {
                           {tr("profile_feed_reply_prefix", "Membalas")}{" "}
                           {item.parent_post.author_id ? (
                             <Link
-                              to={`/people/${item.parent_post.author_id}`}
+                              to={withRoom(`/people/${item.parent_post.author_id}`)}
                               onClick={(e) => e.stopPropagation()}
                               className="text-ink font-semibold hover:underline"
                             >
@@ -1408,27 +1408,33 @@ export default function Profile() {
           )}
         </section>
       </div>
-      <EditProfile
-        open={edit}
-        onOpenChange={setEdit}
-        p={p}
-        onSaved={syncSavedProfile}
-      />
-      <CustomizeCoverDialog
-        open={coverOpen}
-        onOpenChange={setCoverOpen}
-        p={p}
-        onSaved={syncSavedProfile}
-      />
-      <SetProfileMeetingDialog
-        open={setMeetingOpen}
-        onOpenChange={setSetMeetingOpen}
-        profileUser={p}
-        me={me}
-        onCreated={() => {
-          loadProfileMeetings();
-        }}
-      />
+      {edit && (
+        <EditProfile
+          open={edit}
+          onOpenChange={setEdit}
+          p={p}
+          onSaved={syncSavedProfile}
+        />
+      )}
+      {coverOpen && (
+        <CustomizeCoverDialog
+          open={coverOpen}
+          onOpenChange={setCoverOpen}
+          p={p}
+          onSaved={syncSavedProfile}
+        />
+      )}
+      {setMeetingOpen && (
+        <SetProfileMeetingDialog
+          open={setMeetingOpen}
+          onOpenChange={setSetMeetingOpen}
+          profileUser={p}
+          me={me}
+          onCreated={() => {
+            loadProfileMeetings();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1535,7 +1541,21 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
       : `${mins} menit`;
   }, [start, end]);
 
-  const connectedEmail = getConnectedCalendarEmail();
+  const [connectedEmail, setConnectedEmail] = useState("");
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    import("../lib/auth")
+      .then((mod) => {
+        if (alive && typeof mod.getConnectedCalendarEmail === "function") {
+          setConnectedEmail(mod.getConnectedCalendarEmail() || "");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [open]);
 
   const handleSubmit = async (e) => {
     e?.preventDefault();
@@ -1558,10 +1578,14 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
 
       if (autoGcal) {
         try {
-          let token = await getAccessToken();
+          const [authMod, calMod] = await Promise.all([
+            import("../lib/auth"),
+            import("../lib/calendar"),
+          ]);
+          let token = await authMod.getAccessToken();
           if (!token) {
             try {
-              const authRes = await googleCalendarOAuthSignIn();
+              const authRes = await authMod.googleCalendarOAuthSignIn();
               token = authRes?.accessToken || null;
             } catch {
               token = null;
@@ -1581,7 +1605,7 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
                 .filter((em) => em && em.includes("@"))
                 .map((email) => ({ email })),
             };
-            const createdGcal = await createEvent(gcalPayload);
+            const createdGcal = await calMod.createEvent(gcalPayload);
             if (createdGcal?.id) {
               gcalEventId = createdGcal.id;
               gcalHtmlLink = createdGcal.htmlLink || null;

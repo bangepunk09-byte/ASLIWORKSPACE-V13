@@ -487,11 +487,16 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               <div className="mt-1.5 border-t border-slate-200/70 dark:border-slate-800 pt-1.5">
                 <button
                   type="button"
+                  onMouseEnter={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                  onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
                   onClick={() => {
                     setStatusMenuOpen(false);
-                    if (me?.user_id) navigate(withRoom(`/people/${me.user_id}`));
+                    if (me?.user_id) {
+                      playSound("tab");
+                      navigate(withRoom(`/people/${me.user_id}`));
+                    }
                   }}
-                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors"
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink transition-colors"
                 >
                   <UserIcon size={13} />
                   <span>{t("nav_view_my_profile", "Lihat Profil Saya")}</span>
@@ -502,14 +507,31 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
         )}
 
         <div
+          onMouseEnter={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+          onTouchStart={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+          onClick={() => {
+            if (!compact && me?.user_id) {
+              playSound("tab");
+              navigate(withRoom(`/people/${me.user_id}`));
+            }
+          }}
           className={`flex w-full items-center rounded-xl bg-surface2/60 transition-colors hover:bg-surface2 ${
-            compact ? "flex-col justify-center p-1.5 gap-1.5" : "gap-2.5 px-2.5 py-2"
+            compact ? "flex-col justify-center p-1.5 gap-1.5" : "cursor-pointer gap-2.5 px-2.5 py-2"
           }`}
         >
           <button
             type="button"
-            onClick={() => (compact ? setStatusMenuOpen((v) => !v) : me?.user_id && navigate(withRoom(`/people/${me.user_id}`)))}
-            className="shrink-0 rounded-full focus:outline-none"
+            onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (compact) {
+                setStatusMenuOpen((v) => !v);
+              } else if (me?.user_id) {
+                playSound("tab");
+                navigate(withRoom(`/people/${me.user_id}`));
+              }
+            }}
+            className="shrink-0 cursor-pointer rounded-full focus:outline-none"
             data-testid="sidebar-profile-btn"
             title={`${me?.name || "Akun"} (${t(`nav_status_${currentStatusMeta.value}`, currentStatusMeta.label)})`}
           >
@@ -520,17 +542,27 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               <div className="min-w-0 flex-1">
                 <button
                   type="button"
-                  onClick={() => me?.user_id && navigate(withRoom(`/people/${me.user_id}`))}
-                  className="flex w-full items-center gap-1 truncate text-left text-[13px] font-bold text-ink leading-tight hover:text-brand transition-colors"
+                  onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (me?.user_id) {
+                      playSound("tab");
+                      navigate(withRoom(`/people/${me.user_id}`));
+                    }
+                  }}
+                  className="flex w-full cursor-pointer items-center gap-1 truncate text-left text-[13px] font-bold text-ink leading-tight hover:text-brand transition-colors"
                 >
                   <span className="truncate">{me?.name || me?.email || "Pengguna"}</span>
                   <VerifiedBadge user={me} size={13} />
                 </button>
                 <button
                   type="button"
-                  onClick={() => setStatusMenuOpen((v) => !v)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setStatusMenuOpen((v) => !v);
+                  }}
                   data-testid="sidebar-status-trigger"
-                  className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold leading-none transition-opacity hover:opacity-90 ${currentStatusMeta.badgeClass}`}
+                  className={`mt-1 inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold leading-none transition-opacity hover:opacity-90 ${currentStatusMeta.badgeClass}`}
                 >
                   <span className={`h-1.5 w-1.5 rounded-full ${currentStatusMeta.dotClass}`} />
                   <span>{t(`nav_status_${currentStatusMeta.value}`, currentStatusMeta.label)}</span>
@@ -539,8 +571,11 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               </div>
               <button
                 type="button"
-                onClick={logout}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 transition-colors"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  logout();
+                }}
+                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-sub hover:bg-rose-50 dark:hover:bg-rose-950/40 hover:text-rose-600 transition-colors"
                 aria-label="Log out"
                 title={t("nav_logout", "Keluar Akun")}
                 data-testid="logout-btn"
@@ -817,11 +852,17 @@ function MobileNav({ openSearch, scrolled = false }) {
             <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/60 p-3 space-y-3">
               <button
                 type="button"
+                onMouseEnter={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                onPointerDown={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
+                onTouchStart={() => me?.user_id && warmNavTarget(withRoom(`/people/${me.user_id}`))}
                 onClick={() => {
                   setMore(false);
-                  navigate(withRoom(`/people/${me.user_id}`));
+                  if (me?.user_id) {
+                    playSound("tab");
+                    navigate(withRoom(`/people/${me.user_id}`));
+                  }
                 }}
-                className="flex w-full items-center justify-between gap-3 text-left hover:opacity-90 transition-opacity"
+                className="flex w-full cursor-pointer items-center justify-between gap-3 text-left hover:opacity-90 transition-opacity"
                 data-testid="more-nav-profile"
               >
                 <div className="flex items-center gap-3 min-w-0">
