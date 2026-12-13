@@ -383,8 +383,10 @@ export function formatCompactIdr(val) {
 
 export function formatShortDateId(iso) {
   if (!iso) return "—";
-  const d = new Date(iso.length === 10 ? `${iso}T00:00:00` : iso);
-  if (Number.isNaN(d.getTime())) return String(iso);
+  const raw = typeof iso === "string" || typeof iso === "number" ? String(iso).trim() : "";
+  if (!raw) return "—";
+  const d = new Date(raw.length === 10 ? `${raw}T00:00:00` : raw);
+  if (Number.isNaN(d.getTime())) return raw;
   const months = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
   return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`;
 }

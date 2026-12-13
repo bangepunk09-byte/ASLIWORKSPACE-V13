@@ -4,7 +4,7 @@ export function isChunkLoadError(err) {
   const msg = String(err?.message || err || "");
   return (
     err?.name === "ChunkLoadError" ||
-    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i.test(
+    /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS|Expected a JavaScript|is not a valid JavaScript MIME type|text\/html|Unexpected token '<'|Loading (?:CSS )?chunk .* failed/i.test(
       msg
     )
   );
@@ -17,7 +17,7 @@ function canTriggerChunkReload(key) {
     const retryKey = `chunk_retry_${key}`;
     if (sessionStorage.getItem(retryKey) === "1") return false;
     const lastTs = Number(sessionStorage.getItem("circle_chunk_reload_ts") || "0");
-    if (now - lastTs < 12000) return false;
+    if (now - lastTs < 4000) return false;
     sessionStorage.setItem(retryKey, "1");
     sessionStorage.setItem("circle_chunk_reload_ts", String(now));
     return true;
@@ -59,6 +59,12 @@ export async function purgeStaleAppCaches() {
       );
     }
   } catch {}
+  try {
+    if (typeof navigator !== "undefined" && navigator.serviceWorker?.getRegistrations) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister().catch(() => false)));
+    }
+  } catch {}
 }
 
 export async function recoverFromChunkError(key = "chunk") {
@@ -87,6 +93,7 @@ export function lazyWithRetry(loader, key = "chunk") {
         } catch {}
         return mod;
       } catch (firstErr) {
+        let lastErr = firstErr;
         // Retry twice with short backoff in case dev server or network briefly hiccuped
         for (const delayMs of [350, 850]) {
           await new Promise((r) => setTimeout(r, delayMs));
@@ -96,20 +103,22 @@ export function lazyWithRetry(loader, key = "chunk") {
               sessionStorage.removeItem(`chunk_retry_${key}`);
             } catch {}
             return retryMod;
-          } catch {}
+          } catch (retryErr) {
+            lastErr = retryErr;
+          }
         }
         // Reset lazy wrapper so future navigations retry freshly instead of hitting a permanently rejected React.lazy cache
         currentLazy = null;
-        if (isChunkLoadError(firstErr)) {
+        if (isChunkLoadError(lastErr) || isChunkLoadError(firstErr)) {
           const reloading = await recoverFromChunkError(key);
           if (reloading) {
             // Keep Suspense pending while browser completes the reload so ErrorBoundary never flashes
             return new Promise((_, reject) => {
-              setTimeout(() => reject(firstErr), 8000);
+              setTimeout(() => reject(lastErr), 8000);
             });
           }
         }
-        throw firstErr;
+        throw lastErr;
       }
     });
 

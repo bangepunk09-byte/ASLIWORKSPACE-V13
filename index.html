@@ -216,9 +216,14 @@
               );
             }
           } catch (e) {}
+          try {
+            if (typeof fetch === 'function') {
+              tasks.push(fetch(window.location.href, { cache: 'reload', credentials: 'same-origin' }).catch(function() {}));
+            }
+          } catch (e) {}
           Promise.race([
             Promise.all(tasks),
-            new Promise(function(resolve) { setTimeout(resolve, isAuto ? 800 : 1200); })
+            new Promise(function(resolve) { setTimeout(resolve, isAuto ? 900 : 1200); })
           ]).finally(finish);
         };
 
@@ -227,7 +232,7 @@
           var msg = String(reason || '');
           var isScriptOrModuleFailure =
             !msg ||
-            /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Expected a JavaScript module script|Outdated Optimize Dep|ChunkLoadError|text\/html/i.test(msg);
+            /Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Expected a JavaScript|is not a valid JavaScript MIME type|Unexpected token '<'|Outdated Optimize Dep|ChunkLoadError|text\/html/i.test(msg);
           if (!isScriptOrModuleFailure) return;
           try {
             if (typeof navigator !== 'undefined' && navigator.onLine === false) {

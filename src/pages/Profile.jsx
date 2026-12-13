@@ -50,14 +50,39 @@ function Field({ label, children }) {
 }
 const inp = "h-10 w-full rounded-xl border border-border bg-surface2/75 px-3.5 text-sm text-ink placeholder:text-sub/75 outline-none";
 
+function safeProfileScalar(val) {
+  if (val === null || val === undefined) return "";
+  if (typeof val === "string" || typeof val === "number" || typeof val === "boolean") return String(val);
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString().slice(0, 10);
+  if (typeof val === "object") {
+    const candidate = val.name ?? val.label ?? val.title ?? val.text ?? val.value;
+    if (typeof candidate === "string" || typeof candidate === "number") return String(candidate);
+  }
+  return "";
+}
+
+function normalizeSkillsList(raw) {
+  if (Array.isArray(raw)) {
+    return raw.map((s) => safeProfileScalar(s).trim()).filter(Boolean);
+  }
+  if (typeof raw === "string") {
+    return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  }
+  return [];
+}
+
 function CustomInput({ f, value, onChange }) {
-  if (f.type === "long_text") return <textarea value={value || ""} onChange={(e) => onChange(e.target.value)} className={`${inp} h-20 py-2`} />;
-  if (f.type === "boolean") return <Switch checked={!!value} onCheckedChange={onChange} />;
-  if (f.type === "dropdown") return <AppSelect value={value || ""} onChange={(e) => onChange(e.target.value)} placeholder="Pilih opsi" className={inp}><option value="">—</option>{f.options.map((o) => <option key={o}>{o}</option>)}</AppSelect>;
-  if (f.type === "multi_select") return <div className="flex flex-wrap gap-1">{f.options.map((o) => { const on = (value || []).includes(o); return <button type="button" key={o} onClick={() => onChange(on ? value.filter((x) => x !== o) : [...(value || []), o])} className={`rounded-full border px-2.5 py-1 text-xs ${on ? "bg-soft-red border-[var(--c-accent)]" : ""}`}>{o}</button>; })}</div>;
-  if (f.type === "date") return <DatePicker showQuickPresets={false} value={value || ""} onChange={onChange} className={inp} />;
-  const type = { email: "email", phone: "tel", url: "url" }[f.type] || "text";
-  return <input type={type} value={value || ""} onChange={(e) => onChange(e.target.value)} className={inp} />;
+  const opts = Array.isArray(f?.options) ? f.options.map((o) => safeProfileScalar(o)).filter(Boolean) : [];
+  if (f?.type === "long_text") return <textarea value={safeProfileScalar(value)} onChange={(e) => onChange(e.target.value)} className={`${inp} h-20 py-2`} />;
+  if (f?.type === "boolean") return <Switch checked={!!value} onCheckedChange={onChange} />;
+  if (f?.type === "dropdown") return <AppSelect value={safeProfileScalar(value)} onChange={(e) => onChange(e.target.value)} placeholder="Pilih opsi" className={inp}><option value="">—</option>{opts.map((o) => <option key={o}>{o}</option>)}</AppSelect>;
+  if (f?.type === "multi_select") {
+    const arrVal = Array.isArray(value) ? value.map((v) => safeProfileScalar(v)).filter(Boolean) : (value ? [safeProfileScalar(value)].filter(Boolean) : []);
+    return <div className="flex flex-wrap gap-1">{opts.map((o) => { const on = arrVal.includes(o); return <button type="button" key={o} onClick={() => onChange(on ? arrVal.filter((x) => x !== o) : [...arrVal, o])} className={`rounded-full border px-2.5 py-1 text-xs ${on ? "bg-soft-red border-[var(--c-accent)]" : ""}`}>{o}</button>; })}</div>;
+  }
+  if (f?.type === "date") return <DatePicker showQuickPresets={false} value={safeProfileScalar(value)} onChange={onChange} className={inp} />;
+  const type = { email: "email", phone: "tel", url: "url" }[f?.type] || "text";
+  return <input type={type} value={safeProfileScalar(value)} onChange={(e) => onChange(e.target.value)} className={inp} />;
 }
 
 function EditProfile({ open, onOpenChange, p, onSaved }) {
@@ -68,7 +93,7 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       ...p,
       org_level: inferUserOrgLevel(p, orgLevels),
       custom: { ...(p?.custom_fields || {}), ...(p?.custom || {}) },
-      skillsText: Array.isArray(p?.skills) ? p.skills.join(", ") : "",
+      skillsText: normalizeSkillsList(p?.skills).join(", "),
     }),
     [p]
   );
@@ -528,8 +553,9 @@ function readCachedUserFeedHistory(uid, userMap) {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) {
-        USER_FEED_CACHE.set(memKey, parsed);
-        return parsed;
+        const clean = parsed.filter((item) => item && typeof item === "object");
+        USER_FEED_CACHE.set(memKey, clean);
+        return clean;
       }
     }
   } catch {}
@@ -543,26 +569,27 @@ function readCachedUserFeedHistory(uid, userMap) {
       if (Array.isArray(posts)) {
         const extracted = [];
         for (const post of posts) {
-          if (post?.author_id === uid) extracted.push(post);
-          if (Array.isArray(post?.replies_preview)) {
+          if (!post || typeof post !== "object") continue;
+          if (post.author_id === uid) extracted.push(post);
+          if (Array.isArray(post.replies_preview)) {
             for (const rep of post.replies_preview) {
-              if (rep?.author_id === uid) {
+              if (rep && typeof rep === "object" && rep.author_id === uid) {
                 extracted.push({
                   ...rep,
                   parent_id: post.id,
                   parent_post: {
                     id: post.id,
-                    text: post.text || "",
-                    topic: post.topic || null,
+                    text: safeProfileScalar(post.text),
+                    topic: safeProfileScalar(post.topic) || null,
                     author_id: post.author_id,
-                    author_name: userMap?.[post.author_id]?.name || "Rekan Kerja",
+                    author_name: safeProfileScalar(userMap?.[post.author_id]?.name) || "Rekan Kerja",
                   },
                 });
               }
             }
           }
         }
-        extracted.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+        extracted.sort((a, b) => (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0));
         return extracted;
       }
     }
@@ -632,7 +659,13 @@ export default function Profile() {
     setFeedTab("all");
     const cachedUser = userMap?.[uid] || (uid === me?.user_id ? me : null);
     if (cachedUser) setP(cachedUser);
-    api.get(`/users/${uid}`).then((r) => setP(r.data)).catch(() => {
+    api.get(`/users/${uid}`).then((r) => {
+      if (r?.data && typeof r.data === "object" && r.data.user_id) {
+        setP(r.data);
+      } else if (!cachedUser) {
+        navigate(withRoom("/people"));
+      }
+    }).catch(() => {
       if (!cachedUser) navigate(withRoom("/people"));
     });
     loadFeedHistory();
@@ -888,12 +921,7 @@ export default function Profile() {
     return safeFeedHistory;
   }, [safeFeedHistory, postItems, replyItems, feedTab]);
 
-  const safeScalar = (val) => {
-    if (val === null || val === undefined) return "";
-    if (typeof val === "string" || typeof val === "number") return String(val);
-    if (val instanceof Date && !Number.isNaN(val.getTime())) return val.toISOString().slice(0, 10);
-    return "";
-  };
+  const safeScalar = safeProfileScalar;
 
   const canSeeField = (vis) => {
     if (!vis || vis === "everyone") return true;
@@ -962,19 +990,19 @@ export default function Profile() {
               </div>
               <div className="min-w-0 flex-1">
                 <h1 className="flex flex-wrap items-center gap-2 text-2xl sm:text-3xl font-bold tracking-tight leading-snug text-ink" data-testid="profile-name">
-                  <span>{p.name}</span>
+                  <span>{safeScalar(p.name) || "Employee"}</span>
                   <VerifiedBadge user={p} size={22} />
                 </h1>
                 <div className="mt-0.5 flex flex-wrap items-center gap-2">
                   {(() => {
                     const lvl = inferUserOrgLevel(p, DEFAULT_ORG_LEVELS);
                     const meta = getOrgLevelMeta(lvl, DEFAULT_ORG_LEVELS);
-                    const rawTitle = String(p.job_title || "").trim();
+                    const rawTitle = safeScalar(p.job_title).trim();
                     const isGenericTitle =
                       !rawTitle ||
                       /^(anggota tim|staff member|employee|user|belum ada jabatan)$/i.test(rawTitle);
                     const primaryRole = isGenericTitle ? meta.label : rawTitle;
-                    const roleDivision = [primaryRole, p.department].filter(Boolean).join(" - ");
+                    const roleDivision = [primaryRole, safeScalar(p.department)].filter(Boolean).join(" - ");
                     const showLevelBadge =
                       !isGenericTitle && rawTitle.toLowerCase() !== meta.label.toLowerCase();
                     return (
@@ -1063,21 +1091,24 @@ export default function Profile() {
               </button>
             </section>
           )}
-          <section className="card min-w-0 overflow-hidden p-4 sm:p-5"><h3 className="mb-3 text-sm font-bold">{tr("profile_about_title", "Tentang")}</h3><p className="text-sm text-sub break-words">{p.bio || tr("profile_no_bio", "Belum ada biodata.")}</p>
-            {Array.isArray(p.skills) && p.skills.length > 0 && <div className="mt-4 flex flex-wrap gap-1.5">{p.skills.map((s) => <span key={s} className="rounded-full bg-soft-purple px-2.5 py-1 text-xs font-medium">{s}</span>)}</div>}</section>
+          <section className="card min-w-0 overflow-hidden p-4 sm:p-5"><h3 className="mb-3 text-sm font-bold">{tr("profile_about_title", "Tentang")}</h3><p className="text-sm text-sub break-words">{safeScalar(p.bio) || tr("profile_no_bio", "Belum ada biodata.")}</p>
+            {(() => {
+              const skillsList = normalizeSkillsList(p.skills);
+              return skillsList.length > 0 ? <div className="mt-4 flex flex-wrap gap-1.5">{skillsList.map((s, idx) => <span key={`${s}_${idx}`} className="rounded-full bg-soft-purple px-2.5 py-1 text-xs font-medium">{s}</span>)}</div> : null;
+            })()}</section>
 
           <section className="card min-w-0 overflow-hidden space-y-3 p-4 sm:p-5" data-testid="profile-contact-info">
             {info.map(([I, l, v]) => <div key={l} className="flex items-center gap-2.5 sm:gap-3 text-sm min-w-0"><I size={15} className="text-sub shrink-0" /><span className="w-24 sm:w-28 shrink-0 text-sub">{l}</span><span className="min-w-0 flex-1 truncate font-medium">{v}</span></div>)}
-            {mgr && <button onClick={() => navigate(withRoom(`/people/${mgr.user_id}`))} className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl bg-surface2 p-2 text-left text-sm"><Avatar user={mgr} size={28} showStatus={false} /><span className="min-w-0"><span className="block text-[11px] text-sub">{tr("profile_reports_to", "Melapor ke")}</span><span className="block truncate font-semibold">{mgr.name}</span></span></button>}
-            {(ws?.profile_fields || [])
-              .filter((cf) => canSeeField(cf.visibility) && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== undefined && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== "")
+            {mgr && <button onClick={() => navigate(withRoom(`/people/${mgr.user_id}`))} className="flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl bg-surface2 p-2 text-left text-sm"><Avatar user={mgr} size={28} showStatus={false} /><span className="min-w-0"><span className="block text-[11px] text-sub">{tr("profile_reports_to", "Melapor ke")}</span><span className="block truncate font-semibold">{safeScalar(mgr.name) || "Manajer"}</span></span></button>}
+            {(Array.isArray(ws?.profile_fields) ? ws.profile_fields : [])
+              .filter((cf) => cf && cf.key && canSeeField(cf.visibility) && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== undefined && (p.custom?.[cf.key] ?? p.custom_fields?.[cf.key]) !== "")
               .map((cf) => {
                 const rawVal = p.custom?.[cf.key] ?? p.custom_fields?.[cf.key];
-                const displayVal = typeof rawVal === "boolean" ? (rawVal ? "Ya" : "Tidak") : Array.isArray(rawVal) ? rawVal.join(", ") : String(rawVal);
+                const displayVal = typeof rawVal === "boolean" ? (rawVal ? "Ya" : "Tidak") : Array.isArray(rawVal) ? rawVal.map((x) => safeScalar(x)).filter(Boolean).join(", ") : safeScalar(rawVal);
                 return (
                   <div key={cf.key} className="flex items-center gap-2.5 sm:gap-3 text-sm min-w-0">
                     <Link2 size={15} className="text-sub shrink-0" />
-                    <span className="w-24 sm:w-28 shrink-0 text-sub">{cf.name}</span>
+                    <span className="w-24 sm:w-28 shrink-0 text-sub">{safeScalar(cf.name) || cf.key}</span>
                     <span className="min-w-0 flex-1 truncate font-medium">{displayVal}</span>
                   </div>
                 );
@@ -1252,7 +1283,7 @@ export default function Profile() {
               className="mt-3.5 w-full inline-flex items-center justify-center gap-2 rounded-xl bg-ink dark:bg-white text-white dark:text-slate-900 hover:opacity-95 px-3.5 py-2.5 text-xs font-bold shadow-xs transition-all cursor-pointer"
             >
               <CalendarPlus size={15} className="text-brand dark:text-rose-600 shrink-0" />
-              <span className="truncate">Set Meeting dengan {p.name}</span>
+              <span className="truncate">Set Meeting dengan {safeScalar(p.name) || "Rekan"}</span>
             </button>
             <p className="mt-1.5 text-center text-[10.5px] text-sub flex items-center justify-center gap-1">
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 inline-block" />
@@ -1298,29 +1329,35 @@ export default function Profile() {
             </div>
           ) : filteredFeed.length > 0 ? (
             <div className="space-y-2.5">
-              {filteredFeed.map((item) => {
+              {filteredFeed.map((item, idx) => {
                 const isReply = Boolean(item.parent_id);
                 const targetPostId = item.parent_id || item.id;
                 const attachmentCount = Array.isArray(item.attachments) ? item.attachments.length : 0;
-                const reactionTotal = Object.values(item.reactions || {}).reduce(
-                  (sum, list) => sum + (Array.isArray(list) ? list.length : 0),
+                const reactionsObj = item.reactions && typeof item.reactions === "object" && !Array.isArray(item.reactions) ? item.reactions : {};
+                const reactionTotal = Object.values(reactionsObj).reduce(
+                  (sum, list) => sum + (Array.isArray(list) ? list.length : typeof list === "number" ? list : 0),
                   0
                 );
-                const totalLikes = (item.like_count || 0) + reactionTotal;
+                const totalLikes = (Number(item.like_count) || 0) + reactionTotal;
+                const topicLabel = safeScalar(item.topic);
+                const itemText = safeScalar(item.text);
+                const pollQuestion = safeScalar(item.poll?.question);
+                const parentAuthorName = safeScalar(item.parent_post?.author_name) || "Rekan Kerja";
+                const parentText = safeScalar(item.parent_post?.text);
 
                 return (
                   <div
-                    key={item.id}
+                    key={item.id || `feed_${idx}`}
                     role="button"
                     tabIndex={0}
-                    onClick={() => navigate(withRoom(`/beranda/${targetPostId}`))}
+                    onClick={() => targetPostId && navigate(withRoom(`/beranda/${targetPostId}`))}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
+                      if ((e.key === "Enter" || e.key === " ") && targetPostId) {
                         e.preventDefault();
                         navigate(withRoom(`/beranda/${targetPostId}`));
                       }
                     }}
-                    data-testid={`profile-feed-item-${item.id}`}
+                    data-testid={`profile-feed-item-${item.id || idx}`}
                     className="group block w-full cursor-pointer rounded-2xl border border-slate-200/80 dark:border-slate-800/90 bg-surface2/40 hover:bg-surface2/80 p-3.5 text-left transition-all"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1335,10 +1372,10 @@ export default function Profile() {
                           {isReply ? <CornerDownRight size={11} /> : <Newspaper size={11} />}
                           {isReply ? tr("profile_feed_tab_replies", "Balasan") : tr("profile_feed_tab_posts", "Postingan")}
                         </span>
-                        {item.topic && (
+                        {topicLabel && (
                           <span className="inline-flex items-center gap-0.5 rounded-full bg-surface px-2 py-0.5 text-[10.5px] font-semibold text-sub border border-slate-200/70 dark:border-slate-700/70">
                             <Hash size={10} />
-                            {item.topic}
+                            {topicLabel}
                           </span>
                         )}
                       </div>
@@ -1358,26 +1395,26 @@ export default function Profile() {
                               onClick={(e) => e.stopPropagation()}
                               className="text-ink font-semibold hover:underline"
                             >
-                              {item.parent_post.author_name}
+                              {parentAuthorName}
                             </Link>
                           ) : (
-                            <strong className="text-ink font-semibold">{item.parent_post.author_name}</strong>
+                            <strong className="text-ink font-semibold">{parentAuthorName}</strong>
                           )}
-                          {item.parent_post.text ? `: "${item.parent_post.text}"` : ""}
+                          {parentText ? `: "${parentText}"` : ""}
                         </span>
                       </div>
                     )}
 
-                    {item.text && (
+                    {itemText && (
                       <p className="mt-2 text-sm text-ink whitespace-pre-wrap break-words line-clamp-4 leading-relaxed">
-                        <MentionText text={item.text} mentionIds={item.mention_ids} />
+                        <MentionText text={itemText} mentionIds={Array.isArray(item.mention_ids) ? item.mention_ids : undefined} />
                       </p>
                     )}
 
-                    {item.poll?.question && (
+                    {pollQuestion && (
                       <div className="mt-2 inline-flex items-center gap-1.5 rounded-xl bg-soft-purple px-2.5 py-1 text-xs font-medium text-ink">
                         <BarChart3 size={13} className="text-purple-600 dark:text-purple-300 shrink-0" />
-                        <span className="truncate max-w-xs">{tr("profile_feed_poll_prefix", "Polling:")} {item.poll.question}</span>
+                        <span className="truncate max-w-xs">{tr("profile_feed_poll_prefix", "Polling:")} {pollQuestion}</span>
                       </div>
                     )}
 
@@ -1478,8 +1515,8 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
   }, []);
 
   const defaultTitle = useMemo(() => {
-    const myFirst = me?.name?.split(" ")[0] || "Tim";
-    const targetFirst = profileUser?.name?.split(" ")[0] || "Rekan";
+    const myFirst = safeProfileScalar(me?.name).split(" ")[0] || "Tim";
+    const targetFirst = safeProfileScalar(profileUser?.name).split(" ")[0] || "Rekan";
     return me?.user_id === profileUser?.user_id
       ? `Focus / Jadwal Meeting — ${targetFirst}`
       : `Sync Meeting: ${myFirst} & ${targetFirst}`;
@@ -1691,7 +1728,7 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-bold">
             <CalendarPlus size={18} className="text-brand" />
-            <span>Set Meeting dengan {profileUser?.name}</span>
+            <span>Set Meeting dengan {safeProfileScalar(profileUser?.name) || "Rekan"}</span>
           </DialogTitle>
         </DialogHeader>
 
@@ -1701,9 +1738,9 @@ function SetProfileMeetingDialog({ open, onOpenChange, profileUser, me, onCreate
             <div className="flex items-center gap-2.5 min-w-0">
               <Avatar user={profileUser} size={34} showStatus={false} />
               <div className="min-w-0">
-                <p className="text-xs font-bold text-ink truncate">{profileUser?.name}</p>
+                <p className="text-xs font-bold text-ink truncate">{safeProfileScalar(profileUser?.name) || "Rekan"}</p>
                 <p className="text-[11px] text-sub truncate">
-                  {profileUser?.email || profileUser?.job_title || "Peserta Meeting"}
+                  {safeProfileScalar(profileUser?.email) || safeProfileScalar(profileUser?.job_title) || "Peserta Meeting"}
                 </p>
               </div>
             </div>

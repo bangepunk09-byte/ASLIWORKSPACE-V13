@@ -9822,13 +9822,13 @@ async function startServer() {
     if (!reqUser) return res.status(401).json({ detail: "Silakan login terlebih dahulu." });
     const targetId = req.params.id;
     const reqUid = reqUser.user_id;
-    const allPosts = Array.isArray(db.posts) ? db.posts : [];
+    const allPosts = (Array.isArray(db.posts) ? db.posts : []).filter((p: any) => p && typeof p === "object");
     const postById = new Map(allPosts.map((item: any) => [item.id, item]));
     const userById = new Map(getAllKnownUsersForLookup(db).map((u: any) => [u.user_id, u]));
 
     const userHistory = allPosts
-      .filter((p: any) => p.author_id === targetId)
-      .sort((a: any, b: any) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+      .filter((p: any) => p && p.author_id === targetId)
+      .sort((a: any, b: any) => (new Date(b.created_at).getTime() || 0) - (new Date(a.created_at).getTime() || 0))
       .slice(0, 100)
       .map((p: any) => {
         const hydrated = hydratePostForUser(p, reqUid, !p.parent_id);
@@ -29994,18 +29994,22 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     app.use(express.static(path.join(__dirname, 'dist'), {
-      maxAge: '1y',
-      immutable: true,
+      maxAge: 0,
       setHeaders: (res, filePath) => {
         const base = path.basename(filePath);
+        const isHashedAsset = filePath.includes(`${path.sep}assets${path.sep}`) && !filePath.endsWith('.html');
         if (filePath.endsWith('.webmanifest')) {
           res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        } else if (base === 'sw.js' || base === 'registerSW.js') {
+        } else if (base === 'sw.js' || base === 'registerSW.js' || base === 'sw-notifications.js') {
           res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-        } else if (base === 'index.html') {
+        } else if (base === 'index.html' || filePath.endsWith('.html')) {
           res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        } else if (isHashedAsset) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=3600, must-revalidate');
         }
       }
     }));

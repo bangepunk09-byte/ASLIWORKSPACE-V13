@@ -678,9 +678,11 @@ export default function Schedule() {
             const gcalRes = await listEvents({ uid });
             if (gcalRes?.items && Array.isArray(gcalRes.items)) {
               const normalized = normalizeGCalItems(gcalRes.items, usersRef.current, uid);
-              const syncWindowStartDate = gcalRes.timeMin
-                ? format(new Date(gcalRes.timeMin), "yyyy-MM-dd")
-                : format(addDays(new Date(), -60), "yyyy-MM-dd");
+              const parsedTimeMin = gcalRes.timeMin ? new Date(gcalRes.timeMin) : null;
+              const syncWindowStartDate =
+                parsedTimeMin && !Number.isNaN(parsedTimeMin.getTime())
+                  ? format(parsedTimeMin, "yyyy-MM-dd")
+                  : format(addDays(new Date(), -60), "yyyy-MM-dd");
               const completeWindow = Boolean(gcalRes.completeWindow);
               const email = getConnectedCalendarEmail(uid);
 
@@ -902,9 +904,11 @@ export default function Schedule() {
       const gcalRes = await listEvents({ uid });
       const items = Array.isArray(gcalRes?.items) ? gcalRes.items : [];
       const normalized = normalizeGCalItems(items, usersRef.current, uid);
-      const syncWindowStartDate = gcalRes?.timeMin
-        ? format(new Date(gcalRes.timeMin), "yyyy-MM-dd")
-        : format(addDays(new Date(), -60), "yyyy-MM-dd");
+      const parsedTimeMin = gcalRes?.timeMin ? new Date(gcalRes.timeMin) : null;
+      const syncWindowStartDate =
+        parsedTimeMin && !Number.isNaN(parsedTimeMin.getTime())
+          ? format(parsedTimeMin, "yyyy-MM-dd")
+          : format(addDays(new Date(), -60), "yyyy-MM-dd");
       const completeWindow = Boolean(gcalRes?.completeWindow);
 
       setMeetings((prev) => {
@@ -1411,7 +1415,7 @@ export default function Schedule() {
             <p className="text-[11px] sm:text-xs text-sub truncate">
               {needsAuth
                 ? t("schedule_gcal_desc_disconnected", "Klik Hubungkan Google Calendar untuk langsung sinkron jadwal meeting dari akun Google Anda.")
-                : `Jadwal dari Google Calendar${connectedEmail ? ` (${connectedEmail})` : ""} otomatis masuk ke halaman Jadwal${lastSyncedAt ? ` · Diperbarui ${format(lastSyncedAt, "HH:mm")}` : ""}.`}
+                : `Jadwal dari Google Calendar${connectedEmail ? ` (${connectedEmail})` : ""} otomatis masuk ke halaman Jadwal${lastSyncedAt && !Number.isNaN(new Date(lastSyncedAt).getTime()) ? ` · Diperbarui ${format(new Date(lastSyncedAt), "HH:mm")}` : ""}.`}
             </p>
           </div>
         </div>

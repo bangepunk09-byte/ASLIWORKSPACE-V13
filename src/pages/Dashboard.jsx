@@ -52,6 +52,7 @@ import { sanitizeMeetUrl } from "../lib/meetUrl";
 import { dedupeMeetingsList } from "../lib/meetingDedupe";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../components/ui/sheet";
 import {
+  BOOKING_DASHBOARD_WIDGET_META,
   DEFAULT_SALES_DASHBOARD_LAYOUT,
   SALES_DASHBOARD_WIDGET_META,
   SALES_WIDGET_KEYS,
@@ -69,6 +70,10 @@ const DriveShortcutDialog = lazyWithRetry(() => import("./Directory").then((m) =
 const DriveAccessDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.DriveAccessDialog })), "drive_access");
 const GoogleDriveBrowserDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.GoogleDriveBrowserDialog })), "drive_browser");
 
+const VALID_DASH_COLUMNS = ["meetings", "tasks", "messages"];
+const VALID_DASH_DENSITIES = new Set(["spacious", "normal", "compact"]);
+const VALID_DASH_GRIDS = new Set(["3col", "2col", "focus"]);
+
 const DEFAULT_WIDGET_CONFIG = {
   columns: ["meetings", "tasks", "messages"],
   visible: {
@@ -85,6 +90,35 @@ const DEFAULT_WIDGET_CONFIG = {
   density: "spacious", // 'spacious' | 'normal' | 'compact'
   _igDefaultHiddenV1: true
 };
+
+function normalizeDashboardLayout(parsed) {
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    return DEFAULT_WIDGET_CONFIG;
+  }
+  const rawCols = Array.isArray(parsed.columns) ? parsed.columns : DEFAULT_WIDGET_CONFIG.columns;
+  const cleanCols = [];
+  for (const col of rawCols) {
+    if (VALID_DASH_COLUMNS.includes(col) && !cleanCols.includes(col)) {
+      cleanCols.push(col);
+    }
+  }
+  for (const col of VALID_DASH_COLUMNS) {
+    if (!cleanCols.includes(col)) cleanCols.push(col);
+  }
+  const rawVisible = parsed.visible && typeof parsed.visible === "object" && !Array.isArray(parsed.visible) ? parsed.visible : {};
+  const mergedVisible = { ...DEFAULT_WIDGET_CONFIG.visible, ...rawVisible };
+  if (!parsed._igDefaultHiddenV1) {
+    mergedVisible.instagram_tracker = false;
+  }
+  return {
+    ...DEFAULT_WIDGET_CONFIG,
+    columns: cleanCols,
+    visible: mergedVisible,
+    gridStyle: VALID_DASH_GRIDS.has(parsed.gridStyle) ? parsed.gridStyle : DEFAULT_WIDGET_CONFIG.gridStyle,
+    density: VALID_DASH_DENSITIES.has(parsed.density) ? parsed.density : DEFAULT_WIDGET_CONFIG.density,
+    _igDefaultHiddenV1: true,
+  };
+}
 
 const getWidgetLabels = (tr) => ({
   meetings: {
@@ -116,7 +150,17 @@ import {
 import { DriveIcon } from "../components/DriveIcon";
 
 export default function Dashboard() {
-  const { me, ws, prefs, users, t: tr, subscribe, tasks: ctxTasks, canAccessSales } = useApp();
+  const {
+    me,
+    ws,
+    prefs,
+    users,
+    t: tr,
+    subscribe,
+    tasks: ctxTasks,
+    canAccessSales,
+    accessibleSalesPipelines = [],
+  } = useApp();
   const seasonalTheme = useSeasonalTheme(me?.join_date);
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_dashboard_wide_layout");
   const hasSalesAccess = Boolean(ws?.sales_enabled !== false && (canAccessSales || canAccessSalesPipeline(me)));
@@ -215,6 +259,52 @@ export default function Dashboard() {
       clearTimeout(mountTimer);
     };
   }, [hasSalesAccess]);
+  const salesPipelinePrefKey = roomStorageKey(`circle_dashboard_sales_pipeline_v1_${me?.user_id || "default"}`);
+  const [selectedSalesPipelineId, setSelectedSalesPipelineId] = useState(() => {
+    try {
+      const saved = localStorage.getItem(salesPipelinePrefKey);
+      if (saved) return saved;
+    } catch {}
+    return (Array.isArray(accessibleSalesPipelines) && accessibleSalesPipelines[0]?.id) || "default";
+  });
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(salesPipelinePrefKey);
+      if (saved) setSelectedSalesPipelineId(saved);
+    } catch {}
+  }, [salesPipelinePrefKey]);
+
+  const activeSalesPipelineMeta = useMemo(() => {
+    const list = Array.isArray(accessibleSalesPipelines) ? accessibleSalesPipelines : [];
+    return (
+      list.find((p) => p && p.id === selectedSalesPipelineId) ||
+      list[0] || { id: "default", pipeline_mode: "b2b" }
+    );
+  }, [accessibleSalesPipelines, selectedSalesPipelineId]);
+
+  const activeSalesPipelineId = activeSalesPipelineMeta?.id || "default";
+  const isB2cSalesMode = activeSalesPipelineMeta?.pipeline_mode === "b2c";
+
+  const handleSelectSalesPipeline = useCallback(
+    (nextId) => {
+      if (!nextId) return;
+      setSelectedSalesPipelineId(nextId);
+      setNewDealOpen(false);
+      try {
+        localStorage.setItem(salesPipelinePrefKey, nextId);
+      } catch {}
+    },
+    [salesPipelinePrefKey]
+  );
+
+  const activeSalesPipelineUrl = useMemo(() => {
+    if (activeSalesPipelineId && activeSalesPipelineId !== "default") {
+      return `/sales?pipeline=${encodeURIComponent(activeSalesPipelineId)}`;
+    }
+    return "/sales";
+  }, [activeSalesPipelineId]);
+
   const salesLayoutStorageKey = roomStorageKey(`circle_sales_dashboard_layout_v1_${me?.user_id || "default"}`);
 
   const [salesWidgetLayout, setSalesWidgetLayout] = useState(() => {
@@ -318,27 +408,13 @@ export default function Dashboard() {
       const saved = localStorage.getItem(storageKey);
       if (saved) {
         const parsed = JSON.parse(saved);
-        const mergedVisible = { ...DEFAULT_WIDGET_CONFIG.visible, ...(parsed.visible || {}) };
-        // One-time migration: hide Instagram Tracker by default unless user explicitly enables it after this update
-        if (!parsed._igDefaultHiddenV1) {
-          mergedVisible.instagram_tracker = false;
-          const migrated = {
-            ...DEFAULT_WIDGET_CONFIG,
-            ...parsed,
-            visible: mergedVisible,
-            _igDefaultHiddenV1: true,
-          };
-          scheduleJsonStorageWrite(storageKey, migrated);
-          return migrated;
+        const normalized = normalizeDashboardLayout(parsed);
+        if (!parsed?._igDefaultHiddenV1) {
+          scheduleJsonStorageWrite(storageKey, normalized);
         }
-        return {
-          ...DEFAULT_WIDGET_CONFIG,
-          ...parsed,
-          visible: mergedVisible,
-          _igDefaultHiddenV1: true,
-        };
+        return normalized;
       }
-    } catch (e) {
+    } catch {
       // ignore
     }
     return DEFAULT_WIDGET_CONFIG;
@@ -588,8 +664,8 @@ export default function Dashboard() {
   // Strictly filter shortcuts on Dashboard so ONLY shortcuts the current user has access to are shown
   const accessibleDashboardShortcuts = useMemo(
     () =>
-      driveShortcuts
-        .filter((s) => s.show_on_dashboard !== false && hasShortcutAccess(s, me))
+      (Array.isArray(driveShortcuts) ? driveShortcuts : [])
+        .filter((s) => s && s.show_on_dashboard !== false && hasShortcutAccess(s, me))
         .sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)),
     [driveShortcuts, me]
   );
@@ -966,7 +1042,7 @@ export default function Dashboard() {
                 <div className="mt-3.5 flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400 pt-2.5 border-t border-slate-200/50 dark:border-slate-800/60">
                   <span className="flex items-center gap-1.5">
                     <Clock size={12} />
-                    <span>Deadline: {t.deadline ? t.deadline.slice(0, 10) : tr("dash_tasks_no_deadline", "Tanpa deadline")}</span>
+                    <span>Deadline: {t.deadline ? String(t.deadline).slice(0, 10) : tr("dash_tasks_no_deadline", "Tanpa deadline")}</span>
                   </span>
                   <span>
                     {checkpointDone}/{checkpointTotal} Checklist
@@ -1011,9 +1087,12 @@ export default function Dashboard() {
               {format(new Date(), "EEEE, d MMMM yyyy", { locale: localeId })}
             </p>
             <h1 className="mt-0.5 text-2xl sm:text-4xl font-extrabold tracking-tight text-ink leading-[1.3] pb-0.5 break-words" data-testid="dashboard-greeting">
-              {seasonalTheme?.id === "work_anniversary"
-                ? `Happy Work Anniversary${me?.name?.split(" ")[0] ? `, ${me.name.split(" ")[0]}` : ""}`
-                : `${greet}${me?.name?.split(" ")[0] ? `, ${me.name.split(" ")[0]}` : ""}`}{" "}
+              {(() => {
+                const firstName = typeof me?.name === "string" ? me.name.split(" ")[0] : "";
+                return seasonalTheme?.id === "work_anniversary"
+                  ? `Happy Work Anniversary${firstName ? `, ${firstName}` : ""}`
+                  : `${greet}${firstName ? `, ${firstName}` : ""}`;
+              })()}{" "}
               <span aria-hidden="true" title={seasonalTheme?.name || undefined}>
                 {seasonalTheme?.emoji || "👋"}
               </span>
@@ -1073,16 +1152,23 @@ export default function Dashboard() {
                   data-testid="dashboard-new-deal-btn"
                   className="col-span-2 sm:col-span-1 h-10 w-full lg:w-auto justify-center"
                 >
-                  <Plus size={16} /> {tr("sales_btn_add_deal", "Tambah Deal")}
+                  <Plus size={16} />{" "}
+                  {isB2cSalesMode
+                    ? tr("booking_btn_add", "Tambah Booking")
+                    : tr("sales_btn_add_deal", "Tambah Deal")}
                 </AccentButton>
 
                 <GhostButton
-                  onClick={() => navigate("/sales")}
+                  onClick={() => navigate(activeSalesPipelineUrl)}
                   data-testid="dashboard-open-sales-btn"
                   className="h-10 w-full min-w-0 lg:w-auto justify-center text-xs sm:text-sm px-2.5 sm:px-4"
                 >
                   <TrendingUp size={15} className="text-brand shrink-0" />
-                  <span className="truncate">{tr("sales_btn_open_pipeline", "Buka Pipeline")}</span>
+                  <span className="truncate">
+                    {isB2cSalesMode
+                      ? tr("booking_btn_open", "Buka Booking")
+                      : tr("sales_btn_open_pipeline", "Buka Pipeline")}
+                  </span>
                 </GhostButton>
 
                 <GhostButton
@@ -1139,6 +1225,8 @@ export default function Dashboard() {
               createOpen={newDealOpen}
               onCreateOpenChange={setNewDealOpen}
               onResetLayout={resetSalesLayout}
+              activePipelineId={activeSalesPipelineId}
+              onSelectPipeline={handleSelectSalesPipeline}
             />
           </div>
         )}
@@ -1458,13 +1546,15 @@ export default function Dashboard() {
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="block text-xs font-bold uppercase tracking-wider text-sub">
-                    Widget Overview Sales Pipeline
+                    {isB2cSalesMode ? "Widget Overview Booking F&B" : "Widget Overview Sales Pipeline"}
                   </label>
                   <span className="text-[11px] text-sub">Urutkan & pilih tampil</span>
                 </div>
                 <div className="space-y-2.5">
                   {(salesWidgetLayout.order || SALES_WIDGET_KEYS).map((wKey, index, arr) => {
-                    const meta = SALES_DASHBOARD_WIDGET_META[wKey];
+                    const meta = isB2cSalesMode
+                      ? BOOKING_DASHBOARD_WIDGET_META[wKey] || SALES_DASHBOARD_WIDGET_META[wKey]
+                      : SALES_DASHBOARD_WIDGET_META[wKey];
                     if (!meta) return null;
                     const Icon = meta.icon;
                     const isVisible = salesWidgetLayout.visible?.[wKey] !== false;
@@ -1629,8 +1719,9 @@ export default function Dashboard() {
             </div>
 
             <div className="space-y-2.5">
-              {widgetLayout.columns.map((colKey, index) => {
+              {(Array.isArray(widgetLayout.columns) ? widgetLayout.columns : DEFAULT_WIDGET_CONFIG.columns).map((colKey, index) => {
                 const meta = getWidgetLabels(tr)[colKey];
+                if (!meta) return null;
                 const Icon = meta.icon;
                 const isVisible = widgetLayout.visible[colKey] !== false;
                 const isFirst = index === 0;

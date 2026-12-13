@@ -97,3 +97,37 @@ export function getLocalizedSalesWidgetMeta(t) {
     },
   };
 }
+
+export const BOOKING_DASHBOARD_WIDGET_META = {
+  kpi: {
+    title: "KPI Booking Aktif, Booked & DP",
+    desc: "Ringkasan nilai booking aktif, slot hold tunggu DP, booked lunas, dan total DP terverifikasi",
+    icon: TrendingUp,
+  },
+  funnel: {
+    title: "Funnel 7 Tahap Booking & Hold Slot",
+    desc: "Distribusi client per tahap booking serta daftar hold slot yang menunggu konfirmasi DP",
+    icon: BarChart3,
+  },
+  followups: {
+    title: "Jadwal Acara Terdekat & Follow-Up",
+    desc: "Prioritas acara 7 hari ke depan dan client booking lengkap dengan tombol cepat WhatsApp",
+    icon: CalendarClock,
+  },
+  legal_invoice: {
+    title: "Invoice DP/Pelunasan & Kapasitas Outlet",
+    desc: "Pantau tagihan invoice DP atau pelunasan serta ringkasan ruangan per outlet F&B",
+    icon: Scale,
+  },
+  pic_performance: {
+    title: "Performa Booking per PIC",
+    desc: "Perbandingan client aktif, potensi booking, hold slot, dan DP terverifikasi tiap PIC",
+    icon: Users,
+  },
+  client_lifecycle: {
+    title: "Booking Terkonfirmasi & Acara Selesai",
+    desc: "Daftar event yang sudah terverifikasi DP, lunas, atau selesai dilaksanakan",
+    icon: RefreshCw,
+  },
+};
+

@@ -245,10 +245,13 @@ export function formatCompactRupiah(amount) {
 
 export function formatDateId(isoDate) {
   if (!isoDate) return "Belum dijadwalkan";
+  const raw = typeof isoDate === "string" || typeof isoDate === "number" ? String(isoDate).trim() : "";
+  if (!raw) return "Belum dijadwalkan";
   try {
-    const [y, m, d] = String(isoDate).split("-").map(Number);
-    if (!y || !m || !d) return isoDate;
+    const [y, m, d] = raw.slice(0, 10).split("-").map(Number);
+    if (!y || !m || !d) return raw;
     const dt = new Date(y, m - 1, d);
+    if (Number.isNaN(dt.getTime())) return raw;
     return dt.toLocaleDateString("id-ID", {
       weekday: "short",
       day: "numeric",
@@ -256,23 +259,26 @@ export function formatDateId(isoDate) {
       year: "numeric",
     });
   } catch {
-    return isoDate;
+    return raw;
   }
 }
 
 export function formatDateLongId(isoDate) {
   if (!isoDate) return "-";
+  const raw = typeof isoDate === "string" || typeof isoDate === "number" ? String(isoDate).trim() : "";
+  if (!raw) return "-";
   try {
-    const [y, m, d] = String(isoDate).split("-").map(Number);
-    if (!y || !m || !d) return isoDate;
+    const [y, m, d] = raw.slice(0, 10).split("-").map(Number);
+    if (!y || !m || !d) return raw;
     const dt = new Date(y, m - 1, d);
+    if (Number.isNaN(dt.getTime())) return raw;
     return dt.toLocaleDateString("id-ID", {
       day: "numeric",
       month: "long",
       year: "numeric",
     });
   } catch {
-    return isoDate;
+    return raw;
   }
 }
 
