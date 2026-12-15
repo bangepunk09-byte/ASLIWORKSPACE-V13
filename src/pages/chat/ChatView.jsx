@@ -1530,8 +1530,29 @@ export default function ChatView({ cid, initialConv = null, onChange, onRead, on
         </header>
 
         {search !== null && (
-          <div className="shrink-0 border-b bg-surface p-2.5 sm:p-3">
-            <input autoFocus value={search} onChange={(e) => setSearch(e.target.value)} placeholder={tr("chat_search_input_ph", "Cari pesan di obrolan ini…")} className="h-10 w-full rounded-xl border bg-surface2 px-3 text-sm outline-none" data-testid="chat-search-input" />
+          <div className="shrink-0 border-b border-border bg-surface p-2.5 sm:p-3">
+            <div className="flex items-center gap-2 rounded-xl border border-border bg-surface2 px-3 transition-colors focus-within:border-brand">
+              <Search size={15} className="shrink-0 text-sub" />
+              <input
+                autoFocus
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); setSearch(null); } }}
+                placeholder={tr("chat_search_input_ph", "Cari pesan di obrolan ini…")}
+                className="h-10 flex-1 min-w-0 bg-transparent text-sm text-ink placeholder:text-sub outline-none"
+                data-testid="chat-search-input"
+              />
+              {Boolean(search) && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label={tr("common_clear_search", "Hapus pencarian")}
+                  className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-sub transition-colors hover:bg-surface hover:text-ink cursor-pointer"
+                >
+                  <X size={13} />
+                </button>
+              )}
+            </div>
             {results.length > 0 && <div className="mt-2 max-h-48 overflow-y-auto">{results.map((m, i) => <button type="button" key={m.id || i} onClick={() => { if (m.id) { jumpToMessage(m.id); setSearch(null); } }} className="block w-full rounded-lg p-2 text-left text-sm hover:bg-surface2 cursor-pointer"><b>{userMap[m.sender_id]?.name}</b> <span className="text-xs text-sub">{fmtDate(m.created_at, "d MMM HH:mm")}</span><p className="truncate">{m.text}</p></button>)}</div>}
           </div>
         )}

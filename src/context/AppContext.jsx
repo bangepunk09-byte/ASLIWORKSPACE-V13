@@ -49,32 +49,6 @@ const loadPersistentMirror = () => {
   }
   return persistentMirrorPromise;
 };
-let firestoreBackupPromise = null;
-const loadFirestoreBackup = () => {
-  if (!firestoreBackupPromise) {
-    firestoreBackupPromise = import("../lib/firestoreBackup");
-  }
-  return firestoreBackupPromise;
-};
-let authModulePromise = null;
-const loadAuthModule = () => {
-  if (!authModulePromise) {
-    authModulePromise = import("../lib/auth");
-  }
-  return authModulePromise;
-};
-const INITIAL_CLOUD_SYNC_STATUS = {
-  firebaseConnected: false,
-  emailVerified: false,
-  userEmail: null,
-  isSharedTeamMember: false,
-  syncing: false,
-  lastSyncedAt: null,
-  lastSyncedSummary: null,
-  lastError: null,
-  lastErrorIsQuota: false,
-  quotaUpgradeUrl: null,
-};
 import {
   DEFAULT_BOARDS,
   INITIAL_UNITS,
@@ -347,7 +321,6 @@ export function AppProvider({ children }) {
   }, []);
   const [themeDraft, setThemeDraft] = useState(null);
   const [topNotif, setTopNotif] = useState(null);
-  const [cloudSyncStatus, setCloudSyncStatus] = useState(INITIAL_CLOUD_SYNC_STATUS);
   const [tasks, setTasks] = useState(() => {
     try {
       const rid = getActiveRoomSlug();
@@ -1219,138 +1192,6 @@ export function AppProvider({ children }) {
     }
   }, [me?.user_id, session?.token, loadAll]);
 
-  // Reactive Cloud Firestore sync status + automatic persistent mirror (deferred after first paint & only when authenticated)
-  useEffect(() => {
-    if (!me?.user_id) {
-      return undefined;
-    }
-    let cancelled = false;
-    let fbSyncTimer = null;
-    let unsubStatus = null;
-    let unsubFb = null;
-
-    const attachFirebaseListeners = () => {
-      loadFirestoreBackup()
-        .then((fb) => {
-          if (cancelled) return;
-          unsubStatus = fb.subscribeCloudSyncStatus(setCloudSyncStatus);
-          unsubFb = fb.subscribeFirebaseAuth((fbUser) => {
-            if (fbUser?.emailVerified && me?.user_id) {
-              if (fbSyncTimer) clearTimeout(fbSyncTimer);
-              fbSyncTimer = setTimeout(async () => {
-                const mirrorMod = await loadPersistentMirror().catch(() => null);
-                if (!mirrorMod) return;
-                const restored = await mirrorMod.attemptAutoHydrateServer(api).catch(() => false);
-                if (restored) {
-                  loadAll().catch(() => {});
-                } else {
-                  mirrorMod.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})).catch(() => {});
-                }
-              }, 8000);
-            }
-          });
-        })
-        .catch(() => {});
-    };
-
-    const bootDeferTimer = setTimeout(() => {
-      if (cancelled) return;
-      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
-        window.requestIdleCallback(attachFirebaseListeners, { timeout: 2500 });
-      } else {
-        attachFirebaseListeners();
-      }
-    }, 2400);
-
-    const intervalId = setInterval(() => {
-      loadPersistentMirror()
-        .then((m) => m.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {})))
-        .catch(() => {});
-    }, 300000);
-
-    const onHide = () => {
-      if (document.visibilityState === "hidden") {
-        loadPersistentMirror().then((m) => m.syncWorkspaceMirror(api, false)).catch(() => {});
-      }
-    };
-    const onPageHide = () => {
-      loadPersistentMirror().then((m) => m.syncWorkspaceMirror(api, false)).catch(() => {});
-    };
-
-    document.addEventListener("visibilitychange", onHide);
-    window.addEventListener("pagehide", onPageHide);
-    return () => {
-      cancelled = true;
-      clearTimeout(bootDeferTimer);
-      if (fbSyncTimer) clearTimeout(fbSyncTimer);
-      unsubStatus?.();
-      unsubFb?.();
-      clearInterval(intervalId);
-      document.removeEventListener("visibilitychange", onHide);
-      window.removeEventListener("pagehide", onPageHide);
-    };
-  }, [me?.user_id, loadAll]);
-
-  const syncCloudNow = useCallback(async () => {
-    const [fb, mirrorMod] = await Promise.all([loadFirestoreBackup(), loadPersistentMirror()]);
-    if (!fb.firebaseAuth.currentUser?.emailVerified) {
-      toast.info("Hubungkan akun Google terlebih dahulu agar Cloud Firestore aktif.");
-      return false;
-    }
-    if (fb.isFirestoreQuotaPaused()) {
-      toast.warning("Kuota tulis harian gratis Firestore sudah tercapai hari ini (reset besok 00:05 UTC). Data Anda tetap aman tersimpan di server & cache lokal.");
-      return false;
-    }
-    const res = await mirrorMod.syncWorkspaceMirror(api, true, () => loadAllRef.current?.().catch(() => {}), true);
-    const latest = fb.getCloudSyncStatus();
-    if (latest.lastError) {
-      toast.error(latest.lastError);
-      return false;
-    }
-    if (res?.pulledNewFromShared) {
-      await loadAllRef.current?.().catch(() => {});
-      toast.success("Data tim terbaru dari Cloud Firestore berhasil digabungkan & disinkronkan!");
-    } else {
-      toast.success("Semua data workspace tersimpan aman di Cloud Firestore!");
-    }
-    return true;
-  }, []);
-
-  const connectCloudGoogle = useCallback(async () => {
-    try {
-      const [{ googleBasicSignIn }, fb, mirrorMod] = await Promise.all([
-        loadAuthModule(),
-        loadFirestoreBackup(),
-        loadPersistentMirror(),
-      ]);
-      const res = await googleBasicSignIn();
-      if (res?.user) {
-        await mirrorMod.attemptAutoHydrateServer(api).catch(() => false);
-        await mirrorMod.syncWorkspaceMirror(api, false, () => loadAllRef.current?.().catch(() => {}), false).catch(() => {});
-        await loadAllRef.current?.().catch(() => {});
-        if (fb.isFirestoreQuotaPaused()) {
-          toast.info(`Akun Google terhubung (${res.user.email}). Sinkronisasi Firestore dijeda hingga reset kuota besok; data aman di server lokal.`);
-        } else {
-          toast.success(`Cloud Firestore aktif (${res.user.email})!`);
-        }
-        return true;
-      }
-      return false;
-    } catch (err) {
-      const code = err?.code || "";
-      if (code === "auth/unauthorized-domain") {
-        toast.error(`Domain "${window.location.hostname}" belum ditambahkan ke Authorized Domains Firebase Auth.`);
-      } else if (code === "auth/popup-blocked") {
-        toast.error("Popup Google diblokir browser. Izinkan pop-up untuk menghubungkan Cloud Firestore.");
-      } else if (code === "auth/popup-closed-by-user") {
-        toast.info("Popup login Google ditutup sebelum selesai.");
-      } else {
-        toast.error(err?.message || "Gagal menghubungkan Google OAuth (pastikan popup tidak diblokir atau email terverifikasi).");
-      }
-      return false;
-    }
-  }, []);
-
   // Sync PWA App Badge count with unread notifications
   useEffect(() => {
     syncAppBadge(unread);
@@ -2115,33 +1956,6 @@ export function AppProvider({ children }) {
             prefetchMarketplaceStateLazy(me?.user_id);
           }
         }
-        if (
-          [
-            "tasks:changed",
-            "tasks:deleted",
-            "notes:changed",
-            "message:new",
-            "message:update",
-            "posts:changed",
-            "users:changed",
-            "workspace:changed",
-            "workspace:updated",
-            "org:changed",
-            "groups:changed",
-            "conversations:changed",
-            "conversation:deleted",
-            "marketplace:changed",
-            "auto_backup:created",
-          ].includes(evt.type)
-        ) {
-          loadPersistentMirror()
-            .then((m) =>
-              m.scheduleRealtimeCloudSync(api, 4000, () => {
-                loadAllRef.current?.().catch(() => {});
-              })
-            )
-            .catch(() => {});
-        }
         emit(evt);
         try {
           if (typeof window !== "undefined") {
@@ -2676,9 +2490,6 @@ export function AppProvider({ children }) {
       logout,
       checkAuth,
       reloadAll: loadAll,
-      cloudSyncStatus,
-      syncCloudNow,
-      connectCloudGoogle,
       gpsStatus,
       gpsActivating,
       activateLiveGpsNow,
@@ -2686,7 +2497,7 @@ export function AppProvider({ children }) {
       dismissedAnnouncementIds,
       dismissPlatformAnnouncement,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, unreadMessages, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, cloudSyncStatus, syncCloudNow, connectCloudGoogle, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, unreadMessages, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

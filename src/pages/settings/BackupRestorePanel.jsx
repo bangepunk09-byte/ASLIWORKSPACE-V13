@@ -3,13 +3,9 @@ import {
   Database,
   Download,
   Upload,
-  Cloud,
-  CloudUpload,
   RefreshCw,
   Trash2,
-  CheckCircle2,
   AlertTriangle,
-  ShieldCheck,
   MessageCircle,
   CheckSquare,
   Users,
@@ -29,19 +25,7 @@ import { toast } from "sonner";
 import { api, errMsg } from "../../lib/api";
 import { getActiveRoomSlug, roomStorageKey, DEFAULT_ROOM_SLUG } from "../../lib/roomContext";
 import { useApp } from "../../context/AppContext";
-import {
-  firebaseAuth,
-  subscribeFirebaseAuth,
-  saveBackupToFirestore,
-  listFirestoreBackups,
-  loadBackupFromFirestore,
-  deleteFirestoreBackup,
-} from "../../lib/firestoreBackup";
-import {
-  inspectLocalMirrorSources,
-  forceHydrateFromLocalSources,
-  resetLocalMirrorAfterRestore,
-} from "../../lib/persistentMirror";
+import { resetLocalMirrorAfterRestore } from "../../lib/persistentMirror";
 import { Card } from "./AdminPanels";
 import {
   Dialog,
@@ -55,9 +39,6 @@ import {
 let BACKUP_CACHE_ROOM = null;
 let BACKUP_SUMMARY_CACHE = null;
 let AUTO_BACKUP_CACHE = null;
-let CLOUD_BACKUPS_CACHE = null;
-let DIAG_SOURCES_CACHE = null;
-let FB_USER_HINT_CACHE = null;
 let lastBackupPrefetchAt = 0;
 
 function ensureBackupCacheRoom() {
@@ -67,20 +48,11 @@ function ensureBackupCacheRoom() {
   lastBackupPrefetchAt = 0;
   BACKUP_SUMMARY_CACHE = null;
   AUTO_BACKUP_CACHE = null;
-  CLOUD_BACKUPS_CACHE = null;
-  DIAG_SOURCES_CACHE = null;
-  FB_USER_HINT_CACHE = null;
   try {
     const s = localStorage.getItem(roomStorageKey("circle_admin_backup_summary", rid));
     if (s) BACKUP_SUMMARY_CACHE = JSON.parse(s);
     const a = localStorage.getItem(roomStorageKey("circle_admin_auto_backup", rid));
     if (a) AUTO_BACKUP_CACHE = JSON.parse(a);
-    const c = localStorage.getItem(roomStorageKey("circle_admin_cloud_backups", rid));
-    if (c) CLOUD_BACKUPS_CACHE = JSON.parse(c);
-    const d = localStorage.getItem(roomStorageKey("circle_admin_diag_sources", rid));
-    if (d) DIAG_SOURCES_CACHE = JSON.parse(d);
-    const f = localStorage.getItem(roomStorageKey("circle_admin_fb_user_hint", rid));
-    if (f) FB_USER_HINT_CACHE = JSON.parse(f);
   } catch {}
   return rid;
 }
@@ -90,45 +62,22 @@ ensureBackupCacheRoom();
 export async function prefetchBackupSummary() {
   const rid = ensureBackupCacheRoom();
   const now = Date.now();
-  if (now - lastBackupPrefetchAt < 8000 && BACKUP_SUMMARY_CACHE && DIAG_SOURCES_CACHE) {
+  if (now - lastBackupPrefetchAt < 8000 && BACKUP_SUMMARY_CACHE) {
     return BACKUP_SUMMARY_CACHE;
   }
   lastBackupPrefetchAt = now;
-  const tasks = [
-    api.get("/admin/backup/summary").then(({ data }) => {
-      if (getActiveRoomSlug() !== rid) return;
-      if (data?.summary) {
-        BACKUP_SUMMARY_CACHE = data.summary;
-        try { localStorage.setItem(roomStorageKey("circle_admin_backup_summary", rid), JSON.stringify(data.summary)); } catch {}
-      }
-      if (data?.auto_backup) {
-        AUTO_BACKUP_CACHE = data.auto_backup;
-        try { localStorage.setItem(roomStorageKey("circle_admin_auto_backup", rid), JSON.stringify(data.auto_backup)); } catch {}
-      }
-    }),
-    inspectLocalMirrorSources().then((localInfo) => {
-      if (getActiveRoomSlug() !== rid) return;
-      if (localInfo) {
-        DIAG_SOURCES_CACHE = localInfo;
-        try { localStorage.setItem(roomStorageKey("circle_admin_diag_sources", rid), JSON.stringify(localInfo)); } catch {}
-      }
-    }),
-  ];
-  if (firebaseAuth.currentUser) {
-    const u = { uid: firebaseAuth.currentUser.uid, email: firebaseAuth.currentUser.email || "" };
-    FB_USER_HINT_CACHE = u;
-    try { localStorage.setItem(roomStorageKey("circle_admin_fb_user_hint", rid), JSON.stringify(u)); } catch {}
-    tasks.push(
-      listFirestoreBackups().then((rows) => {
-        if (getActiveRoomSlug() !== rid) return;
-        if (Array.isArray(rows)) {
-          CLOUD_BACKUPS_CACHE = rows;
-          try { localStorage.setItem(roomStorageKey("circle_admin_cloud_backups", rid), JSON.stringify(rows)); } catch {}
-        }
-      })
-    );
-  }
-  await Promise.allSettled(tasks);
+  try {
+    const { data } = await api.get("/admin/backup/summary");
+    if (getActiveRoomSlug() !== rid) return BACKUP_SUMMARY_CACHE;
+    if (data?.summary) {
+      BACKUP_SUMMARY_CACHE = data.summary;
+      try { localStorage.setItem(roomStorageKey("circle_admin_backup_summary", rid), JSON.stringify(data.summary)); } catch {}
+    }
+    if (data?.auto_backup) {
+      AUTO_BACKUP_CACHE = data.auto_backup;
+      try { localStorage.setItem(roomStorageKey("circle_admin_auto_backup", rid), JSON.stringify(data.auto_backup)); } catch {}
+    }
+  } catch {}
   return BACKUP_SUMMARY_CACHE;
 }
 
@@ -466,7 +415,7 @@ function FolderTreeExplorer({
 }
 
 export default function BackupRestorePanel() {
-  const { checkAuth, reloadAll, reloadWs, reloadUsers, reloadTasks, reloadLabels, subscribe, cloudSyncStatus, syncCloudNow, connectCloudGoogle, t } = useApp();
+  const { checkAuth, reloadAll, reloadWs, reloadUsers, reloadTasks, reloadLabels, subscribe, t } = useApp();
   const [summary, setSummary] = useState(() => BACKUP_SUMMARY_CACHE);
   const [loadingSummary, setLoadingSummary] = useState(() => !BACKUP_SUMMARY_CACHE);
   const [downloading, setDownloading] = useState(false);
@@ -486,68 +435,7 @@ export default function BackupRestorePanel() {
   const [loadingAutoId, setLoadingAutoId] = useState(null);
 
   // File restore confirmation dialog
-  const [pendingRestore, setPendingRestore] = useState(null); // { source: 'file' | 'cloud' | 'auto', label, payload, summary }
-
-  // Cloud Firestore state (hydrate instantly from currentUser or cached hint to prevent banner flicker)
-  const [fbUser, setFbUser] = useState(() => firebaseAuth.currentUser || FB_USER_HINT_CACHE || null);
-  const [cloudLabel, setCloudLabel] = useState("");
-  const [cloudBackups, setCloudBackups] = useState(() => (Array.isArray(CLOUD_BACKUPS_CACHE) ? CLOUD_BACKUPS_CACHE : []));
-  const [loadingCloud, setLoadingCloud] = useState(false);
-  const [savingCloud, setSavingCloud] = useState(false);
-  const [cloudError, setCloudError] = useState("");
-  const [connectingGoogle, setConnectingGoogle] = useState(false);
-
-  // Emergency diagnostic & local/cloud recovery scanner (instant from cache, refreshed silently)
-  const [diagSources, setDiagSources] = useState(() => DIAG_SOURCES_CACHE);
-  const [scanningDiag, setScanningDiag] = useState(false);
-  const [recoveringDiag, setRecoveringDiag] = useState(false);
-
-  const scanRecoverySources = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) setScanningDiag(true);
-    const activeSlug = ensureBackupCacheRoom();
-    try {
-      const localInfo = await inspectLocalMirrorSources();
-      if (localInfo && getActiveRoomSlug() === activeSlug) {
-        DIAG_SOURCES_CACHE = localInfo;
-        try { localStorage.setItem(roomStorageKey("circle_admin_diag_sources", activeSlug), JSON.stringify(localInfo)); } catch {}
-        setDiagSources(localInfo);
-      }
-    } catch {
-      if (!silent) toast.error("Gagal memindai cache lokal browser.");
-    } finally {
-      setScanningDiag(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    scanRecoverySources({ silent: Boolean(DIAG_SOURCES_CACHE) });
-  }, [scanRecoverySources]);
-
-  const handleForceRecoverFromAllSources = async () => {
-    setRecoveringDiag(true);
-    try {
-      const res = await forceHydrateFromLocalSources(api);
-      await Promise.allSettled([
-        checkAuth?.(),
-        reloadWs?.(),
-        reloadUsers?.(),
-        reloadTasks?.(),
-        reloadLabels?.(),
-        reloadAll?.(),
-      ]);
-      await fetchSummary({ silent: true });
-      await scanRecoverySources();
-      if (res?.restored) {
-        toast.success("Pemulihan & penggabungan data ke server berhasil dijalankan!");
-      } else {
-        toast.info("Pemindaian selesai. Tidak ada data tambahan yang perlu dipulihkan dari browser ini.");
-      }
-    } catch (e) {
-      toast.error(errMsg(e, "Gagal memulihkan data dari sumber lokal & cloud."));
-    } finally {
-      setRecoveringDiag(false);
-    }
-  };
+  const [pendingRestore, setPendingRestore] = useState(null); // { source: 'file' | 'auto', label, payload, summary }
 
   const fetchSummary = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoadingSummary(true);
@@ -576,32 +464,6 @@ export default function BackupRestorePanel() {
     }
   }, []);
 
-  const fetchCloudSnapshots = useCallback(async (user) => {
-    if (!user) {
-      setCloudBackups([]);
-      return;
-    }
-    const activeSlug = ensureBackupCacheRoom();
-    setLoadingCloud(true);
-    setCloudError("");
-    try {
-      const rows = await listFirestoreBackups();
-      if (getActiveRoomSlug() !== activeSlug) return;
-      CLOUD_BACKUPS_CACHE = rows;
-      try { localStorage.setItem(roomStorageKey("circle_admin_cloud_backups", activeSlug), JSON.stringify(rows)); } catch {}
-      setCloudBackups(rows);
-    } catch (e) {
-      const rawMsg = e?.message || "";
-      if (rawMsg.includes("Missing or insufficient permissions") || rawMsg.includes("permission-denied")) {
-        setCloudError("Aturan keamanan Firestore (firestore.rules) belum dipublikasikan ke project Firebase Anda, atau akun belum terverifikasi. Anda tetap dapat menggunakan Auto Backup Harian & Backup File (.json) di atas.");
-      } else {
-        setCloudError("Gagal memuat daftar snapshot Cloud Firestore.");
-      }
-    } finally {
-      setLoadingCloud(false);
-    }
-  }, []);
-
   useEffect(() => {
     fetchSummary({ silent: Boolean(BACKUP_SUMMARY_CACHE) });
   }, [fetchSummary]);
@@ -614,24 +476,6 @@ export default function BackupRestorePanel() {
       }
     });
   }, [subscribe, fetchSummary]);
-
-  useEffect(() => {
-    const unsub = subscribeFirebaseAuth((user) => {
-      const activeSlug = ensureBackupCacheRoom();
-      setFbUser(user || null);
-      if (user) {
-        const hint = { uid: user.uid, email: user.email || "" };
-        FB_USER_HINT_CACHE = hint;
-        try { localStorage.setItem(roomStorageKey("circle_admin_fb_user_hint", activeSlug), JSON.stringify(hint)); } catch {}
-        fetchCloudSnapshots(user);
-      } else {
-        FB_USER_HINT_CACHE = null;
-        try { localStorage.removeItem(roomStorageKey("circle_admin_fb_user_hint", activeSlug)); } catch {}
-        setCloudBackups([]);
-      }
-    });
-    return () => unsub();
-  }, [fetchCloudSnapshots]);
 
   const handleUpdateAutoConfig = async (patch) => {
     setSavingAutoCfg(true);
@@ -803,71 +647,6 @@ export default function BackupRestorePanel() {
     }
   };
 
-  const handleConnectGoogle = async () => {
-    setConnectingGoogle(true);
-    setCloudError("");
-    try {
-      const ok = await connectCloudGoogle?.();
-      if (ok && firebaseAuth.currentUser) {
-        await fetchCloudSnapshots(firebaseAuth.currentUser);
-      }
-    } catch {
-      toast.error("Gagal menghubungkan Google OAuth (pastikan popup tidak diblokir dan email terdaftar sebagai Test User di Google Cloud Console).");
-    } finally {
-      setConnectingGoogle(false);
-    }
-  };
-
-  const handleSaveToCloud = async () => {
-    setSavingCloud(true);
-    setCloudError("");
-    try {
-      const { data } = await api.get("/admin/backup/export");
-      const parts = getWibDateParts(new Date());
-      const defaultLabel = `[${parts.ddMmYyyy}] Backup ${parts.hhmm} WIB`;
-      const finalLabel = cloudLabel.trim() ? `[${parts.ddMmYyyy}] ${cloudLabel.trim()}` : defaultLabel;
-      const saved = await saveBackupToFirestore(data, finalLabel);
-      setCloudLabel("");
-      toast.success(`Snapshot "${saved.label}" berhasil disimpan ke Cloud Firestore!`);
-      await fetchCloudSnapshots(fbUser);
-    } catch (e) {
-      const rawMsg = e?.message || "";
-      if (rawMsg.includes("Missing or insufficient permissions") || rawMsg.includes("permission-denied")) {
-        setCloudError("Gagal menulis ke Firestore karena rules keamanan belum aktif/sesuai di project Firebase. Gunakan Auto Backup Harian atau Unduh Backup (.json) di atas.");
-      }
-      toast.error("Gagal menyimpan backup ke Cloud Firestore.");
-    } finally {
-      setSavingCloud(false);
-    }
-  };
-
-  const handlePrepareCloudRestore = async (record) => {
-    setLoadingCloud(true);
-    try {
-      const payload = await loadBackupFromFirestore(record.id);
-      setPendingRestore({
-        source: "cloud",
-        label: record.label,
-        payload,
-        summary: record.summary || summarizeBackupPayload(payload),
-      });
-    } catch {
-      toast.error("Gagal mengunduh snapshot dari Cloud Firestore.");
-    } finally {
-      setLoadingCloud(false);
-    }
-  };
-
-  const handleDeleteCloudSnapshot = async (record) => {
-    try {
-      await deleteFirestoreBackup(record.id);
-      setCloudBackups((prev) => prev.filter((x) => x.id !== record.id));
-      toast.success(t("backup_cloud_deleted", "Snapshot cloud dihapus."));
-    } catch {
-      toast.error(t("backup_cloud_delete_err", "Gagal menghapus snapshot cloud."));
-    }
-  };
-
   const metrics = summary
     ? [
         { label: t("backup_metric_chat", "Pesan & Ruang Obrolan"), value: `${summary.conversations || 0} ${t("backup_unit_rooms", "ruang")} · ${summary.messages || 0} ${t("backup_unit_messages", "pesan")}`, icon: MessageCircle, tone: "bg-soft-blue text-blue-700 dark:text-blue-300" },
@@ -928,137 +707,6 @@ export default function BackupRestorePanel() {
             })}
           </div>
         )}
-      </Card>
-
-      {/* Sinkronisasi Cloud & Pemulihan Darurat */}
-      <Card title={t("backup_emergency_card_title", "Sinkronisasi Cloud & Pemulihan Darurat")} testid="emergency-recovery-card">
-        <div className="space-y-3.5">
-          {!fbUser ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 p-3.5">
-              <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                <AlertTriangle size={17} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-bold text-ink">{t("backup_live_sync_inactive_title", "Auto Live Sync Cloud Firestore Belum Aktif di Browser Ini")}</p>
-                  <p className="text-[11px] text-sub leading-relaxed">
-                    {t("backup_live_sync_inactive_desc", "Hubungkan akun Google agar semua task, chat, dan board otomatis dicadangkan tiap perubahan ke Cloud Firestore dan aman saat server restart.")}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleConnectGoogle}
-                disabled={connectingGoogle}
-                className="inline-flex h-9 items-center gap-2 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-50 shrink-0 cursor-pointer"
-              >
-                <ShieldCheck size={14} />
-                <span>{connectingGoogle ? t("backup_connecting_google", "Menghubungkan...") : t("backup_connect_google_now", "Hubungkan Google Sekarang")}</span>
-              </button>
-            </div>
-          ) : (
-            <div className={`flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border px-3.5 py-2.5 ${
-              cloudSyncStatus?.lastErrorIsQuota
-                ? "border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30"
-                : "border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30"
-            }`}>
-              <div className="flex items-center gap-2 min-w-0 flex-1">
-                <CheckCircle2 size={16} className={`${cloudSyncStatus?.lastErrorIsQuota ? "text-amber-600 dark:text-amber-400" : "text-emerald-600 dark:text-emerald-400"} shrink-0`} />
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-ink truncate">
-                    {cloudSyncStatus?.lastErrorIsQuota
-                      ? `${t("backup_firestore_paused", "Firestore Dijeda Sementara")} (${fbUser.email}) — ${t("backup_firestore_quota_note", "kuota tulis harian gratis tercapai, reset besok (00:05 UTC).")}`
-                      : `${t("backup_firestore_active", "Auto Live Sync Firestore Aktif")} (${fbUser.email}) — ${t("backup_firestore_active_note", "sinkronisasi real-time tim aktif.")}`}
-                  </p>
-                  {cloudSyncStatus?.lastSyncedAt && (
-                    <p className="text-[11px] text-sub">
-                      {t("backup_last_sync", "Sinkron terakhir:")} {getWibDateParts(cloudSyncStatus.lastSyncedAt).ddMmYyyy} · {getWibDateParts(cloudSyncStatus.lastSyncedAt).hhmm} WIB
-                    </p>
-                  )}
-                  {cloudSyncStatus?.lastError && (
-                    <p className={`text-[11px] font-semibold ${cloudSyncStatus?.lastErrorIsQuota ? "text-amber-800 dark:text-amber-200" : "text-rose-600 dark:text-rose-400"}`}>
-                      {cloudSyncStatus.lastError}
-                      {cloudSyncStatus?.lastErrorIsQuota && cloudSyncStatus?.quotaUpgradeUrl && (
-                        <>
-                          {" "}
-                          <a
-                            href={cloudSyncStatus.quotaUpgradeUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="underline font-bold"
-                          >
-                            {t("backup_view_firestore_db", "Lihat Database Firestore")}
-                          </a>
-                          {" · "}
-                          <a
-                            href="https://firebase.google.com/pricing#cloud-firestore"
-                            target="_blank"
-                            rel="noreferrer"
-                            className="underline font-bold"
-                          >
-                            {t("backup_spark_quota_info", "Info Kuota Spark")}
-                          </a>
-                        </>
-                      )}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={Boolean(cloudSyncStatus?.syncing || cloudSyncStatus?.lastErrorIsQuota)}
-                onClick={async () => {
-                  await syncCloudNow?.();
-                  await fetchSummary({ silent: true });
-                  await fetchCloudSnapshots(fbUser);
-                }}
-                className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-emerald-300/80 dark:border-emerald-800 bg-surface px-3 text-xs font-bold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/60 disabled:opacity-50 shrink-0 cursor-pointer"
-                data-testid="sync-cloud-now-btn"
-              >
-                <RefreshCw size={12} className={cloudSyncStatus?.syncing ? "animate-spin" : ""} />
-                <span>
-                  {cloudSyncStatus?.syncing
-                    ? t("common_saving", "Menyimpan...")
-                    : cloudSyncStatus?.lastErrorIsQuota
-                    ? t("backup_quota_reset_tomorrow", "Kuota Reset Besok")
-                    : t("backup_sync_now_btn", "Sync Cloud Sekarang")}
-                </span>
-              </button>
-            </div>
-          )}
-
-          <div className="rounded-2xl border bg-surface2/50 p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-ink">{t("backup_local_cache_title", "Deteksi Cadangan Lokal (IndexedDB + Cache Browser Ini)")}</p>
-                <p className="text-[11px] text-sub mt-0.5">
-                  {diagSources
-                    ? `${diagSources.counts.tasks} ${t("backup_unit_tasks", "tugas")} · ${diagSources.counts.messages} ${t("backup_unit_messages", "pesan")} · ${diagSources.counts.boards} ${t("backup_unit_boards", "board")} · ${diagSources.counts.users} ${t("backup_unit_accounts", "akun")} · ${diagSources.counts.notes} ${t("backup_unit_notes", "catatan")} · ${diagSources.counts.templates} ${t("backup_unit_templates", "template")}`
-                    : t("backup_scanning_local", "Memindai penyimpanan lokal...")}
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => scanRecoverySources({ silent: false })}
-                  disabled={scanningDiag || recoveringDiag}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 disabled:opacity-50 cursor-pointer"
-                >
-                  <RefreshCw size={13} className={scanningDiag ? "animate-spin" : ""} />
-                  <span>{t("backup_rescan_btn", "Scan Ulang")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleForceRecoverFromAllSources}
-                  disabled={recoveringDiag}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-50 cursor-pointer"
-                  data-testid="force-recover-all-btn"
-                >
-                  <Database size={13} />
-                  <span>{recoveringDiag ? t("backup_recovering_btn", "Memulihkan...") : t("backup_recover_merge_btn", "Pulihkan & Gabungkan ke Server")}</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
       </Card>
 
       {/* Auto Backup Harian (23:59 WIB) & Foldering Hari-Bulan-Tahun */}
@@ -1273,145 +921,6 @@ export default function BackupRestorePanel() {
               />
             </label>
           </div>
-        </div>
-      </Card>
-
-      {/* Cloud Backup (Firebase Firestore) */}
-      <Card title={t("backup_cloud_card_title", "Cloud Backup (Firebase Firestore)")} testid="backup-cloud-card">
-        <div className="space-y-4">
-          <p className="text-xs text-sub">
-            {t("backup_cloud_card_desc", "Simpan snapshot workspace langsung ke database cloud Firestore agar dapat dipulihkan dari perangkat mana saja setelah republish, dikelompokkan rapi per folder Tahun / Bulan / Hari-Bulan-Tahun.")}
-          </p>
-
-          {!fbUser ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-surface2/60 p-4">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
-                  <Cloud size={20} />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-xs font-bold text-ink">{t("backup_cloud_connect_title", "Hubungkan Akun Google untuk Cloud Backup")}</p>
-                  <p className="text-[11px] text-sub">{t("backup_cloud_connect_desc", "Autentikasi Firebase diperlukan agar snapshot Anda tersimpan aman di Firestore.")}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={handleConnectGoogle}
-                disabled={connectingGoogle}
-                className="inline-flex h-9 items-center gap-2 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-50"
-                data-testid="backup-connect-google-btn"
-              >
-                <ShieldCheck size={14} />
-                <span>{connectingGoogle ? t("backup_connecting_google", "Menghubungkan...") : t("backup_connect_google_btn", "Hubungkan Google")}</span>
-              </button>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-emerald-200 dark:border-emerald-900/50 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 py-2.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <CheckCircle2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span className="text-xs font-semibold text-ink truncate">
-                    {t("backup_cloud_connected_as", "Terhubung ke Firestore sebagai")} <strong>{fbUser.email || fbUser.displayName}</strong>
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => fetchCloudSnapshots(fbUser)}
-                  disabled={loadingCloud}
-                  className="text-[11px] font-bold text-brand hover:underline"
-                >
-                  {loadingCloud ? t("common_loading", "Memuat...") : t("backup_reload_list", "Muat Ulang Daftar")}
-                </button>
-              </div>
-
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  value={cloudLabel}
-                  onChange={(e) => setCloudLabel(e.target.value)}
-                  placeholder={t("backup_cloud_label_ph", "Label snapshot (contoh: Sebelum Republish v2)")}
-                  maxLength={100}
-                  className="h-10 flex-1 rounded-xl border bg-surface2 px-3 text-xs text-ink outline-none"
-                  data-testid="cloud-backup-label-input"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveToCloud}
-                  disabled={savingCloud}
-                  className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-xs hover:opacity-95 disabled:opacity-50 shrink-0"
-                  data-testid="cloud-backup-save-btn"
-                >
-                  <CloudUpload size={15} />
-                  <span>{savingCloud ? t("backup_cloud_saving", "Menyimpan ke Cloud...") : t("backup_cloud_save_btn", "Backup ke Cloud")}</span>
-                </button>
-              </div>
-
-              {cloudError && (
-                <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/30 p-3 text-xs text-amber-800 dark:text-amber-300">
-                  <AlertTriangle size={16} className="shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">{cloudError}</p>
-                </div>
-              )}
-
-              {!cloudError && (
-                <FolderTreeExplorer
-                  t={t}
-                  items={cloudBackups}
-                  testIdPrefix="cloud-backup"
-                  emptyText={
-                    loadingCloud
-                      ? t("backup_cloud_loading", "Memuat snapshot cloud...")
-                      : t("backup_cloud_empty", "Belum ada snapshot cloud tersimpan. Klik 'Backup ke Cloud' untuk membuat snapshot pertama.")
-                  }
-                  renderItem={(bk) => {
-                    const parts = getWibDateParts(bk.createdAtIso);
-                    return (
-                      <div key={bk.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 px-3 sm:px-3.5 py-2.5">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <p className="text-xs font-bold text-ink truncate">{bk.label}</p>
-                            {bk.isLiveSync && (
-                              <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
-                                {t("backup_live_cloud_badge", "Live Cloud Sync")}
-                              </span>
-                            )}
-                            {bk.isSharedTeam && (
-                              <span className="shrink-0 rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
-                                {t("backup_shared_team_badge", "Tim Bersama")}
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-[11px] text-sub mt-0.5">
-                            {parts.ddMmYyyy} · {parts.hhmm} WIB · {bk.summary?.messages || 0} {t("backup_unit_messages", "pesan")} · {bk.summary?.tasks || 0} {t("backup_unit_tasks", "tugas")} · {bk.summary?.users || 0} {t("backup_unit_members", "anggota")} · {bk.summary?.posts || 0} {t("backup_unit_posts", "postingan")}
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
-                          <button
-                            type="button"
-                            onClick={() => handlePrepareCloudRestore(bk)}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-brand/10 px-3 text-xs font-bold text-brand hover:bg-brand hover:text-white transition-colors"
-                            data-testid={`cloud-restore-${bk.id}`}
-                          >
-                            <RefreshCw size={12} />
-                            <span>{t("backup_restore_btn", "Pulihkan")}</span>
-                          </button>
-                          {bk.id !== "shared_workspace_live" && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteCloudSnapshot(bk)}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-xl text-sub hover:bg-rose-500/10 hover:text-rose-600 transition-colors"
-                              title={t("backup_delete_snapshot_title", "Hapus snapshot")}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  }}
-                />
-              )}
-            </div>
-          )}
         </div>
       </Card>
 

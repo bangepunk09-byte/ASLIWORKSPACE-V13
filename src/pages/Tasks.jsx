@@ -316,10 +316,26 @@ function IsolatedExpandWidthButton({ containerRef, storageKey }) {
   return <ExpandWidthButton wideLayout={wide} onToggle={handleToggle} />;
 }
 
+function isPrimaryOfficialBoard(b) {
+  if (!b?.id) return false;
+  return (
+    String(b.id).startsWith("brd_div_") ||
+    b.id === "board_sales_pipeline" ||
+    b.system_key === "sales_pipeline"
+  );
+}
+
 function findDepartmentBoard(boardList, department) {
   const deptLower = String(department || "").trim().toLowerCase();
   if (!deptLower || !Array.isArray(boardList)) return null;
   return (
+    boardList.find(
+      (b) =>
+        b?.department &&
+        String(b.department).trim().toLowerCase() === deptLower &&
+        !isBoardCollaborative(b) &&
+        isPrimaryOfficialBoard(b)
+    ) ||
     boardList.find(
       (b) => b?.department && String(b.department).trim().toLowerCase() === deptLower && !isBoardCollaborative(b)
     ) ||
@@ -400,19 +416,15 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   const canEditBoardItem = useCallback((b) => {
     if (!b?.id) return false;
-    const isOfficialDiv =
-      String(b.id).startsWith("brd_div_") ||
-      b.id === "board_sales_pipeline" ||
-      b.system_key === "sales_pipeline";
+    const isOfficialDiv = isPrimaryOfficialBoard(b);
+    const lvl = String(me?.org_level || "").trim().toLowerCase();
+    const isDeptLeader =
+      ["c level", "direktur", "manager", "lead"].includes(lvl) &&
+      String(me?.department || "").trim().toLowerCase() === String(b.department || "").trim().toLowerCase();
     if (isOfficialDiv) {
-      if (isAdmin || isManager) return true;
-      const lvl = String(me?.org_level || "").trim().toLowerCase();
-      return (
-        ["c level", "direktur", "manager", "lead"].includes(lvl) &&
-        String(me?.department || "").trim().toLowerCase() === String(b.department || "").trim().toLowerCase()
-      );
+      return Boolean(isAdmin || isManager || isDeptLeader);
     }
-    return Boolean(isBoardCollaborative(b) || isAdmin || isManager || b.created_by === me?.user_id);
+    return Boolean(isBoardCollaborative(b) || isAdmin || isManager || isDeptLeader || b.created_by === me?.user_id);
   }, [isAdmin, isManager, me?.org_level, me?.department, me?.user_id]);
   const [tasks, setTasks] = useState(() => {
     syncTasksCacheRoom();
@@ -692,10 +704,17 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           t.project_id === projectId &&
           !t.board_id
         );
+        const isSelectedPrimaryOfficial = isPrimaryOfficialBoard(selectedBoard);
+        const taskBoard = t.board_id ? boardById.get(t.board_id) : null;
+        const belongsToSiblingSubBoard = Boolean(
+          taskBoard &&
+          !isBoardCollaborative(taskBoard) &&
+          String(taskBoard.department || "").trim().toLowerCase() === String(selectedBoard?.department || "").trim().toLowerCase()
+        );
         const userDept = String(me?.department || "").trim().toLowerCase();
         const boardDept = String(selectedBoard?.department || "").trim().toLowerCase();
-        const isOwnDivBoard = Boolean(userDept && boardDept && userDept === boardDept);
-        const canSeeCrossBoard = !isAdmin && isOwnDivBoard && me?.user_id && (
+        const isOwnDivBoard = Boolean(isSelectedPrimaryOfficial && userDept && boardDept && userDept === boardDept);
+        const canSeeCrossBoard = !isAdmin && isOwnDivBoard && !belongsToSiblingSubBoard && me?.user_id && (
           isTaskAssignedToMe(t, me.user_id) ||
           t.created_by === me.user_id ||
           (Array.isArray(t.requestor_ids) && t.requestor_ids.includes(me.user_id))
@@ -1230,7 +1249,7 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       const b = boards[i];
       if (!b?.id) continue;
       let total = boardCounts.get(b.id) || 0;
-      if (!isBoardCollaborative(b)) {
+      if (isPrimaryOfficialBoard(b) && !isBoardCollaborative(b)) {
         const bDept = String(b.department || "").trim().toLowerCase();
         if (bDept) total += fallbackDeptCounts.get(bDept) || 0;
       }
@@ -1492,7 +1511,17 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             ? boards.filter((b) => b.project_id === projectId || isBoardCollaborative(b))
             : boards;
           const currentBoard = displayedBoards.find((b) => b.id === boardId) || boards.find((b) => b.id === boardId);
-          const divisionBoards = displayedBoards.filter((b) => !isBoardCollaborative(b));
+          const divisionBoards = displayedBoards
+            .filter((b) => !isBoardCollaborative(b))
+            .sort((a, b) => {
+              const deptA = String(a?.department || a?.name || "").trim().toLowerCase();
+              const deptB = String(b?.department || b?.name || "").trim().toLowerCase();
+              if (deptA !== deptB) return deptA.localeCompare(deptB, "id");
+              const pA = isPrimaryOfficialBoard(a) ? 0 : 1;
+              const pB = isPrimaryOfficialBoard(b) ? 0 : 1;
+              if (pA !== pB) return pA - pB;
+              return String(a?.name || "").localeCompare(String(b?.name || ""), "id");
+            });
           const projectBoards = displayedBoards.filter((b) => isBoardCollaborative(b));
           const fallbackBoardLabel = projectId
             ? t("tasks_project_board", "Board Proyek")
@@ -1504,6 +1533,10 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           const renderBoardOption = (b, isProjectBoard = false) => {
             const selected = boardId === b.id;
             const editable = canEditBoardItem(b);
+            const isSubDivBoard = !isProjectBoard && !isPrimaryOfficialBoard(b) && b.department;
+            const showDeptTag =
+              isSubDivBoard &&
+              !String(b.name || "").toLowerCase().includes(String(b.department || "").toLowerCase());
             return (
               <div
                 key={b.id}
@@ -1522,8 +1555,10 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                   className="flex min-w-0 flex-1 items-center gap-2 py-2 pl-3 pr-1 text-left text-xs sm:text-sm outline-none cursor-pointer"
                   data-testid={`board-option-${b.id}`}
                 >
-                  <span className="truncate">
+                  <span className="min-w-0 flex-1 truncate">
+                    {isSubDivBoard && <span className="mr-1 text-sub/70">↳</span>}
                     {b.name}
+                    {showDeptTag ? ` · ${b.department}` : ""}
                     {isProjectBoard ? ` · ${t("board_project_tag", "Proyek")}` : ""} · {getBoardTaskCount(b)}
                   </span>
                   {selected && <Check className="h-3.5 w-3.5 shrink-0 text-brand ml-auto" />}
@@ -1599,17 +1634,30 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
               <GhostButton
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  if (projectId) {
+                    setEditBoard({
+                      is_collaborative: true,
+                      board_type: "collaborative",
+                      project_id: projectId,
+                      department: "Semua Divisi",
+                    });
+                    return;
+                  }
+                  const activeDept =
+                    currentBoard && !isBoardCollaborative(currentBoard) && currentBoard.department
+                      ? currentBoard.department
+                      : me?.department || "";
                   setEditBoard({
-                    is_collaborative: true,
-                    board_type: "collaborative",
-                    project_id: projectId || "",
-                    department: "Semua Divisi"
-                  })
-                }
+                    is_collaborative: activeDept ? false : true,
+                    board_type: activeDept ? "department" : "collaborative",
+                    project_id: "",
+                    department: activeDept || "Semua Divisi",
+                  });
+                }}
                 className="h-10 w-10 shrink-0 rounded-full p-0 text-brand shadow-xs hover:bg-brand/5"
-                title={t("board_create_btn_title", "Buat Board Kolaborasi / Proyek")}
-                aria-label={t("board_create_btn_title", "Buat Board Kolaborasi / Proyek")}
+                title={t("board_create_btn_title", "Buat Board Baru (Divisi / Kolaborasi)")}
+                aria-label={t("board_create_btn_title", "Buat Board Baru (Divisi / Kolaborasi)")}
                 data-testid="create-board-btn"
               >
                 <Plus size={16} className="shrink-0" />

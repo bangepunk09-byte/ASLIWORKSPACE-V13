@@ -332,8 +332,16 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
           list.find((b) => isBoardCollaborative(b));
         resolvedBoardId = linkedProjectBoard?.id || "";
       } else {
-        const myDivBoard = me?.department
-          ? list.find((b) => b.department && b.department.toLowerCase() === String(me.department).toLowerCase() && !isBoardCollaborative(b))
+        const deptLower = String(me?.department || "").trim().toLowerCase();
+        const myDivBoard = deptLower
+          ? list.find(
+              (b) =>
+                b.department &&
+                b.department.toLowerCase() === deptLower &&
+                !isBoardCollaborative(b) &&
+                (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+            ) ||
+            list.find((b) => b.department && b.department.toLowerCase() === deptLower && !isBoardCollaborative(b))
           : null;
         resolvedBoardId = myDivBoard?.id || list[0]?.id || "";
       }
@@ -601,11 +609,21 @@ export default function TaskCreate({ open, onOpenChange, preset, defaults, onCre
                 )}
                 {boards.filter((b) => !isBoardCollaborative(b)).length > 0 && (
                   <optgroup label={tr("board_group_divisi", "Board Divisi")}>
-                    {boards.filter((b) => !isBoardCollaborative(b)).map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
-                      </option>
-                    ))}
+                    {boards.filter((b) => !isBoardCollaborative(b)).map((b) => {
+                      const isPrimary =
+                        String(b.id || "").startsWith("brd_div_") ||
+                        b.id === "board_sales_pipeline" ||
+                        b.system_key === "sales_pipeline";
+                      const showDept =
+                        !isPrimary &&
+                        b.department &&
+                        !String(b.name || "").toLowerCase().includes(String(b.department || "").toLowerCase());
+                      return (
+                        <option key={b.id} value={b.id}>
+                          {b.name}{showDept ? ` (${b.department})` : ""}
+                        </option>
+                      );
+                    })}
                   </optgroup>
                 )}
                 {boards.filter((b) => isBoardCollaborative(b)).length > 0 && (

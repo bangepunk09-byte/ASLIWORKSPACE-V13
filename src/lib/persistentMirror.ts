@@ -1,10 +1,3 @@
-let firestoreBackupModulePromise: Promise<typeof import('./firestoreBackup')> | null = null;
-function loadFirestoreBackup() {
-  if (!firestoreBackupModulePromise) {
-    firestoreBackupModulePromise = import('./firestoreBackup');
-  }
-  return firestoreBackupModulePromise;
-}
 import {
   deduplicateUsersList,
   getItemId,
@@ -692,12 +685,6 @@ async function fetchPersistenceStatus(api: any, forceRefresh = false): Promise<a
     .get('/workspace/persistence-status')
     .then((res: any) => {
       cachedPersistenceStatus = { data: res?.data, at: Date.now(), slug };
-      const serverPausedUntil = Number(res?.data?.firestore_quota_paused_until || 0);
-      if (serverPausedUntil > Date.now()) {
-        loadFirestoreBackup()
-          .then((fb) => fb.syncServerQuotaPauseUntil(serverPausedUntil))
-          .catch(() => {});
-      }
       return res?.data;
     })
     .finally(() => {
@@ -1257,27 +1244,9 @@ export async function loadMirrorSnapshot(): Promise<PersistentMirrorEnvelope | n
   });
 }
 
-const LAST_UPLOADED_SIG_KEY = 'circle_firestore_last_uploaded_sig_v1';
-
-function readPersistedUploadedSig(): string {
-  try {
-    return localStorage.getItem(roomStorageKey(LAST_UPLOADED_SIG_KEY)) || '';
-  } catch {
-    return '';
-  }
-}
-
-function writePersistedUploadedSig(sig: string): void {
-  try {
-    localStorage.setItem(roomStorageKey(LAST_UPLOADED_SIG_KEY), sig);
-  } catch {}
-}
-
 let inFlightHydrate: Promise<boolean> | null = null;
 let lastSyncedRevision = -1;
 let lastSyncedRoomSlug = '';
-let lastFirestoreUploadedSig = readPersistedUploadedSig();
-let lastFirestoreSyncAt = 0;
 
 let inFlightMirrorSync: Promise<{ pulledNewFromShared?: boolean } | null> | null = null;
 let pendingResyncAfterFlight = false;
@@ -1299,7 +1268,6 @@ export function resetMirrorRuntimeState(): void {
   pendingResyncForce = false;
   lastSyncedRevision = -1;
   lastSyncedRoomSlug = getActiveRoomSlug();
-  lastFirestoreUploadedSig = readPersistedUploadedSig();
   setInitialHydrateCompleted(false);
 }
 
@@ -1315,14 +1283,12 @@ export async function rehydrateIfServerRestarted(api: any): Promise<boolean> {
       const idbData = idbEnv?.snapshot?.data || idbEnv?.snapshot || {};
       const liveHarvest = harvestAllLocalStorageCaches();
       const bootHarvest = getBootHarvest();
-      const fbMod = await loadFirestoreBackup().catch(() => null);
       const hasLocalData =
         (Array.isArray(idbData.tasks) && idbData.tasks.length > 0) ||
         bootHarvest.tasks.length > 0 ||
         liveHarvest.tasks.length > 0 ||
         (Array.isArray(idbData.messages) && idbData.messages.length > 3) ||
-        liveHarvest.messages.length > 3 ||
-        Boolean(fbMod?.firebaseAuth?.currentUser?.emailVerified);
+        liveHarvest.messages.length > 3;
       if (hasLocalData) {
         setInitialHydrateCompleted(false);
         return await attemptAutoHydrateServer(api);
@@ -1434,7 +1400,6 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
       pruneDeletedAccountsFromVault(deletedIdsList, deletedEmailsList);
 
       const idbEnv = await loadMirrorSnapshot();
-      let cloudSync: { id: string; payload: any; updatedAtIso: string } | null = null;
 
       const serverEmails = new Set(
         Array.isArray(status?.user_emails)
@@ -1712,74 +1677,13 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
       const idbRev = Number(
         idbEnv?.revision ?? idbEnv?.snapshot?.revision ?? idbEnv?.snapshot?.data?.revision ?? 0
       );
-      const shouldCheckCloudDuringHydrate =
+
+      const idbValid = Boolean(idbEnv?.snapshot && hasMeaningfulWorkspaceData(idbEnv.snapshot));
+      const needsFullHydrate =
         Boolean(status?.booted_fresh_seed) ||
         idbRev > serverRev ||
         hasMissingSnapshotUser ||
         hasMissingSnapshotData;
-
-      if (shouldCheckCloudDuringHydrate) {
-        try {
-          const fbMod = await loadFirestoreBackup();
-          if (fbMod.firebaseAuth.currentUser?.emailVerified) {
-            cloudSync = await Promise.race([
-              fbMod.loadLiveSyncFromFirestore(),
-              new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
-            ]);
-          }
-        } catch {}
-      }
-
-      const cloudData = cloudSync?.payload?.data || cloudSync?.payload || {};
-      const cloudTasks = (Array.isArray(cloudData.tasks) ? cloudData.tasks : []).filter(
-        (t: any) => !deletedTaskIds.has(getItemId(t, 'task_id')) && !isEntityDel(t, 'task_id')
-      );
-      const cloudBoards = (Array.isArray(cloudData.boards) ? cloudData.boards : []).filter(
-        (b: any) => !isEntityDel(b, 'board_id')
-      );
-      const cloudPosts = (Array.isArray(cloudData.posts) ? cloudData.posts : []).filter(
-        (p: any) => !isEntityDel(p, 'post_id')
-      );
-      const cloudNotes = (Array.isArray(cloudData.circle_notes) ? cloudData.circle_notes : []).filter(
-        (n: any) => !isEntityDel(n, 'note_id')
-      );
-      const cloudMessages = (Array.isArray(cloudData.messages) ? cloudData.messages : []).filter(
-        (m: any) => !isEntityDel(m)
-      );
-      const hasMissingCloudData =
-        cloudTasks.some((t: any) => {
-          const id = getItemId(t, 'task_id');
-          return id && !serverTaskIds.has(id);
-        }) ||
-        cloudBoards.some((b: any) => {
-          const id = getItemId(b, 'board_id');
-          return id && !serverBoardIds.has(id);
-        }) ||
-        cloudPosts.some((p: any) => {
-          const id = getItemId(p, 'post_id');
-          return id && !serverPostIds.has(id);
-        }) ||
-        cloudNotes.some((n: any) => {
-          const id = getItemId(n, 'note_id');
-          return id && !serverNoteIds.has(id);
-        }) ||
-        cloudMessages.some((m: any) => {
-          const id = getItemId(m);
-          return id && !serverMessageIds.has(id);
-        });
-
-      const idbValid = Boolean(idbEnv?.snapshot && hasMeaningfulWorkspaceData(idbEnv.snapshot));
-      const cloudValid = Boolean(cloudSync?.payload && hasMeaningfulWorkspaceData(cloudSync.payload));
-      const cloudRev = Number(
-        cloudSync?.payload?.revision ?? cloudSync?.payload?.data?.revision ?? 0
-      );
-      const bestMirrorRev = Math.max(idbRev, cloudRev);
-      const needsFullHydrate =
-        Boolean(status?.booted_fresh_seed) ||
-        bestMirrorRev > serverRev ||
-        hasMissingSnapshotUser ||
-        hasMissingSnapshotData ||
-        hasMissingCloudData;
 
       if (!needsFullHydrate && !hasMissingVaultAccount) {
         setInitialHydrateCompleted(true);
@@ -1789,32 +1693,12 @@ export async function attemptAutoHydrateServer(api: any): Promise<boolean> {
       let chosenPayload: any = null;
       let chosenSig: string | undefined;
       let chosenSource = 'indexeddb';
-      let chosenRev = Math.max(idbRev, cloudRev);
+      let chosenRev = idbRev;
 
-      if (cloudValid && idbValid) {
-        const cloudTasksLen = cloudTasks.length;
-        const idbTasksLen = snapTasks.length;
-        if (cloudTasksLen > idbTasksLen || cloudRev > idbRev) {
-          chosenPayload = mergeTwoSnapshotsNonDestructive(
-            cloudSync!.payload,
-            idbEnv!.snapshot
-          );
-          chosenSource = 'firestore+indexeddb';
-        } else {
-          chosenPayload = mergeTwoSnapshotsNonDestructive(
-            idbEnv!.snapshot,
-            cloudSync!.payload
-          );
-          chosenSig = idbEnv!.snapshot_sig;
-          chosenSource = 'indexeddb+firestore';
-        }
-      } else if (idbValid) {
+      if (idbValid) {
         chosenPayload = idbEnv!.snapshot;
         chosenSig = idbEnv!.snapshot_sig;
         chosenSource = 'indexeddb';
-      } else if (cloudValid) {
-        chosenPayload = cloudSync!.payload;
-        chosenSource = 'firestore';
       } else {
         chosenPayload = {
           app: 'aslispace',
@@ -1895,8 +1779,6 @@ export async function syncWorkspaceMirror(
         return { pulledNewFromShared: false };
       }
       const rev = Number(status?.revision || 0);
-      const statusCounts = status?.counts || {};
-      const currentUploadSig = `${rev}|${status?.last_mutated_at || ''}|${Number(statusCounts.tasks || 0)}|${Number(statusCounts.messages || 0)}|${Number(statusCounts.posts || 0)}|${Number(statusCounts.users || 0)}`;
 
       const serverDeletedTaskIds = Array.isArray(status?.deleted_task_ids)
         ? status.deleted_task_ids
@@ -1933,16 +1815,8 @@ export async function syncWorkspaceMirror(
         await attemptAutoHydrateServer(api).catch(() => false);
       }
 
-      const fbMod = await loadFirestoreBackup().catch(() => null);
-
       if (!force && !manualForce && rev > 0 && rev === lastSyncedRevision) {
-        if (
-          !fbMod?.firebaseAuth?.currentUser?.emailVerified ||
-          currentUploadSig === lastFirestoreUploadedSig ||
-          fbMod.isFirestoreQuotaPaused()
-        ) {
-          return { pulledNewFromShared: false };
-        }
+        return { pulledNewFromShared: false };
       }
 
       let currentEnvelope: PersistentMirrorEnvelope | null = idbEnv;
@@ -1971,60 +1845,6 @@ export async function syncWorkspaceMirror(
         lastSyncedRevision = currentEnvelope.revision;
       }
 
-      const serverPausedUntil = Number(status?.firestore_quota_paused_until || 0);
-      if (serverPausedUntil > Date.now() && fbMod) {
-        fbMod.syncServerQuotaPauseUntil(serverPausedUntil);
-      }
-
-      if (fbMod?.firebaseAuth?.currentUser?.emailVerified && !fbMod.isFirestoreQuotaPaused()) {
-        const now = Date.now();
-        const currentRev = Number(currentEnvelope?.revision || rev || 0);
-        const latestMerged = await loadMirrorSnapshot();
-        const snapshotToUpload = latestMerged?.snapshot || currentEnvelope?.snapshot;
-        const hasUnsyncedSig = currentUploadSig !== lastFirestoreUploadedSig;
-        const meaningfulData = hasMeaningfulWorkspaceData(snapshotToUpload);
-        const FIRESTORE_AUTO_SYNC_INTERVAL_MS = 180000; // 3 min cooldown to preserve free-tier daily quota
-
-        if (
-          manualForce ||
-          (meaningfulData && hasUnsyncedSig && now - lastFirestoreSyncAt >= FIRESTORE_AUTO_SYNC_INTERVAL_MS)
-        ) {
-          lastFirestoreSyncAt = now;
-          const result = await fbMod.saveLiveSyncToFirestore(snapshotToUpload, {
-            manualForce,
-          }).catch(() => {
-            if (fbMod.isFirestoreQuotaPaused()) {
-              const until = fbMod.getQuotaPauseUntilTimestamp();
-              if (until > Date.now()) {
-                void api?.post?.('/workspace/firestore-quota-pause', { paused_until: until }).catch(() => {});
-              }
-            }
-            return null;
-          });
-
-          if (result) {
-            lastFirestoreUploadedSig = currentUploadSig;
-            writePersistedUploadedSig(currentUploadSig);
-          }
-
-          if (result?.pulledNewFromShared && result.mergedPayload) {
-            pulledNewFromShared = true;
-            await saveMirrorSnapshot({
-              snapshot: result.mergedPayload,
-              revision: Number(result.mergedPayload.revision || currentRev),
-              saved_at: new Date().toISOString(),
-            });
-            await api
-              .post('/workspace/auto-hydrate', {
-                snapshot: result.mergedPayload,
-                revision: Number(result.mergedPayload.revision || currentRev),
-                source: 'firestore_shared_merge',
-              })
-              .catch(() => {});
-            onPulledCloud?.();
-          }
-        }
-      }
       return { pulledNewFromShared };
     } catch {
       return null;
@@ -2045,17 +1865,11 @@ export async function syncWorkspaceMirror(
 }
 
 export function scheduleRealtimeCloudSync(
-  api: any,
-  delayMs = 4000,
-  onPulledCloud?: () => void
+  _api?: any,
+  _delayMs = 4000,
+  _onPulledCloud?: () => void
 ) {
-  if (realtimeSyncTimer) {
-    clearTimeout(realtimeSyncTimer);
-  }
-  realtimeSyncTimer = setTimeout(() => {
-    realtimeSyncTimer = null;
-    void syncWorkspaceMirror(api, false, onPulledCloud, false);
-  }, delayMs);
+  // Auto Live Sync Firestore disabled to avoid free-tier quota exhaustion.
 }
 
 export async function resetLocalMirrorAfterRestore(api?: any): Promise<void> {
@@ -2111,8 +1925,6 @@ export async function resetLocalMirrorAfterRestore(api?: any): Promise<void> {
   cachedPersistenceStatus = null;
   inFlightPersistenceStatus = null;
   lastSyncedRevision = -1;
-  lastFirestoreUploadedSig = '';
-  writePersistedUploadedSig('');
   setInitialHydrateCompleted(true);
 
   // Wipe IndexedDB mirror entries so pre-restore richest/latest snapshots cannot merge back

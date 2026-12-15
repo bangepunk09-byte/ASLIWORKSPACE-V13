@@ -4535,9 +4535,9 @@ export default function SalesDealDrawer({
           </div>
         </SheetHeader>
 
-        {/* Symmetrical Single-Line Segmented Sub-Tabs (no outline border) */}
-        <div className="shrink-0 border-b border-border bg-surface px-3 py-2.5 sm:px-6 sm:py-3">
-          <div className="flex items-center justify-start sm:justify-between gap-1 overflow-x-auto no-scrollbar rounded-xl bg-surface2/70 p-1">
+        {/* Symmetrical Single-Line Clean Sub-Tabs (no grey pill container) */}
+        <div className="shrink-0 border-b border-border bg-surface px-3 py-2 sm:px-6 sm:py-2.5">
+          <div className="flex items-center justify-start sm:justify-between gap-1 overflow-x-auto no-scrollbar">
             {[
               { id: "utama", label: tr("sales_drawer_tab_info", "Info & Follow-Up"), icon: Briefcase },
               { id: "legal", label: tr("sales_drawer_tab_legal", "Legal NDA/PKS"), icon: Scale },
@@ -4553,7 +4553,7 @@ export default function SalesDealDrawer({
                   onClick={() => setActiveTab(t.id)}
                   className={`inline-flex h-8 shrink-0 sm:flex-1 items-center justify-center gap-1.5 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors duration-150 cursor-pointer ${
                     active
-                      ? "bg-surface text-brand shadow-2xs"
+                      ? "text-brand"
                       : "text-sub hover:text-ink"
                   }`}
                 >

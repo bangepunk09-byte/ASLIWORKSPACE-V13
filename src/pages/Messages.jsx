@@ -1,6 +1,6 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Plus, Search, MessageCircle, ShieldCheck, Trash2, LogOut, ExternalLink } from "lucide-react";
+import { Plus, Search, MessageCircle, ShieldCheck, Trash2, LogOut, ExternalLink, X } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg } from "../lib/api";
@@ -99,7 +99,7 @@ function NewDM({ open, onOpenChange, convs, onCreated }) {
         }}
       >
         <DialogHeader><DialogTitle>{tr("messages_new_dm_title", "Pesan Baru")}</DialogTitle></DialogHeader>
-        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("messages_new_dm_search_ph", "Cari rekan kerja…")} className="h-11 rounded-xl border bg-surface2 px-3 text-sm outline-none" data-testid="new-dm-search" />
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tr("messages_new_dm_search_ph", "Cari rekan kerja…")} className="h-11 rounded-xl border border-border bg-surface2 px-3 text-sm text-ink placeholder:text-sub outline-none focus:border-brand" data-testid="new-dm-search" />
         <div className="max-h-80 overflow-y-auto px-1.5 py-1 scroll-thin">
           {(users || [])
             .filter(
@@ -621,7 +621,27 @@ export default function Messages() {
         <div className="shrink-0 p-3 sm:p-4 pb-2">
           <div className="flex items-center justify-between"><h1 className="text-xl sm:text-2xl font-bold tracking-tight">{t("messages_title", "Pesan")}</h1>
             <button onClick={() => { playSound("pop"); setDm(true); }} className="btn-accent flex h-10 w-10 items-center justify-center" aria-label={t("messages_new_dm_btn_aria", "Pesan baru")} data-testid="new-message-btn"><Plus size={18} /></button></div>
-          <div className="mt-2.5 sm:mt-3 flex items-center gap-2 rounded-xl border bg-surface2 px-3"><Search size={15} className="text-sub" /><input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape" && q) { e.preventDefault(); setQ(""); } }} placeholder={t("messages_search_placeholder", "Cari obrolan…")} className="h-10 flex-1 bg-transparent text-sm outline-none" data-testid="conversation-filter-input" /></div>
+          <div className="mt-2.5 sm:mt-3 flex items-center gap-2 rounded-xl border border-border bg-surface2 px-3 transition-colors focus-within:border-brand">
+            <Search size={15} className="shrink-0 text-sub" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Escape" && q) { e.preventDefault(); setQ(""); } }}
+              placeholder={t("messages_search_placeholder", "Cari obrolan…")}
+              className="h-10 flex-1 min-w-0 bg-transparent text-sm text-ink placeholder:text-sub outline-none"
+              data-testid="conversation-filter-input"
+            />
+            {Boolean(q) && (
+              <button
+                type="button"
+                onClick={() => setQ("")}
+                aria-label={t("common_clear_search", "Hapus pencarian")}
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-sub transition-colors hover:bg-surface hover:text-ink cursor-pointer"
+              >
+                <X size={13} />
+              </button>
+            )}
+          </div>
           <div className="mt-2.5 sm:mt-3 flex gap-1 rounded-xl bg-surface2 p-1 text-xs font-semibold">
             {[["all", t("messages_tab_all", "Semua")], ["dm", t("messages_tab_dm", "Langsung")], ["group", t("messages_tab_groups", "Grup")]].map(([k, l]) => <button key={k} onClick={() => { if (tab !== k) playSound("tab"); setTab(k); }} className={`flex-1 rounded-lg py-1.5 transition-colors cursor-pointer ${tab === k ? "bg-surface text-ink shadow-sm font-bold" : "text-sub hover:text-ink"}`} data-testid={`conv-tab-${k}`}>{l}</button>)}
           </div>

@@ -3711,6 +3711,15 @@ async function startServer() {
       Boolean(x && (x.id === "board_sales_pipeline" || x.system_key === "sales_pipeline"));
     const isOfficialDivBoardEntry = (x: any) =>
       Boolean(x && (String(x.id || "").startsWith("brd_div_") || isSalesPipelineBoardEntry(x)));
+    const isCustomDivisionSubBoard = (x: any) => {
+      if (!x || isOfficialDivBoardEntry(x) || x.project_id || x.is_collaborative === true) return false;
+      const bd = String(x.department || "").trim().toLowerCase();
+      return Boolean(
+        x.board_type === "department" &&
+        bd &&
+        !["semua divisi", "all", "kolaborasi"].includes(bd)
+      );
+    };
 
     divisions.forEach((divName: string, idx: number) => {
       const cleanDiv = String(divName || "").trim();
@@ -3722,11 +3731,12 @@ async function startServer() {
       const officialId = isSalesDiv ? "board_sales_pipeline" : `brd_div_${slug}`;
       officialDivBoardIds.add(officialId);
 
-      // Collect all existing matching boards (for Sales, consolidate both board_sales_pipeline & legacy brd_div_sales)
+      // Collect all existing matching primary boards (preserve explicit custom division sub-boards!)
       const matchingBoards = isSalesDiv
         ? db.boards.filter(
             (x: any) =>
               x &&
+              !isCustomDivisionSubBoard(x) &&
               (x.id === "board_sales_pipeline" ||
                 x.system_key === "sales_pipeline" ||
                 x.id === "brd_div_sales" ||
@@ -3738,6 +3748,7 @@ async function startServer() {
         : db.boards.filter(
             (x: any) =>
               x &&
+              !isCustomDivisionSubBoard(x) &&
               (x.id === officialId ||
                 (!String(x.id || "").startsWith("brd_div_") &&
                   !isSalesPipelineBoardEntry(x) &&
@@ -3909,14 +3920,20 @@ async function startServer() {
       }
     });
 
-    // Keep official division boards for active divisions + all custom boards (which are always collaborative/project boards)
+    // Keep official division boards for active divisions + custom division sub-boards + collaborative/project boards
     db.boards = db.boards.filter((b: any) => {
       if (!b || b.id === "brd_1") return false;
       if (b.id === "brd_div_sales" && officialDivBoardIds.has("board_sales_pipeline")) return false;
       if (isOfficialDivBoardEntry(b)) {
         return officialDivBoardIds.has(b.id);
       }
-      // Every non-official board is a Collaborative / Project board
+      if (isCustomDivisionSubBoard(b)) {
+        b.board_type = "department";
+        b.is_collaborative = false;
+        delete b.project_id;
+        return true;
+      }
+      // Every other custom board is a Collaborative / Project board
       b.board_type = "collaborative";
       b.is_collaborative = true;
       b.department = "Semua Divisi";
@@ -3928,7 +3945,7 @@ async function startServer() {
 
     // 1. Ensure every custom collaborative board has a linked project in db.projects
     db.boards.forEach((b: any) => {
-      if (isOfficialDivBoardEntry(b)) return;
+      if (isOfficialDivBoardEntry(b) || isCustomDivisionSubBoard(b)) return;
       let linkedPrj = db.projects.find(
         (p: any) =>
           p &&
@@ -3967,6 +3984,7 @@ async function startServer() {
         (b: any) =>
           b &&
           !isOfficialDivBoardEntry(b) &&
+          !isCustomDivisionSubBoard(b) &&
           (b.project_id === p.id ||
             (p.board_id && b.id === p.board_id) ||
             String(b.name || "").trim().toLowerCase() === String(p.name || "").trim().toLowerCase())
@@ -11360,14 +11378,22 @@ async function startServer() {
       const q = String(hint || "").trim().toLowerCase();
       if (!q) return null;
       const slug = q.replace(/[^a-z0-9]+/g, "_");
-      return (db.boards || []).find(
-        (b: any) =>
-          String(b.id || "").toLowerCase() === q ||
-          (q === "brd_div_sales" && (b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")) ||
-          String(b.id || "").toLowerCase() === `brd_div_${slug}` ||
-          String(b.department || "").trim().toLowerCase() === q ||
-          String(b.name || "").trim().toLowerCase() === q
-      ) || null;
+      const allBoards = db.boards || [];
+      return (
+        allBoards.find((b: any) => String(b.id || "").toLowerCase() === q) ||
+        (q === "brd_div_sales"
+          ? allBoards.find((b: any) => b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+          : null) ||
+        allBoards.find((b: any) => String(b.name || "").trim().toLowerCase() === q) ||
+        allBoards.find((b: any) => String(b.id || "").toLowerCase() === `brd_div_${slug}`) ||
+        allBoards.find(
+          (b: any) =>
+            String(b.department || "").trim().toLowerCase() === q &&
+            (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+        ) ||
+        allBoards.find((b: any) => String(b.department || "").trim().toLowerCase() === q) ||
+        null
+      );
     };
 
     const resolveLabelIds = (item: any): string[] => {
@@ -14372,9 +14398,10 @@ async function startServer() {
         ? isInvited || isAllowedMember || isCreator
         : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
 
+      const isPrimaryOfficial = String(b.id || "").startsWith("brd_div_") || isSalesBoard;
       const boardTaskCount =
         (countsByBoardId[b.id] || 0) +
-        (!isCollab && boardDept ? countsByDeptNoBoard[boardDept] || 0 : 0);
+        (isPrimaryOfficial && !isCollab && boardDept ? countsByDeptNoBoard[boardDept] || 0 : 0);
 
       return {
         ...b,
@@ -14594,6 +14621,13 @@ async function startServer() {
     }
     const cleanDept = String(department || "").trim().toLowerCase();
     if (cleanDept && !["semua divisi", "all", "kolaborasi"].includes(cleanDept)) {
+      const byPrimaryDept = boards.find(
+        (b: any) =>
+          b &&
+          String(b.department || "").trim().toLowerCase() === cleanDept &&
+          (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline" || b.system_key === "sales_pipeline")
+      );
+      if (byPrimaryDept) return byPrimaryDept;
       const byDept = boards.find(
         (b: any) => b && String(b.department || "").trim().toLowerCase() === cleanDept
       );
@@ -14672,12 +14706,51 @@ async function startServer() {
     const user = getReqUser(req);
     if (!user?.user_id) return res.status(401).json({ detail: "Unauthorized" });
     const nowIso = new Date().toISOString();
+    const cleanName = String(req.body?.name || "").trim();
+    if (!cleanName) {
+      return res.status(400).json({ detail: "Nama board tidak boleh kosong." });
+    }
+    const rawDept = String(req.body?.department || "").trim();
+    const rawDeptLower = rawDept.toLowerCase();
+    const hasSpecificDept =
+      Boolean(rawDeptLower) &&
+      !["semua divisi", "all", "kolaborasi"].includes(rawDeptLower);
+    const wantsDepartmentBoard =
+      hasSpecificDept &&
+      (req.body?.board_type === "department" || req.body?.is_collaborative === false);
+
+    if (wantsDepartmentBoard) {
+      const invitedIds = Array.isArray(req.body?.invited_member_ids)
+        ? Array.from(new Set(req.body.invited_member_ids.filter(Boolean)))
+        : [];
+      const b: any = {
+        id: `brd_${Date.now()}`,
+        name: cleanName,
+        description: String(req.body?.description || ""),
+        color: req.body?.color || "#60A5FA",
+        department: rawDept,
+        board_type: "department",
+        is_collaborative: false,
+        all_workspace_members: false,
+        invited_member_ids: invitedIds,
+        member_ids: invitedIds,
+        created_by: user.user_id,
+        created_at: nowIso,
+      };
+      db.boards.push(b);
+      saveDbToFile();
+      broadcast({ type: "tasks:changed" });
+      broadcast({ type: "boards:changed" });
+      return res.json(b);
+    }
+
     const memberIds = Array.isArray(req.body.member_ids) && req.body.member_ids.length > 0
       ? req.body.member_ids
       : [user.user_id];
     const b: any = {
       id: `brd_${Date.now()}`,
       ...req.body,
+      name: cleanName,
       department: "Semua Divisi",
       board_type: "collaborative",
       is_collaborative: true,
@@ -14769,22 +14842,69 @@ async function startServer() {
         }
         patch.name = cleanName;
       }
-      Object.assign(b, patch);
-      b.is_collaborative = true;
-      b.board_type = "collaborative";
-      b.department = "Semua Divisi";
-      b.all_workspace_members = false;
-      if (Array.isArray(req.body.member_ids)) {
-        b.invited_member_ids = [...req.body.member_ids];
-      }
-      const linkedPrj = (db.projects || []).find(
-        (p: any) => p.id === b.project_id || p.board_id === b.id
-      );
-      if (linkedPrj) {
-        if (b.name) linkedPrj.name = b.name;
-        if (b.description !== undefined) linkedPrj.description = b.description;
-        if (b.color) linkedPrj.color = b.color;
-        if (Array.isArray(b.member_ids)) linkedPrj.member_ids = b.member_ids;
+      const nextDeptRaw = patch.department !== undefined ? String(patch.department || "").trim() : String(b.department || "").trim();
+      const nextDeptLower = nextDeptRaw.toLowerCase();
+      const hasSpecificDept =
+        Boolean(nextDeptLower) &&
+        !["semua divisi", "all", "kolaborasi"].includes(nextDeptLower);
+      const nextTypeDept =
+        patch.board_type === "department" ||
+        (patch.board_type !== "collaborative" && patch.is_collaborative === false) ||
+        (patch.board_type === undefined && patch.is_collaborative === undefined && b.board_type === "department" && !b.is_collaborative);
+
+      if (nextTypeDept && hasSpecificDept) {
+        if (patch.name !== undefined) b.name = patch.name;
+        if (patch.description !== undefined) b.description = String(patch.description || "");
+        if (patch.color) b.color = patch.color;
+        b.board_type = "department";
+        b.is_collaborative = false;
+        b.department = nextDeptRaw;
+        b.all_workspace_members = false;
+        delete b.project_id;
+        if (Array.isArray(req.body.invited_member_ids)) {
+          b.invited_member_ids = Array.from(new Set(req.body.invited_member_ids.filter(Boolean)));
+          b.member_ids = [...b.invited_member_ids];
+        } else if (Array.isArray(req.body.member_ids)) {
+          b.invited_member_ids = Array.from(new Set(req.body.member_ids.filter(Boolean)));
+          b.member_ids = [...b.invited_member_ids];
+        }
+      } else {
+        Object.assign(b, patch);
+        b.is_collaborative = true;
+        b.board_type = "collaborative";
+        b.department = "Semua Divisi";
+        b.all_workspace_members = false;
+        if (Array.isArray(req.body.member_ids)) {
+          b.invited_member_ids = [...req.body.member_ids];
+        }
+        if (!Array.isArray(db.projects)) db.projects = [];
+        let linkedPrj = db.projects.find(
+          (p: any) => p.id === b.project_id || p.board_id === b.id
+        );
+        if (linkedPrj) {
+          if (b.name) linkedPrj.name = b.name;
+          if (b.description !== undefined) linkedPrj.description = b.description;
+          if (b.color) linkedPrj.color = b.color;
+          if (Array.isArray(b.member_ids)) linkedPrj.member_ids = b.member_ids;
+        } else {
+          const newPrjId = `prj_${Date.now()}`;
+          linkedPrj = {
+            id: newPrjId,
+            board_id: b.id,
+            name: b.name || "Proyek Kolaborasi",
+            description: b.description || "",
+            color: b.color || "#60A5FA",
+            status: "active",
+            progress: 0,
+            owner_id: b.created_by || reqUser.user_id,
+            member_ids: Array.isArray(b.member_ids) ? b.member_ids : [reqUser.user_id],
+            label_ids: [],
+            department: "Semua Divisi",
+            created_at: b.created_at || new Date().toISOString()
+          };
+          db.projects.push(linkedPrj);
+          b.project_id = linkedPrj.id;
+        }
       }
     }
     saveDbToFile();
@@ -14959,6 +15079,27 @@ async function startServer() {
       return res.status(403).json({
         detail: "Board resmi divisi tidak dapat dihapus.",
       });
+    }
+    // Remap any tasks on a deleted custom division sub-board to its division's primary official board so tasks aren't orphaned
+    if (target.board_type === "department" && !target.is_collaborative && target.department) {
+      const deptLower = String(target.department || "").trim().toLowerCase();
+      const slug = deptLower.replace(/[^a-z0-9]+/g, "_");
+      const fallbackBoard = (db.boards || []).find(
+        (b: any) =>
+          b &&
+          b.id !== target.id &&
+          (b.id === (slug === "sales" ? "board_sales_pipeline" : `brd_div_${slug}`) ||
+            (String(b.department || "").trim().toLowerCase() === deptLower &&
+              (String(b.id || "").startsWith("brd_div_") || b.id === "board_sales_pipeline")))
+      );
+      if (fallbackBoard?.id) {
+        (db.tasks || []).forEach((t: any) => {
+          if (t && t.board_id === target.id) {
+            t.board_id = fallbackBoard.id;
+            t.department = fallbackBoard.department || target.department;
+          }
+        });
+      }
     }
     db.boards = db.boards.filter((b: any) => b.id !== req.params.id);
     db.projects = (db.projects || []).filter(
@@ -19141,9 +19282,10 @@ async function startServer() {
         : isCollab
         ? isInvited || isAllowedMember || isCreator
         : isSuper || isDeptMember || isInvited || isAllowedMember || isCreator;
+      const isPrimaryOfficial = String(b.id || "").startsWith("brd_div_") || isSalesBoard;
       const bootTaskCount =
         (boardCounts[b.id] || 0) +
-        (!isCollab && boardDept ? deptNoBoardCounts[boardDept] || 0 : 0);
+        (isPrimaryOfficial && !isCollab && boardDept ? deptNoBoardCounts[boardDept] || 0 : 0);
       return {
         ...b,
         board_type: isCollab ? (b.board_type || "collaborative") : "department",

@@ -8,9 +8,11 @@
     --tw-ring-offset-color: transparent;
   }
 
-  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):not([type="submit"]):not([type="button"]),
-  textarea,
-  select {
+  :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):not([type="submit"]):not([type="button"]),
+    textarea,
+    select
+  ) {
     background-color: var(--c-surface);
     color: var(--c-text);
   }
