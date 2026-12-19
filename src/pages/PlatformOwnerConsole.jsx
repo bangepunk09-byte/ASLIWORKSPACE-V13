@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { format } from "date-fns";
 import { id as localeId } from "date-fns/locale/id";
 import { ProgressLoader } from "../components/ProgressLoader";
+import { WrappedBannerBackground } from "./dashboard/WrappedRedPatterns";
 import {
   Activity,
   AlertTriangle,
@@ -660,6 +661,8 @@ export default function PlatformOwnerConsole() {
   const [globalFaviconFileId, setGlobalFaviconFileId] = useState(null);
   const [loginHeroImageUrl, setLoginHeroImageUrl] = useState(DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
   const [loginHeroImageFileId, setLoginHeroImageFileId] = useState(null);
+  const [wrappedBannerUrl, setWrappedBannerUrl] = useState("");
+  const [wrappedBannerFileId, setWrappedBannerFileId] = useState(null);
   const [loginHeading, setLoginHeading] = useState("Selamat Datang Kembali");
   const [loginSubtitle, setLoginSubtitle] = useState("");
   const [loginFooterNote, setLoginFooterNote] = useState("Autentikasi Google terisolasi aman per workspace room.");
@@ -667,6 +670,7 @@ export default function PlatformOwnerConsole() {
   const loginLogoInputRef = useRef(null);
   const globalFaviconInputRef = useRef(null);
   const loginHeroInputRef = useRef(null);
+  const wrappedBannerInputRef = useRef(null);
 
   // Security & Audit Logs state
   const [auditCatFilter, setAuditCatFilter] = useState("all");
@@ -878,6 +882,8 @@ export default function PlatformOwnerConsole() {
             setGlobalFaviconFileId(res.data.login_branding.favicon_file_id || null);
             setLoginHeroImageUrl(res.data.login_branding.hero_image_url || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
             setLoginHeroImageFileId(res.data.login_branding.hero_image_file_id || null);
+            setWrappedBannerUrl(res.data.login_branding.wrapped_banner_url || "");
+            setWrappedBannerFileId(res.data.login_branding.wrapped_banner_file_id || null);
             setLoginHeading(res.data.login_branding.heading || "Selamat Datang Kembali");
             setLoginSubtitle(res.data.login_branding.subtitle || "");
             setLoginFooterNote(
@@ -1371,8 +1377,9 @@ export default function PlatformOwnerConsole() {
     const file = e.target.files?.[0];
     if (e.target) e.target.value = "";
     if (!file) return;
-    if (file.size > 5 * 1024 * 1024) {
-      toast.error("Ukuran file maksimal 5 MB.");
+    const maxBytes = slot === "wrapped_banner" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      toast.error(slot === "wrapped_banner" ? "Ukuran file pattern banner maksimal 8 MB." : "Ukuran file maksimal 5 MB.");
       return;
     }
     setBrandingUploadingSlot(slot);
@@ -1391,6 +1398,10 @@ export default function PlatformOwnerConsole() {
           setLoginHeroImageUrl(res.data.url);
           setLoginHeroImageFileId(res.data.id || null);
           toast.success("Gambar halaman login berhasil diunggah. Klik Simpan untuk menerapkan.");
+        } else if (slot === "wrapped_banner") {
+          setWrappedBannerUrl(res.data.url);
+          setWrappedBannerFileId(res.data.id || null);
+          toast.success("Pattern banner Qrapped berhasil diunggah. Klik Simpan untuk menerapkan.");
         } else {
           setLoginLogoUrl(res.data.url);
           setLoginLogoFileId(res.data.id || null);
@@ -1425,6 +1436,8 @@ export default function PlatformOwnerConsole() {
           favicon_file_id: globalFaviconFileId || null,
           hero_image_url: loginHeroImageUrl.trim() || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
           hero_image_file_id: loginHeroImageFileId || null,
+          wrapped_banner_url: wrappedBannerUrl.trim(),
+          wrapped_banner_file_id: wrappedBannerFileId || null,
           heading: loginHeading.trim(),
           subtitle: loginSubtitle.trim(),
           footer_note: loginFooterNote.trim(),
@@ -1439,6 +1452,8 @@ export default function PlatformOwnerConsole() {
         setGlobalFaviconFileId(b.favicon_file_id || null);
         setLoginHeroImageUrl(b.hero_image_url || DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
         setLoginHeroImageFileId(b.hero_image_file_id || null);
+        setWrappedBannerUrl(b.wrapped_banner_url || "");
+        setWrappedBannerFileId(b.wrapped_banner_file_id || null);
         setLoginHeading(b.heading || "Selamat Datang Kembali");
         setLoginSubtitle(b.subtitle || "");
         setLoginFooterNote(b.footer_note || "Autentikasi Google terisolasi aman per workspace room.");
@@ -1455,7 +1470,7 @@ export default function PlatformOwnerConsole() {
           });
         }
       }
-      toast.success("Branding halaman login & icon browser global berhasil disimpan!");
+      toast.success("Branding platform & pattern Qrapped berhasil disimpan!");
       await loadDashboard(ownerToken, { silent: true });
     } catch (err) {
       toast.error(errMsg(err, "Gagal menyimpan branding login & icon browser."));
@@ -2942,6 +2957,67 @@ export default function PlatformOwnerConsole() {
                               </label>
                             </div>
 
+                            {/* 5. Pattern Banner Qrapped (Mendukung GIF) */}
+                            <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
+                              <div className="flex flex-wrap items-center justify-between gap-3">
+                                <div>
+                                  <p className="text-xs font-extrabold text-ink">
+                                    5. Pattern Banner Qrapped (GIF / Gambar)
+                                  </p>
+                                  <p className="text-[11px] text-sub">
+                                    Atur latar belakang hero banner Qrapped (Quarterly Wrapped) seluruh workspace. Mendukung animasi GIF, PNG, JPG, atau WebP (maks 8 MB). Kosongkan untuk memakai pola orbital merah default.
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-2">
+                                  <input
+                                    ref={wrappedBannerInputRef}
+                                    type="file"
+                                    accept="image/gif,image/png,image/jpeg,image/webp,image/avif"
+                                    onChange={(e) => handleUploadPlatformBrandingAsset("wrapped_banner", e)}
+                                    className="hidden"
+                                    data-testid="owner-wrapped-banner-file-input"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={brandingUploadingSlot === "wrapped_banner"}
+                                    onClick={() => wrappedBannerInputRef.current?.click()}
+                                    data-testid="owner-wrapped-banner-upload-btn"
+                                    className="inline-flex h-8 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[11px] font-bold text-white hover:bg-brand-hover cursor-pointer whitespace-nowrap"
+                                  >
+                                    <Upload size={12} />
+                                    {brandingUploadingSlot === "wrapped_banner" ? "Mengunggah..." : "Unggah Pattern / GIF"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setWrappedBannerUrl("");
+                                      setWrappedBannerFileId(null);
+                                    }}
+                                    data-testid="owner-wrapped-banner-reset-btn"
+                                    className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-sub hover:text-ink cursor-pointer whitespace-nowrap"
+                                  >
+                                    <RotateCcw size={12} /> Default Pola Merah
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-3">
+                                <div className="relative h-14 w-24 shrink-0 overflow-hidden rounded-xl border border-rose-500/30 bg-[#12141B] shadow-2xs">
+                                  <WrappedBannerBackground
+                                    customUrl={wrappedBannerUrl}
+                                    className="absolute inset-0 h-full w-full"
+                                  />
+                                </div>
+                                <input
+                                  type="text"
+                                  value={wrappedBannerUrl}
+                                  onChange={(e) => setWrappedBannerUrl(e.target.value)}
+                                  placeholder="Kosong = Pola Orbital Merah Default (atau tempel URL .gif / gambar)"
+                                  data-testid="owner-wrapped-banner-input"
+                                  className="h-9 flex-1 rounded-full border border-border bg-surface px-3.5 text-xs font-medium text-ink focus:border-brand"
+                                />
+                              </div>
+                            </div>
+
                             <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
                               <button
                                 type="submit"
@@ -2952,7 +3028,7 @@ export default function PlatformOwnerConsole() {
                                 <Check size={14} />
                                 {busyAction === "save_login_branding"
                                   ? "Menyimpan..."
-                                  : "Simpan Branding Login & Icon Browser"}
+                                  : "Simpan Branding Platform & Pattern Wrapped"}
                               </button>
                             </div>
                           </div>
@@ -3025,6 +3101,39 @@ export default function PlatformOwnerConsole() {
                                   <p className="text-[9px] font-medium text-slate-400 line-clamp-2">
                                     {loginFooterNote || "Autentikasi Google terisolasi aman per workspace room."}
                                   </p>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Live Preview: Qrapped Banner Pattern */}
+                            <div className="space-y-2 pt-1">
+                              <div className="flex items-center justify-between text-[11px]">
+                                <span className="font-extrabold uppercase tracking-wider text-sub">
+                                  Live Preview Banner Qrapped
+                                </span>
+                                <span className="font-semibold text-brand">
+                                  {wrappedBannerUrl ? "Custom / GIF" : "Default Pola Merah"}
+                                </span>
+                              </div>
+                              <div className="relative h-28 overflow-hidden rounded-2xl border border-rose-500/30 bg-[#12141B] p-4 text-white shadow-sm">
+                                <WrappedBannerBackground
+                                  customUrl={wrappedBannerUrl}
+                                  className="absolute inset-0 h-full w-full"
+                                />
+                                <div className="relative z-10 flex h-full flex-col justify-between">
+                                  <p className="text-[10px] font-semibold text-rose-200">
+                                    Qrapped Personal · Q4 2026
+                                  </p>
+                                  <div>
+                                    <p className="text-sm font-extrabold leading-tight">
+                                      Jejak Kerjamu Kuartal Ini
+                                    </p>
+                                    <p className="text-[10px] text-white/75 mt-0.5">
+                                      {wrappedBannerUrl
+                                        ? "Menggunakan aset pattern kustom (GIF/Gambar)"
+                                        : "Pola orbital merah default · otomatis siap pakai"}
+                                    </p>
+                                  </div>
                                 </div>
                               </div>
                             </div>

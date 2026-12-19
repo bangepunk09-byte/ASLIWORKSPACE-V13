@@ -886,4 +886,194 @@ export function playReactionSound(emoji = "👍") {
   }
 }
 
+/**
+ * Swept bandpass-filtered pink/white noise burst for silky cinematic air whooshes.
+ */
+function playAirWhoosh(ctx, startTime, { duration = 0.24, startFreq = 320, endFreq = 2600, q = 1.6, peak = 0.2 } = {}) {
+  const sampleRate = ctx.sampleRate || 44100;
+  const frameCount = Math.max(1, Math.floor(sampleRate * duration));
+  const buffer = ctx.createBuffer(1, frameCount, sampleRate);
+  const data = buffer.getChannelData(0);
+
+  // Smooth bell-shaped noise envelope (zero clicks at start/end)
+  let prev = 0;
+  for (let i = 0; i < frameCount; i++) {
+    const t = i / frameCount;
+    const env = Math.sin(Math.PI * t) * Math.pow(1 - t * 0.25, 0.7);
+    const white = Math.random() * 2 - 1;
+    // Light low-pass smoothing for silky air texture
+    prev = prev * 0.35 + white * 0.65;
+    data[i] = prev * env;
+  }
+
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+
+  const filter = ctx.createBiquadFilter();
+  filter.type = "bandpass";
+  filter.Q.setValueAtTime(q, startTime);
+  filter.frequency.setValueAtTime(Math.max(80, startFreq), startTime);
+  filter.frequency.exponentialRampToValueAtTime(Math.max(80, endFreq), startTime + duration * 0.88);
+
+  const gain = ctx.createGain();
+  gain.gain.setValueAtTime(0.0008, startTime);
+  gain.gain.linearRampToValueAtTime(peak, startTime + duration * 0.32);
+  gain.gain.exponentialRampToValueAtTime(0.0008, startTime + duration);
+
+  src.connect(filter);
+  filter.connect(gain);
+  gain.connect(ctx.destination);
+  src.start(startTime);
+  src.stop(startTime + duration + 0.02);
+}
+
+/**
+ * Studio-grade procedural sound effects exclusively for Qrapped (Quarterly Wrapped).
+ * Effects:
+ * - "open": Cinematic rising whoosh + warm major-9th shimmer + soft sub punch
+ * - "whoosh_next": Crisp forward swipe whoosh + subtle airy harmonic rise
+ * - "whoosh_prev": Soft reverse swipe whoosh + gentle downward tone
+ * - "reveal_award": Airy whoosh into triumphant celebratory award fanfare
+ * - "reveal_rank": Sports-broadcast hype whoosh + punchy rising stadium sting
+ * - "reveal_finale": Wide cinematic whoosh + lush grand summary chord shimmer
+ * - "pop_expand": Tactile glassy bubble pop for cards, rows & 16:9 hotspots
+ * - "quarter_switch": Orbital swish + dual crystal chime
+ * - "download_png": Crisp camera shutter click + cheerful save chime
+ * - "close": Silky downward exit whoosh
+ */
+export function playQrappedSound(effect = "whoosh_next", { muted = false } = {}) {
+  if (muted || !isSoundEnabled()) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const wsCfg = getWorkspaceSoundConfig();
+    const vol = Math.max(0.25, Math.min(1.15, (Number(wsCfg?.volume ?? 100) || 100) / 100));
+
+    switch (effect) {
+      case "open": {
+        // Silky rising air whoosh + soft sub drop + sparkling major-9 chord
+        playAirWhoosh(ctx, now, { duration: 0.34, startFreq: 260, endFreq: 2800, q: 1.4, peak: 0.24 * vol });
+        playTone(ctx, { type: "sine", freq: 145, endFreq: 68, start: now, dur: 0.24, peak: 0.16 * vol });
+        const shimmer = [523.25, 659.25, 783.99, 987.77, 1174.66]; // C5 E5 G5 B5 D6
+        shimmer.forEach((f, idx) => {
+          playTone(ctx, {
+            type: idx >= 3 ? "sine" : "triangle",
+            freq: f,
+            start: now + 0.06 + idx * 0.048,
+            dur: 0.42 - idx * 0.025,
+            peak: (idx >= 3 ? 0.085 : 0.1) * vol,
+          });
+        });
+        break;
+      }
+
+      case "whoosh_next": {
+        // Energetic forward air whoosh + subtle upward synth tail
+        playAirWhoosh(ctx, now, { duration: 0.22, startFreq: 360, endFreq: 2900, q: 1.75, peak: 0.24 * vol });
+        playTone(ctx, { type: "sine", freq: 440, endFreq: 740, start: now + 0.03, dur: 0.13, peak: 0.075 * vol });
+        playTone(ctx, { type: "triangle", freq: 880, endFreq: 1174.66, start: now + 0.075, dur: 0.11, peak: 0.045 * vol });
+        break;
+      }
+
+      case "whoosh_prev": {
+        // Reverse air whoosh sweeping high-to-low
+        playAirWhoosh(ctx, now, { duration: 0.2, startFreq: 2400, endFreq: 340, q: 1.7, peak: 0.21 * vol });
+        playTone(ctx, { type: "sine", freq: 660, endFreq: 415, start: now + 0.025, dur: 0.12, peak: 0.065 * vol });
+        break;
+      }
+
+      case "reveal_award": {
+        // Crisp whoosh + triumphant golden trophy fanfare + sparkle
+        playAirWhoosh(ctx, now, { duration: 0.2, startFreq: 400, endFreq: 2700, q: 1.6, peak: 0.2 * vol });
+        const fanfare = [
+          { f: 523.25, t: 0.06, d: 0.22, p: 0.12, type: "triangle" }, // C5
+          { f: 659.25, t: 0.12, d: 0.22, p: 0.12, type: "triangle" }, // E5
+          { f: 783.99, t: 0.18, d: 0.26, p: 0.13, type: "triangle" }, // G5
+          { f: 1046.5, t: 0.25, d: 0.48, p: 0.15, type: "sine" },     // C6
+          { f: 1318.51, t: 0.29, d: 0.44, p: 0.1, type: "sine" },     // E6
+          { f: 1567.98, t: 0.34, d: 0.36, p: 0.075, type: "sine" },   // G6 sparkle
+        ];
+        fanfare.forEach((n) => {
+          playTone(ctx, { type: n.type, freq: n.f, start: now + n.t, dur: n.d, peak: n.p * vol });
+        });
+        break;
+      }
+
+      case "reveal_rank": {
+        // Sports-broadcast hype swoosh + punchy rising stadium sting
+        playAirWhoosh(ctx, now, { duration: 0.22, startFreq: 340, endFreq: 3100, q: 1.5, peak: 0.24 * vol });
+        playTone(ctx, { type: "sine", freq: 160, endFreq: 72, start: now + 0.08, dur: 0.18, peak: 0.18 * vol });
+        [587.33, 880.0, 1174.66].forEach((f, idx) => {
+          playTone(ctx, {
+            type: idx === 2 ? "sine" : "triangle",
+            freq: f,
+            endFreq: f * 1.015,
+            start: now + 0.09 + idx * 0.06,
+            dur: idx === 2 ? 0.42 : 0.22,
+            peak: (idx === 2 ? 0.14 : 0.12) * vol,
+          });
+        });
+        break;
+      }
+
+      case "reveal_finale": {
+        // Lush cinematic wide whoosh + grand crystalline orbital reveal chord
+        playAirWhoosh(ctx, now, { duration: 0.32, startFreq: 280, endFreq: 3200, q: 1.35, peak: 0.24 * vol });
+        playTone(ctx, { type: "sine", freq: 174.61, endFreq: 87.31, start: now + 0.05, dur: 0.32, peak: 0.15 * vol });
+        const finaleChord = [523.25, 659.25, 783.99, 987.77, 1318.51, 1567.98];
+        finaleChord.forEach((f, idx) => {
+          playTone(ctx, {
+            type: idx >= 4 ? "sine" : "triangle",
+            freq: f,
+            start: now + 0.07 + idx * 0.05,
+            dur: 0.56 - idx * 0.03,
+            peak: (idx >= 4 ? 0.085 : 0.11) * vol,
+          });
+        });
+        break;
+      }
+
+      case "pop_expand": {
+        // Crisp glassy bubble pop for interactive hotspots, task rows & award cards
+        playTone(ctx, { type: "sine", freq: 460, endFreq: 860, start: now, dur: 0.075, peak: 0.12 * vol });
+        playTone(ctx, { type: "triangle", freq: 1174.66, start: now + 0.035, dur: 0.1, peak: 0.055 * vol });
+        break;
+      }
+
+      case "quarter_switch": {
+        // Crisp orbital swish + 2-note crystal bell
+        playAirWhoosh(ctx, now, { duration: 0.18, startFreq: 520, endFreq: 2400, q: 1.9, peak: 0.18 * vol });
+        playTone(ctx, { type: "sine", freq: 739.99, start: now + 0.05, dur: 0.16, peak: 0.1 * vol });
+        playTone(ctx, { type: "sine", freq: 987.77, start: now + 0.11, dur: 0.24, peak: 0.11 * vol });
+        break;
+      }
+
+      case "download_png": {
+        // Crisp camera shutter snap + celebratory two-note save ding
+        playNoiseBurst(ctx, now, 0.045, 4200, 1.8, 0.24 * vol);
+        playTone(ctx, { type: "triangle", freq: 340, endFreq: 180, start: now, dur: 0.04, peak: 0.14 * vol });
+        playTone(ctx, { type: "sine", freq: 880.0, start: now + 0.07, dur: 0.2, peak: 0.12 * vol });
+        playTone(ctx, { type: "sine", freq: 1318.51, start: now + 0.13, dur: 0.34, peak: 0.14 * vol });
+        break;
+      }
+
+      case "close": {
+        // Gentle downward exit whoosh
+        playAirWhoosh(ctx, now, { duration: 0.18, startFreq: 1800, endFreq: 280, q: 1.5, peak: 0.16 * vol });
+        playTone(ctx, { type: "sine", freq: 520, endFreq: 290, start: now + 0.02, dur: 0.12, peak: 0.06 * vol });
+        break;
+      }
+
+      default: {
+        playAirWhoosh(ctx, now, { duration: 0.2, startFreq: 380, endFreq: 2400, q: 1.7, peak: 0.2 * vol });
+        break;
+      }
+    }
+  } catch {
+    // ignore Web Audio autoplay restrictions
+  }
+}
+
+
 

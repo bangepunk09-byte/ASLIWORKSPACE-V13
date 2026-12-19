@@ -723,7 +723,7 @@ function mentionsSalesDealOrClient(norm: string, rawDb: Record<string, any>): bo
 
 /**
  * Server-side guard evaluated BEFORE executing commands, deterministic answers,
- * Sales Pipeline queries, or Gemini LLM calls.
+ * or Sales Pipeline queries.
  */
 export function detectAssistantScopeViolation(
   question: string,

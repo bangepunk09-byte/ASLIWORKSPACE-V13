@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Check,
@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "../../lib/api";
+import { useApp } from "../../context/AppContext";
+import { canAccessSalesPipeline, getAccessibleSalesPipelines } from "../../lib/orgLevels";
 import { Avatar, SearchBar } from "../../components/common";
 import {
   Dialog,
@@ -58,6 +60,7 @@ export default function SalesDailyTaskModal({
   onCreated = null,
 }) {
   const navigate = useNavigate();
+  const { ws } = useApp();
   const tr = typeof t === "function" ? t : (_k, fb) => fb;
 
   const [dealFilter, setDealFilter] = useState("due"); // "due" | "mine" | "all"
@@ -94,11 +97,26 @@ export default function SalesDailyTaskModal({
     [availableDeals, todayStr]
   );
 
-  // Sort eligible supervisors/managers to top
+  // Only users with Sales Pipeline feature access can receive summary reports, sorted with leaders first
   const availableRecipients = useMemo(() => {
-    const list = (Array.isArray(users) ? users : []).filter(
-      (u) => u && u.user_id && !u.is_bot && u.status !== "deleted"
-    );
+    const targetPid = String(pipelineId || "default").trim() || "default";
+    const list = (Array.isArray(users) ? users : []).filter((u) => {
+      if (!u || !u.user_id || u.is_bot || u.role === "assistant") return false;
+      if (
+        u.status === "deleted" ||
+        u.status === "inactive" ||
+        u.status === "rejected" ||
+        u.status === "pending"
+      ) {
+        return false;
+      }
+      if (!canAccessSalesPipeline(u, ws)) return false;
+      if (ws) {
+        const accessible = getAccessibleSalesPipelines(ws, u);
+        return accessible.some((p) => p.id === targetPid);
+      }
+      return true;
+    });
     const scoreUser = (u) => {
       const text = `${u.role || ""} ${u.job_title || ""} ${u.org_level || ""}`;
       let score = 0;
@@ -112,31 +130,20 @@ export default function SalesDailyTaskModal({
       if (diff !== 0) return diff;
       return String(a.name || "").localeCompare(String(b.name || ""));
     });
-  }, [users, defaultRecipientIds, currentUser?.user_id]);
+  }, [users, ws, pipelineId, defaultRecipientIds, currentUser?.user_id]);
 
-  // Reset & smart-preselect when modal opens
+  // Always start clean with nothing pre-checked when modal opens
+  const prevOpenRef = useRef(false);
   useEffect(() => {
-    if (!open) return;
+    const justOpened = open && !prevOpenRef.current;
+    prevOpenRef.current = Boolean(open);
+    if (!justOpened) return;
     setDealQuery("");
     setRecipientQuery("");
-    const hasDue = dueDealIds.length > 0;
-    setDealFilter(hasDue ? "due" : "all");
-    setSelectedDealIds(hasDue ? dueDealIds.slice(0, 12) : []);
-
-    const validDefaults = (Array.isArray(defaultRecipientIds) ? defaultRecipientIds : []).filter(
-      (uid) => availableRecipients.some((u) => u.user_id === uid)
-    );
-    if (validDefaults.length > 0) {
-      setSelectedRecipientIds(validDefaults);
-    } else {
-      const firstLeader = availableRecipients.find(
-        (u) =>
-          u.user_id !== currentUser?.user_id &&
-          LEADER_ROLE_RX.test(`${u.role || ""} ${u.job_title || ""} ${u.org_level || ""}`)
-      );
-      setSelectedRecipientIds(firstLeader ? [firstLeader.user_id] : []);
-    }
-  }, [open, dueDealIds, defaultRecipientIds, availableRecipients, currentUser?.user_id]);
+    setDealFilter(dueDealIds.length > 0 ? "due" : "all");
+    setSelectedDealIds([]);
+    setSelectedRecipientIds([]);
+  }, [open, dueDealIds.length]);
 
   const filteredDeals = useMemo(() => {
     const q = dealQuery.trim().toLowerCase();
@@ -420,7 +427,9 @@ export default function SalesDailyTaskModal({
               <div className="max-h-40 overflow-y-auto rounded-xl border border-border bg-surface divide-y divide-border/70">
                 {filteredRecipients.length === 0 ? (
                   <div className="px-4 py-6 text-center text-xs text-sub">
-                    Tidak ada anggota ditemukan.
+                    {availableRecipients.length === 0
+                      ? "Belum ada anggota dengan akses fitur Sales Pipeline."
+                      : "Tidak ada anggota Sales Pipeline yang cocok."}
                   </div>
                 ) : (
                   filteredRecipients.map((u) => {

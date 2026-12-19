@@ -1,4 +1,3 @@
-import { GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { CIRCLE_FEATURE_CATALOG } from "./circleCatalog";
 import {
   buildTaskReportPayload,
@@ -242,29 +241,6 @@ function safeCalculateExpression(rawInput: string): { result: number; formatted:
   }
 }
 
-async function tryGeminiAssist(
-  aiClient: GoogleGenAI | null,
-  systemInstruction: string,
-  userPrompt: string,
-  fallbackText: string
-): Promise<string> {
-  if (!aiClient) return fallbackText;
-  try {
-    const response = await aiClient.models.generateContent({
-      model: "gemini-4-hydrogen",
-      contents: userPrompt,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW }
-      }
-    });
-    const out = response.text?.trim();
-    return out && out.length > 0 ? out : fallbackText;
-  } catch {
-    return fallbackText;
-  }
-}
-
 function getGuideResponse(topicRaw: string): string {
   const topic = String(topicRaw || "").toLowerCase().trim();
   const guides: Array<{ match: RegExp; title: string; body: string }> = [
@@ -319,7 +295,7 @@ function getGuideResponse(topicRaw: string): string {
     `2. **Kolaborasi Real-Time** — DM, Grup Divisi Terverifikasi, Polling, Stiker Kustom, Beranda Feed & Hashtag Trending.`,
     `3. **Jadwal & Google Workspace** — Agenda Meeting internal & sinkronisasi jadwal tim.`,
     `4. **Keamanan & Auto Backup** — Penyimpanan permanen JSON/Firestore + Auto Backup harian jam **23:59 WIB** (\`Tahun/Bulan/Hari-Bulan-Tahun\`).`,
-    `5. **ASLI AI Copilot (60+ Fitur)** — Eksekusi tugas, analitik load tim, KPI/SLA, notulensi MoM, brief konten, dan terjemahan bisnis.`,
+    `5. **ASLI Assistant (60+ Perintah Cepat)** — Eksekusi tugas, analitik load tim, KPI/SLA, Sales Pipeline, notulensi MoM, dan template kerja harian.`,
     ``,
     `_Ketik \`/guide task\`, \`/guide backup\`, \`/guide chat\`, atau \`/guide akses\` untuk detail fitur tertentu._`
   ].join("\n");
@@ -349,10 +325,9 @@ export async function tryExecuteCircleCommand(params: {
   intel: any;
   scope?: AssistantAccessScope;
   now: Date;
-  aiClient: GoogleGenAI | null;
   formatWibDateTime: (iso?: string | null) => string;
 }): Promise<CircleCommandResult> {
-  const { question, db, rawDb, senderUser, intel, scope, now, aiClient, formatWibDateTime } = params;
+  const { question, db, rawDb, senderUser, intel, scope, now, formatWibDateTime } = params;
   const mutDb = rawDb || db;
   const effectiveScope = scope || resolveAssistantAccessScope(senderUser);
   const scopeLabel = effectiveScope.isSuperAdmin ? intel.workspace_name : effectiveScope.scopeLabel;
@@ -1861,13 +1836,7 @@ export async function tryExecuteCircleCommand(params: {
       `• **Tindak Lanjut (Action Items):**`,
       ...argRaw.split(/[.;\n]+/).map((s) => s.trim()).filter(Boolean).map((s, i) => `${i + 1}. ${s}`)
     ].join("\n");
-    const aiMom = await tryGeminiAssist(
-      aiClient,
-      "Kamu asisten eksekutif berbahasa Indonesia korporat modern. Ubah catatan rapat mentah menjadi Notulensi Rapat (MoM) rapi dengan bagian: Ringkasan, Keputusan Utama, dan Action Items (tabel/poin dengan PIC jika disebut).",
-      `Catatan rapat:\n${argRaw}`,
-      fallbackMom
-    );
-    return { handled: true, text: aiMom };
+    return { handled: true, text: fallbackMom };
   }
 
   // =========================================================================
@@ -2374,13 +2343,7 @@ export async function tryExecuteCircleCommand(params: {
       `Izin menindaklanjuti terkait **${argRaw}**. Mohon konfirmasi atau masukannya apabila sudah sempat meninjau agar tim dapat segera melanjutkan ke tahap berikutnya.`,
       `Terima kasih banyak atas perhatian dan kerja samanya!`
     ].join("\n");
-    const aiDraft = await tryGeminiAssist(
-      aiClient,
-      "Tulis 2 opsi draf pesan chat kerja singkat dalam Bahasa Indonesia korporat modern yang sopan, hangat, dan jelas (Opsi Ringkas & Opsi Formal).",
-      `Buatkan draf pesan untuk tujuan: ${argRaw}`,
-      fallback
-    );
-    return { handled: true, text: aiDraft };
+    return { handled: true, text: fallback };
   }
 
   // =========================================================================
@@ -2610,13 +2573,7 @@ export async function tryExecuteCircleCommand(params: {
       `• **Arahan Visual:** Komposisi bersih, warna brand dominan, teks headline besar terbaca di mobile.`,
       `• **Call to Action (CTA):** Klik tautan profil / Hubungi tim sekarang.`
     ].join("\n");
-    const aiBrief = await tryGeminiAssist(
-      aiClient,
-      "Kamu Creative Director agensi korporat modern. Buat Creative Brief singkat namun padat (Hook, Key Message, Visual Direction, Deliverable Specs, CTA) dalam Bahasa Indonesia.",
-      `Buatkan Creative Brief untuk jenis item "${itemType}" dengan topik "${topic}".`,
-      fallback
-    );
-    return { handled: true, text: aiBrief };
+    return { handled: true, text: fallback };
   }
 
   // =========================================================================
@@ -2636,13 +2593,7 @@ export async function tryExecuteCircleCommand(params: {
       `3️⃣ **Singkat & To-the-Point (Story / Ads):**`,
       `Waktunya upgrade dengan **${argRaw}** — Klik selengkapnya hari ini!`
     ].join("\n");
-    const aiCaption = await tryGeminiAssist(
-      aiClient,
-      "Kamu Senior Social Media Copywriter Indonesia. Berikan 3 variasi caption (Instagram/TikTok Kekinian, LinkedIn Profesional, Ads Singkat) lengkap dengan 4-5 hashtag relevan.",
-      `Buatkan 3 variasi caption untuk: ${argRaw}`,
-      fallback
-    );
-    return { handled: true, text: aiCaption };
+    return { handled: true, text: fallback };
   }
 
   // =========================================================================
@@ -2660,32 +2611,17 @@ export async function tryExecuteCircleCommand(params: {
       `6. [ ] Eksekusi publikasi / Go-Live sesuai jadwal`,
       `7. [ ] Monitoring performa 24–72 jam pasca-rilis & evaluasi`
     ].join("\n");
-    const aiChecklist = await tryGeminiAssist(
-      aiClient,
-      "Kamu Operations Lead korporat. Buat daftar 7-9 poin checklist eksekusi SOP praktis & runtut dalam Bahasa Indonesia.",
-      `Buat checklist SOP lengkap untuk aktivitas: ${topic}`,
-      fallback
-    );
-    return { handled: true, text: aiChecklist };
+    return { handled: true, text: fallback };
   }
 
   // =========================================================================
-  // 51. /translate [en|id|jp|kr] | [teks]
+  // 51. /translate (nonaktif di mode lokal tanpa integrasi AI eksternal)
   // =========================================================================
   if (cmdToken === "/translate") {
-    const langCode = (partsPipe.length > 1 ? partsPipe[0] : "en").toLowerCase();
-    const content = partsPipe.length > 1 ? partsPipe.slice(1).join(" | ") : partsPipe[0];
-    if (!content) return { handled: true, text: `⚠️ Format: \`/translate en | Teks yang ingin diterjemahkan\`` };
-    const langMap: Record<string, string> = { en: "Bahasa Inggris Bisnis", id: "Bahasa Indonesia Korporat Modern", jp: "Bahasa Jepang Sopan (Keigo)", kr: "Bahasa Korea Formal" };
-    const targetName = langMap[langCode] || langCode;
-    const fallback = `🌐 **Mode Penerjemah (${targetName})**\nTeks asli: _"${content}"_\n_(Aktifkan GEMINI_API_KEY di environment server untuk terjemahan neural instan multi-bahasa.)_`;
-    const aiTrans = await tryGeminiAssist(
-      aiClient,
-      `Terjemahkan teks berikut ke ${targetName} dengan gaya korporat profesional. Tampilkan hasil terjemahan yang bersih beserta 1 alternatif kalimat jika relevan.`,
-      content,
-      fallback
-    );
-    return { handled: true, text: aiTrans };
+    return {
+      handled: true,
+      text: `ℹ️ Fitur penerjemah otomatis telah dinonaktifkan karena integrasi AI eksternal tidak digunakan. Semua fitur kerja workspace (\`/task\`, \`/kpi\`, \`/cuti\`, \`/morning-brief\`, \`/polish\`, \`/email\`, \`/calc\`, dll.) tetap berjalan penuh secara lokal.`
+    };
   }
 
   // =========================================================================
@@ -2699,13 +2635,7 @@ export async function tryExecuteCircleCommand(params: {
       `• **Versi Rapi:** "${cleanBasic}."`,
       `• **Versi Eksekutif:** "Terkait hal tersebut, berikut pembaruan terbaru: ${cleanBasic}. Mohon konfirmasinya apabila ada penyesuaian lebih lanjut."`
     ].join("\n");
-    const aiPolish = await tryGeminiAssist(
-      aiClient,
-      "Kamu editor komunikasi korporat Indonesia modern. Poles kalimat user menjadi 2 versi: (1) Korporat Kekinian & Luwes, (2) Formal Eksekutif. Hindari kalimat kaku berlebihan.",
-      argRaw,
-      fallback
-    );
-    return { handled: true, text: aiPolish };
+    return { handled: true, text: fallback };
   }
 
   // =========================================================================
@@ -2720,13 +2650,7 @@ export async function tryExecuteCircleCommand(params: {
       ``,
       `📊 _Diringkas dari ${argRaw.split(/\s+/).length} kata menjadi ${Math.min(4, sentences.length)} poin utama._`
     ].join("\n");
-    const aiSum = await tryGeminiAssist(
-      aiClient,
-      "Ringkas teks berikut ke dalam format Bahasa Indonesia: 1) Inti Utama (1-2 kalimat), 2) Poin Penting (bullet), 3) Tindak Lanjut yang Disarankan.",
-      argRaw,
-      fallback
-    );
-    return { handled: true, text: aiSum };
+    return { handled: true, text: fallback };
   }
 
   // =========================================================================
@@ -2746,13 +2670,7 @@ export async function tryExecuteCircleCommand(params: {
       `Hormat kami,`,
       `**${actorName}** · ${senderUser?.department || "Tim"}`
     ].join("\n");
-    const aiEmail = await tryGeminiAssist(
-      aiClient,
-      `Tulis draf email bisnis lengkap (Subjek, Pembuka, Isi Jelas, Penutup) dalam Bahasa Indonesia korporat modern dari pengirim bernama ${actorName}.`,
-      `Tujuan email: ${argRaw}`,
-      fallback
-    );
-    return { handled: true, text: aiEmail };
+    return { handled: true, text: fallback };
   }
 
   // =========================================================================
@@ -3156,44 +3074,25 @@ export async function tryExecuteCircleCommand(params: {
   }
 
   // =========================================================================
-  // 63. /ai atau /gemini [pertanyaan bebas / instruksi AI]
+  // 63. /ai (panduan cepat ASLI Assistant lokal)
   // =========================================================================
-  if (cmdToken === "/ai" || cmdToken === "/gemini") {
+  if (cmdToken === "/ai") {
     if (!argRaw) {
       return {
         handled: true,
         text: [
-          `✨ **ASLI Gemini AI Aktif!**`,
-          `Kamu bisa langsung chat bebas dengan bahasa sehari-hari atau gunakan \`/ai [pertanyaan/instruksi]\`.`,
+          `✨ **ASLI Assistant Siap Membantu!**`,
+          `Kamu bisa langsung bertanya data workspace dengan bahasa sehari-hari atau pakai perintah cepat \`/\`.`,
           ``,
           `**Contoh yang bisa kamu tanyakan ke Asli:**`,
           effectiveScope.isSuperAdmin
             ? `• **Analisa Workspace Live:** _"Siapa yang lagi under pressure dan tugas apa yang paling kritis hari ini?"_`
             : `• **Analisa ${scopeLabel}:** _"Bagaimana kondisi beban kerja ${scopeLabel} dan tugas apa yang paling kritis hari ini?"_`,
-          `• **Brainstorming & Strategi:** \`/ai Buatkan 5 ide campaign kreatif untuk akhir tahun beserta KPI-nya\``,
-          `• **Copywriting & Konten:** \`/caption\`, \`/content-brief\`, \`/polish\`, \`/email\`, \`/translate\`, \`/summarize\``,
+          `• **Laporan & Analitik:** \`/morning-brief\`, \`/kpi\`, \`/sla\`, \`/blockers\`, \`/rebalance\`, \`/cuti\``,
+          `• **Template Kerja:** \`/mom\`, \`/caption\`, \`/content-brief\`, \`/polish\`, \`/email\`, \`/summarize\`, \`/calc\``,
           `• **Eksekusi Langsung:** \`/task\`, \`/done\`, \`/meeting\`, \`/post\`, \`/poll\`, \`/remind\``
         ].join("\n")
       };
-    }
-    if (aiClient) {
-      const scopeRule = effectiveScope.isSuperAdmin
-        ? `Penanya adalah Super Admin dengan akses penuh ke seluruh divisi dan seluruh anggota workspace.`
-        : `BATASAN AKSES KETAT: Penanya adalah anggota biasa dengan cakupan HANYA ${effectiveScope.scopeLabel}. Data JSON di bawah sudah difilter ketat hanya untuk ${effectiveScope.scopeLabel}. DILARANG menjawab atau menebak data divisi lain atau pekerjaan anggota di luar ${effectiveScope.scopeLabel}; jika ditanyakan, tolak dengan sopan dan jelaskan akses lintas divisi khusus Super Admin.`;
-      const aiResp = await tryGeminiAssist(
-        aiClient,
-        [
-          `Kamu adalah Asli (ditenagai oleh Google Gemini AI), asisten AI eksekutif & partner brainstorming di workspace "${intel.workspace_name}".`,
-          scopeRule,
-          `Jika pertanyaan menyangkut data internal workspace, mengaculah 100% pada data JSON live berikut: ${JSON.stringify(intel)}.`,
-          `Jika pertanyaan berupa brainstorming, copywriting, strategi, coding, atau pengetahuan umum, jawab dengan cerdas, lengkap, rapi (gunakan bullet • dan **bold**), serta solutif dalam Bahasa Indonesia.`
-        ].join("\n"),
-        `Pengguna: ${actorName} (Divisi: ${senderUser?.department || "-"}, Cakupan: ${effectiveScope.scopeLabel})\nPermintaan: ${argRaw}`,
-        ""
-      );
-      if (aiResp) {
-        return { handled: true, text: aiResp };
-      }
     }
     return { handled: false, text: "" };
   }

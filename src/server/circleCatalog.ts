@@ -19,7 +19,7 @@ export const CIRCLE_FEATURE_CATEGORIES = [
   "Fokus & Catatan Kerja",
   "Komunikasi & Beranda",
   "Proyek, Brand & Konten",
-  "AI Produktivitas & Bahasa",
+  "Produktivitas & Template",
   "Admin, Drive & Audit"
 ] as const;
 
@@ -560,20 +560,11 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
     example: "/checklist Launch Produk Baru"
   },
 
-  // === 7. AI PRODUKTIVITAS & BAHASA (6 fitur) ===
-  {
-    id: "ai_translate",
-    command: "/translate",
-    category: "AI Produktivitas & Bahasa",
-    title: "Penerjemah Bisnis Multi-Bahasa",
-    description: "Terjemahkan teks bisnis ke Bahasa Inggris (en), Indonesia (id), Jepang (jp), atau Korea (kr).",
-    template: "/translate en | ",
-    example: "/translate en | Mohon bantuannya untuk mereview proposal kerjasama terlampir sebelum Jumat."
-  },
+  // === 7. PRODUKTIVITAS & TEMPLATE (5 fitur) ===
   {
     id: "ai_polish",
     command: "/polish",
-    category: "AI Produktivitas & Bahasa",
+    category: "Produktivitas & Template",
     title: "Poles Kalimat Korporat Modern",
     description: "Ubah kalimat santai atau berantakan menjadi bahasa bisnis yang rapi, tegas, dan kekinian.",
     template: "/polish ",
@@ -582,7 +573,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "ai_summarize",
     command: "/summarize",
-    category: "AI Produktivitas & Bahasa",
+    category: "Produktivitas & Template",
     title: "Ringkasan Dokumen & Teks Panjang",
     description: "Ekstrak inti pembahasan, keputusan utama, dan tindak lanjut dari paragraf panjang.",
     template: "/summarize ",
@@ -591,7 +582,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "ai_email",
     command: "/email",
-    category: "AI Produktivitas & Bahasa",
+    category: "Produktivitas & Template",
     title: "Generator Draf Email Bisnis",
     description: "Susun email penawaran, follow-up klien, permohonan approval, atau laporan mingguan.",
     template: "/email ",
@@ -600,7 +591,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "ai_calc",
     command: "/calc",
-    category: "AI Produktivitas & Bahasa",
+    category: "Produktivitas & Template",
     title: "Kalkulator Bisnis & Metrik Cepat",
     description: "Hitung aritmatika, diskon, margin, PPN, persentase pertumbuhan, dan pembagian budget tim.",
     template: "/calc ",
@@ -609,7 +600,7 @@ export const CIRCLE_FEATURE_CATALOG: CircleFeatureItem[] = [
   {
     id: "ai_guide",
     command: "/guide",
-    category: "AI Produktivitas & Bahasa",
+    category: "Produktivitas & Template",
     title: "Product Knowledge Guide Workspace",
     description: "Panduan lengkap cara memakai fitur Kanban, List, Timeline, Auto Backup, Approval, & Board.",
     template: "/guide",

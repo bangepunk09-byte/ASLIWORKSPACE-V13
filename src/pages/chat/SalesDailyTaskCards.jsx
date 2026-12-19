@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Clock,
   FileBarChart2,
+  FileDown,
   Mail,
   MessageCircle,
   Search,
@@ -18,6 +19,8 @@ import {
 import { toast } from "sonner";
 import { api } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
+import { canAccessSalesPipeline } from "../../lib/orgLevels";
+import { downloadSalesDailyTaskReportPDF } from "../../lib/printReport";
 import { Avatar } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
 import {
@@ -475,8 +478,10 @@ export const SalesDailyTaskCard = memo(function SalesDailyTaskCard({ m }) {
  * directly from the sender to selected Supervisor(s) / Atasan in DM.
  */
 export const SalesDailyTaskSummaryCard = memo(function SalesDailyTaskSummaryCard({ m }) {
+  const { ws } = useApp();
   const summary = m?.sales_daily_task_summary;
   const [activeFilter, setActiveFilter] = useState("all"); // "all" | "yes" | "no" | "uncontacted"
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
 
   const items = useMemo(
     () => (Array.isArray(summary?.items) ? summary.items : []),
@@ -498,6 +503,21 @@ export const SalesDailyTaskSummaryCard = memo(function SalesDailyTaskSummaryCard
   }, [items, activeFilter]);
 
   if (!summary) return null;
+
+  const handleDownloadPdf = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(true);
+    try {
+      await downloadSalesDailyTaskReportPDF(summary, {
+        workspaceName: ws?.brand_name || ws?.name || "aslispace",
+      });
+      toast.success("Laporan Daily Task berhasil diunduh (PDF).");
+    } catch (err) {
+      toast.error(err?.message || "Gagal membuat file PDF laporan.");
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const filterTabs = [
     { key: "all", label: `Semua (${stats.total})` },
@@ -534,6 +554,17 @@ export const SalesDailyTaskSummaryCard = memo(function SalesDailyTaskSummaryCard
               </p>
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={downloadingPdf}
+            data-testid={`sales-daily-task-summary-pdf-btn-${summary.task_id}`}
+            className="shrink-0 whitespace-nowrap inline-flex h-8 items-center gap-1.5 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-ink transition hover:bg-surface2 disabled:opacity-50 cursor-pointer"
+          >
+            <FileDown className="h-3.5 w-3.5 text-brand shrink-0" />
+            <span>{downloadingPdf ? "Menyiapkan..." : "Download PDF"}</span>
+          </button>
         </div>
 
         {/* Executive Narrative */}
@@ -703,7 +734,7 @@ export const SalesDailyTaskSummaryCard = memo(function SalesDailyTaskSummaryCard
  * sent to each PIC, with an inline selectable "Laporkan ke Atasan" picker.
  */
 export const SalesWeeklyRecapCard = memo(function SalesWeeklyRecapCard({ m }) {
-  const { me, users = [] } = useApp();
+  const { me, ws, users = [] } = useApp();
   const [recap, setRecap] = useState(() => m?.sales_weekly_recap || null);
   const [activeFilter, setActiveFilter] = useState("all"); // "all" | "yes" | "no" | "pending"
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -739,9 +770,18 @@ export const SalesWeeklyRecapCard = memo(function SalesWeeklyRecapCard({ m }) {
 
   const candidateRecipients = useMemo(() => {
     const defaults = Array.isArray(recap?.default_recipient_ids) ? recap.default_recipient_ids : [];
-    const list = (Array.isArray(users) ? users : []).filter(
-      (u) => u && u.user_id && !u.is_bot && u.status !== "deleted"
-    );
+    const list = (Array.isArray(users) ? users : []).filter((u) => {
+      if (!u || !u.user_id || u.is_bot || u.role === "assistant") return false;
+      if (
+        u.status === "deleted" ||
+        u.status === "inactive" ||
+        u.status === "rejected" ||
+        u.status === "pending"
+      ) {
+        return false;
+      }
+      return canAccessSalesPipeline(u, ws);
+    });
     const score = (u) => {
       let s = 0;
       if (defaults.includes(u.user_id)) s += 5;
@@ -753,26 +793,7 @@ export const SalesWeeklyRecapCard = memo(function SalesWeeklyRecapCard({ m }) {
       const diff = score(b) - score(a);
       return diff !== 0 ? diff : String(a.name || "").localeCompare(String(b.name || ""));
     });
-  }, [users, recap?.default_recipient_ids, me?.user_id]);
-
-  // Pre-fill default supervisors when opening picker
-  useEffect(() => {
-    if (!pickerOpen || selectedRecipientIds.length > 0) return;
-    const preset = (recap?.reported_recipient_ids?.length
-      ? recap.reported_recipient_ids
-      : recap?.default_recipient_ids || []
-    ).filter((uid) => candidateRecipients.some((u) => u.user_id === uid));
-    if (preset.length > 0) {
-      setSelectedRecipientIds(preset);
-    } else {
-      const firstLeader = candidateRecipients.find(
-        (u) =>
-          u.user_id !== me?.user_id &&
-          LEADER_ROLE_RX.test(`${u.role || ""} ${u.job_title || ""} ${u.org_level || ""}`)
-      );
-      if (firstLeader) setSelectedRecipientIds([firstLeader.user_id]);
-    }
-  }, [pickerOpen, recap, candidateRecipients, me?.user_id, selectedRecipientIds.length]);
+  }, [users, ws, recap?.default_recipient_ids, me?.user_id]);
 
   const filteredRecipients = useMemo(() => {
     const q = recipientQuery.trim().toLowerCase();

@@ -1,7 +1,9 @@
 import crypto from "crypto";
 import type { Express, Request, Response } from "express";
 import {
+  canUserAccessPipeline,
   ensureSalesPipelines,
+  getAccessibleSalesPipelines,
   getDealPipelineId,
   isSalesDealTrashed,
   resolveAuthorizedPipelineId,
@@ -9,6 +11,29 @@ import {
 } from "./salesPipeline";
 
 const CIRCLE_BOT_ID = "user_circle_assistant";
+
+function isEligibleSalesReportRecipient(
+  db: Record<string, any>,
+  user: any,
+  pipelineId?: string | null
+): boolean {
+  if (!user || !user.user_id || user.is_bot || user.role === "assistant") return false;
+  if (
+    user.status === "deleted" ||
+    user.status === "inactive" ||
+    user.status === "rejected" ||
+    user.status === "pending"
+  ) {
+    return false;
+  }
+  const role = String(user.role || "").toLowerCase();
+  if (role === "super_admin") return true;
+  if (user.can_access_sales !== true) return false;
+  if (pipelineId) {
+    return canUserAccessPipeline(db, user, pipelineId);
+  }
+  return getAccessibleSalesPipelines(db, user).length > 0;
+}
 
 export interface SalesDailyTaskItem {
   deal_id: string;
@@ -1198,7 +1223,10 @@ export function dispatchSalesWeeklyRecapReport(
     new Set(
       (opts.recipientIds || [])
         .map((id) => String(id || "").trim())
-        .filter((uid) => users.some((u: any) => u && u.user_id === uid && !u.is_bot && u.status !== "deleted"))
+        .filter((uid) => {
+          const u = users.find((x: any) => x && x.user_id === uid);
+          return isEligibleSalesReportRecipient(db, u);
+        })
     )
   );
   if (validRecipientIds.length === 0) {
@@ -1565,11 +1593,14 @@ export function registerSalesDailyTaskRoutes(app: Express, deps: SalesPipelineDe
     const nowIso = new Date().toISOString();
     const jkt = getJakartaNowParts();
     const users = Array.isArray(db.users) ? db.users : [];
-    const validRecipientIds = recipientIds.filter((uid) =>
-      users.some((u: any) => u && u.user_id === uid && !u.is_bot && u.status !== "deleted")
-    );
+    const validRecipientIds = recipientIds.filter((uid) => {
+      const u = users.find((x: any) => x && x.user_id === uid);
+      return isEligibleSalesReportRecipient(db, u, targetPipelineId);
+    });
     if (validRecipientIds.length === 0) {
-      return res.status(400).json({ detail: "Penerima laporan atasan tidak valid." });
+      return res.status(400).json({
+        detail: "Hanya anggota yang memiliki akses fitur Sales Pipeline yang dapat dipilih sebagai penerima laporan.",
+      });
     }
 
     const items: SalesDailyTaskItem[] = selectedDeals.map((deal: any) => {

@@ -34,7 +34,8 @@ import {
   Instagram,
   ArrowUp,
   ArrowDown,
-  Briefcase
+  Briefcase,
+  Sparkles
 } from "lucide-react";
 import StickyNotesWidget from "../components/StickyNotesWidget";
 import InstagramTrackerWidget from "../components/InstagramTrackerWidget";
@@ -57,10 +58,12 @@ import {
   SALES_DASHBOARD_WIDGET_META,
   SALES_WIDGET_KEYS,
 } from "./dashboard/salesDashboardConfig";
-import { playSound } from "../lib/sound";
+import { playQrappedSound, playSound } from "../lib/sound";
 import { useSeasonalTheme } from "../hooks/useSeasonalTheme";
 import MonthlyStats from "./dashboard/MonthlyStats";
 import SalesDashboardOverview from "./dashboard/SalesDashboardOverview";
+import QuarterlyWrappedModal from "./dashboard/QuarterlyWrappedModal";
+import { getCachedWrapped, prefetchWrapped } from "../lib/wrappedCache";
 import { lazyWithRetry } from "../lib/lazyWithRetry";
 
 const BackgroundEditor = lazyWithRetry(() => import("./settings/BackgroundEditor"), "bg_editor");
@@ -69,6 +72,13 @@ const TaskDetail = lazyWithRetry(() => import("./tasks/TaskDetail"), "task_detai
 const DriveShortcutDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.DriveShortcutDialog })), "drive_shortcut");
 const DriveAccessDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.DriveAccessDialog })), "drive_access");
 const GoogleDriveBrowserDialog = lazyWithRetry(() => import("./Directory").then((m) => ({ default: m.GoogleDriveBrowserDialog })), "drive_browser");
+
+function getLatestCompletedQuarterKeyWib() {
+  const shifted = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const year = shifted.getUTCFullYear();
+  const q = Math.floor(shifted.getUTCMonth() / 3) + 1;
+  return q <= 1 ? `${year - 1}-Q4` : `${year}-Q${q - 1}`;
+}
 
 const VALID_DASH_COLUMNS = ["meetings", "tasks", "messages"];
 const VALID_DASH_DENSITIES = new Set(["spacious", "normal", "compact"]);
@@ -465,6 +475,88 @@ export default function Dashboard() {
   ctxTasksRef.current = ctxTasks;
   const driveShortcutsRef = useRef(driveShortcuts);
   driveShortcutsRef.current = driveShortcuts;
+
+  const [wrappedOpen, setWrappedOpen] = useState(false);
+  const [wrappedPrefetchedData, setWrappedPrefetchedData] = useState(() =>
+    me?.user_id ? getCachedWrapped(me.user_id, "") : null
+  );
+  const wrappedAutoCheckedUserRef = useRef(null);
+
+  const markWrappedSeenLocal = useCallback(
+    (quarterKey) => {
+      if (!quarterKey || !me?.user_id) return;
+      try {
+        const storageKey = roomStorageKey(`circle_wrapped_seen_v1_${me.user_id}`);
+        const prev = JSON.parse(localStorage.getItem(storageKey) || "[]");
+        const arr = Array.isArray(prev) ? prev.map(String) : [];
+        if (!arr.includes(quarterKey)) {
+          arr.push(quarterKey);
+          localStorage.setItem(storageKey, JSON.stringify(arr.slice(-24)));
+        }
+      } catch {}
+    },
+    [me?.user_id]
+  );
+
+  // Warm background prefetch strictly scoped to `me.user_id` for 0ms instant popup open
+  useEffect(() => {
+    const uid = me?.user_id ? String(me.user_id) : "";
+    if (!uid) {
+      setWrappedPrefetchedData(null);
+      wrappedAutoCheckedUserRef.current = null;
+      return;
+    }
+
+    const existing = getCachedWrapped(uid, "");
+    if (existing) {
+      setWrappedPrefetchedData(existing);
+    } else {
+      setWrappedPrefetchedData(null);
+    }
+
+    let cancelled = false;
+    const latestKey = getLatestCompletedQuarterKeyWib();
+    const serverSeen = Array.isArray(me.seen_wrapped_quarters)
+      ? me.seen_wrapped_quarters.map(String)
+      : [];
+    let localSeen = [];
+    try {
+      const parsed = JSON.parse(
+        localStorage.getItem(roomStorageKey(`circle_wrapped_seen_v1_${uid}`)) || "[]"
+      );
+      if (Array.isArray(parsed)) localSeen = parsed.map(String);
+    } catch {}
+    const alreadySeenLatest = serverSeen.includes(latestKey) || localSeen.includes(latestKey);
+
+    // Prefetch quickly (250ms) so clicking Quarterly Wrapped has zero delay
+    const prefetchTimer = setTimeout(async () => {
+      const data = await prefetchWrapped(uid, "");
+      if (cancelled || !data) return;
+      setWrappedPrefetchedData(data);
+
+      // Once-per-quarter auto-popup check (auto-shows once at start of new quarter, never repeats once seen)
+      if (!isSalesMode && !alreadySeenLatest && wrappedAutoCheckedUserRef.current !== uid) {
+        wrappedAutoCheckedUserRef.current = uid;
+        const targetSeenKey = data?.quarter_meta?.latest_completed_key || latestKey;
+        if (data?.should_auto_open) {
+          setTimeout(() => {
+            if (!cancelled) {
+              markWrappedSeenLocal(targetSeenKey);
+              api.post("/wrapped/mark-seen", { quarter: targetSeenKey }).catch(() => {});
+              setWrappedOpen(true);
+            }
+          }, 900);
+        } else if (targetSeenKey) {
+          markWrappedSeenLocal(targetSeenKey);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(prefetchTimer);
+    };
+  }, [me?.user_id, me?.seen_wrapped_quarters, isSalesMode, markWrappedSeenLocal]);
 
   const loadData = useCallback(async (force = false) => {
     try {
@@ -1143,8 +1235,8 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Action Buttons in Top Right: 2-Col Mobile, 3-Col Tablet, Flex on Desktop */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:flex lg:flex-wrap items-center gap-2 sm:gap-2.5 lg:gap-3 w-full lg:w-auto min-w-0">
+          {/* Action Buttons in Top Right: 2-Col Mobile, 4-Col Tablet, Flex on Desktop */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap items-center gap-2 sm:gap-2.5 lg:gap-3 w-full lg:w-auto min-w-0">
             {isSalesMode ? (
               <>
                 <AccentButton
@@ -1211,6 +1303,26 @@ export default function Dashboard() {
                 >
                   <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
+                </GhostButton>
+
+                <GhostButton
+                  onClick={() => {
+                    const muted = (() => {
+                      try {
+                        return localStorage.getItem("qrapped_sfx_muted") === "1";
+                      } catch {
+                        return false;
+                      }
+                    })();
+                    playQrappedSound("open", { muted });
+                    setWrappedOpen(true);
+                  }}
+                  title="Qrapped — Quarterly Wrapped"
+                  data-testid="dashboard-quarterly-wrapped-btn"
+                  className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
+                >
+                  <Sparkles size={15} className="text-brand shrink-0" />
+                  <span className="truncate">{tr("dash_qrapped", "Qrapped")}</span>
                 </GhostButton>
               </>
             )}
@@ -1975,6 +2087,15 @@ export default function Dashboard() {
             }}
           />
         </Suspense>
+      )}
+      {wrappedOpen && (
+        <QuarterlyWrappedModal
+          open={wrappedOpen}
+          onOpenChange={setWrappedOpen}
+          onMarkedSeen={markWrappedSeenLocal}
+          userId={me?.user_id || null}
+          initialData={wrappedPrefetchedData}
+        />
       )}
     </div>
   );

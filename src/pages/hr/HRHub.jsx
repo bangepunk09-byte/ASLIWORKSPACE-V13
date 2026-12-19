@@ -22,6 +22,9 @@ import {
   Paperclip,
   Trash2,
   RefreshCw,
+  Copy,
+  Check,
+  KeyRound,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
@@ -236,6 +239,65 @@ export default function HRHub() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_hr_wide_layout");
+
+  // Kode Room HR (otomatis berubah setiap selesai disalin)
+  const [roomInviteCode, setRoomInviteCode] = useState("");
+  const [copiedRoomCode, setCopiedRoomCode] = useState(false);
+  const [busyCopyRoomCode, setBusyCopyRoomCode] = useState(false);
+
+  useEffect(() => {
+    if (!canAccessHr) return undefined;
+    let active = true;
+    api
+      .get("/admin/room-invite-code", { noCache: true })
+      .then((r) => {
+        if (active && r.data?.invite_code) setRoomInviteCode(r.data.invite_code);
+      })
+      .catch(() => {});
+    const unsub = subscribe?.((e) => {
+      if (e.type === "room_invite_code:changed" && e.invite_code && (!e.slug || e.slug === roomKey)) {
+        setRoomInviteCode(e.invite_code);
+      }
+    });
+    return () => {
+      active = false;
+      unsub?.();
+    };
+  }, [canAccessHr, roomKey, subscribe]);
+
+  const handleCopyRoomInviteCode = async () => {
+    if (!roomInviteCode || busyCopyRoomCode) return;
+    const codeToCopy = roomInviteCode;
+    setBusyCopyRoomCode(true);
+    try {
+      try {
+        await navigator.clipboard.writeText(codeToCopy);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = codeToCopy;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
+      setCopiedRoomCode(true);
+      setTimeout(() => setCopiedRoomCode(false), 1800);
+      const r = await api.post("/admin/room-invite-code/copy-rotate", { copied_code: codeToCopy });
+      if (r.data?.invite_code) {
+        setRoomInviteCode(r.data.invite_code);
+        invalidateApiGetCache("/billing/overview");
+        toast.success(`Kode ${codeToCopy} disalin! Kode room langsung berubah ke ${r.data.invite_code}.`);
+      } else {
+        toast.success(`Kode ${codeToCopy} berhasil disalin!`);
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Kode disalin, namun gagal memperbarui kode otomatis."));
+    } finally {
+      setBusyCopyRoomCode(false);
+    }
+  };
 
   // Employee sheet filters & pagination
   const [empSearch, setEmpSearch] = useState("");
@@ -893,6 +955,50 @@ export default function HRHub() {
           </p>
         </button>
       </div>
+
+      {/* Kode Room Undangan HR (Auto-Rotate setiap disalin) */}
+      {roomInviteCode && (
+        <div
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface px-4 py-3 shadow-2xs"
+          data-testid="hr-room-invite-code-bar"
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand">
+              <KeyRound size={16} />
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-bold text-ink">Kode Room Masuk Karyawan (Sekali Pakai)</p>
+              <p className="text-[11px] text-sub leading-snug">
+                Bagikan ke email yang sudah diundang di HR ini. Setiap selesai disalin, kode room otomatis diperbarui.
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <span
+              className="rounded-xl border border-border bg-surface2/70 px-3 py-1.5 font-sans text-sm font-extrabold tracking-wide text-brand tabular-nums select-all"
+              data-testid="hr-room-invite-code-value"
+            >
+              {roomInviteCode}
+            </span>
+            <button
+              type="button"
+              disabled={busyCopyRoomCode}
+              onClick={handleCopyRoomInviteCode}
+              data-testid="hr-copy-room-invite-code-btn"
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white shadow-xs hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              {copiedRoomCode ? <Check size={13} /> : <Copy size={13} />}
+              <span>
+                {busyCopyRoomCode
+                  ? "Memperbarui..."
+                  : copiedRoomCode
+                  ? "Disalin & Diperbarui"
+                  : "Salin Kode Room"}
+              </span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Contract & Probation Expiry Alert Banner (H-30, H-14, H-7, Expired) */}
       {overview.contract_alerts.length > 0 && (

@@ -56,6 +56,7 @@ import {
   registerMarketingHubRoutes,
   evaluateDailySocialAccountSync,
 } from './src/server/marketingHub.js';
+import { registerQuarterlyWrappedRoutes } from './src/server/quarterlyWrapped.js';
 import {
   registerBookingHubRoutes,
   ensureBookingState,
@@ -682,6 +683,8 @@ async function startServer() {
   app.use('/api/auth/forgot-password/verify-google', authRateLimiter);
   app.use('/api/auth/forgot-password/send-otp', authRateLimiter);
   app.use('/api/auth/forgot-password/verify-otp', authRateLimiter);
+  app.use('/api/saas/auth/google-lookup', authRateLimiter);
+  app.use('/api/saas/rooms/join-by-code', authRateLimiter);
 
   const initialServerTasks: any[] = [];
 
@@ -4317,17 +4320,35 @@ async function startServer() {
   });
   saasRef = saas;
 
+  const findRoomSlugOrAlias = (rawSlug: string): string | null => {
+    const clean = slugifyRoom(rawSlug);
+    if (!clean) return null;
+    if (saas.hasRoom(clean)) return clean;
+    for (const [slug, meta] of Object.entries(saas.roomsMeta || {}) as Array<[string, any]>) {
+      if (!meta) continue;
+      if (
+        slugifyRoom(meta.brand_name || "") === clean ||
+        slugifyRoom(meta.name || "") === clean
+      ) {
+        return slug;
+      }
+    }
+    return null;
+  };
+
   const resolveRequestRoomSlug = (req: any): { slug: string; explicitUnknown?: string } => {
     const headerSlug = req.headers?.['x-workspace-room'];
     if (typeof headerSlug === 'string' && headerSlug.trim()) {
+      const matched = findRoomSlugOrAlias(headerSlug.trim());
+      if (matched) return { slug: matched };
       const clean = slugifyRoom(headerSlug.trim());
-      if (saas.hasRoom(clean)) return { slug: clean };
       return { slug: DEFAULT_ROOM_SLUG, explicitUnknown: clean || headerSlug.trim() };
     }
     const querySlug = req.query?.room;
     if (typeof querySlug === 'string' && querySlug.trim()) {
+      const matched = findRoomSlugOrAlias(querySlug.trim());
+      if (matched) return { slug: matched };
       const clean = slugifyRoom(querySlug.trim());
-      if (saas.hasRoom(clean)) return { slug: clean };
       return { slug: DEFAULT_ROOM_SLUG, explicitUnknown: clean || querySlug.trim() };
     }
     const customDomainMatch = saas.resolveRoomSlugFromHost(req.headers?.['x-forwarded-host'] || req.headers?.host);
@@ -4335,8 +4356,8 @@ async function startServer() {
     const ref = String(req.headers?.referer || '');
     const m = /\/w\/([a-z0-9-]+)/i.exec(ref);
     if (m && m[1]) {
-      const clean = slugifyRoom(m[1]);
-      if (saas.hasRoom(clean)) return { slug: clean };
+      const matched = findRoomSlugOrAlias(m[1]);
+      if (matched) return { slug: matched };
     }
     return { slug: DEFAULT_ROOM_SLUG };
   };
@@ -4366,7 +4387,16 @@ async function startServer() {
       p.startsWith('/marketplace/webhooks') ||
       p === '/health';
 
-    const resolvedRoom = resolveRequestRoomSlug(req);
+    let resolvedRoom = resolveRequestRoomSlug(req);
+    if (!isPlatformLevel && resolvedRoom.explicitUnknown && !pgHydrated) {
+      // Wait for Cloud SQL SaaS rooms hydration before concluding a room does not exist
+      await Promise.race([
+        ensurePostgresHydrated(),
+        new Promise((resolve) => setTimeout(resolve, 9000)),
+      ]);
+      saas.syncDefaultRoomFromDb();
+      resolvedRoom = resolveRequestRoomSlug(req);
+    }
     if (!isPlatformLevel && resolvedRoom.explicitUnknown) {
       return res.status(404).json({
         code: 'ROOM_NOT_FOUND',
@@ -6590,6 +6620,7 @@ async function startServer() {
     db.prod_clean_v2 = true;
     db.org_aligned_v2 = true;
     db.org_aligned_v3 = true;
+    decryptDbSensitiveInPlace(db, MASTER_KEY);
     migrateSecurityAtRest();
     sanitizeConversationsAndMessages();
     normalizeDbTasksSaklek(true);
@@ -6758,6 +6789,9 @@ async function startServer() {
   function mergeSnapshotIntoDb(body: any): boolean {
     const rawData = body?.data && typeof body.data === "object" ? body.data : body;
     if (!rawData || typeof rawData !== "object") return false;
+
+    // Decrypt any encrypted chat / Sales Pipeline envelopes before ID-based merging
+    decryptDbSensitiveInPlace(rawData, MASTER_KEY);
 
     let anyChanged = false;
 
@@ -7100,6 +7134,7 @@ async function startServer() {
       if (Number.isFinite(incomingRev) && incomingRev > Number(db.revision || 0)) {
         db.revision = incomingRev;
       }
+      decryptDbSensitiveInPlace(db, MASTER_KEY);
       migrateSecurityAtRest();
       sanitizeConversationsAndMessages();
       saveDbToFile(true);
@@ -7752,234 +7787,16 @@ async function startServer() {
     });
   });
 
-  // Email & Password Registration / Signup
-  app.post("/api/auth/register", (req, res) => {
-    const { name, email, password, department, job_title, phone, work_mode, note, avatar } = req.body || {};
-    if (!email || !password || !name) {
-      return res.status(400).json({ detail: "Nama lengkap, email, dan password wajib diisi." });
-    }
-
-    const emailCheck = validateWorkspaceEmail(email);
-    if (!emailCheck.ok) {
-      return res.status(400).json({ detail: emailCheck.detail });
-    }
-
-    const pwPolicy = validatePasswordPolicy(String(password));
-    if (!pwPolicy.ok) {
-      return res.status(400).json({ detail: pwPolicy.detail });
-    }
-
-    const cleanEmail = emailCheck.email;
-    const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
-    const existingUser = db.users.find((u: any) => u.email?.toLowerCase() === cleanEmail);
-
-    const invitation = (Array.isArray(db.invitations) ? db.invitations : []).find(
-      (inv: any) => !inv?.used && inv.email?.toLowerCase() === cleanEmail
-    );
-    const canAutoJoinDomain =
-      db.workspace?.auto_join_domain !== false && isAllowedCompanyDomain(emailCheck.domain);
-    const autoApproveNow = Boolean(
-      (invitation && !wasExplicitlyDeleted) || canAutoJoinDomain || db.workspace?.require_approval === false
-    );
-
-    if (existingUser && existingUser.status === "active") {
-      return res.status(400).json({ detail: "Email ini sudah memiliki akun aktif. Silakan langsung masuk (login)." });
-    }
-
-    if (existingUser && existingUser.status === "pending" && !autoApproveNow) {
-      return res.status(400).json({ detail: "Pendaftaran untuk email ini sudah diajukan dan sedang menunggu approval Super Admin." });
-    }
-
-    const reqId = `req_${Date.now()}`;
-    const newUserId = existingUser ? existingUser.user_id : `user_${Date.now()}`;
-    const selectedDept = String(department || "Marketing").trim();
-    const cleanPhone = String(phone || "").trim();
-    const cleanWorkMode = String(work_mode || "On-site").trim();
-    const cleanNote = String(note || "").trim();
-    const passwordHash = hashPassword(String(password));
-    const nowIso = new Date().toISOString();
-
-    if (invitation) invitation.used = true;
-
-    let newUserObj: any = null;
-    const defaultAvatar = avatar || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}`;
-    if (!existingUser) {
-      newUserObj = {
-        user_id: newUserId,
-        email: cleanEmail,
-        password_hash: passwordHash,
-        password_updated_at: nowIso,
-        token_version: 1,
-        name: name.trim(),
-        role: invitation?.role || "employee",
-        job_title: String(job_title || "").trim() || "Staff Member",
-        department: selectedDept,
-        phone: cleanPhone,
-        work_mode: cleanWorkMode,
-        bio: cleanNote,
-        join_date: nowIso.slice(0, 10),
-        onboarding_completed: true,
-        auth_provider: "password",
-        status: autoApproveNow ? "active" : "pending",
-        online: autoApproveNow,
-        is_demo: false,
-        can_access_hr: false,
-        can_access_sales: false,
-        can_access_marketing: false,
-        avatar: defaultAvatar,
-        picture: defaultAvatar
-      };
-      db.users.push(newUserObj);
-    } else {
-      existingUser.password_hash = passwordHash;
-      existingUser.password_updated_at = nowIso;
-      delete existingUser.password;
-      existingUser.name = name.trim();
-      if (department) existingUser.department = selectedDept;
-      if (job_title) existingUser.job_title = String(job_title).trim();
-      if (cleanPhone) existingUser.phone = cleanPhone;
-      if (cleanWorkMode) existingUser.work_mode = cleanWorkMode;
-      if (cleanNote) existingUser.bio = cleanNote;
-      existingUser.onboarding_completed = true;
-      existingUser.avatar = defaultAvatar;
-      existingUser.picture = defaultAvatar;
-      existingUser.status = autoApproveNow ? "active" : "pending";
-      newUserObj = existingUser;
-    }
-
-    syncUserDivisionAndGroupMembership(newUserObj);
-    unmarkUserDeleted(newUserObj.user_id, cleanEmail);
-
-    if (autoApproveNow) {
-      setUserOnlineStatus(newUserObj.user_id, true);
-      ensureProfileCompletionReminder(newUserObj);
-      if (autoApprovePendingAccessRequestsForEmail(cleanEmail)) {
-        broadcast({ type: "access_requests:changed" });
-      }
-      const token = issueUserSession(req, res, newUserObj);
-      saveDbToFile(true);
-      broadcast({ type: "users:changed" });
-      broadcast({ type: "groups:changed" });
-      return res.json({
-        success: true,
-        status: "active",
-        token,
-        user: sanitizeUser(newUserObj),
-        account_vault_entry: buildAccountVaultEntry(newUserObj),
-        workspace: db.workspace,
-        prefs: db.prefs[newUserObj.user_id] || { theme_mode: "light" },
-        detail: `Pendaftaran berhasil! Email domain ${emailCheck.domain} otomatis di-approve.`
-      });
-    }
-
-    const accessReq = {
-      id: reqId,
-      name: name.trim(),
-      email: cleanEmail,
-      department: newUserObj.department || selectedDept,
-      job_title: String(job_title || "").trim() || "Staff Member",
-      phone: cleanPhone,
-      note: cleanNote || "Pendaftaran akun baru via Email & Password",
-      status: "pending",
-      created_at: new Date().toISOString()
-    };
-    db.access_requests.unshift(accessReq);
-
-    // Notify Super Admins / Managers
-    const approvers = db.users.filter((u: any) => 
-      u.role === "super_admin" || 
-      u.role === "workspace_admin" || 
-      (u.role === "department_manager" && (!department || u.department === department || u.department === "General"))
-    );
-    const targetApprovers = approvers.length > 0 ? approvers : [db.users[0]];
-
-    targetApprovers.forEach((admin: any) => {
-      let conv = db.conversations.find((c: any) => 
-        c.type === "dm" && 
-        (c.member_ids || []).includes(CIRCLE_BOT_ID) && 
-        (c.member_ids || []).includes(admin.user_id)
-      );
-
-      if (!conv) {
-        conv = {
-          id: `conv_circle_${admin.user_id}`,
-          type: "dm",
-          name: "Asli (Workspace Assistant)",
-          admin_ids: [],
-          members: [CIRCLE_BOT_ID, admin.user_id],
-          member_ids: [CIRCLE_BOT_ID, admin.user_id],
-          unread: 1,
-          last_message_preview: `Pendaftaran akun baru dari ${name}`,
-          last_message_at: new Date().toISOString()
-        };
-        db.conversations.unshift(conv);
-      } else {
-        conv.unread = (conv.unread || 0) + 1;
-        conv.last_message_preview = `Pendaftaran akun baru dari ${name}`;
-        conv.last_message_at = new Date().toISOString();
-      }
-
-      const msg = {
-        id: `msg_req_${reqId}_${admin.user_id}`,
-        conversation_id: conv.id,
-        sender_id: CIRCLE_BOT_ID,
-        user_id: CIRCLE_BOT_ID,
-        text: `Halo ${admin.name.split(' ')[0]}! Ada pendaftaran akun baru (${cleanEmail}) untuk divisi ${newUserObj.department || selectedDept}. Silakan tinjau card approval di bawah ini:`,
-        type: "access_request_card",
-        access_request: accessReq,
-        created_at: new Date().toISOString()
-      };
-      db.messages.push(msg);
-      broadcast({
-        type: "message:new",
-        data: {
-          ...msg,
-          member_ids: [CIRCLE_BOT_ID, admin.user_id],
-          conversation_type: "dm",
-        },
-      });
-
-      createNotification({
-        user_id: admin.user_id,
-        title: "Pendaftaran Akun Baru",
-        body: `${name} (${cleanEmail}) mendaftar akun baru di divisi ${newUserObj.department || selectedDept} dan menunggu approval Super Admin`,
-        type: "access_request",
-        category: "system",
-        access_request: accessReq
-      });
-    });
-
-    saveDbToFile(true);
-    broadcast({ type: "access_requests:changed" });
-    broadcast({ type: "conversations:changed" });
-    broadcast({ type: "groups:changed" });
-
-    res.json({
-      success: true,
-      status: "pending",
-      user: sanitizeUser(newUserObj),
-      account_vault_entry: buildAccountVaultEntry(newUserObj),
-      detail: "Pendaftaran berhasil! Akun Anda sedang dalam proses peninjauan & approval oleh Super Admin."
+  // Email & Password Registration / Signup — dinonaktifkan: hanya email undangan HR + Kode Room
+  app.post("/api/auth/register", (_req, res) => {
+    return res.status(403).json({
+      code: "HR_INVITE_ONLY",
+      detail: "Pendaftaran mandiri dinonaktifkan. Hanya email yang telah diundang melalui fitur HR dan memiliki Kode Room yang dapat masuk ke workspace.",
     });
   });
 
   app.post("/api/auth/google", async (req, res) => {
-    const {
-      email,
-      name,
-      picture,
-      avatar,
-      department,
-      job_title,
-      phone,
-      work_mode,
-      note,
-      password,
-      mode,
-      idToken,
-      check_only,
-      profile_submitted
-    } = req.body || {};
+    const { picture, avatar, idToken } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
     if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
       return res.status(401).json({
@@ -7988,7 +7805,6 @@ async function startServer() {
       });
     }
     const resolvedEmail = verifiedFirebase.email;
-    const resolvedName = name || verifiedFirebase.name;
     const resolvedPicture = avatar || picture || verifiedFirebase.picture;
     if (!resolvedEmail) return res.status(400).json({ detail: "Email wajib diisi" });
 
@@ -7999,42 +7815,16 @@ async function startServer() {
 
     const cleanEmail = emailCheck.email;
     const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
-    // Keep deleted tombstones intact during lookup so a user removed by Super Admin is NEVER resurrected from browser known_accounts cache and MUST complete onboarding again.
-    let user = (db.users || []).find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
-    if (user && verifiedFirebase?.uid && !user.firebase_uid) {
-      user.firebase_uid = verifiedFirebase.uid;
-    }
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    const activeMeta = saas.roomsMeta[activeSlug];
+    const user = (db.users || []).find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
 
-    // Super admin default email whitelist (hanya @asliri.id dan root lokal)
     const isSuperAdminEmail =
       cleanEmail === "admin@asliri.local" ||
       cleanEmail === "saeful@asliri.id" ||
       cleanEmail === "saeful.rohman@asliri.id";
-
-    // Check if email has an UNUSED invitation from Admin or belongs to @asliri.id / allowed company domain
-    const invitation = (Array.isArray(db.invitations) ? db.invitations : []).find(
-      (inv: any) => !inv?.used && inv.email?.toLowerCase() === cleanEmail
-    );
-    const isAsliDomain = emailCheck.domain === "asliri.id";
-    const canAutoJoinDomain =
-      isAsliDomain || (db.workspace?.auto_join_domain !== false && isAllowedCompanyDomain(emailCheck.domain));
-    const isAutoApproveEligible = Boolean(
-      isSuperAdminEmail || invitation || canAutoJoinDomain
-    );
-
-    const makeCleanUserSlug = (nameStr: string, emailStr: string) => {
-      const raw = (nameStr || emailStr.split("@")[0] || "member")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "_")
-        .replace(/^_+|_+$/g, "")
-        .slice(0, 24) || "member";
-      let candidate = `user_${raw}`;
-      let suffix = 2;
-      while (db.users.some((u: any) => u?.user_id === candidate)) {
-        candidate = `user_${raw}_${suffix++}`;
-      }
-      return candidate;
-    };
+    const isRoomOwner =
+      !wasExplicitlyDeleted && String(activeMeta?.owner_email || "").toLowerCase().trim() === cleanEmail;
 
     if (user && !wasExplicitlyDeleted && (user.status === "inactive" || user.status === "rejected")) {
       return res.status(403).json({
@@ -8043,313 +7833,62 @@ async function startServer() {
       });
     }
 
-    const hasExistingProfileData = Boolean(
-      user &&
-        !wasExplicitlyDeleted &&
-        String(user.name || "").trim() &&
-        String(user.department || "").trim() &&
-        (user.status === "active" ||
-          user.status === "pending" ||
-          user.auth_provider === "google" ||
-          Boolean(user.password_hash))
+    const hrInvitation = (Array.isArray(db.invitations) ? db.invitations : []).find(
+      (inv: any) => !inv?.used && inv?.source === "hr" && String(inv?.email || "").toLowerCase().trim() === cleanEmail
     );
-    const hasCompletedOnboarding = Boolean(
+    const isHrPreRegistered = Boolean(
       user &&
         !wasExplicitlyDeleted &&
-        user.onboarding_completed !== false &&
-        (user.onboarding_completed === true ||
-          user.onboarded === true ||
-          user.status === "active" ||
-          hasExistingProfileData)
+        (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
+    );
+    const needsRoomCode = Boolean(
+      !isSuperAdminEmail &&
+        !isRoomOwner &&
+        (
+          (user && !wasExplicitlyDeleted && user.room_code_verified === false) ||
+          (isHrPreRegistered && !user?.firebase_uid && !user?.last_login_at && user?.room_code_verified !== true) ||
+          (!user && hrInvitation)
+        )
     );
 
-    if (user && !wasExplicitlyDeleted && user.status === "pending" && hasCompletedOnboarding && !isAutoApproveEligible) {
+    if (needsRoomCode) {
       return res.status(403).json({
-        status: "pending",
-        detail: "Permintaan akses untuk akun Anda sedang ditinjau oleh Super Admin / Manajer Divisi. Anda dapat masuk setelah di-approve.",
-        email: cleanEmail,
-        name: user.name
+        status: "requires_room_code",
+        requires_room_code: true,
+        detail: "Akun Anda sudah diundang melalui fitur HR. Silakan masukkan Kode Room dari tim HR untuk masuk ke workspace."
       });
     }
 
-    const needsOnboarding = !user || wasExplicitlyDeleted || !hasCompletedOnboarding;
-
-    if (needsOnboarding && (check_only === true || profile_submitted !== true)) {
-      const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-      const sanitizeExistingTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-        ? ""
-        : existingTitle;
-      const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-      const sanitizeExistingName = existingName && existingName !== "Super Admin" ? existingName : "";
-      return res.json({
-        status: "needs_onboarding",
-        requires_profile_data: true,
-        was_removed: wasExplicitlyDeleted,
-        existing_user: Boolean(user && !wasExplicitlyDeleted),
-        auto_approve_eligible: isAutoApproveEligible,
-        google_profile: {
-          email: cleanEmail,
-          name: sanitizeExistingName || String(resolvedName || "").trim(),
-          picture: (wasExplicitlyDeleted ? resolvedPicture : user?.avatar || resolvedPicture) || "",
-          department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-          job_title: sanitizeExistingTitle,
-          phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-          work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-          bio: wasExplicitlyDeleted ? "" : (user?.bio || "")
-        }
+    const isVerifiedActiveUser = Boolean(
+      user && !wasExplicitlyDeleted && user.status === "active"
+    );
+    if (!isVerifiedActiveUser) {
+      return res.status(403).json({
+        status: "not_invited",
+        code: "HR_INVITE_ONLY",
+        detail: "Email Anda belum diundang melalui fitur HR. Hanya email yang diundang oleh tim HR yang dapat masuk ke workspace ini."
       });
     }
 
-    if (needsOnboarding && profile_submitted === true) {
-      const cleanName = String(resolvedName || "").trim();
-      const cleanDept = String(department || "").trim();
-      const cleanTitle = String(job_title || "").trim();
-      const cleanPhone = String(phone || "").trim();
-      const cleanWorkMode = String(work_mode || "On-site").trim() || "On-site";
-      const cleanNote = String(note || "").trim();
-
-      if (!cleanName || !cleanDept || !cleanTitle || !cleanPhone) {
-        return res.status(400).json({
-          detail: "Nama lengkap, divisi, jabatan/posisi, dan nomor telepon wajib diisi terlebih dahulu."
-        });
-      }
-
-      let optionalPasswordHash: string | undefined;
-      if (password && String(password).trim().length > 0) {
-        const pwPolicy = validatePasswordPolicy(String(password));
-        if (!pwPolicy.ok) {
-          return res.status(400).json({ detail: pwPolicy.detail });
-        }
-        optionalPasswordHash = hashPassword(String(password));
-      }
-
-      const nowIso = new Date().toISOString();
-      const avatarUrl = resolvedPicture || `https://api.dicebear.com/7.x/pixel-art/svg?seed=${encodeURIComponent(cleanName)}`;
-
-      if (!user) {
-        if (isAutoApproveEligible) {
-          const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
-          const qCheck = saas.checkRoomMemberQuota(activeSlug);
-          if (qCheck.exceeded) {
-            return res.status(402).json({
-              code: "QUOTA_EXCEEDED",
-              detail: `Kuota anggota paket ${qCheck.plan.name} (maks. ${qCheck.max} anggota) sudah penuh (${qCheck.current}/${qCheck.max}). Hubungi Admin untuk upgrade paket di Pengaturan -> Langganan & Kuota.`,
-              quota: qCheck,
-            });
-          }
-        }
-        const newUserId = isSuperAdminEmail ? "user_superadmin_google" : makeCleanUserSlug(cleanName, cleanEmail);
-        user = {
-          user_id: newUserId,
-          firebase_uid: verifiedFirebase?.uid || undefined,
-          email: cleanEmail,
-          name: cleanName,
-          role: isSuperAdminEmail ? "super_admin" : (invitation?.role || "employee"),
-          job_title: cleanTitle,
-          department: cleanDept,
-          phone: cleanPhone,
-          work_mode: cleanWorkMode,
-          bio: cleanNote,
-          join_date: nowIso.slice(0, 10),
-          org_unit_id: isSuperAdminEmail ? "unit_mgmt" : undefined,
-          token_version: 1,
-          ...(optionalPasswordHash ? { password_hash: optionalPasswordHash, password_updated_at: nowIso } : {}),
-          onboarding_completed: true,
-          auth_provider: "google",
-          online: isAutoApproveEligible,
-          is_demo: false,
-          status: isAutoApproveEligible ? "active" : "pending",
-          can_access_hr: isSuperAdminEmail,
-          can_access_sales: isSuperAdminEmail,
-          can_access_marketing: isSuperAdminEmail,
-          avatar: avatarUrl,
-          picture: avatarUrl
-        };
-        db.users.push(user);
-      } else {
-        if (user.status !== "active" && isAutoApproveEligible) {
-          const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
-          const qCheck = saas.checkRoomMemberQuota(activeSlug);
-          if (qCheck.exceeded) {
-            return res.status(402).json({
-              code: "QUOTA_EXCEEDED",
-              detail: `Kuota anggota paket ${qCheck.plan.name} (maks. ${qCheck.max} anggota) sudah penuh (${qCheck.current}/${qCheck.max}). Upgrade paket di Pengaturan -> Langganan & Kuota.`,
-              quota: qCheck,
-            });
-          }
-        }
-        if (verifiedFirebase?.uid) user.firebase_uid = verifiedFirebase.uid;
-        user.name = cleanName;
-        user.department = cleanDept;
-        user.job_title = cleanTitle;
-        user.phone = cleanPhone;
-        user.work_mode = cleanWorkMode;
-        if (cleanNote) user.bio = cleanNote;
-        if (!user.join_date) user.join_date = nowIso.slice(0, 10);
-        if (optionalPasswordHash) {
-          user.password_hash = optionalPasswordHash;
-          user.password_updated_at = nowIso;
-          delete user.password;
-        }
-        if (avatarUrl) {
-          user.avatar = avatarUrl;
-          user.picture = avatarUrl;
-        }
-        if (isSuperAdminEmail) user.role = "super_admin";
-        else if (invitation?.role && !user.role) user.role = invitation.role;
-        user.onboarding_completed = true;
-        user.auth_provider = user.auth_provider || "google";
-        user.status = isAutoApproveEligible ? "active" : "pending";
-      }
-
-      unmarkUserDeleted(user.user_id, cleanEmail);
-      syncUserDivisionAndGroupMembership(user);
-
-      if (!isAutoApproveEligible) {
-        user.online = false;
-        const reqId = `req_${Date.now()}`;
-        const existingReq = (db.access_requests || []).find(
-          (r: any) => r.email?.toLowerCase() === cleanEmail && r.status === "pending"
-        );
-        const accessReq = existingReq || {
-          id: reqId,
-          name: cleanName,
-          email: cleanEmail,
-          department: user.department || cleanDept,
-          job_title: cleanTitle,
-          phone: cleanPhone,
-          note: cleanNote || "Pendaftaran akun baru via Google",
-          status: "pending",
-          created_at: nowIso
-        };
-        if (!existingReq) {
-          db.access_requests.unshift(accessReq);
-
-          const approvers = db.users.filter((u: any) =>
-            u.role === "super_admin" ||
-            u.role === "workspace_admin" ||
-            (u.role === "department_manager" && (!cleanDept || u.department === cleanDept || u.department === "General"))
-          );
-          const targetApprovers = approvers.length > 0 ? approvers : [db.users[0]];
-
-          targetApprovers.forEach((admin: any) => {
-            if (!admin?.user_id) return;
-            const convId = `conv_circle_${admin.user_id}`;
-            let conv = db.conversations.find((c: any) => c.id === convId);
-            if (!conv) {
-              conv = {
-                id: convId,
-                type: "dm",
-                name: db.workspace?.assistant_name || "Asli",
-                admin_ids: [CIRCLE_BOT_ID],
-                members: [CIRCLE_BOT_ID, admin.user_id],
-                member_ids: [CIRCLE_BOT_ID, admin.user_id],
-                unread: 1,
-                last_message_preview: `Pendaftaran akun Google dari ${cleanName}`,
-                last_message_at: nowIso
-              };
-              db.conversations.unshift(conv);
-            } else {
-              conv.member_ids = [CIRCLE_BOT_ID, admin.user_id];
-              conv.members = [CIRCLE_BOT_ID, admin.user_id];
-              conv.unread = (conv.unread || 0) + 1;
-              conv.last_message_preview = `Pendaftaran akun Google dari ${cleanName}`;
-              conv.last_message_at = nowIso;
-            }
-
-            const msg = {
-              id: `msg_req_${reqId}_${admin.user_id}`,
-              conversation_id: conv.id,
-              sender_id: CIRCLE_BOT_ID,
-              user_id: CIRCLE_BOT_ID,
-              text: `Halo ${admin.name.split(" ")[0]}! Ada pendaftaran akun Google baru (${cleanEmail}) untuk divisi ${user.department || cleanDept}. Silakan tinjau card approval di bawah ini:`,
-              type: "access_request_card",
-              access_request: accessReq,
-              created_at: nowIso
-            };
-            db.messages.push(msg);
-            broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id] } });
-
-            createNotification({
-              user_id: admin.user_id,
-              title: "Pendaftaran Akun Google Baru",
-              body: `${cleanName} (${cleanEmail}) mendaftar via Google di divisi ${user.department || cleanDept} dan menunggu approval Super Admin`,
-              type: "access_request",
-              category: "system",
-              access_request: accessReq
-            });
-          });
-        }
-
-        saveDbToFile(true);
-        broadcast({ type: "access_requests:changed" });
-        broadcast({ type: "conversations:changed" });
-        broadcast({ type: "groups:changed" });
-
-        return res.json({
-          status: "registered_pending",
-          detail: "Data diri berhasil disimpan! Permohonan akses akun Google Anda sedang menunggu approval Super Admin.",
-          user: sanitizeUser(user),
-          account_vault_entry: buildAccountVaultEntry(user),
-          access_request: accessReq
-        });
-      }
-
-      if (invitation) invitation.used = true;
-      user.status = "active";
-      if (autoApprovePendingAccessRequestsForEmail(cleanEmail)) {
-        broadcast({ type: "access_requests:changed" });
-      }
-      broadcast({ type: "users:changed" });
-      broadcast({ type: "groups:changed" });
-    } else if (user.status === "pending") {
-      if (isAutoApproveEligible) {
-        if (invitation) invitation.used = true;
-        user.status = "active";
-        if (autoApprovePendingAccessRequestsForEmail(cleanEmail)) {
-          broadcast({ type: "access_requests:changed" });
-        }
-        broadcast({ type: "users:changed" });
-      } else {
-        return res.status(403).json({
-          status: "pending",
-          detail: "Permintaan akses untuk akun Anda sedang ditinjau oleh Super Admin / Manajer Divisi. Anda dapat masuk setelah di-approve.",
-          email: cleanEmail,
-          name: user.name
-        });
-      }
+    if (verifiedFirebase?.uid && !user.firebase_uid) {
+      user.firebase_uid = verifiedFirebase.uid;
     }
-
-    if (check_only === true && !verifiedFirebase) {
-      return res.json({
-        status: "ready_to_login",
-        email: cleanEmail,
-        name: user.name,
-        picture: user.avatar || user.picture || "",
-        department: user.department || "",
-        job_title: user.job_title || ""
-      });
-    }
-
-    if (invitation && !invitation.used) {
-      invitation.used = true;
-      invitation.status = "accepted";
-      invitation.accepted_at = new Date().toISOString();
+    if (hrInvitation && !hrInvitation.used) {
+      hrInvitation.used = true;
+      hrInvitation.status = "accepted";
+      hrInvitation.accepted_at = new Date().toISOString();
     }
     const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
     if (resolvedPicture && hasPlaceholderAvatar) {
       user.avatar = resolvedPicture;
       user.picture = resolvedPicture;
     }
-    if (user.status === "active" && user.onboarding_completed !== true) {
-      user.onboarding_completed = true;
-    }
+    user.onboarding_completed = true;
+    user.personal_setup_pending = false;
     user.last_login_at = new Date().toISOString();
 
-    unmarkUserDeleted(user.user_id, cleanEmail);
     setUserOnlineStatus(user.user_id, true);
     syncUserDivisionAndGroupMembership(user);
-    ensureProfileCompletionReminder(user);
     const token = issueUserSession(req, res, user);
     saveDbToFile(true);
 
@@ -9049,127 +8588,11 @@ async function startServer() {
     });
   });
 
-  // 1. Submit Access Request
-  app.post("/api/auth/request-access", (req, res) => {
-    const { name, email, department, job_title, note } = req.body || {};
-    if (!email || !name) {
-      return res.status(400).json({ detail: "Nama dan email wajib diisi." });
-    }
-
-    const cleanEmail = email.toLowerCase().trim();
-    const existingUser = db.users.find((u: any) => u.email?.toLowerCase() === cleanEmail);
-    if (existingUser && existingUser.status === "active") {
-      return res.status(400).json({ detail: "Email ini sudah memiliki akun aktif. Silakan langsung login." });
-    }
-
-    const existingReq = (db.access_requests || []).find((r: any) => r.email?.toLowerCase() === cleanEmail && r.status === "pending");
-    if (existingReq) {
-      return res.status(400).json({ detail: "Permintaan akses untuk email ini sudah diajukan dan sedang menunggu approval." });
-    }
-
-    const reqId = `req_${Date.now()}`;
-    const selectedDept = String(department || "Marketing").trim();
-    const accessReq = {
-      id: reqId,
-      name: name.trim(),
-      email: cleanEmail,
-      department: selectedDept,
-      job_title: job_title || "Employee",
-      note: note || "-",
-      status: "pending",
-      created_at: new Date().toISOString()
-    };
-    db.access_requests.unshift(accessReq);
-
-    // Also register as pending user if not present
-    let targetUser = existingUser;
-    if (!targetUser) {
-      targetUser = {
-        user_id: `user_${Date.now()}`,
-        email: cleanEmail,
-        name: name.trim(),
-        role: "employee",
-        job_title: job_title || "Employee",
-        department: selectedDept,
-        status: "pending",
-        online: false,
-        is_demo: false,
-        avatar: `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(name)}`
-      };
-      db.users.push(targetUser);
-    } else {
-      targetUser.status = "pending";
-      if (department) targetUser.department = selectedDept;
-    }
-    syncUserDivisionAndGroupMembership(targetUser);
-
-    // "Circle" Assistant sends approval card message to Super Admins & Managers
-    const approvers = db.users.filter((u: any) => 
-      u.role === "super_admin" || 
-      u.role === "workspace_admin" || 
-      (u.role === "department_manager" && (!department || u.department === department || u.department === "General"))
-    );
-    const targetApprovers = approvers.length > 0 ? approvers : [db.users[0]];
-
-    targetApprovers.forEach((admin: any) => {
-      // Find or create DM with Circle Assistant
-      let conv = db.conversations.find((c: any) => 
-        c.type === "dm" && 
-        (c.member_ids || []).includes(CIRCLE_BOT_ID) && 
-        (c.member_ids || []).includes(admin.user_id)
-      );
-
-      if (!conv) {
-        conv = {
-          id: `conv_circle_${admin.user_id}`,
-          type: "dm",
-          name: "Asli (Workspace Assistant)",
-          admin_ids: [],
-          members: [CIRCLE_BOT_ID, admin.user_id],
-          member_ids: [CIRCLE_BOT_ID, admin.user_id],
-          unread: 1,
-          last_message_preview: `Permintaan akses baru dari ${name}`,
-          last_message_at: new Date().toISOString()
-        };
-        db.conversations.unshift(conv);
-      } else {
-        conv.unread = (conv.unread || 0) + 1;
-        conv.last_message_preview = `Permintaan akses baru dari ${name}`;
-        conv.last_message_at = new Date().toISOString();
-      }
-
-      const msg = {
-        id: `msg_req_${reqId}_${admin.user_id}`,
-        conversation_id: conv.id,
-        sender_id: CIRCLE_BOT_ID,
-        user_id: CIRCLE_BOT_ID,
-        text: `Halo ${admin.name.split(' ')[0]}! Ada permohonan akses login baru ke workspace dari ${name} (${cleanEmail}) untuk divisi ${targetUser.department || selectedDept}. Silakan tinjau card approval di bawah ini:`,
-        type: "access_request_card",
-        access_request: accessReq,
-        created_at: new Date().toISOString()
-      };
-      db.messages.push(msg);
-      broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id], conversation_type: "dm" } });
-
-      createNotification({
-        user_id: admin.user_id,
-        title: "Permintaan Akses Masuk Baru",
-        body: `${name} (${targetUser.department || selectedDept}) mengajukan permohonan akses masuk`,
-        type: "access_request",
-        category: "system",
-        access_request: accessReq
-      });
-    });
-
-    saveDbToFile();
-    broadcast({ type: "access_requests:changed" });
-    broadcast({ type: "conversations:changed" });
-    broadcast({ type: "groups:changed" });
-
-    res.json({
-      success: true,
-      message: "Permintaan akses berhasil dikirim! Asisten Asli telah meneruskan ke Super Admin / Manager.",
-      request_id: reqId
+  // 1. Submit Access Request — dinonaktifkan: hanya email undangan HR + Kode Room
+  app.post("/api/auth/request-access", (_req, res) => {
+    return res.status(403).json({
+      code: "HR_INVITE_ONLY",
+      detail: "Pengajuan akses mandiri dinonaktifkan. Hanya email yang diundang melalui fitur HR dan memiliki Kode Room yang dapat masuk ke workspace.",
     });
   });
 
@@ -22016,10 +21439,17 @@ async function startServer() {
     res.json(sanitizeUsersList(db.users, reqUser));
   });
 
+  const canViewOrRotateRoomInviteCode = (reqUser: any) =>
+    Boolean(
+      reqUser &&
+        (["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role) ||
+          canAccessHrHubServer(reqUser))
+    );
+
   app.get("/api/admin/room-invite-code", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Admin / Manajer yang dapat melihat kode undangan room." });
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR / Manajer yang dapat melihat kode undangan room." });
     }
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const meta = saas.getRoomMeta(activeSlug);
@@ -22030,16 +21460,36 @@ async function startServer() {
     });
   });
 
+  app.post("/api/admin/room-invite-code/copy-rotate", (req, res) => {
+    const reqUser = getReqUser(req);
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR / Manajer yang dapat menyalin & merotasi kode room." });
+    }
+    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
+    const copiedCode = typeof req.body?.copied_code === "string" ? req.body.copied_code : undefined;
+    const rotated = saas.rotateRoomInviteCodeOnCopy(activeSlug, copiedCode);
+    if (!rotated) {
+      return res.status(404).json({ detail: "Room tidak ditemukan." });
+    }
+    broadcast({ type: "room_invite_code:changed", slug: activeSlug, invite_code: rotated.invite_code });
+    res.json({
+      slug: activeSlug,
+      copied_code: rotated.copied_code,
+      invite_code: rotated.invite_code,
+    });
+  });
+
   app.post("/api/admin/room-invite-code/regenerate", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Super Admin / Workspace Admin yang dapat memperbarui kode undangan room." });
+    if (!reqUser || (!["super_admin", "workspace_admin"].includes(reqUser.role) && !canAccessHrHubServer(reqUser))) {
+      return res.status(403).json({ detail: "Hanya Admin / HR yang dapat memperbarui kode undangan room." });
     }
     const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
     const nextCode = saas.regenerateRoomInviteCode(activeSlug);
     if (!nextCode) {
       return res.status(404).json({ detail: "Room tidak ditemukan." });
     }
+    broadcast({ type: "room_invite_code:changed", slug: activeSlug, invite_code: nextCode });
     res.json({ slug: activeSlug, invite_code: nextCode });
   });
 
@@ -22053,46 +21503,27 @@ async function startServer() {
     if (!result.ok) {
       return res.status(400).json({ detail: result.error || "Kode undangan room tidak valid." });
     }
+    broadcast({ type: "room_invite_code:changed", slug: activeSlug, invite_code: result.invite_code });
     res.json({ slug: activeSlug, invite_code: result.invite_code });
   });
 
   app.get("/api/admin/invitations", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Admin / Manajer yang dapat melihat undangan." });
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR / Manajer yang dapat melihat undangan." });
     }
     res.json(db.invitations);
   });
 
   app.post("/api/admin/invitations", (req, res) => {
     const reqUser = getReqUser(req);
-    if (!reqUser || !["super_admin", "workspace_admin", "department_manager"].includes(reqUser.role)) {
-      return res.status(403).json({ detail: "Hanya Admin / Manajer yang dapat membuat undangan." });
+    if (!canViewOrRotateRoomInviteCode(reqUser)) {
+      return res.status(403).json({ detail: "Hanya Admin / HR yang dapat mengelola undangan." });
     }
-    const activeSlug = roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG;
-    const cleanInvEmail = String(req.body?.email || "").toLowerCase().trim();
-    if (!cleanInvEmail || !cleanInvEmail.includes("@")) {
-      return res.status(400).json({ detail: "Masukkan alamat Email Google yang valid." });
-    }
-    const existingBinding = saas.findAccountExistingRoom(cleanInvEmail, activeSlug);
-    if (existingBinding) {
-      return res.status(409).json({
-        code: "ACCOUNT_ALREADY_IN_WORKSPACE",
-        detail: `Akun ${cleanInvEmail} sudah terdaftar di workspace "${existingBinding.meta.name}". 1 akun Google hanya dapat masuk ke 1 workspace.`,
-      });
-    }
-    const qCheck = saas.checkRoomMemberQuota(activeSlug);
-    if (qCheck.exceeded) {
-      return res.status(402).json({
-        code: "QUOTA_EXCEEDED",
-        detail: `Kuota anggota paket ${qCheck.plan.name} (maks. ${qCheck.max} anggota aktif) sudah penuh (${qCheck.current}/${qCheck.max}). Upgrade paket di Pengaturan -> Langganan & Kuota terlebih dahulu.`,
-        quota: qCheck,
-      });
-    }
-    const inv = { id: `inv_${Date.now()}`, ...req.body, email: cleanInvEmail, used: false };
-    db.invitations.push(inv);
-    saveDbToFile();
-    res.json(inv);
+    return res.status(403).json({
+      code: "HR_INVITE_ONLY",
+      detail: "Undangan anggota baru hanya dapat dilakukan melalui fitur HR Hub (Tambahkan Karyawan).",
+    });
   });
 
   app.delete("/api/admin/invitations/:id", (req, res) => {
@@ -24753,6 +24184,12 @@ async function startServer() {
   registerSalesPipelineRoutes(app, salesPipelineDepsRef);
   registerSalesDailyTaskRoutes(app, salesPipelineDepsRef);
   registerMarketingHubRoutes(app, salesPipelineDepsRef);
+  registerQuarterlyWrappedRoutes(app, {
+    db,
+    getReqUser,
+    saveDbToFile,
+    getWrappedBannerUrl: () => saas.getPublicLoginBranding().wrapped_banner_url || "",
+  });
   registerBookingHubRoutes(app, {
     db,
     getReqUser,
@@ -26944,7 +26381,8 @@ async function startServer() {
     );
 
     let enteredSession: Record<string, any> | null = null;
-    let onboardingPayload: Record<string, any> | null = null;
+    let requiresRoomCode = false;
+    let pendingRoom: { slug: string; name: string } | null = null;
     let entryBlocked: { status: string; detail: string; http_status: number } | null = null;
 
     if (auto_enter && rooms.length > 0) {
@@ -26965,20 +26403,12 @@ async function startServer() {
             };
             return;
           }
-          const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
-            ? roomDb.workspace.divisions
-            : (boundRoom.slug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
-          const invitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
-            (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+          const hrInvitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
+            (inv: any) =>
+              !inv?.used &&
+              inv?.source === "hr" &&
+              String(inv?.email || "").toLowerCase().trim() === cleanEmail
           );
-          const emailDomain = cleanEmail.split("@")[1] || "";
-          const isAsliDomain = boundRoom.slug === DEFAULT_ROOM_SLUG && emailDomain === "asliri.id";
-          const allowedDomains = Array.isArray(roomDb.workspace?.allowed_domains) ? roomDb.workspace.allowed_domains : [];
-          const canAutoJoinDomain =
-            isAsliDomain ||
-            (roomDb.workspace?.auto_join_domain !== false &&
-              Boolean(emailDomain) &&
-              allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === emailDomain));
           const isRoomOwner =
             !wasExplicitlyDeleted && String(meta.owner_email || "").toLowerCase().trim() === cleanEmail;
           const isDefaultSuperAdmin =
@@ -26990,27 +26420,32 @@ async function startServer() {
               !wasExplicitlyDeleted &&
               (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
           );
-          const hasExistingProfileData = Boolean(
-            user &&
-              !wasExplicitlyDeleted &&
-              String(user.name || "").trim() &&
-              (isHrPreRegistered || user.onboarding_completed !== false) &&
-              user.status === "active"
-          );
-          const isAutoApproveEligible = Boolean(
-            hasExistingProfileData || isAsliDomain || canAutoJoinDomain || invitation || isRoomOwner || isDefaultSuperAdmin
+          const needsRoomCode = Boolean(
+            !isRoomOwner &&
+              !isDefaultSuperAdmin &&
+              (
+                (user && !wasExplicitlyDeleted && user.room_code_verified === false) ||
+                (isHrPreRegistered && !user?.firebase_uid && !user?.last_login_at && user?.room_code_verified !== true) ||
+                (!user && hrInvitation)
+              )
           );
 
-          if (user && !wasExplicitlyDeleted && user.status === "pending" && !isAutoApproveEligible) {
-            entryBlocked = {
-              status: "pending",
-              detail: "Data diri Anda sudah dikirim dan sedang menunggu approval Super Admin room. Anda dapat masuk setelah disetujui.",
-              http_status: 403,
+          if (needsRoomCode) {
+            requiresRoomCode = true;
+            pendingRoom = {
+              slug: boundRoom.slug,
+              name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
             };
             return;
           }
 
-          if (hasExistingProfileData && user) {
+          const hasVerifiedActiveAccount = Boolean(
+            user &&
+              !wasExplicitlyDeleted &&
+              user.status === "active"
+          );
+
+          if (hasVerifiedActiveAccount && user) {
             let userMutated = false;
             if (verifiedFirebase?.uid && !user.firebase_uid) {
               user.firebase_uid = verifiedFirebase.uid;
@@ -27028,14 +26463,14 @@ async function startServer() {
               user.onboarding_completed = true;
               userMutated = true;
             }
-            if (isHrPreRegistered && user.personal_setup_pending !== false) {
+            if (user.personal_setup_pending !== false) {
               user.personal_setup_pending = false;
               userMutated = true;
             }
-            if (invitation && !invitation.used) {
-              invitation.used = true;
-              invitation.status = "accepted";
-              invitation.accepted_at = new Date().toISOString();
+            if (hrInvitation && !hrInvitation.used) {
+              hrInvitation.used = true;
+              hrInvitation.status = "accepted";
+              hrInvitation.accepted_at = new Date().toISOString();
               userMutated = true;
             }
             const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
@@ -27065,39 +26500,20 @@ async function startServer() {
               prefs: roomDb.prefs?.[user.user_id] || { theme_mode: "light" },
             };
           } else {
-            const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-            const sanitizeTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-              ? ""
-              : existingTitle;
-            const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-            const sanitizeName = existingName && existingName !== "Super Admin" ? existingName : "";
-            onboardingPayload = {
-              status: "needs_onboarding",
-              requires_profile_data: true,
-              was_removed: wasExplicitlyDeleted,
-              auto_approve_eligible: isAutoApproveEligible,
-              flow: "enter",
-              room: {
-                slug: boundRoom.slug,
-                name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
-                brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.brand_name || meta.name),
-                platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || meta.platform_handle),
-                divisions: roomDivisions,
-              },
-              google_profile: {
-                email: cleanEmail,
-                name: sanitizeName || cleanName,
-                picture: (wasExplicitlyDeleted ? cleanPic : user?.avatar || cleanPic) || "",
-                department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-                job_title: sanitizeTitle,
-                phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-                work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-                bio: wasExplicitlyDeleted ? "" : (user?.bio || ""),
-              },
+            entryBlocked = {
+              status: "not_invited",
+              detail: "Email Google Anda belum diundang melalui fitur HR. Hanya email yang telah diundang oleh tim HR yang dapat masuk ke workspace ini.",
+              http_status: 403,
             };
           }
         });
       }
+    } else if (rooms.length === 0 && !isPlatformOwner) {
+      entryBlocked = {
+        status: "not_invited",
+        detail: "Email Google Anda belum diundang melalui fitur HR. Hubungi tim HR untuk mendaftarkan email Anda dan mendapatkan Kode Room.",
+        http_status: 403,
+      };
     }
 
     res.json({
@@ -27110,7 +26526,9 @@ async function startServer() {
       cold_start_empty: coldStartEmpty,
       lookup_token: lookupToken,
       entered_session: enteredSession,
-      onboarding_payload: onboardingPayload,
+      onboarding_payload: null,
+      requires_room_code: requiresRoomCode,
+      pending_room: pendingRoom,
       entry_blocked: entryBlocked,
     });
   });
@@ -27245,18 +26663,7 @@ async function startServer() {
       });
     }
 
-    const {
-      email,
-      name,
-      picture,
-      idToken,
-      department,
-      job_title,
-      phone,
-      work_mode,
-      note,
-      profile_submitted,
-    } = req.body || {};
+    const { picture, idToken } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
     if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
       return res.status(401).json({
@@ -27282,7 +26689,7 @@ async function startServer() {
     return roomAls.run({ slug: cleanSlug, db: roomDb }, () => {
       if (!Array.isArray(roomDb.users)) roomDb.users = [];
       const wasExplicitlyDeleted = isUserExplicitlyDeleted(undefined, cleanEmail);
-      let user = roomDb.users.find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
+      const user = roomDb.users.find((u: any) => String(u?.email || "").toLowerCase().trim() === cleanEmail);
 
       if (user && !wasExplicitlyDeleted && (user.status === "inactive" || user.status === "rejected")) {
         return res.status(403).json({
@@ -27291,301 +26698,94 @@ async function startServer() {
         });
       }
 
-      const invitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
-        (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+      const hrInvitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
+        (inv: any) =>
+          !inv?.used &&
+          inv?.source === "hr" &&
+          String(inv?.email || "").toLowerCase().trim() === cleanEmail
       );
-      const emailDomain = cleanEmail.split("@")[1] || "";
-      const isAsliDomain = cleanSlug === DEFAULT_ROOM_SLUG && emailDomain === "asliri.id";
-      const allowedDomains = Array.isArray(roomDb.workspace?.allowed_domains) ? roomDb.workspace.allowed_domains : [];
-      const canAutoJoinDomain =
-        isAsliDomain ||
-        (roomDb.workspace?.auto_join_domain !== false &&
-          Boolean(emailDomain) &&
-          allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === emailDomain));
       const isDefaultSuperAdmin =
         cleanSlug === DEFAULT_ROOM_SLUG &&
         ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
       const isRoomOwner =
         !wasExplicitlyDeleted && String(meta.owner_email || "").toLowerCase().trim() === cleanEmail;
 
-      const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
-        ? roomDb.workspace.divisions
-        : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
-
       const isHrPreRegistered = Boolean(
         user &&
           !wasExplicitlyDeleted &&
           (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
       );
-      const hasExistingProfileData = Boolean(
-        user &&
-          !wasExplicitlyDeleted &&
-          String(user.name || "").trim() &&
-          (isHrPreRegistered || user.onboarding_completed !== false) &&
-          user.status === "active"
-      );
-      const existingActiveMember = hasExistingProfileData;
 
-      // @asliri.id (khusus default room), domain perusahaan terotorisasi, undangan resmi (unused), owner aktif, atau akun yang sudah aktif + onboarding dapat langsung aktif;
-      // akun eksternal lain yang belum di-approve wajib isi data dan menunggu approval Super Admin room ini.
-      const isAutoApproveEligible = Boolean(
-        existingActiveMember || isAsliDomain || canAutoJoinDomain || invitation || isRoomOwner || isDefaultSuperAdmin
+      const needsRoomCode = Boolean(
+        !isRoomOwner &&
+          !isDefaultSuperAdmin &&
+          (
+            (user && !wasExplicitlyDeleted && user.room_code_verified === false) ||
+            (isHrPreRegistered && !user?.firebase_uid && !user?.last_login_at && user?.room_code_verified !== true) ||
+            (!user && hrInvitation)
+          )
       );
 
-      if (user && !wasExplicitlyDeleted && user.status === "pending" && !isAutoApproveEligible) {
-        return res.status(403).json({
-          status: "pending",
-          detail: "Data diri Anda sudah dikirim dan sedang menunggu approval Super Admin room. Anda dapat masuk setelah disetujui.",
-        });
-      }
-
-      const needsOnboarding = !user || wasExplicitlyDeleted || user.onboarding_completed === false || (!existingActiveMember && !hasExistingProfileData);
-
-      const googleNameFallback = String(verifiedFirebase?.name || name || cleanEmail.split("@")[0]).trim();
-      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
-
-      if (needsOnboarding && profile_submitted !== true) {
-        const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-        const sanitizeTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-          ? ""
-          : existingTitle;
-        const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-        const sanitizeName = existingName && existingName !== "Super Admin" ? existingName : "";
+      if (needsRoomCode) {
         return res.json({
-          status: "needs_onboarding",
-          requires_profile_data: true,
-          was_removed: wasExplicitlyDeleted,
-          auto_approve_eligible: isAutoApproveEligible,
-          flow: "enter",
+          status: "requires_room_code",
+          requires_room_code: true,
           room: {
             slug: cleanSlug,
             name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.name),
-            brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || meta.brand_name || meta.name),
-            platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || meta.platform_handle),
-            divisions: roomDivisions,
           },
-          google_profile: {
-            email: cleanEmail,
-            name: sanitizeName || googleNameFallback,
-            picture: (wasExplicitlyDeleted ? googlePic : user?.avatar || googlePic) || "",
-            department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-            job_title: sanitizeTitle,
-            phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-            work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-            bio: wasExplicitlyDeleted ? "" : (user?.bio || ""),
-          },
+          detail: "Email Anda telah diundang melalui fitur HR. Masukkan Kode Room dari tim HR untuk masuk ke workspace.",
         });
       }
 
-      if (needsOnboarding && profile_submitted === true) {
-        const cleanName = String(verifiedFirebase?.name || name || "").trim();
-        const cleanDept = String(department || "").trim();
-        const cleanTitle = String(job_title || "").trim();
-        const cleanPhone = String(phone || "").trim();
-        const needsDept = roomDivisions.length > 0;
-        if (!cleanName || (needsDept && !cleanDept) || !cleanTitle || !cleanPhone) {
-          return res.status(400).json({
-            detail: needsDept
-              ? "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu."
-              : "Nama lengkap, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu.",
-          });
-        }
-      }
-
-      if ((!user || user.status !== "active") && isAutoApproveEligible) {
-        const qCheck = saas.checkRoomMemberQuota(cleanSlug);
-        if (qCheck.exceeded) {
-          return res.status(402).json({
-            code: "QUOTA_EXCEEDED",
-            detail: `Kuota anggota paket ${qCheck.plan.name} di room "${meta.name}" (maks. ${qCheck.max} anggota) sudah penuh. Hubungi Super Admin room untuk upgrade paket.`,
-            quota: qCheck,
-          });
-        }
+      if (!user || wasExplicitlyDeleted || user.status !== "active") {
+        return res.status(403).json({
+          status: "not_invited",
+          code: "HR_INVITE_ONLY",
+          detail: "Email Anda belum diundang melalui fitur HR. Hanya email yang diundang oleh tim HR yang dapat masuk ke workspace ini.",
+        });
       }
 
       const nowIso = new Date().toISOString();
-      const resolvedName = String(verifiedFirebase?.name || name || user?.name || cleanEmail.split("@")[0]).trim();
-      const resolvedPic = String(
-        googlePic || user?.avatar || user?.picture || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(resolvedName)}`
-      ).trim();
-      const cleanDept = String(department || user?.department || roomDivisions[0] || "Management").trim();
-      const cleanTitle = String(job_title || user?.job_title || "Anggota Tim").trim();
-      const cleanPhone = String(phone || user?.phone || "").trim();
-      const cleanWorkMode = String(work_mode || user?.work_mode || "On-site").trim() || "On-site";
-      const cleanNote = String(note || "").trim();
-
+      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
       let userMutated = false;
-      if (!user) {
-        user = {
-          user_id: `user_g_${crypto.createHash("sha1").update(`${cleanSlug}:${cleanEmail}`).digest("hex").slice(0, 10)}`,
-          email: cleanEmail,
-          name: resolvedName,
-          role: invitation?.role || (isRoomOwner || isDefaultSuperAdmin ? "super_admin" : "employee"),
-          job_title: cleanTitle,
-          department: cleanDept,
-          phone: cleanPhone,
-          work_mode: cleanWorkMode,
-          bio: cleanNote,
-          join_date: nowIso.slice(0, 10),
-          token_version: 1,
-          onboarding_completed: true,
-          personal_setup_pending: !(isRoomOwner || isDefaultSuperAdmin),
-          auth_provider: "google",
-          online: isAutoApproveEligible,
-          is_demo: false,
-          status: isAutoApproveEligible ? "active" : "pending",
-          can_access_hr: isRoomOwner || isDefaultSuperAdmin,
-          can_access_sales: isRoomOwner || isDefaultSuperAdmin,
-          can_access_marketing: isRoomOwner || isDefaultSuperAdmin,
-          avatar: resolvedPic,
-          picture: resolvedPic,
-        };
-        roomDb.users.push(user);
-        userMutated = true;
-      } else {
-        if (needsOnboarding && profile_submitted === true) {
-          user.name = resolvedName;
-          user.department = cleanDept;
-          user.job_title = cleanTitle;
-          user.phone = cleanPhone;
-          user.work_mode = cleanWorkMode;
-          if (!(isRoomOwner || isDefaultSuperAdmin)) {
-            user.personal_setup_pending = true;
-          }
-          if (cleanNote) user.bio = cleanNote;
-          userMutated = true;
-        }
-        if (isDefaultSuperAdmin && user.role !== "super_admin") {
-          user.role = "super_admin";
-          userMutated = true;
-        }
-        if (isAutoApproveEligible && user.status === "pending") {
-          user.status = "active";
-          userMutated = true;
-        }
-        if (!user.auth_provider) {
-          user.auth_provider = "google";
-          userMutated = true;
-        }
-        const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
-        if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
-          user.avatar = googlePic;
-          user.picture = googlePic;
-          userMutated = true;
-        } else if (resolvedPic && !user.avatar) {
-          user.avatar = resolvedPic;
-          user.picture = resolvedPic;
-          userMutated = true;
-        }
-        if (verifiedFirebase?.uid && !user.firebase_uid) {
-          user.firebase_uid = verifiedFirebase.uid;
-          userMutated = true;
-        }
-        if (isHrPreRegistered && user.personal_setup_pending !== false) {
-          user.personal_setup_pending = false;
-          userMutated = true;
-        }
-        if (user.onboarding_completed !== true) {
-          user.onboarding_completed = true;
-          userMutated = true;
-        }
-        user.last_login_at = nowIso;
-      }
 
-      if (invitation && !invitation.used) {
-        invitation.used = true;
-        invitation.status = "accepted";
-        invitation.accepted_at = nowIso;
+      if (isDefaultSuperAdmin && user.role !== "super_admin") {
+        user.role = "super_admin";
         userMutated = true;
       }
-      if (wasExplicitlyDeleted) {
-        unmarkUserDeleted(user.user_id, cleanEmail);
+      if (!user.auth_provider) {
+        user.auth_provider = "google";
+        userMutated = true;
+      }
+      const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
+      if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
+        user.avatar = googlePic;
+        user.picture = googlePic;
+        userMutated = true;
+      }
+      if (verifiedFirebase?.uid && !user.firebase_uid) {
+        user.firebase_uid = verifiedFirebase.uid;
+        userMutated = true;
+      }
+      if (user.personal_setup_pending !== false) {
+        user.personal_setup_pending = false;
+        userMutated = true;
+      }
+      if (user.onboarding_completed !== true) {
+        user.onboarding_completed = true;
+        userMutated = true;
+      }
+      user.last_login_at = nowIso;
+
+      if (hrInvitation && !hrInvitation.used) {
+        hrInvitation.used = true;
+        hrInvitation.status = "accepted";
+        hrInvitation.accepted_at = nowIso;
         userMutated = true;
       }
       if (userMutated) {
         syncUserDivisionAndGroupMembership(user);
-      }
-
-      if (!isAutoApproveEligible) {
-        user.online = false;
-        user.status = "pending";
-        if (!Array.isArray(roomDb.access_requests)) roomDb.access_requests = [];
-        const existingReq = roomDb.access_requests.find(
-          (r: any) => String(r?.email || "").toLowerCase().trim() === cleanEmail && r?.status === "pending"
-        );
-        const reqId = existingReq?.id || `req_${Date.now()}`;
-        const accessReq = existingReq || {
-          id: reqId,
-          name: resolvedName,
-          email: cleanEmail,
-          department: cleanDept,
-          job_title: cleanTitle,
-          phone: cleanPhone,
-          note: cleanNote || `Pendaftaran masuk room ${meta.name}`,
-          status: "pending",
-          created_at: nowIso,
-        };
-        if (!existingReq) {
-          roomDb.access_requests.unshift(accessReq);
-          const approvers = roomDb.users.filter((u: any) =>
-            u && !u.is_bot && (u.role === "super_admin" || u.role === "workspace_admin")
-          );
-          const targetApprovers = approvers.length > 0 ? approvers : roomDb.users.slice(0, 1);
-          targetApprovers.forEach((admin: any) => {
-            if (!admin?.user_id) return;
-            const convId = `conv_circle_${admin.user_id}`;
-            let conv = (roomDb.conversations || []).find((c: any) => c.id === convId);
-            if (!conv) {
-              conv = {
-                id: convId,
-                type: "dm",
-                name: roomDb.workspace?.assistant_name || "Asli",
-                admin_ids: [CIRCLE_BOT_ID],
-                members: [CIRCLE_BOT_ID, admin.user_id],
-                member_ids: [CIRCLE_BOT_ID, admin.user_id],
-                unread: 1,
-                last_message_preview: `Permohonan akses room dari ${resolvedName}`,
-                last_message_at: nowIso,
-              };
-              roomDb.conversations.unshift(conv);
-            } else {
-              conv.unread = (conv.unread || 0) + 1;
-              conv.last_message_preview = `Permohonan akses room dari ${resolvedName}`;
-              conv.last_message_at = nowIso;
-            }
-            const msg = {
-              id: `msg_req_${reqId}_${admin.user_id}`,
-              conversation_id: conv.id,
-              sender_id: CIRCLE_BOT_ID,
-              user_id: CIRCLE_BOT_ID,
-              text: `Halo ${String(admin.name || "Admin").split(" ")[0]}! Ada pendaftar baru di luar @asliri.id (${cleanEmail}) untuk divisi ${cleanDept}. Silakan tinjau approval di bawah ini:`,
-              type: "access_request_card",
-              access_request: accessReq,
-              created_at: nowIso,
-            };
-            roomDb.messages.push(msg);
-            broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id] } });
-
-            createNotification({
-              user_id: admin.user_id,
-              title: "Permohonan Masuk Room Baru",
-              body: `${resolvedName} (${cleanEmail}) mengisi data profil dan menunggu approval Super Admin.`,
-              type: "access_request",
-              category: "system",
-              access_request: accessReq,
-            });
-          });
-        }
-        saveDbToFile(true);
-        saas.savePlatformState();
-        broadcast({ type: "access_requests:changed" });
-        broadcast({ type: "conversations:changed" });
-        return res.status(202).json({
-          status: "registered_pending",
-          detail: "Data diri berhasil disimpan! Akun Anda (di luar @asliri.id) sedang menunggu approval Super Admin sebelum dapat masuk ke workspace.",
-          user: sanitizeUser(user),
-          access_request: accessReq,
-        });
       }
 
       const onlineChanged = setUserOnlineStatus(user.user_id, true);
@@ -27612,34 +26812,27 @@ async function startServer() {
   });
 
   app.post("/api/saas/rooms/join-by-code", async (req, res) => {
-    const {
-      invite_code,
-      email,
-      name,
-      picture,
-      idToken,
-      department,
-      job_title,
-      phone,
-      work_mode,
-      note,
-      profile_submitted,
-    } = req.body || {};
+    const { invite_code, name, picture, idToken } = req.body || {};
     const verifiedFirebase = idToken ? await verifyFirebaseIdTokenSafe(idToken) : null;
     if (!verifiedFirebase?.email || verifiedFirebase.email_verified === false) {
       return res.status(401).json({
         code: "GOOGLE_VERIFICATION_REQUIRED",
-        detail: "Verifikasi token Google diperlukan sebelum bergabung menggunakan kode undangan.",
+        detail: "Verifikasi token Google diperlukan sebelum bergabung menggunakan kode room.",
       });
     }
     const cleanEmail = String(verifiedFirebase.email || "").toLowerCase().trim();
     if (!cleanEmail || !cleanEmail.includes("@")) {
-      return res.status(400).json({ detail: "Email Google wajib diisi sebelum bergabung dengan kode." });
+      return res.status(400).json({ detail: "Email Google wajib diisi sebelum bergabung dengan kode room." });
     }
     const cleanCode = String(invite_code || "").trim().toUpperCase();
+    if (!cleanCode) {
+      return res.status(400).json({ detail: "Masukkan Kode Room yang diberikan tim HR." });
+    }
     const found = saas.findRoomByInviteCode(cleanCode);
     if (!found) {
-      return res.status(404).json({ detail: "Kode undangan room tidak valid atau tidak ditemukan." });
+      return res.status(404).json({
+        detail: "Kode room tidak valid, sudah digunakan, atau sudah kedaluwarsa. Minta kode room terbaru dari tim HR.",
+      });
     }
     if (found.meta.status === "suspended") {
       return res.status(403).json({ detail: `Workspace "${found.meta.name}" sedang disuspend sementara.` });
@@ -27667,117 +26860,38 @@ async function startServer() {
         });
       }
 
-      const invitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
-        (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+      const hrInvitation = (Array.isArray(roomDb.invitations) ? roomDb.invitations : []).find(
+        (inv: any) =>
+          !inv?.used &&
+          inv?.source === "hr" &&
+          String(inv?.email || "").toLowerCase().trim() === cleanEmail
       );
-      const emailDomain = cleanEmail.split("@")[1] || "";
-      const isAsliDomain = cleanSlug === DEFAULT_ROOM_SLUG && emailDomain === "asliri.id";
-      const allowedDomains = Array.isArray(roomDb.workspace?.allowed_domains) ? roomDb.workspace.allowed_domains : [];
-      const canAutoJoinDomain =
-        isAsliDomain ||
-        (roomDb.workspace?.auto_join_domain !== false &&
-          Boolean(emailDomain) &&
-          allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === emailDomain));
       const isRoomOwner =
         !wasExplicitlyDeleted && String(found.meta.owner_email || "").toLowerCase().trim() === cleanEmail;
       const isDefaultSuperAdmin =
         cleanSlug === DEFAULT_ROOM_SLUG &&
         ["admin@asliri.local", "saeful@asliri.id", "saeful.rohman@asliri.id"].includes(cleanEmail);
 
-      const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
-        ? roomDb.workspace.divisions
-        : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
-
       const isHrPreRegistered = Boolean(
         user &&
           !wasExplicitlyDeleted &&
           (user.created_by_hr || user.hr_pre_registered || user.converted_from_candidate_id)
       );
-      const hasExistingProfileData = Boolean(
-        user &&
-          !wasExplicitlyDeleted &&
-          String(user.name || "").trim() &&
-          (isHrPreRegistered ||
-            String(user.department || "").trim() ||
-            roomDivisions.length === 0 ||
-            isRoomOwner ||
-            user.role === "super_admin") &&
-          (isHrPreRegistered || user.onboarding_completed !== false) &&
-          user.status === "active"
-      );
-      const existingActiveMember = hasExistingProfileData;
-
-      // Semua akun kecuali @asliri.id (khusus default room) atau undangan resmi unused/owner/sudah aktif wajib isi data dan menunggu approval Super Admin sebelum dapat masuk
-      const isAutoApproveEligible = Boolean(
-        existingActiveMember ||
-          isAsliDomain ||
-          canAutoJoinDomain ||
-          invitation ||
-          isRoomOwner ||
-          isDefaultSuperAdmin
+      const isExistingActiveMember = Boolean(
+        user && !wasExplicitlyDeleted && user.status === "active"
       );
 
-      if (user && !wasExplicitlyDeleted && user.status === "pending" && !isAutoApproveEligible) {
+      // Wajib sudah diundang melalui fitur HR (atau anggota aktif/owner yang sudah terdaftar).
+      // Jangan hanguskan kode room jika email belum diundang HR!
+      if (!isHrPreRegistered && !hrInvitation && !isExistingActiveMember && !isRoomOwner && !isDefaultSuperAdmin) {
         return res.status(403).json({
-          status: "pending",
-          detail: "Data diri Anda sudah dikirim dan sedang menunggu approval Super Admin room ini. Anda dapat masuk setelah disetujui.",
+          status: "not_invited",
+          code: "HR_INVITE_ONLY",
+          detail: "Email Anda belum diundang melalui fitur HR di workspace ini. Hanya email yang telah diundang oleh tim HR yang dapat masuk menggunakan Kode Room.",
         });
       }
 
-      const needsOnboarding = !user || wasExplicitlyDeleted || user.onboarding_completed === false || (!existingActiveMember && !hasExistingProfileData);
-      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
-      const googleNameFallback = String(verifiedFirebase?.name || name || cleanEmail.split("@")[0]).trim();
-
-      if (needsOnboarding && profile_submitted !== true) {
-        const existingTitle = wasExplicitlyDeleted ? "" : String(user?.job_title || "").trim();
-        const sanitizeTitle = ["Staff Member", "Anggota Tim", "Workspace Administrator"].includes(existingTitle)
-          ? ""
-          : existingTitle;
-        const existingName = wasExplicitlyDeleted ? "" : String(user?.name || "").trim();
-        const sanitizeName = existingName && existingName !== "Super Admin" ? existingName : "";
-        return res.json({
-          status: "needs_onboarding",
-          requires_profile_data: true,
-          was_removed: wasExplicitlyDeleted,
-          auto_approve_eligible: isAutoApproveEligible,
-          flow: "join_by_code",
-          invite_code: cleanCode,
-          room: {
-            slug: cleanSlug,
-            name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || found.meta.name),
-            brand_name: String(roomDb.workspace?.brand_name || roomDb.workspace?.name || found.meta.brand_name || found.meta.name),
-            platform_handle: normalizePlatformHandle(roomDb.workspace?.platform_handle || found.meta.platform_handle),
-            divisions: roomDivisions,
-          },
-          google_profile: {
-            email: cleanEmail,
-            name: sanitizeName || googleNameFallback,
-            picture: (wasExplicitlyDeleted ? googlePic : user?.avatar || googlePic) || "",
-            department: wasExplicitlyDeleted ? "" : (user?.department || ""),
-            job_title: sanitizeTitle,
-            phone: wasExplicitlyDeleted ? "" : (user?.phone || ""),
-            work_mode: wasExplicitlyDeleted ? "On-site" : (user?.work_mode || "On-site"),
-            bio: wasExplicitlyDeleted ? "" : (user?.bio || ""),
-          },
-        });
-      }
-
-      if (needsOnboarding && profile_submitted === true) {
-        const cleanName = String(verifiedFirebase?.name || name || "").trim();
-        const cleanDept = String(department || "").trim();
-        const cleanTitle = String(job_title || "").trim();
-        const cleanPhone = String(phone || "").trim();
-        const needsDept = roomDivisions.length > 0;
-        if (!cleanName || (needsDept && !cleanDept) || !cleanTitle || !cleanPhone) {
-          return res.status(400).json({
-            detail: needsDept
-              ? "Nama lengkap, divisi, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu."
-              : "Nama lengkap, jabatan/posisi, dan nomor WhatsApp/telepon wajib diisi terlebih dahulu.",
-          });
-        }
-      }
-
-      if ((!user || user.status !== "active") && isAutoApproveEligible) {
+      if (!user || user.status !== "active") {
         const qCheck = saas.checkRoomMemberQuota(cleanSlug);
         if (qCheck.exceeded) {
           return res.status(402).json({
@@ -27788,64 +26902,62 @@ async function startServer() {
         }
       }
 
+      // Kode room valid & email resmi diundang HR -> hanguskan kode sekali pakai & rotasi jika memakai kode aktif
+      const nextRoomCode = saas.consumeRoomInviteCode(cleanSlug, cleanCode);
+      if (nextRoomCode) {
+        broadcast({ type: "room_invite_code:changed", slug: cleanSlug, invite_code: nextRoomCode });
+      }
+
+      const roomDivisions = Array.isArray(roomDb.workspace?.divisions)
+        ? roomDb.workspace.divisions
+        : (cleanSlug === DEFAULT_ROOM_SLUG ? DEFAULT_ALIGNED_DIVISIONS : []);
       const nowIso = new Date().toISOString();
-      const resolvedName = String(verifiedFirebase?.name || name || user?.name || cleanEmail.split("@")[0]).trim();
+      const googlePic = String(verifiedFirebase?.picture || picture || "").trim();
+      const resolvedName = String(user?.name || verifiedFirebase?.name || name || cleanEmail.split("@")[0]).trim();
       const resolvedPic = String(
         googlePic || user?.avatar || user?.picture || `https://api.dicebear.com/7.x/initials/svg?seed=${encodeURIComponent(resolvedName)}`
       ).trim();
-      const cleanDept = String(department || user?.department || roomDivisions[0] || "Management").trim();
-      const cleanTitle = String(job_title || user?.job_title || "Anggota Tim").trim();
-      const cleanPhone = String(phone || user?.phone || "").trim();
-      const cleanWorkMode = String(work_mode || user?.work_mode || "On-site").trim() || "On-site";
-      const cleanNote = String(note || "").trim();
 
       if (!user) {
         user = {
           user_id: `user_g_${crypto.createHash("sha1").update(`${cleanSlug}:${cleanEmail}`).digest("hex").slice(0, 10)}`,
+          firebase_uid: verifiedFirebase?.uid || undefined,
           email: cleanEmail,
           name: resolvedName,
-          role: invitation?.role || (isRoomOwner || isDefaultSuperAdmin ? "super_admin" : "employee"),
-          job_title: cleanTitle,
-          department: cleanDept,
-          phone: cleanPhone,
-          work_mode: cleanWorkMode,
-          bio: cleanNote,
+          role: hrInvitation?.role || (isRoomOwner || isDefaultSuperAdmin ? "super_admin" : "employee"),
+          job_title: String(hrInvitation?.job_title || "Anggota Tim").trim(),
+          department: String(hrInvitation?.department || roomDivisions[0] || "Management").trim(),
+          phone: "",
+          work_mode: "On-site",
+          bio: "",
           join_date: nowIso.slice(0, 10),
           token_version: 1,
           onboarding_completed: true,
-          personal_setup_pending: !(isRoomOwner || isDefaultSuperAdmin),
+          personal_setup_pending: false,
+          hr_pre_registered: Boolean(hrInvitation),
+          room_code_verified: true,
           auth_provider: "google",
-          online: isAutoApproveEligible,
+          online: true,
           is_demo: false,
-          status: isAutoApproveEligible ? "active" : "pending",
+          status: "active",
           can_access_hr: isRoomOwner || isDefaultSuperAdmin,
           can_access_sales: isRoomOwner || isDefaultSuperAdmin,
           can_access_marketing: isRoomOwner || isDefaultSuperAdmin,
           avatar: resolvedPic,
           picture: resolvedPic,
+          last_login_at: nowIso,
         };
         roomDb.users.push(user);
       } else {
-        if (needsOnboarding && profile_submitted === true) {
-          user.name = resolvedName;
-          user.department = cleanDept;
-          user.job_title = cleanTitle;
-          user.phone = cleanPhone;
-          user.work_mode = cleanWorkMode;
-          if (!(isRoomOwner || isDefaultSuperAdmin)) {
-            user.personal_setup_pending = true;
-          }
-          if (cleanNote) user.bio = cleanNote;
-        }
         if (verifiedFirebase?.uid && !user.firebase_uid) {
           user.firebase_uid = verifiedFirebase.uid;
         }
-        if (isHrPreRegistered) {
-          user.personal_setup_pending = false;
-        }
         if (isDefaultSuperAdmin) user.role = "super_admin";
-        user.status = isAutoApproveEligible ? "active" : "pending";
+        user.status = "active";
         user.onboarding_completed = true;
+        user.personal_setup_pending = false;
+        user.room_code_verified = true;
+        user.auth_provider = user.auth_provider || "google";
         user.last_login_at = nowIso;
         const hasPlaceholderAvatar = !user.avatar || String(user.avatar).includes("dicebear.com");
         if (googlePic && hasPlaceholderAvatar && user.avatar !== googlePic) {
@@ -27854,99 +26966,18 @@ async function startServer() {
         }
       }
 
-      if (invitation && !invitation.used) {
-        invitation.used = true;
-        invitation.status = "accepted";
-        invitation.accepted_at = nowIso;
+      if (hrInvitation && !hrInvitation.used) {
+        hrInvitation.used = true;
+        hrInvitation.status = "accepted";
+        hrInvitation.accepted_at = nowIso;
       }
       unmarkUserDeleted(user.user_id, cleanEmail);
       syncUserDivisionAndGroupMembership(user);
-
-      if (!isAutoApproveEligible) {
-        user.online = false;
-        if (!Array.isArray(roomDb.access_requests)) roomDb.access_requests = [];
-        const existingReq = roomDb.access_requests.find(
-          (r: any) => String(r?.email || "").toLowerCase().trim() === cleanEmail && r?.status === "pending"
-        );
-        const reqId = existingReq?.id || `req_${Date.now()}`;
-        const accessReq = existingReq || {
-          id: reqId,
-          name: resolvedName,
-          email: cleanEmail,
-          department: cleanDept,
-          job_title: cleanTitle,
-          phone: cleanPhone,
-          note: cleanNote || `Bergabung menggunakan kode undangan ${cleanCode}`,
-          status: "pending",
-          created_at: nowIso,
-        };
-        if (!existingReq) {
-          roomDb.access_requests.unshift(accessReq);
-          const approvers = roomDb.users.filter((u: any) =>
-            u && !u.is_bot && (u.role === "super_admin" || u.role === "workspace_admin")
-          );
-          const targetApprovers = approvers.length > 0 ? approvers : roomDb.users.slice(0, 1);
-          targetApprovers.forEach((admin: any) => {
-            if (!admin?.user_id) return;
-            const convId = `conv_circle_${admin.user_id}`;
-            let conv = (roomDb.conversations || []).find((c: any) => c.id === convId);
-            if (!conv) {
-              conv = {
-                id: convId,
-                type: "dm",
-                name: roomDb.workspace?.assistant_name || "Asli",
-                admin_ids: [CIRCLE_BOT_ID],
-                members: [CIRCLE_BOT_ID, admin.user_id],
-                member_ids: [CIRCLE_BOT_ID, admin.user_id],
-                unread: 1,
-                last_message_preview: `Permohonan bergabung room dari ${resolvedName}`,
-                last_message_at: nowIso,
-              };
-              roomDb.conversations.unshift(conv);
-            } else {
-              conv.unread = (conv.unread || 0) + 1;
-              conv.last_message_preview = `Permohonan bergabung room dari ${resolvedName}`;
-              conv.last_message_at = nowIso;
-            }
-            const msg = {
-              id: `msg_req_${reqId}_${admin.user_id}`,
-              conversation_id: conv.id,
-              sender_id: CIRCLE_BOT_ID,
-              user_id: CIRCLE_BOT_ID,
-              text: `Halo ${String(admin.name || "Admin").split(" ")[0]}! Ada pendaftar baru di luar @asliri.id (${cleanEmail}) menggunakan kode undangan untuk divisi ${cleanDept}. Silakan tinjau approval di bawah ini:`,
-              type: "access_request_card",
-              access_request: accessReq,
-              created_at: nowIso,
-            };
-            roomDb.messages.push(msg);
-            broadcast({ type: "message:new", data: { ...msg, member_ids: [CIRCLE_BOT_ID, admin.user_id] } });
-
-            createNotification({
-              user_id: admin.user_id,
-              title: "Permintaan Bergabung Room Baru",
-              body: `${resolvedName} (${cleanEmail}) mengajukan bergabung ke room melalui kode undangan dan menunggu approval Super Admin.`,
-              type: "access_request",
-              category: "system",
-              access_request: accessReq,
-            });
-          });
-        }
-        saveDbToFile(true);
-        saas.savePlatformState();
-        broadcast({ type: "access_requests:changed" });
-        broadcast({ type: "conversations:changed" });
-        return res.status(202).json({
-          status: "registered_pending",
-          detail: "Data diri berhasil disimpan! Permintaan bergabung Anda sedang menunggu approval Super Admin room ini.",
-          user: sanitizeUser(user),
-          access_request: accessReq,
-        });
-      }
-
       setUserOnlineStatus(user.user_id, true);
       const token = issueUserSession(req, res, user);
       saveDbToFile(true);
       saas.savePlatformState();
+      broadcast({ type: "users:changed" });
 
       return res.json({
         slug: cleanSlug,
@@ -29592,7 +28623,7 @@ async function startServer() {
 
   app.get("/api/platform-branding/file/:id", async (req, res) => {
     const rawId = String(req.params.id || "").trim();
-    if (!/^(loginlogo|favicon|loginhero)_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
+    if (!/^(loginlogo|favicon|loginhero|wrappedbanner)_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
       return res.status(404).json({ detail: "Asset branding tidak ditemukan." });
     }
     try {
@@ -29624,14 +28655,19 @@ async function startServer() {
         ? "favicon"
         : rawSlot === "hero_image" || rawSlot === "loginhero"
         ? "loginhero"
+        : rawSlot === "wrapped_banner" || rawSlot === "wrappedbanner"
+        ? "wrappedbanner"
         : "loginlogo";
     const mime = String(req.file.mimetype || "").toLowerCase();
     const ext = ALLOWED_BRANDING_IMAGE_MIME[mime];
     if (!ext) {
       return res.status(400).json({ detail: "Format tidak didukung. Gunakan PNG, JPG, WebP, AVIF, GIF, atau ICO (tanpa SVG)." });
     }
-    if (req.file.size > 5 * 1024 * 1024) {
-      return res.status(400).json({ detail: "Ukuran file branding maksimal 5 MB." });
+    const maxBytes = slot === "wrappedbanner" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
+    if (req.file.size > maxBytes) {
+      return res.status(400).json({
+        detail: slot === "wrappedbanner" ? "Ukuran file pattern banner maksimal 8 MB." : "Ukuran file branding maksimal 5 MB.",
+      });
     }
 
     const fileId = `${slot}_${Date.now()}_${crypto.randomBytes(6).toString("hex")}`;
@@ -29669,6 +28705,8 @@ async function startServer() {
           ? "UPLOAD_PLATFORM_FAVICON"
           : slot === "loginhero"
           ? "UPLOAD_LOGIN_HERO_IMAGE"
+          : slot === "wrappedbanner"
+          ? "UPLOAD_WRAPPED_BANNER_PATTERN"
           : "UPLOAD_LOGIN_LOGO",
       category: "system",
       target: fileId,
@@ -29677,6 +28715,8 @@ async function startServer() {
           ? "icon browser platform (favicon)"
           : slot === "loginhero"
           ? "gambar latar utama halaman login"
+          : slot === "wrappedbanner"
+          ? "pattern banner Quarterly Wrapped"
           : "logo header halaman login"
       } (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
     });
@@ -29705,6 +28745,10 @@ async function startServer() {
     const rawFaviconUrl = req.body?.favicon_url !== undefined ? req.body.favicon_url : saas.loginBranding.favicon_url;
     const rawHeroImageUrl =
       req.body?.hero_image_url !== undefined ? req.body.hero_image_url : saas.loginBranding.hero_image_url;
+    const rawWrappedBannerUrl =
+      req.body?.wrapped_banner_url !== undefined
+        ? String(req.body.wrapped_banner_url ?? "").trim()
+        : saas.loginBranding.wrapped_banner_url || "";
     const safeLogoUrl = sanitizePlatformLoginBrandingUrl(rawLogoUrl, DEFAULT_PLATFORM_LOGIN_LOGO);
     if (!safeLogoUrl) {
       return res.status(400).json({ detail: "URL logo halaman login tidak valid." });
@@ -29716,6 +28760,12 @@ async function startServer() {
     const safeHeroImageUrl = sanitizePlatformLoginBrandingUrl(rawHeroImageUrl, DEFAULT_PLATFORM_LOGIN_HERO_IMAGE);
     if (!safeHeroImageUrl) {
       return res.status(400).json({ detail: "URL gambar halaman login tidak valid." });
+    }
+    const safeWrappedBannerUrl = rawWrappedBannerUrl
+      ? sanitizePlatformLoginBrandingUrl(rawWrappedBannerUrl, "")
+      : "";
+    if (rawWrappedBannerUrl && !safeWrappedBannerUrl) {
+      return res.status(400).json({ detail: "URL pattern banner Quarterly Wrapped tidak valid." });
     }
 
     const heading =
@@ -29743,6 +28793,7 @@ async function startServer() {
       logo_url: safeLogoUrl,
       favicon_url: safeFaviconUrl,
       hero_image_url: safeHeroImageUrl,
+      wrapped_banner_url: safeWrappedBannerUrl || "",
       heading,
       subtitle,
       footer_note: footerNote,
@@ -29755,7 +28806,7 @@ async function startServer() {
       action: "UPDATE_PLATFORM_LOGIN_BRANDING",
       category: "system",
       target: "global_login_branding",
-      detail: `Memperbarui branding halaman login & icon browser (Heading: "${saas.loginBranding.heading}", Logo: ${saas.loginBranding.logo_url}, Hero: ${saas.loginBranding.hero_image_url}, Favicon: ${saas.loginBranding.favicon_url}).`,
+      detail: `Memperbarui branding halaman login, icon browser & pattern Quarterly Wrapped (Heading: "${saas.loginBranding.heading}", Wrapped Banner: ${saas.loginBranding.wrapped_banner_url || "Default Pola Merah"}).`,
     });
     saas.savePlatformState();
     bootstrapResponseCache.clear();
@@ -29985,6 +29036,7 @@ async function startServer() {
       },
       security: {
         chat_encryption: "AES-256-GCM",
+        sales_encryption: "AES-256-GCM",
         owner_auth_mode: "google_oauth_only",
         stealth_404_active: true,
         pg_available: isPostgresAvailable(),

@@ -9,6 +9,8 @@ import { DOC_PREVIEW_EVENT } from "./lib/docPreview";
 import NotFoundPage from "./components/NotFoundPage";
 import { ProgressLoader } from "./components/ProgressLoader";
 import Shell from "./components/Shell";
+import { useAppUsageTracker } from "./hooks/useAppUsageTracker";
+import { clearWrappedCache } from "./lib/wrappedCache";
 
 const GlobalImageCropper = lazyWithRetry(
   () => import("./components/GlobalImageCropper"),
@@ -557,9 +559,24 @@ function DeferredImageCropper() {
   );
 }
 
+function AppUsageTrackerHost() {
+  const { session } = useApp() || {};
+  const userId = session?.user?.user_id || null;
+  const prevUserRef = useRef(userId);
+  useEffect(() => {
+    if (prevUserRef.current && prevUserRef.current !== userId) {
+      clearWrappedCache();
+    }
+    prevUserRef.current = userId;
+  }, [userId]);
+  useAppUsageTracker(userId);
+  return null;
+}
+
 export default function App() {
   return (
     <AppProvider>
+      <AppUsageTrackerHost />
       <BrowserRouter>
         <RouteErrorBoundary>
           <PWANavigationBridge />

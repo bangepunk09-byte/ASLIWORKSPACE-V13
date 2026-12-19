@@ -1143,6 +1143,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         onboarding_completed: true,
         personal_setup_pending: false,
         hr_pre_registered: true,
+        room_code_verified: false,
         created_by_hr: reqUser.user_id,
         updated_at: nowIso,
       });
@@ -1183,6 +1184,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         onboarding_completed: true,
         personal_setup_pending: false,
         hr_pre_registered: true,
+        room_code_verified: false,
         created_at: nowIso,
         updated_at: nowIso,
         created_by_hr: reqUser.user_id,
@@ -2093,6 +2095,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
       onboarding_completed: true,
       personal_setup_pending: false,
       hr_pre_registered: true,
+      room_code_verified: false,
       created_by_hr: reqUser.user_id,
       created_at: nowIso,
       updated_at: nowIso,

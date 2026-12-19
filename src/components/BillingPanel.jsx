@@ -111,7 +111,7 @@ const CHANNEL_OPTIONS = [
 ];
 
 export default function BillingPanel() {
-  const { reloadWs, isAdmin, currentRoomSlug, t: tr } = useApp();
+  const { reloadWs, isAdmin, currentRoomSlug, subscribe, t: tr } = useApp();
   const roomSlug = currentRoomSlug || getActiveRoomSlug();
 
   const [data, setData] = useState(() => readBillingCache(roomSlug));
@@ -125,11 +125,26 @@ export default function BillingPanel() {
   const [busyConfirm, setBusyConfirm] = useState(false);
   const [busyCheckStatus, setBusyCheckStatus] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [busyCopyRotate, setBusyCopyRotate] = useState(false);
 
   const [regeneratingCode, setRegeneratingCode] = useState(false);
   const [editingCode, setEditingCode] = useState(false);
   const [customCodeInput, setCustomCodeInput] = useState("");
   const [savingCustomCode, setSavingCustomCode] = useState(false);
+
+  useEffect(() => {
+    if (!subscribe) return undefined;
+    return subscribe((e) => {
+      if (e.type === "room_invite_code:changed" && e.invite_code && (!e.slug || e.slug === roomSlug)) {
+        invalidateApiGetCache("/billing/overview");
+        setData((prev) => {
+          const next = prev ? { ...prev, invite_code: e.invite_code } : prev;
+          if (next) writeBillingCache(next, roomSlug);
+          return next;
+        });
+      }
+    });
+  }, [subscribe, roomSlug]);
 
   const loadBilling = useCallback(
     async ({ manual = false, force = false } = {}) => {
@@ -241,13 +256,41 @@ export default function BillingPanel() {
   };
 
   const copyInviteCode = async () => {
-    if (!data?.invite_code) return;
+    if (!data?.invite_code || busyCopyRotate) return;
+    const codeToCopy = data.invite_code;
+    setBusyCopyRotate(true);
     try {
-      await navigator.clipboard.writeText(data.invite_code);
+      try {
+        await navigator.clipboard.writeText(codeToCopy);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = codeToCopy;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        document.body.removeChild(ta);
+      }
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 1800);
-      toast.success(tr("admin_billing_toast_code_copied", "Kode undangan room disalin!"));
-    } catch {}
+      const { data: resData } = await api.post("/admin/room-invite-code/copy-rotate", { copied_code: codeToCopy });
+      if (resData?.invite_code) {
+        invalidateApiGetCache("/billing/overview");
+        setData((prev) => {
+          const next = prev ? { ...prev, invite_code: resData.invite_code } : prev;
+          if (next) writeBillingCache(next, roomSlug);
+          return next;
+        });
+        toast.success(`Kode ${codeToCopy} disalin! Kode room langsung berubah ke ${resData.invite_code}.`);
+      } else {
+        toast.success(tr("admin_billing_toast_code_copied", "Kode undangan room disalin!"));
+      }
+    } catch (err) {
+      toast.error(errMsg(err, "Kode disalin, namun gagal memperbarui kode otomatis."));
+    } finally {
+      setBusyCopyRotate(false);
+    }
   };
 
   const handleRegenerateInviteCode = async () => {
@@ -525,11 +568,18 @@ export default function BillingPanel() {
                 <button
                   type="button"
                   onClick={copyInviteCode}
-                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-brand hover:bg-surface2 transition-colors cursor-pointer"
-                  title={tr("admin_billing_copy_code_title", "Salin kode undangan")}
+                  disabled={busyCopyRotate}
+                  className="inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-surface px-2.5 text-xs font-semibold text-brand hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
+                  title="Salin kode room (otomatis diperbarui setelah disalin)"
                 >
                   {copiedCode ? <Check size={12} /> : <Copy size={12} />}
-                  <span>{copiedCode ? tr("admin_billing_copied", "Disalin") : tr("admin_billing_copy", "Salin")}</span>
+                  <span>
+                    {busyCopyRotate
+                      ? "Memperbarui..."
+                      : copiedCode
+                      ? tr("admin_billing_copied", "Disalin")
+                      : tr("admin_billing_copy", "Salin")}
+                  </span>
                 </button>
                 <button
                   type="button"

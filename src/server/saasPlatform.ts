@@ -27,6 +27,8 @@ export interface PlatformLoginBranding {
   favicon_file_id?: string | null;
   hero_image_url: string;
   hero_image_file_id?: string | null;
+  wrapped_banner_url: string;
+  wrapped_banner_file_id?: string | null;
   heading: string;
   subtitle: string;
   footer_note: string;
@@ -41,6 +43,8 @@ export const DEFAULT_PLATFORM_LOGIN_BRANDING: PlatformLoginBranding = {
   favicon_file_id: null,
   hero_image_url: DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
   hero_image_file_id: null,
+  wrapped_banner_url: "",
+  wrapped_banner_file_id: null,
   heading: "Selamat Datang Kembali",
   subtitle: "",
   footer_note: "Autentikasi Google terisolasi aman per workspace room.",
@@ -57,7 +61,7 @@ export function sanitizePlatformLoginBrandingUrl(
     if (str.includes("..") || str.includes("\\")) return null;
     return str;
   }
-  if (/^\/api\/platform-branding\/file\/(loginlogo|favicon|loginhero)_[a-zA-Z0-9_-]{6,80}$/.test(str)) {
+  if (/^\/api\/platform-branding\/file\/(loginlogo|favicon|loginhero|wrappedbanner)_[a-zA-Z0-9_-]{6,80}$/.test(str)) {
     return str;
   }
   try {
@@ -79,12 +83,19 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
   const safeHeroImage =
     sanitizePlatformLoginBrandingUrl(raw?.hero_image_url, DEFAULT_PLATFORM_LOGIN_HERO_IMAGE) ||
     DEFAULT_PLATFORM_LOGIN_HERO_IMAGE;
+  const rawWrappedBanner = String(raw?.wrapped_banner_url ?? "").trim();
+  const safeWrappedBanner = rawWrappedBanner
+    ? sanitizePlatformLoginBrandingUrl(rawWrappedBanner, "") || ""
+    : "";
   const rawHeading = typeof raw?.heading === "string" ? raw.heading.trim().slice(0, 80) : "";
   const rawSubtitle = typeof raw?.subtitle === "string" ? raw.subtitle.trim().slice(0, 160) : "";
   const rawFooter = typeof raw?.footer_note === "string" ? raw.footer_note.trim().slice(0, 180) : "";
   const logoFileMatch = safeLogo.match(/^\/api\/platform-branding\/file\/(loginlogo_[a-zA-Z0-9_-]{6,80})$/);
   const faviconFileMatch = safeFavicon.match(/^\/api\/platform-branding\/file\/(favicon_[a-zA-Z0-9_-]{6,80})$/);
   const heroFileMatch = safeHeroImage.match(/^\/api\/platform-branding\/file\/(loginhero_[a-zA-Z0-9_-]{6,80})$/);
+  const wrappedBannerFileMatch = safeWrappedBanner.match(
+    /^\/api\/platform-branding\/file\/(wrappedbanner_[a-zA-Z0-9_-]{6,80})$/
+  );
   return {
     logo_url: safeLogo,
     logo_file_id: logoFileMatch ? logoFileMatch[1] : null,
@@ -92,6 +103,8 @@ export function normalizePlatformLoginBranding(raw: any): PlatformLoginBranding 
     favicon_file_id: faviconFileMatch ? faviconFileMatch[1] : null,
     hero_image_url: safeHeroImage,
     hero_image_file_id: heroFileMatch ? heroFileMatch[1] : null,
+    wrapped_banner_url: safeWrappedBanner,
+    wrapped_banner_file_id: wrappedBannerFileMatch ? wrappedBannerFileMatch[1] : null,
     heading: rawHeading || DEFAULT_PLATFORM_LOGIN_BRANDING.heading,
     subtitle: rawSubtitle,
     footer_note: rawFooter || DEFAULT_PLATFORM_LOGIN_BRANDING.footer_note,
@@ -114,12 +127,19 @@ export interface SaaSPlan {
   features: string[];
 }
 
+export interface IssuedInviteCode {
+  code: string;
+  issued_at: string;
+  expires_at: string;
+}
+
 export interface RoomMeta {
   slug: string;
   name: string;
   brand_name: string;
   platform_handle?: string;
   invite_code: string;
+  issued_invite_codes?: IssuedInviteCode[];
   custom_domain: string;
   status: "active" | "suspended";
   plan_id: string;
@@ -969,6 +989,8 @@ export class SaaSPlatformManager {
     return {
       logo_url: clean.logo_url,
       favicon_url: clean.favicon_url,
+      hero_image_url: clean.hero_image_url,
+      wrapped_banner_url: clean.wrapped_banner_url,
       heading: clean.heading,
       subtitle: clean.subtitle,
       footer_note: clean.footer_note,
@@ -1417,6 +1439,18 @@ export class SaaSPlatformManager {
     return DEFAULT_ROOM_SLUG;
   }
 
+  private pruneIssuedInviteCodes(meta: RoomMeta): IssuedInviteCode[] {
+    const nowMs = Date.now();
+    const raw = Array.isArray(meta.issued_invite_codes) ? meta.issued_invite_codes : [];
+    const valid = raw.filter((entry) => {
+      if (!entry || typeof entry.code !== "string" || !entry.code.trim()) return false;
+      const exp = new Date(entry.expires_at || 0).getTime();
+      return !Number.isFinite(exp) || exp > nowMs;
+    });
+    meta.issued_invite_codes = valid.slice(-100);
+    return meta.issued_invite_codes;
+  }
+
   getAllInviteCodes(excludeSlug?: string): Set<string> {
     const codes = new Set<string>();
     const cleanExcl = excludeSlug ? slugifyRoom(excludeSlug) : "";
@@ -1424,6 +1458,11 @@ export class SaaSPlatformManager {
       if (cleanExcl && slug === cleanExcl) continue;
       const c = String(meta?.invite_code || "").trim().toUpperCase();
       if (c) codes.add(c);
+      const issued = this.pruneIssuedInviteCodes(meta);
+      for (const entry of issued) {
+        const ic = String(entry.code || "").trim().toUpperCase();
+        if (ic) codes.add(ic);
+      }
     }
     return codes;
   }
@@ -1439,6 +1478,68 @@ export class SaaSPlatformManager {
     meta.invite_code = nextCode;
     this.savePlatformState();
     return nextCode;
+  }
+
+  rotateRoomInviteCodeOnCopy(
+    slug: string,
+    copiedCodeRaw?: string
+  ): { copied_code: string; invite_code: string } | null {
+    const clean = slugifyRoom(slug);
+    const meta = this.roomsMeta[clean];
+    if (!meta) return null;
+    const issued = this.pruneIssuedInviteCodes(meta);
+    const currentCode = String(meta.invite_code || "").trim().toUpperCase();
+    const requestedCopied = String(copiedCodeRaw || "").trim().toUpperCase();
+    const effectiveCopied = requestedCopied && requestedCopied === currentCode ? requestedCopied : currentCode;
+
+    if (effectiveCopied) {
+      const alreadyIssued = issued.some((e) => String(e.code || "").trim().toUpperCase() === effectiveCopied);
+      if (!alreadyIssued) {
+        const nowMs = Date.now();
+        issued.push({
+          code: effectiveCopied,
+          issued_at: new Date(nowMs).toISOString(),
+          expires_at: new Date(nowMs + 7 * 24 * 60 * 60 * 1000).toISOString(),
+        });
+        meta.issued_invite_codes = issued.slice(-100);
+      }
+    }
+
+    const existingCodes = this.getAllInviteCodes();
+    if (currentCode) existingCodes.add(currentCode);
+    if (effectiveCopied) existingCodes.add(effectiveCopied);
+    const nextCode = generateInviteCode(clean, existingCodes);
+    meta.invite_code = nextCode;
+    this.savePlatformState();
+    return { copied_code: effectiveCopied, invite_code: nextCode };
+  }
+
+  consumeRoomInviteCode(slug: string, codeRaw: string): string | null {
+    const clean = slugifyRoom(slug);
+    const meta = this.roomsMeta[clean];
+    if (!meta) return null;
+    const targetCode = String(codeRaw || "").trim().toUpperCase();
+    if (!targetCode) return meta.invite_code || null;
+
+    const issued = this.pruneIssuedInviteCodes(meta);
+    const beforeLen = issued.length;
+    meta.issued_invite_codes = issued.filter(
+      (entry) => String(entry.code || "").trim().toUpperCase() !== targetCode
+    );
+    let changed = meta.issued_invite_codes.length !== beforeLen;
+
+    const currentCode = String(meta.invite_code || "").trim().toUpperCase();
+    if (currentCode === targetCode) {
+      const existingCodes = this.getAllInviteCodes();
+      existingCodes.add(currentCode);
+      meta.invite_code = generateInviteCode(clean, existingCodes);
+      changed = true;
+    }
+
+    if (changed) {
+      this.savePlatformState();
+    }
+    return meta.invite_code;
   }
 
   setCustomRoomInviteCode(slug: string, rawCode: string): { ok: boolean; invite_code?: string; error?: string } {
@@ -1525,12 +1626,18 @@ export class SaaSPlatformManager {
     return null;
   }
 
-  findRoomByInviteCode(code?: string | null): { slug: string; meta: RoomMeta; db: Record<string, any> } | null {
+  findRoomByInviteCode(
+    code?: string | null
+  ): { slug: string; meta: RoomMeta; db: Record<string, any>; matched_via: "active" | "issued" } | null {
     const clean = String(code || "").trim().toUpperCase();
     if (!clean) return null;
     for (const [slug, meta] of Object.entries(this.roomsMeta)) {
       if (String(meta.invite_code || "").trim().toUpperCase() === clean) {
-        return { slug, meta, db: this.getRoomDb(slug) };
+        return { slug, meta, db: this.getRoomDb(slug), matched_via: "active" };
+      }
+      const issued = this.pruneIssuedInviteCodes(meta);
+      if (issued.some((entry) => String(entry.code || "").trim().toUpperCase() === clean)) {
+        return { slug, meta, db: this.getRoomDb(slug), matched_via: "issued" };
       }
     }
     return null;
@@ -1956,25 +2063,18 @@ export class SaaSPlatformManager {
       if (matchedUser && (matchedUser.status === "inactive" || matchedUser.status === "rejected")) continue;
 
       const invited = (Array.isArray(rdb.invitations) ? rdb.invitations : []).find(
-        (inv: any) => !inv?.used && String(inv?.email || "").toLowerCase().trim() === cleanEmail
+        (inv: any) =>
+          !inv?.used &&
+          String(inv?.source || "").toLowerCase() === "hr" &&
+          String(inv?.email || "").toLowerCase().trim() === cleanEmail
       );
-      const allowedDomains = Array.isArray(rdb.workspace?.allowed_domains) ? rdb.workspace.allowed_domains : [];
-      const autoJoinDomain =
-        rdb.workspace?.auto_join_domain !== false &&
-        Boolean(domain) &&
-        allowedDomains.some((d: string) => String(d || "").toLowerCase().replace(/^@+/, "").trim() === domain);
 
-      if (!invited && !autoJoinDomain) continue;
-      if (!invited && deletedEmails.has(cleanEmail) && !autoJoinDomain) continue;
+      // Strict HR-only invite gate: uninvited domain emails are NOT auto-discovered
+      if (!invited) continue;
 
       candidates.push({
-        ...buildRoomCard(
-          slug,
-          meta,
-          invited ? "invited" : "domain_eligible",
-          invited?.role || "employee"
-        ),
-        _priority: invited ? 2 : 1,
+        ...buildRoomCard(slug, meta, "invited", invited?.role || "employee"),
+        _priority: 2,
       });
     }
 

@@ -54,8 +54,20 @@ export function getMasterKey(baseDir: string): Buffer {
   return cachedMasterKey;
 }
 
+const derivedSubKeyCache = new WeakMap<Buffer, Map<string, Buffer>>();
+
 function deriveSubKey(masterKey: Buffer, info: string): Buffer {
-  return crypto.createHmac('sha256', masterKey).update(info).digest();
+  let map = derivedSubKeyCache.get(masterKey);
+  if (!map) {
+    map = new Map<string, Buffer>();
+    derivedSubKeyCache.set(masterKey, map);
+  }
+  let sub = map.get(info);
+  if (!sub) {
+    sub = crypto.createHmac('sha256', masterKey).update(info).digest();
+    map.set(info, sub);
+  }
+  return sub;
 }
 
 /**
@@ -204,10 +216,89 @@ export function decryptChatText(payload: string, masterKey: Buffer, conversation
   return res !== null ? res : '[Pesan terenkripsi tidak dapat diverifikasi]';
 }
 
+export const SALES_ENC_PREFIX = 'sales_enc_v1$';
+
+export function isEncryptedSalesRecord(record: unknown): boolean {
+  return Boolean(
+    record &&
+      typeof record === 'object' &&
+      typeof (record as Record<string, any>)._sales_enc_v1 === 'string' &&
+      String((record as Record<string, any>)._sales_enc_v1).startsWith(SALES_ENC_PREFIX) &&
+      String((record as Record<string, any>)._sales_enc_v1).split('$').length === 4
+  );
+}
+
+/**
+ * Encrypts an entire Sales Pipeline record (deal, daily task, or weekly recap)
+ * into a single authenticated AES-256-GCM envelope bound to `scope:id` via AAD.
+ * Preserves only non-sensitive structural metadata (id, pipeline_id, timestamps)
+ * so ID-based merging and counts work without exposing client PII or deal values.
+ */
+export function encryptSalesRecord(
+  record: Record<string, any>,
+  masterKey: Buffer,
+  scope: 'deal' | 'daily_task' | 'weekly_recap' = 'deal'
+): Record<string, any> {
+  if (!record || typeof record !== 'object') return record;
+  if (isEncryptedSalesRecord(record)) return record;
+
+  const recordId = String(record.id || 'unknown');
+  const salesKey = deriveSubKey(masterKey, 'circle-sales-aes256gcm-v1');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', salesKey, iv);
+  cipher.setAAD(Buffer.from(`sales:${scope}:${recordId}`, 'utf8'));
+  const plaintext = JSON.stringify(record);
+  const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+
+  const envelope: Record<string, any> = {
+    id: record.id,
+    _sales_enc_v1: `${SALES_ENC_PREFIX}${iv.toString('base64url')}$${tag.toString('base64url')}$${encrypted.toString('base64url')}`,
+  };
+  if (record.pipeline_id !== undefined) envelope.pipeline_id = record.pipeline_id;
+  if (record.created_at !== undefined) envelope.created_at = record.created_at;
+  if (record.updated_at !== undefined) envelope.updated_at = record.updated_at;
+  return envelope;
+}
+
+/**
+ * Transparently decrypts an encrypted Sales Pipeline record envelope.
+ * Legacy plaintext records pass through untouched for zero-downtime migration.
+ */
+export function decryptSalesRecord(
+  record: Record<string, any>,
+  masterKey: Buffer,
+  scope: 'deal' | 'daily_task' | 'weekly_recap' = 'deal'
+): Record<string, any> {
+  if (!isEncryptedSalesRecord(record)) return record;
+  const payload = String(record._sales_enc_v1 || '');
+  const parts = payload.split('$');
+  if (parts.length !== 4) return record;
+
+  const recordId = String(record.id || 'unknown');
+  try {
+    const salesKey = deriveSubKey(masterKey, 'circle-sales-aes256gcm-v1');
+    const iv = Buffer.from(parts[1], 'base64url');
+    const tag = Buffer.from(parts[2], 'base64url');
+    const data = Buffer.from(parts[3], 'base64url');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', salesKey, iv);
+    decipher.setAAD(Buffer.from(`sales:${scope}:${recordId}`, 'utf8'));
+    decipher.setAuthTag(tag);
+    const decrypted = Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+    const parsed = JSON.parse(decrypted);
+    if (parsed && typeof parsed === 'object') {
+      return parsed;
+    }
+    return record;
+  } catch {
+    return record;
+  }
+}
+
 /**
  * Returns a persistence-safe clone of a workspace DB object where all chat messages,
- * reply previews, conversation previews, and personal Google Calendar secret iCal URLs
- * are encrypted with AES-256-GCM at rest.
+ * reply previews, conversation previews, personal Google Calendar secret iCal URLs,
+ * and Sales Pipeline records are encrypted with AES-256-GCM at rest.
  */
 export function encryptDbSensitiveSnapshot(rawDb: Record<string, any>, masterKey: Buffer): Record<string, any> {
   if (!rawDb || typeof rawDb !== 'object') return rawDb;
@@ -267,12 +358,28 @@ export function encryptDbSensitiveSnapshot(rawDb: Record<string, any>, masterKey
     clone.user_preferences = nextPrefs;
   }
 
+  if (Array.isArray(clone.sales_deals)) {
+    clone.sales_deals = clone.sales_deals.map((deal: any) =>
+      encryptSalesRecord(deal, masterKey, 'deal')
+    );
+  }
+  if (Array.isArray(clone.sales_daily_tasks)) {
+    clone.sales_daily_tasks = clone.sales_daily_tasks.map((task: any) =>
+      encryptSalesRecord(task, masterKey, 'daily_task')
+    );
+  }
+  if (Array.isArray(clone.sales_daily_weekly_recaps)) {
+    clone.sales_daily_weekly_recaps = clone.sales_daily_weekly_recaps.map((recap: any) =>
+      encryptSalesRecord(recap, masterKey, 'weekly_recap')
+    );
+  }
+
   return clone;
 }
 
 /**
- * Transparently decrypts encrypted chat messages & conversation previews in-place
- * after loading from disk, PostgreSQL, or backup restore.
+ * Transparently decrypts encrypted chat messages, conversation previews,
+ * and Sales Pipeline records in-place after loading from disk, PostgreSQL, or backup restore.
  */
 export function decryptDbSensitiveInPlace(targetDb: Record<string, any>, masterKey: Buffer): void {
   if (!targetDb || typeof targetDb !== 'object') return;
@@ -296,6 +403,37 @@ export function decryptDbSensitiveInPlace(targetDb: Record<string, any>, masterK
         c.last_message_preview = decryptChatText(c.last_message_preview, masterKey, cid);
       }
     }
+  }
+
+  let undecryptableSalesCount = 0;
+  if (Array.isArray(targetDb.sales_deals)) {
+    targetDb.sales_deals = targetDb.sales_deals.map((deal: any) => {
+      if (!isEncryptedSalesRecord(deal)) return deal;
+      const dec = decryptSalesRecord(deal, masterKey, 'deal');
+      if (isEncryptedSalesRecord(dec)) undecryptableSalesCount += 1;
+      return dec;
+    });
+  }
+  if (Array.isArray(targetDb.sales_daily_tasks)) {
+    targetDb.sales_daily_tasks = targetDb.sales_daily_tasks.map((task: any) => {
+      if (!isEncryptedSalesRecord(task)) return task;
+      const dec = decryptSalesRecord(task, masterKey, 'daily_task');
+      if (isEncryptedSalesRecord(dec)) undecryptableSalesCount += 1;
+      return dec;
+    });
+  }
+  if (Array.isArray(targetDb.sales_daily_weekly_recaps)) {
+    targetDb.sales_daily_weekly_recaps = targetDb.sales_daily_weekly_recaps.map((recap: any) => {
+      if (!isEncryptedSalesRecord(recap)) return recap;
+      const dec = decryptSalesRecord(recap, masterKey, 'weekly_recap');
+      if (isEncryptedSalesRecord(dec)) undecryptableSalesCount += 1;
+      return dec;
+    });
+  }
+  if (undecryptableSalesCount > 0) {
+    console.warn(
+      `[security] ${undecryptableSalesCount} encrypted Sales Pipeline record(s) could not be decrypted. Verify APP_ENCRYPTION_SECRET matches the key used when they were saved.`
+    );
   }
 }
 

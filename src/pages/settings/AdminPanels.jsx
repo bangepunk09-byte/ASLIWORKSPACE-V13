@@ -1,5 +1,6 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { Trash2, Plus, ArrowUp, ArrowDown, Upload, KeyRound, Eye, EyeOff, RefreshCw, Copy, Check, Pencil, ShieldCheck, Zap, Webhook, CheckCircle2, RotateCcw, Building2, Lock } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Trash2, Plus, ArrowUp, ArrowDown, Upload, KeyRound, Eye, EyeOff, RefreshCw, Copy, Check, Pencil, ShieldCheck, Zap, Webhook, CheckCircle2, RotateCcw, Building2, Lock, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../../context/AppContext";
 import { api, errMsg, invalidateApiGetCache, uploadFile, fileUrl } from "../../lib/api";
@@ -435,6 +436,7 @@ export function PeopleAccess() {
 
   const [roomInviteCode, setRoomInviteCode] = useState(() => ROOM_INVITE_CODE_CACHE || "");
   const [copiedInviteCode, setCopiedInviteCode] = useState(false);
+  const [busyCopyRotateInviteCode, setBusyCopyRotateInviteCode] = useState(false);
   const [busyRegenInviteCode, setBusyRegenInviteCode] = useState(false);
   const [editingInviteCode, setEditingInviteCode] = useState(false);
   const [customInviteInput, setCustomInviteInput] = useState("");
@@ -545,6 +547,13 @@ export function PeopleAccess() {
     return subscribe((e) => {
       if (e.type === "access_requests:changed" || e.type === "users:changed") {
         load();
+      } else if (e.type === "room_invite_code:changed" && e.invite_code) {
+        const activeSlug = getActiveRoomSlug();
+        if (!e.slug || e.slug === activeSlug) {
+          ROOM_INVITE_CODE_CACHE = e.invite_code;
+          try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", activeSlug), e.invite_code); } catch {}
+          setRoomInviteCode(e.invite_code);
+        }
       }
     });
   }, [subscribe]);
@@ -862,9 +871,9 @@ export function PeopleAccess() {
         <div className="mb-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-surface2/50 p-3.5 sm:p-4 space-y-2.5" data-testid="room-unique-invite-box">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-bold text-ink">{tr("admin_invite_code_title", "Kode Undangan Unik Room")}</p>
+                <p className="text-xs font-bold text-ink">{tr("admin_invite_code_title", "Kode Room Sekali Pakai (Auto-Rotate)")}</p>
                 <p className="text-[11px] text-sub">
-                  {tr("admin_invite_code_desc", "Bagikan kode ini ke rekan tim yang belum memiliki workspace (1 akun Google hanya untuk 1 workspace).")}
+                  Hanya email yang telah diundang di fitur HR yang dapat masuk. Setiap kali disalin, kode room otomatis berubah (kode yang disalin berlaku 1x pakai).
                 </p>
               </div>
               <div className="font-sans text-base font-extrabold tracking-wide text-brand tabular-nums sm:text-right" data-testid="room-invite-code-value">
@@ -874,21 +883,54 @@ export function PeopleAccess() {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={!roomInviteCode}
+                disabled={!roomInviteCode || busyCopyRotateInviteCode}
                 onClick={async () => {
-                  if (!roomInviteCode) return;
+                  if (!roomInviteCode || busyCopyRotateInviteCode) return;
+                  const codeToCopy = roomInviteCode;
+                  setBusyCopyRotateInviteCode(true);
                   try {
-                    await navigator.clipboard.writeText(roomInviteCode);
+                    try {
+                      await navigator.clipboard.writeText(codeToCopy);
+                    } catch {
+                      const ta = document.createElement("textarea");
+                      ta.value = codeToCopy;
+                      ta.style.position = "fixed";
+                      ta.style.opacity = "0";
+                      document.body.appendChild(ta);
+                      ta.select();
+                      document.execCommand("copy");
+                      document.body.removeChild(ta);
+                    }
                     setCopiedInviteCode(true);
                     setTimeout(() => setCopiedInviteCode(false), 1800);
-                    toast.success(tr("admin_msg_invite_code_copied", "Kode undangan room berhasil disalin!"));
-                  } catch {}
+                    const r = await api.post("/admin/room-invite-code/copy-rotate", { copied_code: codeToCopy });
+                    if (r.data?.invite_code) {
+                      const activeSlug = getActiveRoomSlug();
+                      ROOM_INVITE_CODE_CACHE = r.data.invite_code;
+                      try { localStorage.setItem(roomStorageKey("circle_admin_room_invite_code", activeSlug), r.data.invite_code); } catch {}
+                      setRoomInviteCode(r.data.invite_code);
+                      invalidateApiGetCache("/billing/overview");
+                      toast.success(`Kode ${codeToCopy} disalin! Kode room langsung berubah ke ${r.data.invite_code}.`);
+                    } else {
+                      toast.success(`Kode ${codeToCopy} berhasil disalin!`);
+                    }
+                  } catch (err) {
+                    toast.error(errMsg(err, "Kode disalin, namun gagal memperbarui kode otomatis."));
+                  } finally {
+                    setBusyCopyRotateInviteCode(false);
+                  }
                 }}
                 className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-3 text-xs font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer disabled:opacity-50"
                 data-testid="copy-room-invite-code-btn"
               >
                 {copiedInviteCode ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
-                <span>{copiedInviteCode ? tr("admin_btn_code_copied", "Kode Disalin") : tr("admin_btn_copy_code", "Salin Kode")}</span>
+                <span>
+                  {busyCopyRotateInviteCode
+                    ? "Memperbarui..."
+                    : copiedInviteCode
+                    ? tr("admin_btn_code_copied", "Kode Disalin")
+                    : tr("admin_btn_copy_code", "Salin Kode")}
+                </span>
               </button>
               {isTopAdmin && (
                 <>
@@ -1005,11 +1047,25 @@ export function PeopleAccess() {
               );
             })()}
           </div>
-        <p className="mb-2 text-xs font-semibold text-sub">{tr("admin_invite_google_label", "Undang langsung via Email Google")}</p>
-        <div className="flex flex-wrap gap-2"><input value={inv.email} onChange={(e) => setInv({ ...inv, email: e.target.value })} placeholder={tr("admin_invite_email_ph", "nama@perusahaan.com")} className={`${inp} min-w-[200px] flex-1`} data-testid="invite-email-input" />
-          <AppSelect value={inv.role} onChange={(e) => setInv({ ...inv, role: e.target.value })} className={`${inp} font-medium`} data-testid="invite-role-select">{ROLE_OPTIONS.filter(([k]) => k !== "super_admin" || me?.role === "super_admin").map(([k, l]) => <option key={k} value={k}>{l}</option>)}</AppSelect>
-          <button onClick={() => run(() => api.post("/admin/invitations", inv), tr("admin_msg_invite_sent", "Undangan tersimpan — rekan tim dapat langsung masuk dengan Google")).then((ok) => { if (ok) { setInv({ email: "", role: "employee" }); load(); } })} className="btn-accent h-10 px-4 text-sm font-semibold" data-testid="invite-submit-btn">{tr("admin_btn_invite", "Undang")}</button></div>
-        <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? tr("admin_invite_used", "bergabung") : tr("admin_invite_waiting", "menunggu")}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label={tr("admin_aria_delete_invite", "Hapus undangan")}><Trash2 size={14} /></button></li>)}</ul>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface2/30 px-4 py-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-ink">Undangan Karyawan Hanya Melalui HR Hub</p>
+            <p className="text-[11px] text-sub mt-0.5">
+              Tambahkan email karyawan baru di menu <span className="font-semibold text-ink">HR &amp; List Karyawan</span> lalu berikan Kode Room sekali pakai di atas.
+            </p>
+          </div>
+          <Link
+            to={`/w/${rid}/hr`}
+            className="btn-accent inline-flex h-9 shrink-0 items-center gap-1.5 px-3.5 text-xs font-bold"
+            data-testid="admin-open-hr-invite-link"
+          >
+            <UserPlus size={14} />
+            <span>Buka HR Hub</span>
+          </Link>
+        </div>
+        {invites.length > 0 && (
+          <ul className="mt-3 space-y-1">{invites.map((i) => <li key={i.id} className="flex items-center gap-2 text-sm"><span className="flex-1">{i.email}</span><span className="text-xs text-sub">{i.used ? tr("admin_invite_used", "bergabung") : tr("admin_invite_waiting", "menunggu")}</span><button onClick={() => run(() => api.delete(`/admin/invitations/${i.id}`)).then(load)} className="text-sub" aria-label={tr("admin_aria_delete_invite", "Hapus undangan")}><Trash2 size={14} /></button></li>)}</ul>
+        )}
       </Card>
 
       <Card title={tr("admin_users_title", "Tim, Divisi & Akses")} testid="users-admin">

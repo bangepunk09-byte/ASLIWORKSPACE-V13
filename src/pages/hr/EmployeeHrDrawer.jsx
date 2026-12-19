@@ -366,10 +366,7 @@ export default function EmployeeHrDrawer({
                   />
                   {mode === "add" && (
                     <p className="mt-1 text-[11px] leading-snug text-sub">
-                      {t(
-                        "hr_emp_email_invite_hint",
-                        "Otomatis mengundang email ini ke workspace. Saat login Google, karyawan langsung masuk menggunakan data yang diisi HR tanpa mengisi form ulang."
-                      )}
+                      Otomatis mengundang email ini ke workspace. Saat login Google pertama kali, karyawan cukup memasukkan Kode Room dari HR tanpa mengisi form profil ulang.
                     </p>
                   )}
                 </div>
