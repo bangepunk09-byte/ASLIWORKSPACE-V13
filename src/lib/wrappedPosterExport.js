@@ -142,13 +142,15 @@ export async function downloadQuarterlyWrappedPNG(data) {
 
   ctx.scale(S, S);
 
-  const qMeta = data.quarter || {};
+  const qMeta = data.quarter_meta || data.quarter || {};
   const personal = data.personal_wrapped || {};
   const pUser = personal.user || {};
-  const pUsage = personal.app_usage || {};
+  const pUsage = personal.usage || personal.app_usage || {};
   const pTasks = personal.tasks || {};
   const pRhythm = personal.rhythm || {};
   const pComm = personal.communication || {};
+  const pPersona = personal.persona || null;
+  const pResolution = personal.resolution || null;
   const openRank = data.workspace_open_ranking || {};
   const myAward = personal.my_award || null;
 
@@ -156,7 +158,17 @@ export async function downloadQuarterlyWrappedPNG(data) {
   const topBrand = Array.isArray(pTasks.top_brands) ? pTasks.top_brands[0] : null;
   const topCat = Array.isArray(pTasks.top_categories) ? pTasks.top_categories[0] : null;
   const hardest1 = Array.isArray(personal.hardest_tasks) ? personal.hardest_tasks[0] : null;
-  const topContact = Array.isArray(personal.top_contacts) ? personal.top_contacts[0] : null;
+  const topContact =
+    (Array.isArray(pComm.top_contacts) ? pComm.top_contacts[0] : null) ||
+    (Array.isArray(personal.top_contacts) ? personal.top_contacts[0] : null);
+
+  const resolutionTags = Array.isArray(pResolution?.focus_tags) ? pResolution.focus_tags.filter(Boolean) : [];
+  const resolutionNote = String(pResolution?.note || "").trim();
+  const resolutionSummary = resolutionNote
+    ? resolutionNote
+    : resolutionTags.length > 0
+      ? resolutionTags.slice(0, 3).join(" · ")
+      : "";
 
   const totalComm =
     Number(pComm.messages_sent || 0) +
@@ -204,7 +216,7 @@ export async function downloadQuarterlyWrappedPNG(data) {
 
   // Right quarter date
   ctx.textAlign = "right";
-  const rangeTxt = String(qMeta.range_label || "");
+  const rangeTxt = String(qMeta.data_range_label || qMeta.range_label || "");
   ctx.fillStyle = "#FF5C72";
   ctx.font = `700 18px ${FONT_STACK}`;
   ctx.fillText(rangeTxt, 1546, 54);
@@ -288,9 +300,15 @@ export async function downloadQuarterlyWrappedPNG(data) {
   ctx.font = `800 36px ${FONT_STACK}`;
   ctx.fillText(truncateText(pUser.name || "Anggota", 20), 764, 296);
 
-  ctx.fillStyle = "rgba(255,255,255,0.72)";
-  ctx.font = `500 18px ${FONT_STACK}`;
-  ctx.fillText(truncateText(roleSubtitle, 32), 764, 328);
+  ctx.fillStyle = "rgba(255,255,255,0.74)";
+  ctx.font = `500 17px ${FONT_STACK}`;
+  ctx.fillText(truncateText(roleSubtitle, 32), 764, 326);
+
+  if (pPersona?.title) {
+    ctx.fillStyle = "#FDA4AF";
+    ctx.font = `700 13.5px ${FONT_STACK}`;
+    ctx.fillText(truncateText(String(pPersona.title).toUpperCase(), 24), 764, 356);
+  }
   ctx.textAlign = "left";
 
   // 7. Top-Right Coral Pie-Wedge — On-Time %
@@ -354,7 +372,7 @@ export async function downloadQuarterlyWrappedPNG(data) {
   ctx.textAlign = "center";
   ctx.fillStyle = "#FF475C";
   ctx.font = `800 44px ${FONT_STACK}`;
-  ctx.fillText("06", 868, 452);
+  ctx.fillText("07", 868, 452);
 
   ctx.fillStyle = "#FFFFFF";
   ctx.font = `700 20px ${FONT_STACK}`;
@@ -509,13 +527,30 @@ export async function downloadQuarterlyWrappedPNG(data) {
   ctx.stroke();
 
   ctx.textAlign = "center";
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = `600 21px ${FONT_STACK}`;
-  ctx.fillText(
-    `Terima kasih sudah berjuang di ${qMeta.label || "kuartal ini"} — teruslah melaju bersama ${workspaceName}!`,
-    800,
-    842
-  );
+  if (resolutionSummary) {
+    ctx.fillStyle = "#FECDD3";
+    ctx.font = `700 16px ${FONT_STACK}`;
+    ctx.fillText(
+      `Target ${qMeta.next_quarter_label || "Kuartal Depan"}: ${truncateText(resolutionSummary, 66)}`,
+      800,
+      822
+    );
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `600 20px ${FONT_STACK}`;
+    ctx.fillText(
+      `Terima kasih sudah berjuang di ${qMeta.label || "kuartal ini"} — teruslah melaju bersama ${workspaceName}!`,
+      800,
+      854
+    );
+  } else {
+    ctx.fillStyle = "#FFFFFF";
+    ctx.font = `600 21px ${FONT_STACK}`;
+    ctx.fillText(
+      `Terima kasih sudah berjuang di ${qMeta.label || "kuartal ini"} — teruslah melaju bersama ${workspaceName}!`,
+      800,
+      842
+    );
+  }
   ctx.restore();
 
   const safeUser = String(pUser.name || "personal")

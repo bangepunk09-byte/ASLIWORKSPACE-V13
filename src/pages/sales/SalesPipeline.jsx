@@ -244,6 +244,7 @@ export default function SalesPipeline() {
   // Kanban drag state (matching Board.jsx)
   const [draggingDealId, setDraggingDealId] = useState(null);
   const [overStageKey, setOverStageKey] = useState(null);
+  const [justDroppedDealId, setJustDroppedDealId] = useState(null);
   const [openStagePickerDealId, setOpenStagePickerDealId] = useState(null);
   const [expandedKanbanStages, setExpandedKanbanStages] = useState({});
 
@@ -1286,6 +1287,10 @@ export default function SalesPipeline() {
     if (!dealId) return;
     const dealObj = dealsByIdRef.current.get(dealId);
     if (dealObj && dealObj.stage !== targetStageKey) {
+      setJustDroppedDealId(dealObj.id);
+      setTimeout(() => {
+        setJustDroppedDealId((cur) => (cur === dealObj.id ? null : cur));
+      }, 420);
       await handleQuickStageChange(dealObj, targetStageKey);
     }
   }, [draggingDealId, handleQuickStageChange]);
@@ -1786,7 +1791,7 @@ export default function SalesPipeline() {
             setQuickView("all");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_pipeline_title", "Pipeline Aktif")}</span>
@@ -1823,7 +1828,7 @@ export default function SalesPipeline() {
             setQuickView("late_stage");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_late_stage_title", "Deal Tahap Akhir")}</span>
@@ -1857,7 +1862,7 @@ export default function SalesPipeline() {
             setQuickView("stalled");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_stalled_title", "Deal Tertahan SLA")}</span>
@@ -1897,7 +1902,7 @@ export default function SalesPipeline() {
             setQuickView("today_followup");
             setStageFilter("ALL");
           }}
-          className="text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 transition-colors hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
+          className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 cursor-pointer min-w-0"
         >
           <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
             <span className="truncate">{t("sales_kpi_followup_title", "Kepatuhan Follow-Up")}</span>
@@ -2559,9 +2564,9 @@ export default function SalesPipeline() {
                         }
                       }}
                       onDrop={(e) => handleKanbanDrop(e, st.key)}
-                      className={`flex w-[295px] shrink-0 snap-center flex-col rounded-2xl sm:rounded-3xl border p-2.5 sm:p-3 transition-[transform,box-shadow,border-color] duration-150 ease-out ${
+                      className={`flex w-[295px] shrink-0 snap-center flex-col rounded-2xl sm:rounded-3xl border p-2.5 sm:p-3 transition-[transform,box-shadow,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                         isColumnOver
-                          ? "border-brand scale-[1.01] shadow-lg"
+                          ? "border-brand scale-[1.012] shadow-lg ring-2 ring-brand/15"
                           : "border-transparent scale-100 shadow-none"
                       }`}
                       style={{
@@ -2602,6 +2607,7 @@ export default function SalesPipeline() {
                             defaultSenderName={defaultSenderName}
                             followUpIndex={followUpIndex}
                             isDragging={draggingDealId === d.id}
+                            justDropped={justDroppedDealId === d.id}
                             isOpeningLegalDm={openingLegalDmDealId === d.id}
                             onDragStartDeal={handleDragStartDeal}
                             onDragEndDeal={handleDragEndDeal}

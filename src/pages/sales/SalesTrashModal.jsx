@@ -206,7 +206,7 @@ export default function SalesTrashModal({
   return (
     <>
       <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose?.()}>
-        <DialogContent className="flex max-h-[88dvh] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
+        <DialogContent className="flex max-h-[88dvh] w-[calc(100vw-1.5rem)] max-w-3xl flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl">
           <DialogHeader className="shrink-0 border-b border-border bg-[var(--c-surface)] px-5 py-4 text-left">
             <div className="flex flex-wrap items-start justify-between gap-3 pr-9">
               <div className="min-w-0 flex-1 space-y-1">
@@ -411,7 +411,7 @@ export default function SalesTrashModal({
         open={Boolean(confirmState)}
         onOpenChange={(nextOpen) => !nextOpen && !busyActionKey && setConfirmState(null)}
       >
-        <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl data-[state=open]:!animate-none">
+        <DialogContent className="flex max-w-md flex-col gap-0 overflow-hidden rounded-2xl border border-border bg-[var(--c-surface)] p-0 sm:p-0 shadow-2xl">
           <DialogHeader className="border-b border-border bg-rose-50 dark:bg-rose-950/40 px-5 py-4 text-left">
             <div className="flex items-center gap-2 pr-6">
               <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-200 bg-rose-100 text-rose-700 dark:border-rose-800/70 dark:bg-rose-900/60 dark:text-rose-300">

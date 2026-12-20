@@ -10,6 +10,14 @@ export interface QuarterlyWrappedDeps {
 
 const QUARTER_RE = /^(\d{4})-Q([1-4])$/;
 const JAKARTA_OFFSET_MS = 7 * 60 * 60 * 1000;
+const MIN_QUARTER_YEAR = 2026;
+const MIN_QUARTER_NUM = 4;
+const MAX_AVAILABLE_QUARTERS = 3;
+
+function quarterOrdinal(year: number, q: number): number {
+  return year * 4 + q;
+}
+const MIN_QUARTER_ORDINAL = quarterOrdinal(MIN_QUARTER_YEAR, MIN_QUARTER_NUM);
 
 const MONTH_SHORT_ID = [
   "Jan",
@@ -47,6 +55,12 @@ function formatQuarterKey(year: number, q: number): string {
 function getPreviousQuarter(year: number, q: number): { year: number; q: number; key: string } {
   if (q <= 1) return { year: year - 1, q: 4, key: formatQuarterKey(year - 1, 4) };
   return { year, q: q - 1, key: formatQuarterKey(year, q - 1) };
+}
+
+function getNextQuarter(year: number, q: number): { year: number; q: number; key: string; label: string } {
+  const ny = q >= 4 ? year + 1 : year;
+  const nq = q >= 4 ? 1 : q + 1;
+  return { year: ny, q: nq, key: formatQuarterKey(ny, nq), label: `Q${nq} ${ny}` };
 }
 
 function getQuarterRangeMs(year: number, q: number): { startMs: number; endMs: number; rangeLabel: string; label: string } {
@@ -1539,6 +1553,30 @@ function buildPersonalWrapped(
     board_name: string;
   } | null = null;
 
+  let mostDiscussedTask: {
+    id: string;
+    title: string;
+    comments_count: number;
+    participants_count: number;
+    board_name: string;
+    is_completed: boolean;
+  } | null = null;
+
+  const receivedEmojiCounts = new Map<string, number>();
+  const supporterCounts = new Map<string, number>();
+  let totalReactionsReceived = 0;
+
+  const recordReactionReceived = (emoji: string, fromUserId: string) => {
+    const cleanEmoji = String(emoji || "").trim() || "❤️";
+    const fromId = String(fromUserId || "").trim();
+    if (!fromId || fromId === myId) return;
+    totalReactionsReceived += 1;
+    receivedEmojiCounts.set(cleanEmoji, (receivedEmojiCounts.get(cleanEmoji) || 0) + 1);
+    if (userLookup.has(fromId)) {
+      supporterCounts.set(fromId, (supporterCounts.get(fromId) || 0) + 1);
+    }
+  };
+
   const hardestCandidates: Array<{
     id: string;
     title: string;
@@ -1584,13 +1622,21 @@ function buildPersonalWrapped(
       prevCompleted += 1;
     }
 
-    // Personal comments written in target quarter
+    // Personal comments written in target quarter + reactions received on my comments
     for (const c of comments) {
       if (!c || String(c.user_id || "") !== myId) continue;
       const cMs = parseTimestampMs(c.created_at);
       if (cMs !== null && cMs >= startMs && cMs <= endMs) {
         commentsWritten += 1;
         recordPersonalEvent(cMs);
+        if (c.reactions && typeof c.reactions === "object") {
+          for (const [em, reactUsers] of Object.entries(c.reactions)) {
+            if (!Array.isArray(reactUsers)) continue;
+            for (const ruid of reactUsers) {
+              recordReactionReceived(em, String(ruid));
+            }
+          }
+        }
       }
     }
 
@@ -1691,6 +1737,27 @@ function buildPersonalWrapped(
     const checkpointsPts = cps.length * 18;
     const toughnessScore = Math.max(1, durationPts + commentsPts + checkpointsPts);
 
+    if (comments.length > 0) {
+      const commentParticipants = new Set<string>(
+        comments.map((c: any) => String(c?.user_id || "")).filter(Boolean)
+      );
+      if (
+        !mostDiscussedTask ||
+        comments.length > mostDiscussedTask.comments_count ||
+        (comments.length === mostDiscussedTask.comments_count &&
+          commentParticipants.size > mostDiscussedTask.participants_count)
+      ) {
+        mostDiscussedTask = {
+          id: String(t.id || ""),
+          title: String(t.title || "Tanpa Judul"),
+          comments_count: comments.length,
+          participants_count: Math.max(1, commentParticipants.size),
+          board_name: boardName,
+          is_completed: done,
+        };
+      }
+    }
+
     hardestCandidates.push({
       id: String(t.id || ""),
       title: String(t.title || "Tanpa Judul"),
@@ -1754,36 +1821,48 @@ function buildPersonalWrapped(
     }
 
     if (m.reactions && typeof m.reactions === "object") {
-      for (const reactUsers of Object.values(m.reactions)) {
+      for (const [em, reactUsers] of Object.entries(m.reactions)) {
         if (!Array.isArray(reactUsers)) continue;
         if (reactUsers.some((ruid: any) => String(ruid) === myId)) {
           reactionsGiven += 1;
+        }
+        if (senderId === myId) {
+          for (const ruid of reactUsers) {
+            recordReactionReceived(em, String(ruid));
+          }
         }
       }
     }
   }
 
-  // Beranda post reactions by `myId`
+  // Beranda post reactions by & received for `myId`
   const posts = Array.isArray(db.posts) ? db.posts : [];
   for (const p of posts) {
     if (!p) continue;
     const pMs = parseTimestampMs(p.created_at);
     if (pMs === null || pMs < startMs || pMs > endMs) continue;
-    if (String(p.author_id || p.user_id || "") === myId) {
+    const isMyPost = String(p.author_id || p.user_id || "") === myId;
+    if (isMyPost) {
       recordPersonalEvent(pMs);
     }
     if (p.reactions && typeof p.reactions === "object") {
-      for (const reactUsers of Object.values(p.reactions)) {
+      for (const [em, reactUsers] of Object.entries(p.reactions)) {
         if (!Array.isArray(reactUsers)) continue;
         if (reactUsers.some((ruid: any) => String(ruid) === myId)) {
           reactionsGiven += 1;
+        }
+        if (isMyPost) {
+          for (const ruid of reactUsers) {
+            recordReactionReceived(em, String(ruid));
+          }
         }
       }
     }
   }
 
-  // 3. Meetings attended by `myId` in target quarter
+  // 3. Meetings attended & duration in target quarter
   let meetingsAttended = 0;
+  let totalMeetingMinutes = 0;
   const meetings = Array.isArray(db.meetings) ? db.meetings : [];
   for (const mt of meetings) {
     if (!mt || mt.deleted || String(mt.status || "").toLowerCase() === "cancelled") continue;
@@ -1802,10 +1881,61 @@ function buildPersonalWrapped(
     }
     if (attendeeSet.has(myId)) {
       meetingsAttended += 1;
+      const endMtMs = parseTimestampMs(mt.end_time);
+      const explicitDur = Number(mt.duration_minutes || mt.duration || 0);
+      let durMin = 45;
+      if (endMtMs !== null && endMtMs > mtMs) {
+        durMin = Math.max(15, Math.min(360, Math.round((endMtMs - mtMs) / 60000)));
+      } else if (Number.isFinite(explicitDur) && explicitDur >= 10 && explicitDur <= 360) {
+        durMin = Math.round(explicitDur);
+      }
+      totalMeetingMinutes += durMin;
       recordPersonalEvent(mtMs);
       for (const peerId of attendeeSet) {
         if (peerId !== myId) addContact(peerId, "sharedMeetings", 1);
       }
+    }
+  }
+
+  // 3b. Sales & Client Business Progress in target quarter
+  let dealsTouched = 0;
+  let dealsWon = 0;
+  let pipelineValue = 0;
+  let wonValue = 0;
+  const salesDeals = (Array.isArray(db.sales_deals) ? db.sales_deals : []).filter(
+    (d: any) => d && !isSalesDealTrashed(d)
+  );
+  for (const d of salesDeals) {
+    const dMs =
+      parseTimestampMs(d.updated_at) ??
+      parseTimestampMs(d.closed_at) ??
+      parseTimestampMs(d.created_at);
+    if (dMs === null || dMs < startMs || dMs > endMs) continue;
+    const dealMembers = new Set<string>();
+    for (const idField of [d.owner_id, d.pic_id, d.assignee_id, d.sales_owner_id, d.created_by]) {
+      if (idField) dealMembers.add(String(idField));
+    }
+    if (Array.isArray(d.assignee_ids)) {
+      for (const aid of d.assignee_ids) if (aid) dealMembers.add(String(aid));
+    }
+    if (!dealMembers.has(myId)) continue;
+    dealsTouched += 1;
+    const val = Math.max(
+      0,
+      Number(d.deal_value ?? d.estimated_value ?? d.value ?? d.amount ?? 0) || 0
+    );
+    pipelineValue += val;
+    const st = String(d.stage || d.status || "").toLowerCase();
+    const isWon =
+      st === "won" ||
+      st === "closed_won" ||
+      st === "deal_won" ||
+      st === "paid" ||
+      st === "selesai" ||
+      Boolean(d.is_won);
+    if (isWon) {
+      dealsWon += 1;
+      wonValue += val;
     }
   }
 
@@ -1939,6 +2069,193 @@ function buildPersonalWrapped(
   const onTimeRate =
     withDeadline > 0 ? Math.round((onTimeCount / withDeadline) * 100) : tasksCompleted > 0 ? 100 : 0;
 
+  // 7. Work Persona Archetype derived from actual rhythm & behavior
+  const totalSocialScore = messagesSent + commentsWritten + totalReactionsReceived;
+  let persona: {
+    id: string;
+    title: string;
+    emoji: string;
+    tagline: string;
+    traits: string[];
+  };
+  if (hasRhythmData && primeHour >= 5 && primeHour <= 9) {
+    persona = {
+      id: "dawn_strategist",
+      title: "Dawn Strategist",
+      emoji: "🌅",
+      tagline: "Memulai hari lebih awal dan menyusun ritme kerja sebelum jam sibuk tim dimulai.",
+      traits: [
+        `Puncak fokus pukul ${pad2(primeHour)}:00 WIB`,
+        `${onTimeRate}% ketepatan tenggat`,
+        `${personalActiveDays.size} hari aktif tercatat`,
+      ],
+    };
+  } else if (hasRhythmData && (primeHour >= 20 || primeHour <= 3)) {
+    persona = {
+      id: "midnight_architect",
+      title: "Midnight Architect",
+      emoji: "🌙",
+      tagline: "Fokus terdalammu justru bersinar di jam hening untuk menuntaskan detail penting.",
+      traits: [
+        `Jam puncak ${pad2(primeHour)}:00 WIB`,
+        `${tasksCompleted} tugas dituntaskan`,
+        `${checkpointsDone} checkpoint terselesaikan`,
+      ],
+    };
+  } else if (tasksCompleted >= 3 && onTimeRate >= 85) {
+    persona = {
+      id: "lightning_closer",
+      title: "Lightning Closer",
+      emoji: "⚡",
+      tagline: "Cepat, presisi, dan selalu menjaga tenggat waktu tetap aman tanpa drama.",
+      traits: [
+        `${onTimeRate}% tepat waktu`,
+        `${tasksCompleted} tugas tuntas`,
+        fastestTask ? `Rekor tercepat ${fastestTask.duration_label}` : `${checkpointsDone} checkpoint`,
+      ],
+    };
+  } else if (totalSocialScore >= 15) {
+    persona = {
+      id: "synergy_weaver",
+      title: "Synergy Weaver",
+      emoji: "🤝",
+      tagline: "Penggerak komunikasi yang membuat koordinasi dan diskusi tim selalu cair.",
+      traits: [
+        `${messagesSent} pesan terkirim`,
+        `${commentsWritten} komentar diskusi`,
+        `${totalReactionsReceived} apresiasi diterima`,
+      ],
+    };
+  } else if (opensCount >= 5 || streak.days >= 3) {
+    persona = {
+      id: "always_on_captain",
+      title: "Always-On Captain",
+      emoji: "🧭",
+      tagline: "Konsisten hadir memantau progres dan menjaga momentum aslispace tetap hidup.",
+      traits: [
+        `${opensCount}× buka aslispace`,
+        `${streak.days} hari streak terpanjang`,
+        `${formatHoursDecimalId(totalHours)} jam waktu aktif`,
+      ],
+    };
+  } else {
+    persona = {
+      id: "steady_anchor",
+      title: "Steady Anchor",
+      emoji: "🛡️",
+      tagline: "Eksekusi tenang, rapi, dan menjadi sandaran stabil bagi tim sepanjang kuartal.",
+      traits: [
+        `${formatHoursDecimalId(totalHours)} jam di aslispace`,
+        `${tasksTouched} tugas diikuti`,
+        `${meetingsAttended} rapat dihadiri`,
+      ],
+    };
+  }
+
+  // 8. Kudos & Reactions Received aggregation
+  const topEmojisReceived = Array.from(receivedEmojiCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([emoji, count]) => ({ emoji, count }));
+
+  const topSupporters = Array.from(supporterCounts.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([uid, count]) => {
+      const u = userLookup.get(uid);
+      return u ? { user: slimUser(u), count } : null;
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  // 9. Business Highlights (Meetings + Sales / Client Deliverables)
+  const meetingHours = Math.round((totalMeetingMinutes / 60) * 10) / 10;
+  const businessHighlights = {
+    meetings_count: meetingsAttended,
+    meeting_minutes: totalMeetingMinutes,
+    meeting_hours: meetingHours,
+    meeting_hours_label: formatHoursDecimalId(meetingHours),
+    avg_meeting_minutes: meetingsAttended > 0 ? Math.round(totalMeetingMinutes / meetingsAttended) : 0,
+    has_sales_deals: dealsTouched > 0,
+    deals_touched: dealsTouched,
+    deals_won: dealsWon,
+    pipeline_value: pipelineValue,
+    won_value: wonValue,
+    active_brands_count: brandCounts.size,
+    deliverables_completed: tasksCompleted,
+    top_brands_preview: topBrands.slice(0, 3).map((b) => b.name),
+  };
+
+  // 10. Mini Interactive Quiz before revealing exact stats
+  const buildQuiz = () => {
+    if (totalHours >= 1) {
+      const realVal = totalHours;
+      const optLow = Math.max(0.5, Math.round(realVal * 0.55 * 10) / 10);
+      const optHigh = Math.round((realVal * 1.55 + 1.2) * 10) / 10;
+      const rawOpts = [
+        { label: `${formatHoursDecimalId(optLow)} jam`, value: optLow, correct: false },
+        { label: `${formatHoursDecimalId(realVal)} jam`, value: realVal, correct: true },
+        { label: `${formatHoursDecimalId(optHigh)} jam`, value: optHigh, correct: false },
+      ];
+      // Deterministic shuffle based on userId + quarterKey so it feels fresh per user
+      const seed = (myId + targetKey).split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+      const shift = seed % 3;
+      const rotated = [rawOpts[shift], rawOpts[(shift + 1) % 3], rawOpts[(shift + 2) % 3]];
+      return {
+        kind: "hours",
+        question: `Sebelum angkanya dibuka, tebak total jam aktifmu di aslispace sepanjang ${targetRange.label}:`,
+        correct_index: rotated.findIndex((o) => o.correct),
+        options: rotated.map((o) => ({ label: o.label })),
+        reveal_text: `Tepat! Kamu menghabiskan ${formatHoursDecimalId(realVal)} jam aktif dalam ${opensCount}× buka aslispace.`,
+      };
+    }
+    if (peakWeekdayVal > 0) {
+      const alt1 = (peakWeekday + 2) % 5;
+      const alt2 = (peakWeekday + 4) % 5;
+      const rawOpts = [
+        { label: WEEKDAY_FULL_ID[alt1], correct: false },
+        { label: WEEKDAY_FULL_ID[peakWeekday], correct: true },
+        { label: WEEKDAY_FULL_ID[alt2], correct: false },
+      ];
+      const seed = (myId + targetKey).split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+      const shift = seed % 3;
+      const rotated = [rawOpts[shift], rawOpts[(shift + 1) % 3], rawOpts[(shift + 2) % 3]];
+      return {
+        kind: "weekday",
+        question: `Tebak hari apa kamu paling aktif berkolaborasi di aslispace pada ${targetRange.label}:`,
+        correct_index: rotated.findIndex((o) => o.correct),
+        options: rotated.map((o) => ({ label: o.label })),
+        reveal_text: `Hari ${WEEKDAY_FULL_ID[peakWeekday]} adalah hari dengan ritme aktivitas tertinggimu!`,
+      };
+    }
+    const realOpens = Math.max(1, opensCount);
+    const optA = Math.max(1, realOpens + 3);
+    const optB = Math.max(2, realOpens + 8);
+    const rawOpts = [
+      { label: `${realOpens}× buka`, correct: true },
+      { label: `${optA}× buka`, correct: false },
+      { label: `${optB}× buka`, correct: false },
+    ];
+    const seed = (myId + targetKey).split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    const shift = seed % 3;
+    const rotated = [rawOpts[shift], rawOpts[(shift + 1) % 3], rawOpts[(shift + 2) % 3]];
+    return {
+      kind: "opens",
+      question: `Tebak berapa kali kamu membuka aslispace sepanjang ${targetRange.label}:`,
+      correct_index: rotated.findIndex((o) => o.correct),
+      options: rotated.map((o) => ({ label: o.label })),
+      reveal_text: `Tercatat ${opensCount}× buka aslispace dengan total ${formatHoursDecimalId(totalHours)} jam aktif.`,
+    };
+  };
+
+  // 11. Stored Next-Quarter Personal Resolution
+  const savedRes =
+    db.wrapped_resolutions &&
+    typeof db.wrapped_resolutions === "object" &&
+    db.wrapped_resolutions[targetKey] &&
+    typeof db.wrapped_resolutions[targetKey] === "object"
+      ? db.wrapped_resolutions[targetKey][myId] || null
+      : null;
+
   return {
     user: slimUser(reqUser),
     usage: {
@@ -1951,6 +2268,25 @@ function buildPersonalWrapped(
       avg_session_minutes: avgSessionMinutes,
       source: usageSource,
     },
+    persona,
+    best_moments: {
+      fastest_task: fastestTask,
+      most_discussed_task: mostDiscussedTask,
+    },
+    kudos_received: {
+      total_received: totalReactionsReceived,
+      top_emojis: topEmojisReceived,
+      top_supporters: topSupporters,
+    },
+    business_highlights: businessHighlights,
+    quiz: buildQuiz(),
+    resolution: savedRes
+      ? {
+          focus_tags: Array.isArray(savedRes.focus_tags) ? savedRes.focus_tags.map(String) : [],
+          note: String(savedRes.note || ""),
+          updated_at: savedRes.updated_at || null,
+        }
+      : { focus_tags: [], note: "", updated_at: null },
     tasks: {
       total_touched: tasksTouched,
       completed: tasksCompleted,
@@ -2080,29 +2416,53 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
       return res.status(401).json({ detail: "Autentikasi diperlukan untuk membuka Q-Recap." });
     }
 
-    const nowJkt = getJakartaParts(new Date());
+    const nowMs = Date.now();
+    const nowJkt = getJakartaParts(new Date(nowMs));
     const currentQ = getQuarterFromMonth(nowJkt.month);
     const currentKey = formatQuarterKey(nowJkt.year, currentQ);
     const latestCompleted = getPreviousQuarter(nowJkt.year, currentQ);
+    const hasCompletedSinceStart = quarterOrdinal(latestCompleted.year, latestCompleted.q) >= MIN_QUARTER_ORDINAL;
 
-    // Parse optional ?quarter=YYYY-Qx
-    let targetYear = latestCompleted.year;
-    let targetQ = latestCompleted.q;
+    // Default to latest completed quarter if >= Q4 2026; otherwise open current in-progress quarter (>= Q4 2026)
+    let targetYear = hasCompletedSinceStart ? latestCompleted.year : Math.max(MIN_QUARTER_YEAR, nowJkt.year);
+    let targetQ = hasCompletedSinceStart
+      ? latestCompleted.q
+      : quarterOrdinal(nowJkt.year, currentQ) >= MIN_QUARTER_ORDINAL
+      ? currentQ
+      : MIN_QUARTER_NUM;
+
     const rawQuarter = typeof req.query.quarter === "string" ? req.query.quarter.trim().toUpperCase() : "";
     if (rawQuarter) {
       const m = rawQuarter.match(QUARTER_RE);
       if (!m) {
         return res.status(400).json({ detail: "Format kuartal tidak valid. Gunakan format YYYY-Q1 hingga YYYY-Q4." });
       }
-      targetYear = Number(m[1]);
-      targetQ = Number(m[2]);
+      const reqY = Number(m[1]);
+      const reqQ = Number(m[2]);
+      if (quarterOrdinal(reqY, reqQ) >= MIN_QUARTER_ORDINAL) {
+        targetYear = reqY;
+        targetQ = reqQ;
+      } else {
+        targetYear = MIN_QUARTER_YEAR;
+        targetQ = MIN_QUARTER_NUM;
+      }
     }
     const targetKey = formatQuarterKey(targetYear, targetQ);
     const targetRange = getQuarterRangeMs(targetYear, targetQ);
     const prevQ = getPreviousQuarter(targetYear, targetQ);
     const prevRange = getQuarterRangeMs(prevQ.year, prevQ.q);
+    const nextQ = getNextQuarter(targetYear, targetQ);
 
-    // Build archive list (current in-progress quarter + 6 previous completed quarters)
+    // Explicit data capture date range in WIB (capped at today for in-progress quarter)
+    const captureStartYmd = getJakartaYmd(targetRange.startMs);
+    const captureEndMs =
+      targetKey === currentKey
+        ? Math.max(targetRange.startMs, Math.min(nowMs, targetRange.endMs))
+        : targetRange.endMs;
+    const captureEndYmd = getJakartaYmd(captureEndMs);
+    const dataRangeLabel = `${formatYmdShortId(captureStartYmd)} – ${formatYmdShortId(captureEndYmd)}`;
+
+    // Build rolling archive list: starts at Q4 2026, max 3 most recent quarters
     const availableQuarters: Array<{
       key: string;
       label: string;
@@ -2113,7 +2473,8 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
     {
       let cy = nowJkt.year;
       let cq = currentQ;
-      for (let i = 0; i < 7; i++) {
+      for (let i = 0; i < MAX_AVAILABLE_QUARTERS; i++) {
+        if (quarterOrdinal(cy, cq) < MIN_QUARTER_ORDINAL) break;
         const k = formatQuarterKey(cy, cq);
         const r = getQuarterRangeMs(cy, cq);
         availableQuarters.push({
@@ -2121,11 +2482,22 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
           label: i === 0 ? `${r.label} (Berjalan)` : r.label,
           range_label: r.rangeLabel,
           is_current: i === 0,
-          is_latest_completed: k === latestCompleted.key,
+          is_latest_completed: hasCompletedSinceStart && k === latestCompleted.key,
         });
         const prev = getPreviousQuarter(cy, cq);
         cy = prev.year;
         cq = prev.q;
+      }
+      if (availableQuarters.length === 0) {
+        const r = getQuarterRangeMs(MIN_QUARTER_YEAR, MIN_QUARTER_NUM);
+        const k = formatQuarterKey(MIN_QUARTER_YEAR, MIN_QUARTER_NUM);
+        availableQuarters.push({
+          key: k,
+          label: `${r.label} (Berjalan)`,
+          range_label: r.rangeLabel,
+          is_current: true,
+          is_latest_completed: false,
+        });
       }
     }
 
@@ -2514,16 +2886,21 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
         quarter: targetQ,
         label: targetRange.label,
         range_label: targetRange.rangeLabel,
+        data_range_start_ymd: captureStartYmd,
+        data_range_end_ymd: captureEndYmd,
+        data_range_label: dataRangeLabel,
         is_current: targetKey === currentKey,
-        is_latest_completed: targetKey === latestCompleted.key,
-        latest_completed_key: latestCompleted.key,
+        is_latest_completed: hasCompletedSinceStart && targetKey === latestCompleted.key,
+        latest_completed_key: hasCompletedSinceStart ? latestCompleted.key : null,
         current_quarter_key: currentKey,
         previous_key: prevQ.key,
         previous_label: prevRange.label,
+        next_quarter_key: nextQ.key,
+        next_quarter_label: nextQ.label,
       },
       available_quarters: availableQuarters,
       seen_wrapped_quarters: seenQuarters,
-      should_auto_open: !seenQuarters.includes(latestCompleted.key),
+      should_auto_open: hasCompletedSinceStart && !seenQuarters.includes(latestCompleted.key),
       has_activity: hasActivityInQuarter,
       workspace_name: String(db.workspace?.brand_name || db.workspace?.name || "aslispace"),
       wrapped_banner_url: wrappedBannerUrl,
@@ -2599,5 +2976,37 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
       ok: true,
       seen_wrapped_quarters: dbUser.seen_wrapped_quarters,
     });
+  });
+
+  app.post("/api/wrapped/resolution", (req: Request, res: Response) => {
+    const reqUser = getReqUser(req);
+    if (!reqUser?.user_id) {
+      return res.status(401).json({ detail: "Autentikasi diperlukan." });
+    }
+    const rawQuarter = String(req.body?.quarter || "").trim().toUpperCase();
+    if (!QUARTER_RE.test(rawQuarter)) {
+      return res.status(400).json({ detail: "Format kuartal tidak valid." });
+    }
+    const rawTags = Array.isArray(req.body?.focus_tags) ? req.body.focus_tags : [];
+    const focusTags = rawTags
+      .map((t: any) => String(t || "").trim().slice(0, 60))
+      .filter(Boolean)
+      .slice(0, 4);
+    const note = String(req.body?.note || "").trim().slice(0, 280);
+
+    if (!db.wrapped_resolutions || typeof db.wrapped_resolutions !== "object") {
+      db.wrapped_resolutions = {};
+    }
+    if (!db.wrapped_resolutions[rawQuarter] || typeof db.wrapped_resolutions[rawQuarter] !== "object") {
+      db.wrapped_resolutions[rawQuarter] = {};
+    }
+    const saved = {
+      focus_tags: focusTags,
+      note,
+      updated_at: new Date().toISOString(),
+    };
+    db.wrapped_resolutions[rawQuarter][String(reqUser.user_id)] = saved;
+    saveDbToFile(false);
+    return res.json({ ok: true, quarter: rawQuarter, resolution: saved });
   });
 }

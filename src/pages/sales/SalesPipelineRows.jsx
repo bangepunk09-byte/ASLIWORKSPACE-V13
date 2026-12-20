@@ -546,6 +546,7 @@ export const SalesKanbanCard = memo(function SalesKanbanCard({
   defaultSenderName,
   followUpIndex,
   isDragging,
+  justDropped = false,
   isOpeningLegalDm,
   onDragStartDeal,
   onDragEndDeal,
@@ -590,11 +591,11 @@ export const SalesKanbanCard = memo(function SalesKanbanCard({
       onDragStart={(e) => onDragStartDeal(d.id, e)}
       onDragEnd={onDragEndDeal}
       onClick={() => onSelectDeal(d.id)}
-      className={`group relative w-full min-w-0 cursor-grab overflow-hidden rounded-2xl sm:rounded-[26px] border border-slate-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left shadow-[0_4px_20px_rgba(0,0,0,0.03)] transition-[transform,box-shadow,opacity] duration-150 ease-out hover:-translate-y-0.5 hover:shadow-[0_8px_30px_rgba(0,0,0,0.08)] active:cursor-grabbing ${
+      className={`group relative w-full min-w-0 cursor-grab overflow-hidden rounded-2xl sm:rounded-[26px] border border-slate-100/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 text-left shadow-[0_4px_20px_rgba(0,0,0,0.03)] transition-[transform,box-shadow,opacity,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-brand/25 hover:shadow-[0_12px_28px_-12px_rgba(15,23,42,0.16)] active:cursor-grabbing ${
         isDragging
-          ? "scale-95 border-dashed border-brand opacity-30 shadow-none"
+          ? "scale-[0.96] -rotate-[1deg] border-dashed border-brand opacity-35 shadow-none"
           : "scale-100 opacity-100"
-      }`}
+      } ${justDropped ? "animate-sales-card-settle ring-2 ring-brand/30" : ""}`}
     >
       {/* Top Header */}
       <div className="flex items-center justify-between text-slate-400">
@@ -678,8 +679,8 @@ export const SalesKanbanCard = memo(function SalesKanbanCard({
         <div className="flex items-center gap-2.5">
           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E2E8F0] dark:bg-slate-800">
             <div
-              className="h-full rounded-full bg-[#10B981] transition-[width] duration-200"
-              style={{ width: `${progressPct}%` }}
+              className="h-full w-full origin-left rounded-full bg-[#10B981] transition-transform duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] will-change-transform"
+              style={{ transform: `scaleX(${Math.max(0, Math.min(100, Number(progressPct || 0))) / 100})` }}
             />
           </div>
           <span className="min-w-[32px] text-right text-[12px] font-extrabold tracking-tight text-[#0F172A] dark:text-slate-100">

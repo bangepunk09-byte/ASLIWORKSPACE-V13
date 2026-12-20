@@ -5,6 +5,11 @@ const MONTH_SHORT_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", 
 const WEEKDAY_SHORT_ID = ["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"];
 const WEEKDAY_FULL_ID = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"];
 const QUARTER_RE = /^(\d{4})-Q([1-4])$/;
+const MIN_QUARTER_YEAR = 2026;
+const MIN_QUARTER_NUM = 4;
+const MAX_AVAILABLE_QUARTERS = 3;
+const quarterOrdinal = (y, q) => y * 4 + q;
+const MIN_QUARTER_ORDINAL = quarterOrdinal(MIN_QUARTER_YEAR, MIN_QUARTER_NUM);
 
 function getJakartaParts(date) {
   const shifted = new Date(date.getTime() + JAKARTA_OFFSET_MS);
@@ -23,6 +28,19 @@ function getQuarterFromMonth(month) {
 function getPreviousQuarter(year, q) {
   if (q <= 1) return { year: year - 1, q: 4, key: `${year - 1}-Q4` };
   return { year, q: q - 1, key: `${year}-Q${q - 1}` };
+}
+
+function getNextQuarter(year, q) {
+  const ny = q >= 4 ? year + 1 : year;
+  const nq = q >= 4 ? 1 : q + 1;
+  return { year: ny, q: nq, key: `${ny}-Q${nq}`, label: `Q${nq} ${ny}` };
+}
+
+function formatYmdShortId(ymd) {
+  const parts = String(ymd || "").split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return String(ymd || "");
+  const [y, m, d] = parts;
+  return `${d} ${MONTH_SHORT_ID[Math.max(0, Math.min(11, m - 1))]} ${y}`;
 }
 
 function getQuarterRangeMs(year, q) {
@@ -166,29 +184,52 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
   if (!me?.user_id) return null;
 
   const myId = String(me.user_id);
-  const nowJkt = getJakartaParts(new Date());
+  const nowMs = Date.now();
+  const nowJkt = getJakartaParts(new Date(nowMs));
   const currentQ = getQuarterFromMonth(nowJkt.month);
   const currentKey = `${nowJkt.year}-Q${currentQ}`;
   const latestCompleted = getPreviousQuarter(nowJkt.year, currentQ);
+  const hasCompletedSinceStart = quarterOrdinal(latestCompleted.year, latestCompleted.q) >= MIN_QUARTER_ORDINAL;
 
-  let targetYear = latestCompleted.year;
-  let targetQ = latestCompleted.q;
+  let targetYear = hasCompletedSinceStart ? latestCompleted.year : Math.max(MIN_QUARTER_YEAR, nowJkt.year);
+  let targetQ = hasCompletedSinceStart
+    ? latestCompleted.q
+    : quarterOrdinal(nowJkt.year, currentQ) >= MIN_QUARTER_ORDINAL
+    ? currentQ
+    : MIN_QUARTER_NUM;
   const cleanQ = String(requestedQuarter || "").trim().toUpperCase();
   if (cleanQ && QUARTER_RE.test(cleanQ)) {
     const [, y, q] = cleanQ.match(QUARTER_RE);
-    targetYear = Number(y);
-    targetQ = Number(q);
+    const reqY = Number(y);
+    const reqQ = Number(q);
+    if (quarterOrdinal(reqY, reqQ) >= MIN_QUARTER_ORDINAL) {
+      targetYear = reqY;
+      targetQ = reqQ;
+    } else {
+      targetYear = MIN_QUARTER_YEAR;
+      targetQ = MIN_QUARTER_NUM;
+    }
   }
   const targetKey = `${targetYear}-Q${targetQ}`;
   const targetRange = getQuarterRangeMs(targetYear, targetQ);
   const prevQ = getPreviousQuarter(targetYear, targetQ);
   const prevRange = getQuarterRangeMs(prevQ.year, prevQ.q);
+  const nextQ = getNextQuarter(targetYear, targetQ);
+
+  const captureStartYmd = getJakartaYmd(targetRange.startMs);
+  const captureEndMs =
+    targetKey === currentKey
+      ? Math.max(targetRange.startMs, Math.min(nowMs, targetRange.endMs))
+      : targetRange.endMs;
+  const captureEndYmd = getJakartaYmd(captureEndMs);
+  const dataRangeLabel = `${formatYmdShortId(captureStartYmd)} – ${formatYmdShortId(captureEndYmd)}`;
 
   const availableQuarters = [];
   {
     let cy = nowJkt.year;
     let cq = currentQ;
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < MAX_AVAILABLE_QUARTERS; i++) {
+      if (quarterOrdinal(cy, cq) < MIN_QUARTER_ORDINAL) break;
       const k = `${cy}-Q${cq}`;
       const r = getQuarterRangeMs(cy, cq);
       availableQuarters.push({
@@ -196,11 +237,21 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
         label: i === 0 ? `${r.label} (Berjalan)` : r.label,
         range_label: r.rangeLabel,
         is_current: i === 0,
-        is_latest_completed: k === latestCompleted.key,
+        is_latest_completed: hasCompletedSinceStart && k === latestCompleted.key,
       });
       const prev = getPreviousQuarter(cy, cq);
       cy = prev.year;
       cq = prev.q;
+    }
+    if (availableQuarters.length === 0) {
+      const r = getQuarterRangeMs(MIN_QUARTER_YEAR, MIN_QUARTER_NUM);
+      availableQuarters.push({
+        key: `${MIN_QUARTER_YEAR}-Q${MIN_QUARTER_NUM}`,
+        label: `${r.label} (Berjalan)`,
+        range_label: r.rangeLabel,
+        is_current: true,
+        is_latest_completed: false,
+      });
     }
   }
 
@@ -241,6 +292,7 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
   const categoryCounts = new Map();
   const contactMap = new Map();
   let fastestTask = null;
+  let mostDiscussedTask = null;
   const hardestCandidates = [];
 
   const recordEv = (ms) => {
@@ -337,6 +389,20 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
       const dPts = Math.round(durH);
       const cPts = comments.length * 12;
       const cpPts = cps.length * 18;
+      if (comments.length > 0) {
+        const partSet = new Set(comments.map((c) => String(c?.user_id || "")).filter(Boolean));
+        if (!mostDiscussedTask || comments.length > mostDiscussedTask.comments_count) {
+          mostDiscussedTask = {
+            id: String(t.id || ""),
+            title: String(t.title || "Tanpa Judul"),
+            comments_count: comments.length,
+            participants_count: Math.max(1, partSet.size),
+            board_name: String(t.department || myDivision),
+            is_completed: done,
+          };
+        }
+      }
+
       hardestCandidates.push({
         id: String(t.id || ""),
         title: String(t.title || "Tanpa Judul"),
@@ -356,6 +422,7 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
   }
 
   let meetingsAttended = 0;
+  let totalMeetingMinutes = 0;
   for (const mt of meetings) {
     const ms = parseTs(mt?.start_time || mt?.date || mt?.created_at);
     if (ms === null || ms < startMs || ms > endMs) continue;
@@ -364,6 +431,15 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
     (Array.isArray(mt.attendee_ids) ? mt.attendee_ids : []).forEach((id) => set.add(String(id)));
     if (set.has(myId)) {
       meetingsAttended += 1;
+      const endMt = parseTs(mt.end_time);
+      const explicitDur = Number(mt.duration_minutes || mt.duration || 0);
+      let durMin = 45;
+      if (endMt !== null && endMt > ms) {
+        durMin = Math.max(15, Math.min(360, Math.round((endMt - ms) / 60000)));
+      } else if (Number.isFinite(explicitDur) && explicitDur >= 10 && explicitDur <= 360) {
+        durMin = Math.round(explicitDur);
+      }
+      totalMeetingMinutes += durMin;
       recordEv(ms);
       set.forEach((peer) => addContact(peer, "sharedMeetings", 1));
     }
@@ -593,6 +669,94 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
     top_openers: topOpeners,
   };
 
+  const meetingHours = Math.round((totalMeetingMinutes / 60) * 10) / 10;
+  const localPersona =
+    primeVal > 0 && primeHour >= 5 && primeHour <= 9
+      ? {
+          id: "dawn_strategist",
+          title: "Dawn Strategist",
+          emoji: "🌅",
+          tagline: "Memulai hari lebih awal dan menyusun ritme kerja sebelum jam sibuk tim dimulai.",
+          traits: [`Puncak fokus pukul ${pad2(primeHour)}:00 WIB`, `${onTimeRate}% tepat waktu`, `${activeDays.size} hari aktif`],
+        }
+      : primeVal > 0 && (primeHour >= 20 || primeHour <= 3)
+      ? {
+          id: "midnight_architect",
+          title: "Midnight Architect",
+          emoji: "🌙",
+          tagline: "Fokus terdalammu bersinar di jam hening untuk menuntaskan detail penting.",
+          traits: [`Jam puncak ${pad2(primeHour)}:00 WIB`, `${tasksCompleted} tugas tuntas`, `${checkpointsDone} checkpoint`],
+        }
+      : tasksCompleted >= 3 && onTimeRate >= 85
+      ? {
+          id: "lightning_closer",
+          title: "Lightning Closer",
+          emoji: "⚡",
+          tagline: "Cepat, presisi, dan selalu menjaga tenggat waktu tetap aman tanpa drama.",
+          traits: [`${onTimeRate}% tepat waktu`, `${tasksCompleted} tugas tuntas`, `${checkpointsDone} checkpoint`],
+        }
+      : opensCount >= 5 || streak.days >= 3
+      ? {
+          id: "always_on_captain",
+          title: "Always-On Captain",
+          emoji: "🧭",
+          tagline: "Konsisten hadir memantau progres dan menjaga momentum aslispace tetap hidup.",
+          traits: [`${opensCount}× buka aslispace`, `${streak.days} hari streak`, `${formatHoursDecimalId(totalHours)} jam aktif`],
+        }
+      : {
+          id: "steady_anchor",
+          title: "Steady Anchor",
+          emoji: "🛡️",
+          tagline: "Eksekusi tenang, rapi, dan menjadi sandaran stabil bagi tim sepanjang kuartal.",
+          traits: [`${formatHoursDecimalId(totalHours)} jam di aslispace`, `${tasksTouched} tugas diikuti`, `${meetingsAttended} rapat`],
+        };
+
+  let savedResolution = { focus_tags: [], note: "", updated_at: null };
+  try {
+    const rawRes = localStorage.getItem(`qrecap_resolution_${myId}_${targetKey}`);
+    if (rawRes) {
+      const parsed = JSON.parse(rawRes);
+      if (parsed && typeof parsed === "object") {
+        savedResolution = {
+          focus_tags: Array.isArray(parsed.focus_tags) ? parsed.focus_tags : [],
+          note: String(parsed.note || ""),
+          updated_at: parsed.updated_at || null,
+        };
+      }
+    }
+  } catch {}
+
+  const quizData = (() => {
+    if (totalHours >= 1) {
+      const optLow = Math.max(0.5, Math.round(totalHours * 0.55 * 10) / 10);
+      const optHigh = Math.round((totalHours * 1.55 + 1.2) * 10) / 10;
+      const raw = [
+        { label: `${formatHoursDecimalId(optLow)} jam`, correct: false },
+        { label: `${formatHoursDecimalId(totalHours)} jam`, correct: true },
+        { label: `${formatHoursDecimalId(optHigh)} jam`, correct: false },
+      ];
+      return {
+        kind: "hours",
+        question: `Sebelum angkanya dibuka, tebak total jam aktifmu di aslispace sepanjang ${targetRange.label}:`,
+        correct_index: 1,
+        options: raw.map((o) => ({ label: o.label })),
+        reveal_text: `Tepat! Kamu menghabiskan ${formatHoursDecimalId(totalHours)} jam aktif dalam ${opensCount}× buka aslispace.`,
+      };
+    }
+    const realOpens = Math.max(1, opensCount);
+    return {
+      kind: "opens",
+      question: `Tebak berapa kali kamu membuka aslispace sepanjang ${targetRange.label}:`,
+      correct_index: 0,
+      options: [
+        { label: `${realOpens}× buka` },
+        { label: `${realOpens + 3}× buka` },
+        { label: `${realOpens + 8}× buka` },
+      ],
+      reveal_text: `Tercatat ${opensCount}× buka aslispace dengan total ${formatHoursDecimalId(totalHours)} jam aktif.`,
+    };
+  })();
+
   return {
     quarter_meta: {
       key: targetKey,
@@ -600,12 +764,17 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
       quarter: targetQ,
       label: targetRange.label,
       range_label: targetRange.rangeLabel,
+      data_range_start_ymd: captureStartYmd,
+      data_range_end_ymd: captureEndYmd,
+      data_range_label: dataRangeLabel,
       is_current: targetKey === currentKey,
-      is_latest_completed: targetKey === latestCompleted.key,
-      latest_completed_key: latestCompleted.key,
+      is_latest_completed: hasCompletedSinceStart && targetKey === latestCompleted.key,
+      latest_completed_key: hasCompletedSinceStart ? latestCompleted.key : null,
       current_quarter_key: currentKey,
       previous_key: prevQ.key,
       previous_label: prevRange.label,
+      next_quarter_key: nextQ.key,
+      next_quarter_label: nextQ.label,
     },
     available_quarters: availableQuarters,
     seen_wrapped_quarters: [],
@@ -626,6 +795,33 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
         avg_session_minutes: opensCount > 0 ? Math.max(1, Math.round(totalMinutes / opensCount)) : 0,
         source: usageSource,
       },
+      persona: localPersona,
+      best_moments: {
+        fastest_task: fastestTask,
+        most_discussed_task: mostDiscussedTask,
+      },
+      kudos_received: {
+        total_received: 0,
+        top_emojis: [],
+        top_supporters: [],
+      },
+      business_highlights: {
+        meetings_count: meetingsAttended,
+        meeting_minutes: totalMeetingMinutes,
+        meeting_hours: meetingHours,
+        meeting_hours_label: formatHoursDecimalId(meetingHours),
+        avg_meeting_minutes: meetingsAttended > 0 ? Math.round(totalMeetingMinutes / meetingsAttended) : 0,
+        has_sales_deals: false,
+        deals_touched: 0,
+        deals_won: 0,
+        pipeline_value: 0,
+        won_value: 0,
+        active_brands_count: brandCounts.size,
+        deliverables_completed: tasksCompleted,
+        top_brands_preview: Array.from(brandCounts.keys()).slice(0, 3),
+      },
+      quiz: quizData,
+      resolution: savedResolution,
       tasks: {
         total_touched: tasksTouched,
         completed: tasksCompleted,

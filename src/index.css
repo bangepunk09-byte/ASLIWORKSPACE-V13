@@ -276,28 +276,30 @@ html[data-shape="sharp"] .rounded-md {
   background: var(--c-accent);
   color: #fff;
   border-radius: var(--btn-radius);
-  transition: background 120ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 160ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-.btn-accent:hover { background: var(--c-accent-hover); }
-.btn-accent:active { transform: scale(.98); transition-duration: 100ms; }
+.btn-accent:hover { background: var(--c-accent-hover); transform: translate3d(0, -1px, 0); }
+.btn-accent:active { transform: translate3d(0, 0, 0) scale(.98); transition-duration: 90ms; }
 .btn-ghost {
   border-radius: var(--btn-radius);
-  transition: background 120ms cubic-bezier(0.22, 1, 0.36, 1), color 120ms cubic-bezier(0.22, 1, 0.36, 1), transform 100ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background 140ms cubic-bezier(0.16, 1, 0.3, 1), color 140ms cubic-bezier(0.16, 1, 0.3, 1), border-color 140ms cubic-bezier(0.16, 1, 0.3, 1), transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .btn-ghost.border,
 .btn-ghost[class*="border-"] {
   background: var(--c-surface);
 }
 .btn-ghost:hover { background: var(--c-surface2); }
-.btn-ghost:active { transform: scale(.98); transition-duration: 100ms; }
+.btn-ghost:active { transform: scale(.98); transition-duration: 90ms; }
 
-/* 1. MAIN NAVIGATION & WORKSPACE PAGES — FAST COMPOSITOR CROSSFADE (zero layout/translate jitter) */
+/* 1. MAIN NAVIGATION & WORKSPACE PAGES — SILK-SMOOTH GPU FADE + LIFT */
 @keyframes route-enter {
   0% {
     opacity: 0;
+    transform: translate3d(0, 5px, 0);
   }
   100% {
     opacity: 1;
+    transform: none;
   }
 }
 
@@ -344,31 +346,78 @@ html[data-shape="sharp"] .rounded-md {
 .animate-route-enter,
 .animate-page-enter,
 .animate-crossfade {
-  animation: route-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: route-enter 210ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-rise {
-  animation: route-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: route-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-fadeIn {
-  animation: fade-in-soft 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: fade-in-soft 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 @keyframes pipeline-content-enter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 8px, 0);
+    transform: translate3d(0, 6px, 0) scale(0.994);
   }
   100% {
     opacity: 1;
-    transform: translate3d(0, 0, 0);
+    transform: none;
+  }
+}
+
+@keyframes sales-card-settle {
+  0% {
+    opacity: 0.78;
+    transform: translate3d(0, -5px, 0) scale(0.97);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, 1px, 0) scale(1.01);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes mode-switch-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
   }
 }
 
 .animate-pipeline-enter {
-  animation: pipeline-content-enter 420ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: pipeline-content-enter 250ms cubic-bezier(0.16, 1, 0.3, 1) both;
   will-change: opacity, transform;
+}
+
+.animate-sales-card-settle {
+  animation: sales-card-settle 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.animate-mode-switch {
+  animation: mode-switch-in 210ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+
+.asli-kpi-card {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease;
+}
+.asli-kpi-card:hover {
+  transform: translate3d(0, -2px, 0);
+  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.2);
+}
+.asli-kpi-card:active {
+  transform: translate3d(0, 0, 0) scale(0.992);
+  transition-duration: 90ms;
 }
 
 .animate-route-bar {
@@ -1026,11 +1075,11 @@ html[data-shape="sharp"] .rounded-md {
   backface-visibility: hidden;
 }
 
-/* 6. CALENDAR, TAB & SUB-VIEW SWITCHING — CRISP 165ms GPU FADE + LIFT */
+/* 6. CALENDAR, TAB & SUB-VIEW SWITCHING — CRISP 200ms GPU FADE + LIFT */
 @keyframes tab-panel-enter {
   0% {
     opacity: 0;
-    transform: translate3d(0, 4px, 0);
+    transform: translate3d(0, 5px, 0) scale(0.996);
   }
   100% {
     opacity: 1;
@@ -1040,7 +1089,7 @@ html[data-shape="sharp"] .rounded-md {
 
 .animate-tab-in,
 .animate-view-crossfade {
-  animation: tab-panel-enter 165ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  animation: tab-panel-enter 200ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .animate-card-fade {
@@ -1801,6 +1850,9 @@ html, body, *, *::before, *::after {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .animate-pipeline-enter,
+  .animate-sales-card-settle,
+  .animate-mode-switch,
   .wrapped-backdrop-enter,
   .wrapped-modal-enter,
   .wrapped-pattern-enter,
@@ -1819,6 +1871,12 @@ html, body, *, *::before, *::after {
     animation: none !important;
     transform: none !important;
     filter: none !important;
+  }
+  .asli-kpi-card,
+  .asli-kpi-card:hover,
+  .asli-kpi-card:active {
+    transition: none !important;
+    transform: none !important;
   }
   .wrapped-bar-fill {
     transform: scaleX(var(--wrapped-scale, 1)) !important;

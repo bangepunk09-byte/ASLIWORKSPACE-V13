@@ -11,11 +11,14 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Briefcase,
+  Check,
   Clock,
   Compass,
   Download,
   Flame,
   Heart,
+  HelpCircle,
   Layers,
   MessageSquare,
   Moon,
@@ -45,18 +48,45 @@ import { downloadQuarterlyWrappedPNG } from "../../lib/wrappedPosterExport";
 import { WrappedBannerBackground } from "./WrappedRedPatterns";
 import { WrappedSummaryCard16x9 } from "./WrappedSummaryCard16x9";
 
-const TOTAL_SLIDES = 8;
+const TOTAL_SLIDES = 10;
 
 const SLIDE_LABELS = [
-  "Waktumu di App",
+  "Kuis & Waktumu",
+  "Persona & Rekor",
   "Tugas & Fokus",
   "5 Tugas Menantang",
   "Prime Time & Streak",
-  "Kontak & Komunikasi",
-  "Gelarmu & Tim",
+  "Kolaborasi & Kudos",
+  "Highlight Bisnis",
   "Intensitas Aslispace",
+  "Target & Resolusi",
   "Kartu Ringkasan",
 ];
+
+const RESOLUTION_PRESETS = [
+  "On-Time ≥ 90%",
+  "Zero Pending Review",
+  "Kolaborasi Lintas Divisi",
+  "Tuntaskan Target Closing",
+  "Ritme Fokus Tanpa Lembur",
+  "Respon Diskusi Lebih Cepat",
+];
+
+function formatCompactIdrShort(amountRaw) {
+  const n = Math.max(0, Number(amountRaw) || 0);
+  if (n >= 1_000_000_000) {
+    const b = Math.round((n / 1_000_000_000) * 10) / 10;
+    return `Rp ${String(b).replace(".", ",")} M`;
+  }
+  if (n >= 1_000_000) {
+    const m = Math.round((n / 1_000_000) * 10) / 10;
+    return `Rp ${String(m).replace(".", ",")} Jt`;
+  }
+  if (n >= 1_000) {
+    return `Rp ${Math.round(n / 1_000).toLocaleString("id-ID")} Rb`;
+  }
+  return `Rp ${Math.round(n).toLocaleString("id-ID")}`;
+}
 
 const JAKARTA_FONT_STYLE = { fontFamily: "'Plus Jakarta Sans', system-ui, -apple-system, sans-serif" };
 
@@ -114,19 +144,19 @@ const AWARD_ICON_MAP = {
 
 const AWARD_ACCENT_MAP = {
   variety: {
-    iconBg: "bg-rose-500/12 text-rose-600 dark:text-rose-300",
+    iconBg: "bg-rose-500/15 text-rose-600 dark:text-rose-300",
     metric: "text-rose-600 dark:text-rose-300",
   },
   speed: {
-    iconBg: "bg-brand/12 text-brand",
+    iconBg: "bg-brand/15 text-brand",
     metric: "text-brand",
   },
   rhythm: {
-    iconBg: "bg-amber-500/12 text-amber-600 dark:text-amber-300",
+    iconBg: "bg-amber-500/15 text-amber-600 dark:text-amber-300",
     metric: "text-amber-600 dark:text-amber-300",
   },
   pillar: {
-    iconBg: "bg-emerald-500/12 text-emerald-600 dark:text-emerald-300",
+    iconBg: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300",
     metric: "text-emerald-600 dark:text-emerald-300",
   },
 };
@@ -293,7 +323,10 @@ function SportsStandingRow({
           ) : null}
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2">
-              <p className="truncate text-[14px] sm:text-[15px] font-extrabold tracking-tight text-white leading-snug">
+              <p
+                className="truncate text-[14px] sm:text-[15px] font-extrabold tracking-tight text-white leading-snug"
+                style={{ color: "#FFFFFF" }}
+              >
                 {title}
               </p>
               {isHighlighted && (
@@ -302,13 +335,26 @@ function SportsStandingRow({
                 </span>
               )}
             </div>
-            <p className="truncate text-[11px] sm:text-[12px] text-white/82 mt-0.5">{subtitle}</p>
-            {metaLine ? <p className="truncate text-[11px] text-white/65 mt-0.5">{metaLine}</p> : null}
+            <p
+              className="truncate text-[11px] sm:text-[12px] font-medium text-white/95 mt-0.5"
+              style={{ color: "rgba(255, 255, 255, 0.92)" }}
+            >
+              {subtitle}
+            </p>
+            {metaLine ? (
+              <p
+                className="truncate text-[11px] text-white/80 mt-0.5"
+                style={{ color: "rgba(255, 255, 255, 0.78)" }}
+              >
+                {metaLine}
+              </p>
+            ) : null}
           </div>
           <ChevronDown
-            className={`h-4 w-4 shrink-0 text-white/75 transition-transform duration-150 ${
+            className={`h-4 w-4 shrink-0 text-white/90 transition-transform duration-150 ${
               expanded ? "rotate-180" : ""
             }`}
+            style={{ color: "rgba(255, 255, 255, 0.88)" }}
           />
         </div>
 
@@ -390,9 +436,28 @@ export default function QuarterlyWrappedModal({
   const [awardFilter, setAwardFilter] = useState("all");
   const [selectedAwardId, setSelectedAwardId] = useState(null);
   const [downloadingPng, setDownloadingPng] = useState(false);
+  const [quizChoice, setQuizChoice] = useState(null);
+  const [quizRevealed, setQuizRevealed] = useState(false);
+  const [resTags, setResTags] = useState([]);
+  const [resNote, setResNote] = useState("");
+  const [savingResolution, setSavingResolution] = useState(false);
+  const [resolutionSaved, setResolutionSaved] = useState(false);
 
   const touchStartXRef = useRef(null);
   const markedRef = useRef(false);
+
+  const syncResolutionFromPayload = useCallback((payload) => {
+    const res = payload?.personal_wrapped?.resolution;
+    if (res && typeof res === "object") {
+      setResTags(Array.isArray(res.focus_tags) ? res.focus_tags : []);
+      setResNote(String(res.note || ""));
+      setResolutionSaved(Boolean(res.updated_at || (res.focus_tags?.length || 0) > 0 || res.note));
+    } else {
+      setResTags([]);
+      setResNote("");
+      setResolutionSaved(false);
+    }
+  }, []);
 
   const fetchWrapped = useCallback(
     async (quarterKey = "", { silent = false } = {}) => {
@@ -405,6 +470,7 @@ export default function QuarterlyWrappedModal({
         const res = await api.get(url);
         const payload = res.data;
         setData(payload);
+        syncResolutionFromPayload(payload);
         if (effectiveUserId) setCachedWrapped(effectiveUserId, quarterKey, payload);
         if (!quarterKey && payload?.quarter_meta?.key) {
           setSelectedQuarter(payload.quarter_meta.key);
@@ -416,6 +482,7 @@ export default function QuarterlyWrappedModal({
         const localFallback = buildLocalQuarterlyWrapped(localCtxRef.current, quarterKey);
         if (localFallback) {
           setData(localFallback);
+          syncResolutionFromPayload(localFallback);
           if (!quarterKey && localFallback?.quarter_meta?.key) {
             setSelectedQuarter(localFallback.quarter_meta.key);
           }
@@ -427,7 +494,7 @@ export default function QuarterlyWrappedModal({
         if (!silent) setLoading(false);
       }
     },
-    [effectiveUserId]
+    [effectiveUserId, syncResolutionFromPayload]
   );
 
   // Instant open with cached/local seed (zero delay), quiet server refresh in background
@@ -439,11 +506,14 @@ export default function QuarterlyWrappedModal({
     setExpandedTaskId(null);
     setExpandedOpenerId(null);
     setSelectedAwardId(null);
+    setQuizChoice(null);
+    setQuizRevealed(false);
     markedRef.current = false;
 
     const cached = initialData || getCachedWrapped(effectiveUserId, "");
     if (cached) {
       setData(cached);
+      syncResolutionFromPayload(cached);
       setLoading(false);
       if (cached?.quarter_meta?.key) {
         setSelectedQuarter(cached.quarter_meta.key);
@@ -453,6 +523,7 @@ export default function QuarterlyWrappedModal({
       const localSeed = buildLocalQuarterlyWrapped(localCtxRef.current, "");
       if (localSeed) {
         setData(localSeed);
+        syncResolutionFromPayload(localSeed);
         setLoading(false);
         if (localSeed?.quarter_meta?.key) {
           setSelectedQuarter(localSeed.quarter_meta.key);
@@ -462,7 +533,7 @@ export default function QuarterlyWrappedModal({
         fetchWrapped("");
       }
     }
-  }, [open, effectiveUserId, initialData, fetchWrapped]);
+  }, [open, effectiveUserId, initialData, fetchWrapped, syncResolutionFromPayload]);
 
   // Lock background page scroll while portal modal is open
   useEffect(() => {
@@ -504,16 +575,21 @@ export default function QuarterlyWrappedModal({
     });
   }, []);
 
-  const handleClose = useCallback(() => {
-    playSfx("close");
+  // Permanently mark quarter as explored ONLY once the user reaches the final Summary Card slide
+  useEffect(() => {
+    if (!open || slide !== TOTAL_SLIDES - 1) return;
     const latestKey = data?.quarter_meta?.latest_completed_key;
     if (latestKey && !markedRef.current) {
       markedRef.current = true;
       onMarkedSeen?.(latestKey);
       api.post("/wrapped/mark-seen", { quarter: latestKey }).catch(() => {});
     }
+  }, [open, slide, data?.quarter_meta?.latest_completed_key, onMarkedSeen]);
+
+  const handleClose = useCallback(() => {
+    playSfx("close");
     onOpenChange(false);
-  }, [data?.quarter_meta?.latest_completed_key, onMarkedSeen, onOpenChange, playSfx]);
+  }, [onOpenChange, playSfx]);
 
   const goToSlide = useCallback(
     (nextIdx) => {
@@ -523,11 +599,11 @@ export default function QuarterlyWrappedModal({
       setDirection(forward ? 1 : -1);
       setSlide(clamped);
 
-      if (forward && clamped === 5) {
+      if (forward && clamped === 1) {
         playSfx("reveal_award");
-      } else if (forward && clamped === 6) {
+      } else if (forward && clamped === 7) {
         playSfx("reveal_rank");
-      } else if (clamped === 7) {
+      } else if (clamped === TOTAL_SLIDES - 1) {
         playSfx("reveal_finale");
       } else {
         playSfx(forward ? "whoosh_next" : "whoosh_prev");
@@ -541,18 +617,76 @@ export default function QuarterlyWrappedModal({
     setSelectedQuarter(nextKey);
     setSlide(0);
     setDirection(1);
+    setQuizChoice(null);
+    setQuizRevealed(false);
     const cached = getCachedWrapped(effectiveUserId, nextKey);
     if (cached) {
       setData(cached);
+      syncResolutionFromPayload(cached);
       fetchWrapped(nextKey, { silent: true });
     } else {
       const localSeed = buildLocalQuarterlyWrapped(localCtxRef.current, nextKey);
       if (localSeed) {
         setData(localSeed);
+        syncResolutionFromPayload(localSeed);
         fetchWrapped(nextKey, { silent: true });
       } else {
         fetchWrapped(nextKey);
       }
+    }
+  };
+
+  const handleToggleResTag = (tag) => {
+    playSfx("pop_expand");
+    setResolutionSaved(false);
+    setResTags((prev) => {
+      if (prev.includes(tag)) return prev.filter((t) => t !== tag);
+      if (prev.length >= 3) return [...prev.slice(1), tag];
+      return [...prev, tag];
+    });
+  };
+
+  const handleSaveResolution = async () => {
+    const qKey = data?.quarter_meta?.key;
+    if (!qKey || savingResolution) return;
+    setSavingResolution(true);
+    const payloadRes = {
+      focus_tags: resTags,
+      note: resNote.trim(),
+      updated_at: new Date().toISOString(),
+    };
+    try {
+      await api.post("/wrapped/resolution", {
+        quarter: qKey,
+        focus_tags: payloadRes.focus_tags,
+        note: payloadRes.note,
+      });
+    } catch {
+      // gracefully persist locally as fallback
+    } finally {
+      try {
+        if (effectiveUserId) {
+          localStorage.setItem(
+            `qrecap_resolution_${effectiveUserId}_${qKey}`,
+            JSON.stringify(payloadRes)
+          );
+        }
+      } catch {}
+      setData((prev) =>
+        prev
+          ? {
+              ...prev,
+              personal_wrapped: {
+                ...(prev.personal_wrapped || {}),
+                resolution: payloadRes,
+              },
+            }
+          : prev
+      );
+      setSavingResolution(false);
+      setResolutionSaved(true);
+      playSfx("resolution_save");
+      toast.success("Target & resolusi kuartal berikutnya berhasil disimpan!");
     }
   };
 
@@ -617,6 +751,37 @@ export default function QuarterlyWrappedModal({
   const pComm = personal.communication || {};
   const topContacts = Array.isArray(pComm.top_contacts) ? pComm.top_contacts : [];
   const myAward = personal.my_award || data?.my_highlight?.award || null;
+  const persona = personal.persona || {
+    id: "steady_anchor",
+    title: "Steady Anchor",
+    emoji: "🛡️",
+    tagline: "Eksekusi tenang, rapi, dan menjadi sandaran stabil bagi tim sepanjang kuartal.",
+    traits: [],
+  };
+  const bestMoments = personal.best_moments || {
+    fastest_task: pTasks.fastest_task || null,
+    most_discussed_task: null,
+  };
+  const kudosReceived = personal.kudos_received || {
+    total_received: 0,
+    top_emojis: [],
+    top_supporters: [],
+  };
+  const bizHighlights = personal.business_highlights || {
+    meetings_count: pComm.meetings_attended || 0,
+    meeting_hours: 0,
+    meeting_hours_label: "0",
+    avg_meeting_minutes: 0,
+    has_sales_deals: false,
+    deals_touched: 0,
+    deals_won: 0,
+    pipeline_value: 0,
+    won_value: 0,
+    active_brands_count: Array.isArray(pTasks.top_brands) ? pTasks.top_brands.length : 0,
+    deliverables_completed: pTasks.completed || 0,
+    top_brands_preview: [],
+  };
+  const quiz = personal.quiz || null;
 
   const openRanking = data?.workspace_open_ranking || {
     my_rank: 1,
@@ -689,7 +854,7 @@ export default function QuarterlyWrappedModal({
       >
         {/* Top Story Progress + Archive Quarter Picker Header */}
         <div className="shrink-0 border-b border-border bg-surface px-4 sm:px-6 pt-4 pb-3 space-y-2.5">
-          <div className="grid grid-cols-8 gap-1.5" role="tablist" aria-label="Tahap slide Q-Recap">
+          <div className="grid grid-cols-10 gap-1.5" role="tablist" aria-label="Tahap slide Q-Recap">
             {SLIDE_LABELS.map((label, idx) => {
               const filled = idx <= slide;
               return (
@@ -791,7 +956,7 @@ export default function QuarterlyWrappedModal({
           ) : data ? (
             <div key={`${qMeta.key}-${slide}`} className={`${slideAnimClass} space-y-4`}>
               {/* ================================================================
-                  SLIDE 1 — PEMBUKA PERSONAL & WAKTU DI APLIKASI
+                  SLIDE 1 — MINI KUIS & WAKTU DI ASLISPACE (DENGAN PERIODE DATA)
                  ================================================================ */}
               {slide === 0 && (
                 <div className="space-y-4">
@@ -814,47 +979,114 @@ export default function QuarterlyWrappedModal({
                       </div>
                     </div>
 
-                    {/* Two strictly equal-height hero metric boxes */}
-                    <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-stretch">
-                      <div className="wrapped-stagger-1 flex h-full min-h-[156px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
-                        <p className="text-[11px] font-bold tracking-wider text-rose-200/95 uppercase">
-                          Waktu Dihabiskan di Aplikasi
-                        </p>
-                        <div className="my-2 flex items-baseline gap-2">
-                          <span className="text-4xl sm:text-[46px] font-extrabold leading-none tracking-tight text-white">
-                            <AnimatedNumber value={pUsage.total_hours || 0} decimals={1} />
-                          </span>
-                          <span className="text-sm font-bold text-rose-200">jam</span>
+                    {/* Interactive Mini Quiz before revealing exact numbers */}
+                    {quiz && !quizRevealed ? (
+                      <div className="mt-5 rounded-2xl bg-black/60 backdrop-blur-sm border border-white/15 p-4 sm:p-5 space-y-3.5">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-brand/25 text-rose-200 border border-rose-400/40">
+                              <HelpCircle className="h-4 w-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
+                                Mini Kuis Pemanasan
+                              </p>
+                              <p className="mt-0.5 text-sm font-bold text-white leading-snug">
+                                {quiz.question}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              playSfx("quiz_reveal");
+                              setQuizRevealed(true);
+                            }}
+                            className="shrink-0 text-[11px] font-semibold text-white/75 hover:text-white underline underline-offset-2 cursor-pointer"
+                          >
+                            Langsung buka
+                          </button>
                         </div>
-                        <p className="text-xs text-white/75 leading-relaxed line-clamp-2 tabular-nums">
-                          {pUsage.avg_session_minutes > 0
-                            ? `Rata-rata ${pUsage.avg_session_minutes} menit per sesi · ${
-                                pUsage.source === "tracked" ? "tercatat real-time" : "estimasi aktivitas historis"
-                              }`
-                            : `Tercatat otomatis saat kamu aktif · ${
-                                pUsage.source === "tracked" ? "real-time" : "estimasi aktivitas historis"
-                              }`}
-                        </p>
-                      </div>
 
-                      <div className="wrapped-stagger-2 flex h-full min-h-[156px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
-                        <p className="text-[11px] font-bold tracking-wider text-rose-200/95 uppercase">
-                          Frekuensi Buka Aplikasi
-                        </p>
-                        <div className="my-2 flex items-baseline gap-2">
-                          <span className="text-4xl sm:text-[46px] font-extrabold leading-none tracking-tight text-white">
-                            <AnimatedNumber value={pUsage.opens_count || 0} />
-                          </span>
-                          <span className="text-sm font-bold text-rose-200">kali buka</span>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          {(quiz.options || []).map((opt, idx) => (
+                            <button
+                              key={opt.label}
+                              type="button"
+                              onClick={() => {
+                                setQuizChoice(idx);
+                                setQuizRevealed(true);
+                                playSfx(idx === quiz.correct_index ? "quiz_correct" : "quiz_reveal");
+                              }}
+                              className="group flex items-center justify-between rounded-xl border border-white/20 bg-white/10 px-3.5 py-3 text-left text-sm font-extrabold text-white transition-all duration-150 hover:border-rose-300 hover:bg-brand/30 active:scale-[0.98] cursor-pointer"
+                            >
+                              <span className="tabular-nums">{opt.label}</span>
+                              <ArrowRight className="h-3.5 w-3.5 text-white/70 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-white" />
+                            </button>
+                          ))}
                         </div>
-                        <p className="text-xs text-white/75 leading-relaxed line-clamp-2 tabular-nums">
-                          Hadir aktif pada {pUsage.active_days_count || 0} hari berbeda · Peringkat #{openRanking.my_rank} dari {openRanking.total_members} anggota
-                        </p>
                       </div>
-                    </div>
+                    ) : (
+                      <>
+                        {quiz && quizChoice !== null && (
+                          <div className="wrapped-fade-down mt-4 flex items-center justify-between gap-2 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3.5 py-2 text-xs text-white">
+                            <span className="font-semibold">
+                              {quizChoice === quiz.correct_index
+                                ? "🎯 Tebakanmu jitu! "
+                                : "✨ Hampir tepat! "}
+                              <span className="font-normal text-white/90">{quiz.reveal_text}</span>
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Two strictly equal-height hero metric boxes */}
+                        <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-stretch">
+                          <div className="wrapped-stagger-1 flex h-full min-h-[168px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                            <p className="text-[11px] font-bold tracking-wider text-rose-200 uppercase">
+                              Waktu Dihabiskan di Aslispace
+                            </p>
+                            <div className="my-2 flex items-baseline gap-2">
+                              <span className="text-4xl sm:text-[46px] font-extrabold leading-none tracking-tight text-white">
+                                <AnimatedNumber value={pUsage.total_hours || 0} decimals={1} />
+                              </span>
+                              <span className="text-sm font-bold text-rose-200">jam</span>
+                            </div>
+                            <div className="space-y-1">
+                              <p className="text-[11px] font-semibold text-amber-200/95 tabular-nums">
+                                Periode data: {qMeta.data_range_label || qMeta.range_label} (WIB)
+                              </p>
+                              <p className="text-xs text-white/80 leading-relaxed line-clamp-2 tabular-nums">
+                                {pUsage.avg_session_minutes > 0
+                                  ? `Rata-rata ${pUsage.avg_session_minutes} menit per sesi · ${
+                                      pUsage.source === "tracked" ? "tercatat real-time" : "estimasi aktivitas historis"
+                                    }`
+                                  : `Tercatat otomatis saat kamu aktif · ${
+                                      pUsage.source === "tracked" ? "real-time" : "estimasi aktivitas historis"
+                                    }`}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="wrapped-stagger-2 flex h-full min-h-[168px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                            <p className="text-[11px] font-bold tracking-wider text-rose-200 uppercase">
+                              Frekuensi Buka Aslispace
+                            </p>
+                            <div className="my-2 flex items-baseline gap-2">
+                              <span className="text-4xl sm:text-[46px] font-extrabold leading-none tracking-tight text-white">
+                                <AnimatedNumber value={pUsage.opens_count || 0} />
+                              </span>
+                              <span className="text-sm font-bold text-rose-200">kali buka</span>
+                            </div>
+                            <p className="text-xs text-white/80 leading-relaxed line-clamp-2 tabular-nums">
+                              Hadir aktif pada {pUsage.active_days_count || 0} hari berbeda · Peringkat #{openRanking.my_rank} dari {openRanking.total_members} anggota
+                            </p>
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     {!data.has_activity && qMeta.current_quarter_key && !qMeta.is_current && (
-                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300/25 bg-black/55 px-3.5 py-2.5 text-xs text-white/85">
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300/25 bg-black/55 px-3.5 py-2.5 text-xs text-white/90">
                         <span>Belum ada aktivitas pribadimu tercatat di {qMeta.label}.</span>
                         <button
                           type="button"
@@ -869,7 +1101,7 @@ export default function QuarterlyWrappedModal({
 
                   {/* Personal Quick Preview Strip — 3 identical height cards */}
                   <div className="wrapped-stagger-3 grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
-                    <div className="flex h-full min-h-[116px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4">
+                    <div className="flex h-full min-h-[112px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4">
                       <p className="text-[11px] text-sub font-semibold">Total Tugasmu</p>
                       <p className="text-2xl sm:text-[28px] font-extrabold text-ink leading-none tracking-tight">
                         <AnimatedNumber value={pTasks.total_touched || 0} />
@@ -879,7 +1111,7 @@ export default function QuarterlyWrappedModal({
                       </p>
                     </div>
 
-                    <div className="flex h-full min-h-[116px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4">
+                    <div className="flex h-full min-h-[112px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4">
                       <p className="text-[11px] text-sub font-semibold">Rekor Streak</p>
                       <p className="text-2xl sm:text-[28px] font-extrabold text-brand leading-none tracking-tight">
                         <AnimatedNumber value={pRhythm.longest_streak_days || 0} />
@@ -890,13 +1122,13 @@ export default function QuarterlyWrappedModal({
                       </p>
                     </div>
 
-                    <div className="flex h-full min-h-[116px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4">
-                      <p className="text-[11px] text-sub font-semibold">Gelarmu</p>
+                    <div className="flex h-full min-h-[112px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4">
+                      <p className="text-[11px] text-sub font-semibold">Persona Kerjamu</p>
                       <p className="text-[15px] font-extrabold text-ink leading-snug line-clamp-2">
-                        {myAward?.title || "Pilar Tim"}
+                        {persona.emoji} {persona.title}
                       </p>
                       <p className="text-[11px] text-brand font-semibold truncate tabular-nums">
-                        {myAward?.headline_metric || "Kontribusi nyata"}
+                        {myAward?.title || "Pilar Tim"}
                       </p>
                     </div>
                   </div>
@@ -904,9 +1136,123 @@ export default function QuarterlyWrappedModal({
               )}
 
               {/* ================================================================
-                  SLIDE 2 — TOTAL TUGAS, KECEPATAN & FOKUS PEKERJAANMU
+                  SLIDE 2 — PERSONA KERJA UNIK & REKOR MOMEN TERBAIK
                  ================================================================ */}
               {slide === 1 && (
+                <div className="space-y-4">
+                  <RedPatternBanner bannerUrl={activeBannerUrl} className="p-5 sm:p-6">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-start gap-4 min-w-0">
+                        <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-black/55 border border-rose-400/45 text-3xl shadow-lg">
+                          <span role="img" aria-label={persona.title}>
+                            {persona.emoji}
+                          </span>
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
+                            Persona Kerja Unikmu · {qMeta.label}
+                          </p>
+                          <h2 className="mt-0.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight">
+                            {persona.title}
+                          </h2>
+                          <p className="mt-1.5 text-xs sm:text-sm text-white/85 leading-relaxed">
+                            {persona.tagline}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {Array.isArray(persona.traits) && persona.traits.length > 0 && (
+                      <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        {persona.traits.map((trait, idx) => (
+                          <div
+                            key={trait}
+                            className={`wrapped-stagger-${Math.min(3, idx + 1)} flex items-center gap-2 rounded-xl bg-black/55 border border-white/15 px-3.5 py-2.5 text-xs font-semibold text-white/95`}
+                          >
+                            <Sparkles className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+                            <span className="truncate tabular-nums">{trait}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </RedPatternBanner>
+
+                  {/* Rekor Momen Terbaik — 2 Equal Spotlight Cards */}
+                  <div className="space-y-2">
+                    <p className="text-xs font-bold text-ink">Rekor Momen Terbaikmu di {qMeta.label}</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+                      <div className="wrapped-card-enter flex h-full min-h-[152px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-brand">
+                            Tugas Tercepat Tuntas
+                          </span>
+                          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-brand/15 text-brand">
+                            <Zap className="h-4 w-4" />
+                          </div>
+                        </div>
+                        {bestMoments.fastest_task ? (
+                          <>
+                            <div className="my-2">
+                              <p className="text-2xl font-extrabold text-brand leading-none tabular-nums">
+                                {bestMoments.fastest_task.duration_label}
+                              </p>
+                              <p className="mt-1.5 text-sm font-bold text-ink line-clamp-2">
+                                {bestMoments.fastest_task.title}
+                              </p>
+                            </div>
+                            <p className="text-xs text-sub truncate">
+                              {bestMoments.fastest_task.board_name}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="text-xs text-sub leading-relaxed my-auto">
+                            Selesaikan tugas dengan waktu mulai tercatat untuk membuka rekor kecepatanmu di kuartal ini.
+                          </p>
+                        )}
+                      </div>
+
+                      <div
+                        className="wrapped-card-enter flex h-full min-h-[152px] flex-col justify-between rounded-2xl border border-border bg-surface2/55 p-4"
+                        style={{ animationDelay: "70ms" }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-300">
+                            Tugas Paling Ramai Diskusi
+                          </span>
+                          <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-300">
+                            <MessageSquare className="h-4 w-4" />
+                          </div>
+                        </div>
+                        {bestMoments.most_discussed_task ? (
+                          <>
+                            <div className="my-2">
+                              <p className="text-2xl font-extrabold text-ink leading-none tabular-nums">
+                                {bestMoments.most_discussed_task.comments_count} komentar
+                              </p>
+                              <p className="mt-1.5 text-sm font-bold text-ink line-clamp-2">
+                                {bestMoments.most_discussed_task.title}
+                              </p>
+                            </div>
+                            <p className="text-xs text-sub truncate tabular-nums">
+                              {bestMoments.most_discussed_task.participants_count} peserta diskusi ·{" "}
+                              {bestMoments.most_discussed_task.board_name}
+                            </p>
+                          </>
+                        ) : (
+                          <p className="text-xs text-sub leading-relaxed my-auto">
+                            Belum ada diskusi komentar pada tugas yang kamu ikuti di kuartal ini.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ================================================================
+                  SLIDE 3 — TOTAL TUGAS, KETEPATAN WAKTU & FOKUS PEKERJAANMU
+                 ================================================================ */}
+              {slide === 2 && (
                 <div className="space-y-4">
                   <RedPatternBanner bannerUrl={activeBannerUrl} className="p-5 sm:p-6">
                     <p className="text-xs font-semibold text-rose-200">
@@ -917,8 +1263,8 @@ export default function QuarterlyWrappedModal({
                     </h2>
 
                     <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
-                      <div className="wrapped-stagger-1 flex h-full min-h-[132px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
-                        <p className="text-[11px] font-bold text-rose-200/95 uppercase tracking-wider">
+                      <div className="wrapped-stagger-1 flex h-full min-h-[132px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                        <p className="text-[11px] font-bold text-rose-200 uppercase tracking-wider">
                           Tugas Tuntas
                         </p>
                         <p className="my-1.5 text-3xl sm:text-4xl font-extrabold leading-none tracking-tight text-white">
@@ -933,26 +1279,26 @@ export default function QuarterlyWrappedModal({
                         </div>
                       </div>
 
-                      <div className="wrapped-stagger-2 flex h-full min-h-[132px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
-                        <p className="text-[11px] font-bold text-rose-200/95 uppercase tracking-wider">
+                      <div className="wrapped-stagger-2 flex h-full min-h-[132px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                        <p className="text-[11px] font-bold text-rose-200 uppercase tracking-wider">
                           Total Ditangani
                         </p>
                         <p className="my-1.5 text-3xl sm:text-4xl font-extrabold leading-none tracking-tight text-white">
                           <AnimatedNumber value={pTasks.total_touched || 0} />
                         </p>
-                        <p className="text-xs text-white/75 tabular-nums truncate">
+                        <p className="text-xs text-white/80 tabular-nums truncate">
                           {pTasks.checkpoints_done || 0} checkpoint tuntas
                         </p>
                       </div>
 
-                      <div className="wrapped-stagger-3 flex h-full min-h-[132px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
-                        <p className="text-[11px] font-bold text-rose-200/95 uppercase tracking-wider">
+                      <div className="wrapped-stagger-3 flex h-full min-h-[132px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                        <p className="text-[11px] font-bold text-rose-200 uppercase tracking-wider">
                           Ketepatan Waktu
                         </p>
                         <p className="my-1.5 text-3xl sm:text-4xl font-extrabold leading-none tracking-tight text-emerald-300">
                           <AnimatedNumber value={pTasks.on_time_rate || 0} suffix="%" />
                         </p>
-                        <p className="text-xs text-white/75 tabular-nums truncate">
+                        <p className="text-xs text-white/80 tabular-nums truncate">
                           {pTasks.with_deadline_count > 0
                             ? `${pTasks.on_time_count}/${pTasks.with_deadline_count} tepat tenggat`
                             : "Tanpa keterlambatan"}
@@ -961,33 +1307,9 @@ export default function QuarterlyWrappedModal({
                     </div>
                   </RedPatternBanner>
 
-                  {/* Fastest Task Record */}
-                  {pTasks.fastest_task && (
-                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/55 px-4 py-3.5">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand/12 text-brand">
-                          <Zap className="h-5 w-5" />
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-brand">
-                            Rekor Tugas Paling Ngebut Selesai
-                          </p>
-                          <p className="text-sm font-bold text-ink truncate">{pTasks.fastest_task.title}</p>
-                          <p className="text-xs text-sub truncate">{pTasks.fastest_task.board_name}</p>
-                        </div>
-                      </div>
-                      <div className="text-right shrink-0">
-                        <p className="text-xl font-extrabold text-brand leading-none tabular-nums">
-                          {pTasks.fastest_task.duration_label}
-                        </p>
-                        <p className="text-[11px] text-sub mt-0.5">durasi tuntas</p>
-                      </div>
-                    </div>
-                  )}
-
                   {/* Dominant Brands & Job Categories — Strictly Equal Height */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
-                    <div className="flex h-full min-h-[178px] flex-col rounded-2xl border border-border bg-surface2/45 p-4 space-y-3">
+                    <div className="flex h-full min-h-[192px] flex-col rounded-2xl border border-border bg-surface2/45 p-4 space-y-3">
                       <p className="text-xs font-bold text-ink">Brand Paling Sering Kamu Pegang</p>
                       {Array.isArray(pTasks.top_brands) && pTasks.top_brands.length > 0 ? (
                         <div className="space-y-2.5 flex-1">
@@ -1020,7 +1342,7 @@ export default function QuarterlyWrappedModal({
                       )}
                     </div>
 
-                    <div className="flex h-full min-h-[178px] flex-col rounded-2xl border border-border bg-surface2/45 p-4 space-y-3">
+                    <div className="flex h-full min-h-[192px] flex-col rounded-2xl border border-border bg-surface2/45 p-4 space-y-3">
                       <p className="text-xs font-bold text-ink">Kategori Pekerjaan Dominan</p>
                       {Array.isArray(pTasks.top_categories) && pTasks.top_categories.length > 0 ? (
                         <div className="space-y-2.5 flex-1">
@@ -1057,9 +1379,9 @@ export default function QuarterlyWrappedModal({
               )}
 
               {/* ================================================================
-                  SLIDE 3 — TOP 5 TUGAS PALING MENANTANG MILIKMU
+                  SLIDE 4 — TOP 5 TUGAS PALING MENANTANG MILIKMU
                  ================================================================ */}
-              {slide === 2 && (
+              {slide === 3 && (
                 <div className="space-y-4">
                   <RedPatternBanner bannerUrl={activeBannerUrl} className="px-5 py-5 sm:px-6">
                     <p className="text-xs font-semibold text-rose-200">
@@ -1068,7 +1390,7 @@ export default function QuarterlyWrappedModal({
                     <h2 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
                       Top 5 Tugas Paling Menantang di {qMeta.label}
                     </h2>
-                    <p className="mt-1.5 text-xs sm:text-sm text-white/78">
+                    <p className="mt-1.5 text-xs sm:text-sm text-white/85">
                       Dinilai dari durasi pengerjaan + intensitas diskusi komentar + tahapan checkpoint. Klik tiap kartu untuk melihat rinciannya.
                     </p>
                   </RedPatternBanner>
@@ -1138,9 +1460,9 @@ export default function QuarterlyWrappedModal({
               )}
 
               {/* ================================================================
-                  SLIDE 4 — RITME KERJAMU: PRIME TIME & REKOR STREAK
+                  SLIDE 5 — RITME KERJAMU: PRIME TIME & REKOR STREAK
                  ================================================================ */}
-              {slide === 3 && (
+              {slide === 4 && (
                 <div className="space-y-4">
                   <RedPatternBanner bannerUrl={activeBannerUrl} className="p-5 sm:p-6">
                     <p className="text-xs font-semibold text-rose-200">
@@ -1151,34 +1473,34 @@ export default function QuarterlyWrappedModal({
                     </h2>
 
                     <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
-                      <div className="wrapped-stagger-1 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
+                      <div className="wrapped-stagger-1 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
                           Jam Tersibuk (Prime Time)
                         </p>
                         <p className="my-1.5 text-lg sm:text-xl font-extrabold text-white leading-tight tabular-nums">
                           {pRhythm.prime_hour_label || "Belum tercatat"}
                         </p>
-                        <p className="text-[11px] text-white/70">Puncak fokus harianmu</p>
+                        <p className="text-[11px] text-white/80">Puncak fokus harianmu</p>
                       </div>
 
-                      <div className="wrapped-stagger-2 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
+                      <div className="wrapped-stagger-2 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
                           Hari Paling Produktif
                         </p>
                         <p className="my-1.5 text-xl sm:text-2xl font-extrabold text-white leading-tight">
                           {pRhythm.peak_weekday_label || "Belum tercatat"}
                         </p>
-                        <p className="text-[11px] text-white/70">Aktivitas tertinggi tiap pekan</p>
+                        <p className="text-[11px] text-white/80">Aktivitas tertinggi tiap pekan</p>
                       </div>
 
-                      <div className="wrapped-stagger-3 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
+                      <div className="wrapped-stagger-3 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
                           Rekor Streak Aktif
                         </p>
                         <p className="my-1.5 text-xl sm:text-2xl font-extrabold text-amber-200 leading-tight tabular-nums">
                           <AnimatedNumber value={pRhythm.longest_streak_days || 0} /> hari
                         </p>
-                        <p className="text-[11px] text-white/70 truncate">
+                        <p className="text-[11px] text-white/80 truncate">
                           {pRhythm.streak_range_label || "Berturut-turut tanpa jeda"}
                         </p>
                       </div>
@@ -1275,189 +1597,250 @@ export default function QuarterlyWrappedModal({
               )}
 
               {/* ================================================================
-                  SLIDE 5 — ORANG PALING SERING DIHUBUNGI & KOMUNIKASI
+                  SLIDE 6 — KOLABORASI, KUDOS & REAKSI TERBANYAK DARI TIM
                  ================================================================ */}
-              {slide === 4 && (
+              {slide === 5 && (
                 <div className="space-y-4">
                   <RedPatternBanner bannerUrl={activeBannerUrl} className="p-5 sm:p-6">
                     <p className="text-xs font-semibold text-rose-200">
-                      Lingkar Kolaborasi Pribadi · {pUser.name}
+                      Lingkar Kolaborasi & Apresiasi Tim · {pUser.name}
                     </p>
                     <h2 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
-                      Siapa rekan yang paling sering kamu hubungi?
+                      Koneksi terdekat & kudos yang kamu terima
                     </h2>
 
-                    {topContacts[0] ? (
-                      <div className="mt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4 sm:p-5">
-                        <div className="flex items-center gap-3.5 min-w-0">
-                          <div className="relative shrink-0">
+                    <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+                      {/* Top Contact #1 */}
+                      <div className="wrapped-stagger-1 flex flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
+                          Kontak #1 Paling Dekat
+                        </p>
+                        {topContacts[0] ? (
+                          <div className="mt-3 flex items-center gap-3 min-w-0">
                             <Avatar
                               user={topContacts[0].user}
-                              size={56}
+                              size={46}
                               showStatus={false}
                               ringDeadline={false}
-                              className="ring-2 ring-rose-400 shadow-lg"
+                              className="ring-2 ring-rose-400 shrink-0"
                             />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-rose-300">
-                              Kontak #1 Paling Sering Dihubungi
-                            </p>
-                            <p className="mt-0.5 text-xl sm:text-2xl font-extrabold text-white truncate leading-tight">
-                              {topContacts[0].user?.name}
-                            </p>
-                            <p className="text-xs text-white/75 truncate mt-0.5">
-                              {[topContacts[0].user?.job_title, cleanDept(topContacts[0].user?.department) || workspaceName]
-                                .filter(Boolean)
-                                .join(" · ")}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex sm:flex-col items-end justify-between gap-1 shrink-0 border-t sm:border-t-0 border-white/10 pt-3 sm:pt-0">
-                          <p className="text-xs font-semibold text-amber-200 tabular-nums">
-                            {topContacts[0].dm_messages} pesan DM · {topContacts[0].shared_tasks} tugas bareng
-                          </p>
-                          {topContacts[0].shared_meetings > 0 && (
-                            <p className="text-[11px] text-white/70 tabular-nums">
-                              {topContacts[0].shared_meetings} rapat bersama
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="mt-5 rounded-2xl bg-black/50 border border-white/12 p-4">
-                        <p className="text-sm text-white/80">
-                          Belum ada interaksi DM atau kolaborasi langsung yang tercatat pada {qMeta.label}.
-                        </p>
-                      </div>
-                    )}
-                  </RedPatternBanner>
-
-                  {/* Other Top Contacts (#2 - #4) — Equal Height Cards */}
-                  {topContacts.length > 1 && (
-                    <div className="space-y-2">
-                      <p className="text-xs font-bold text-ink">Lingkar Terdekat Lainnya</p>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-stretch">
-                        {topContacts.slice(1, 4).map((c) => (
-                          <div
-                            key={c.user.user_id}
-                            className="flex h-full min-h-[68px] items-center gap-2.5 rounded-xl border border-border bg-surface2/50 p-3"
-                          >
-                            <span className="text-sm font-extrabold text-brand tabular-nums shrink-0">
-                              #{c.rank}
-                            </span>
-                            <Avatar user={c.user} size={34} showStatus={false} ringDeadline={false} />
                             <div className="min-w-0">
-                              <p className="text-xs font-bold text-ink truncate">{c.user.name}</p>
-                              <p className="text-[11px] text-sub truncate tabular-nums">
-                                {c.dm_messages} DM · {c.shared_tasks} tugas
+                              <p className="text-base font-extrabold text-white truncate">
+                                {topContacts[0].user?.name}
+                              </p>
+                              <p className="text-xs text-amber-200 font-semibold tabular-nums mt-0.5">
+                                {topContacts[0].dm_messages} DM · {topContacts[0].shared_tasks} tugas bareng
                               </p>
                             </div>
                           </div>
-                        ))}
+                        ) : (
+                          <p className="mt-3 text-xs text-white/80">
+                            Belum ada interaksi DM atau kolaborasi langsung yang tercatat di {qMeta.label}.
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Kudos & Reactions Received */}
+                      <div className="wrapped-stagger-2 flex flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
+                            Kudos & Reaksi Diterima
+                          </p>
+                          <Heart className="h-4 w-4 text-rose-300 shrink-0" />
+                        </div>
+                        <div className="mt-2 flex items-baseline gap-2">
+                          <span className="text-3xl font-extrabold text-white leading-none tabular-nums">
+                            <AnimatedNumber value={kudosReceived.total_received || 0} />
+                          </span>
+                          <span className="text-xs font-semibold text-rose-200">reaksi dari tim</span>
+                        </div>
+                        {Array.isArray(kudosReceived.top_emojis) && kudosReceived.top_emojis.length > 0 ? (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                            {kudosReceived.top_emojis.map((item) => (
+                              <span
+                                key={item.emoji}
+                                className="inline-flex items-center gap-1 rounded-lg bg-white/10 border border-white/15 px-2 py-0.5 text-xs font-bold text-white tabular-nums"
+                              >
+                                <span>{item.emoji}</span>
+                                <span>{item.count}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mt-2 text-xs text-white/80">
+                            Terus bagikan progresmu agar makin banyak apresiasi emoji masuk!
+                          </p>
+                        )}
                       </div>
                     </div>
-                  )}
+                  </RedPatternBanner>
 
-                  {/* Personal Communication Totals — 4 Equal Height Cards */}
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-stretch">
-                    <div className="flex h-full min-h-[104px] flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
-                      <div className="flex items-center justify-between text-sub">
-                        <span className="text-[11px] font-semibold">Pesan Terkirim</span>
-                        <MessageSquare className="h-3.5 w-3.5 text-brand shrink-0" />
-                      </div>
-                      <p className="text-2xl sm:text-[28px] font-extrabold text-ink leading-none tracking-tight">
-                        <AnimatedNumber value={pComm.messages_sent || 0} />
-                      </p>
+                  {/* Top Supporters & Closest Circle */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-stretch">
+                    <div className="rounded-2xl border border-border bg-surface2/50 p-4 space-y-2.5">
+                      <p className="text-xs font-bold text-ink">Pendukung Terbanyak (Kudos)</p>
+                      {Array.isArray(kudosReceived.top_supporters) && kudosReceived.top_supporters.length > 0 ? (
+                        <div className="space-y-2">
+                          {kudosReceived.top_supporters.map((sup, idx) => (
+                            <div key={sup.user.user_id} className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="text-xs font-extrabold text-brand tabular-nums">#{idx + 1}</span>
+                                <Avatar user={sup.user} size={28} showStatus={false} ringDeadline={false} />
+                                <span className="text-xs font-bold text-ink truncate">{sup.user.name}</span>
+                              </div>
+                              <span className="text-xs font-bold text-brand tabular-nums shrink-0">
+                                {sup.count} reaksi
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-xs text-sub">
+                          Rekan yang paling sering memberi reaksi pada pesan dan postinganmu akan tampil di sini.
+                        </p>
+                      )}
                     </div>
 
-                    <div className="flex h-full min-h-[104px] flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
-                      <div className="flex items-center justify-between text-sub">
-                        <span className="text-[11px] font-semibold">Rapat Dihadiri</span>
-                        <Video className="h-3.5 w-3.5 text-brand shrink-0" />
+                    <div className="grid grid-cols-2 gap-2.5 items-stretch">
+                      <div className="flex flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
+                        <span className="text-[11px] font-semibold text-sub">Pesan Terkirim</span>
+                        <p className="text-2xl font-extrabold text-ink leading-none tabular-nums">
+                          <AnimatedNumber value={pComm.messages_sent || 0} />
+                        </p>
                       </div>
-                      <p className="text-2xl sm:text-[28px] font-extrabold text-ink leading-none tracking-tight">
-                        <AnimatedNumber value={pComm.meetings_attended || 0} />
-                      </p>
-                    </div>
-
-                    <div className="flex h-full min-h-[104px] flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
-                      <div className="flex items-center justify-between text-sub">
-                        <span className="text-[11px] font-semibold">Komentar Tugas</span>
-                        <Layers className="h-3.5 w-3.5 text-brand shrink-0" />
+                      <div className="flex flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
+                        <span className="text-[11px] font-semibold text-sub">Komentar Tugas</span>
+                        <p className="text-2xl font-extrabold text-ink leading-none tabular-nums">
+                          <AnimatedNumber value={pComm.comments_written || 0} />
+                        </p>
                       </div>
-                      <p className="text-2xl sm:text-[28px] font-extrabold text-ink leading-none tracking-tight">
-                        <AnimatedNumber value={pComm.comments_written || 0} />
-                      </p>
-                    </div>
-
-                    <div className="flex h-full min-h-[104px] flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
-                      <div className="flex items-center justify-between text-sub">
-                        <span className="text-[11px] font-semibold">Reaksi Diberikan</span>
-                        <Heart className="h-3.5 w-3.5 text-brand shrink-0" />
+                      <div className="flex flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
+                        <span className="text-[11px] font-semibold text-sub">Reaksi Diberikan</span>
+                        <p className="text-2xl font-extrabold text-ink leading-none tabular-nums">
+                          <AnimatedNumber value={pComm.reactions_given || 0} />
+                        </p>
                       </div>
-                      <p className="text-2xl sm:text-[28px] font-extrabold text-ink leading-none tracking-tight">
-                        <AnimatedNumber value={pComm.reactions_given || 0} />
-                      </p>
+                      <div className="flex flex-col justify-between rounded-2xl border border-border bg-surface2/45 p-3.5">
+                        <span className="text-[11px] font-semibold text-sub">Rekan Terhubung</span>
+                        <p className="text-2xl font-extrabold text-brand leading-none tabular-nums">
+                          <AnimatedNumber value={topContacts.length} />
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </div>
               )}
 
               {/* ================================================================
-                  SLIDE 6 — GELAR PRIBADIMU & SEMUA GELAR TIM
+                  SLIDE 7 — HIGHLIGHT BISNIS (JAM RAPAT & PROGRES SALES/KLIEN) + GELAR TIM
                  ================================================================ */}
-              {slide === 5 && (
+              {slide === 6 && (
                 <div className="space-y-4">
                   <RedPatternBanner bannerUrl={activeBannerUrl} className="p-5 sm:p-6">
-                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div className="flex items-center gap-3.5 min-w-0">
-                        <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-brand/25 border border-rose-400/50 text-rose-200">
-                          {(() => {
-                            const IconComp = AWARD_ICON_MAP[myAward?.id] || Award;
-                            return <IconComp className="h-7 w-7" />;
-                          })()}
+                    <p className="text-xs font-semibold text-rose-200">
+                      Highlight Bisnis & Dampak · {qMeta.label}
+                    </p>
+                    <h2 className="mt-1 text-xl sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
+                      Total jam rapat & progres klien sepanjang kuartal
+                    </h2>
+
+                    <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
+                      <div className="wrapped-stagger-1 flex h-full min-h-[126px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                        <div className="flex items-center justify-between text-rose-200">
+                          <span className="text-[11px] font-bold uppercase tracking-wider">Jam Rapat</span>
+                          <Video className="h-4 w-4 shrink-0" />
                         </div>
-                        <div className="min-w-0">
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
-                            Gelar Khusus Kamu di {qMeta.label}
-                          </p>
-                          <h2 className="mt-0.5 text-2xl sm:text-3xl font-extrabold tracking-tight text-white leading-tight">
-                            {myAward?.title || "Pilar Divisi"}
-                          </h2>
-                          <p className="mt-1 text-xs text-white/80">
-                            {myAward?.tagline || "Kontribusi konsisten menjaga ritme tim"}
-                          </p>
-                        </div>
+                        <p className="my-1 text-3xl font-extrabold text-white leading-none tabular-nums">
+                          <AnimatedNumber value={bizHighlights.meeting_hours || 0} decimals={1} />
+                          <span className="ml-1 text-sm font-bold text-rose-200">jam</span>
+                        </p>
+                        <p className="text-xs text-white/80 tabular-nums truncate">
+                          {bizHighlights.meetings_count || 0} sesi rapat
+                          {bizHighlights.avg_meeting_minutes > 0
+                            ? ` · rata-rata ${bizHighlights.avg_meeting_minutes} mnt`
+                            : ""}
+                        </p>
                       </div>
-                      {myAward?.headline_metric && (
-                        <div className="rounded-xl bg-black/55 border border-white/15 px-3.5 py-2.5 text-left sm:text-right shrink-0">
-                          <p className="text-[10px] font-semibold uppercase tracking-wider text-rose-200">
-                            Bukti Utama
-                          </p>
-                          <p className="text-sm font-extrabold text-amber-200 tabular-nums mt-0.5">
-                            {myAward.headline_metric}
-                          </p>
-                        </div>
+
+                      {bizHighlights.has_sales_deals ? (
+                        <>
+                          <div className="wrapped-stagger-2 flex h-full min-h-[126px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                            <div className="flex items-center justify-between text-rose-200">
+                              <span className="text-[11px] font-bold uppercase tracking-wider">Progres Sales</span>
+                              <Briefcase className="h-4 w-4 shrink-0" />
+                            </div>
+                            <p className="my-1 text-3xl font-extrabold text-amber-200 leading-none tabular-nums">
+                              <AnimatedNumber value={bizHighlights.deals_touched || 0} />
+                              <span className="ml-1 text-sm font-bold text-rose-200">deal</span>
+                            </p>
+                            <p className="text-xs text-white/80 tabular-nums truncate">
+                              {bizHighlights.deals_won || 0} closing won · {formatCompactIdrShort(bizHighlights.pipeline_value)}
+                            </p>
+                          </div>
+
+                          <div className="wrapped-stagger-3 flex h-full min-h-[126px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                            <div className="flex items-center justify-between text-rose-200">
+                              <span className="text-[11px] font-bold uppercase tracking-wider">Nilai Closing</span>
+                              <TrendingUp className="h-4 w-4 shrink-0" />
+                            </div>
+                            <p className="my-1 text-2xl sm:text-3xl font-extrabold text-emerald-300 leading-none tabular-nums truncate">
+                              {formatCompactIdrShort(bizHighlights.won_value)}
+                            </p>
+                            <p className="text-xs text-white/80 truncate">
+                              Kontribusi langsung pada revenue tim
+                            </p>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="wrapped-stagger-2 flex h-full min-h-[126px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                            <div className="flex items-center justify-between text-rose-200">
+                              <span className="text-[11px] font-bold uppercase tracking-wider">Brand / Klien</span>
+                              <Briefcase className="h-4 w-4 shrink-0" />
+                            </div>
+                            <p className="my-1 text-3xl font-extrabold text-amber-200 leading-none tabular-nums">
+                              <AnimatedNumber value={bizHighlights.active_brands_count || 0} />
+                              <span className="ml-1 text-sm font-bold text-rose-200">brand</span>
+                            </p>
+                            <p className="text-xs text-white/80 truncate">
+                              {bizHighlights.top_brands_preview?.length
+                                ? bizHighlights.top_brands_preview.join(", ")
+                                : `Lintas inisiatif ${workspaceName}`}
+                            </p>
+                          </div>
+
+                          <div className="wrapped-stagger-3 flex h-full min-h-[126px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
+                            <div className="flex items-center justify-between text-rose-200">
+                              <span className="text-[11px] font-bold uppercase tracking-wider">Deliverables</span>
+                              <CheckCircle2 className="h-4 w-4 shrink-0" />
+                            </div>
+                            <p className="my-1 text-3xl font-extrabold text-emerald-300 leading-none tabular-nums">
+                              <AnimatedNumber value={bizHighlights.deliverables_completed || 0} />
+                              <span className="ml-1 text-sm font-bold text-emerald-200">tuntas</span>
+                            </p>
+                            <p className="text-xs text-white/80 truncate">
+                              {pTasks.checkpoints_done || 0} checkpoint diselesaikan
+                            </p>
+                          </div>
+                        </>
                       )}
                     </div>
                   </RedPatternBanner>
 
+                  {/* Division Awards Compact Section */}
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <p className="text-sm font-extrabold text-ink">
-                        Gelar Unik Seluruh Anggota {cleanDept(divSum.division_name) || workspaceName}
+                        Gelar Unik Tim {cleanDept(divSum.division_name) || workspaceName}
                       </p>
                       <p className="text-xs text-sub">
-                        Semua {divSum.member_count || awards.length} anggota mendapat gelar khusus. Klik kartu untuk rincian data.
+                        Gelarmu: <span className="font-bold text-brand">{myAward?.title || "Pilar Tim"}</span> · Klik kartu anggota untuk rincian.
                       </p>
                     </div>
-
                     <div className="flex flex-wrap items-center gap-1 rounded-xl bg-surface2 p-1">
                       {[
                         { key: "all", label: "Semua" },
-                        { key: "rhythm", label: "Ritme & App" },
+                        { key: "rhythm", label: "Ritme" },
                         { key: "variety", label: "Variasi" },
                         { key: "speed", label: "Kecepatan" },
                         { key: "pillar", label: "Pilar" },
@@ -1485,22 +1868,15 @@ export default function QuarterlyWrappedModal({
                   </div>
 
                   {selectedAward && (
-                    <div className="wrapped-fade-down rounded-2xl border border-brand/40 bg-brand/5 p-4 space-y-2.5">
+                    <div className="wrapped-fade-down rounded-2xl border border-brand/40 bg-brand/5 p-3.5 space-y-2">
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
-                          <Avatar
-                            user={selectedAward.winner}
-                            size={42}
-                            showStatus={false}
-                            ringDeadline={false}
-                          />
+                          <Avatar user={selectedAward.winner} size={38} showStatus={false} ringDeadline={false} />
                           <div className="min-w-0">
                             <p className="text-[11px] font-bold uppercase tracking-wider text-brand">
                               {selectedAward.title} · {selectedAward.headline_metric}
                             </p>
-                            <p className="text-sm font-extrabold text-ink truncate">
-                              {selectedAward.winner?.name}
-                            </p>
+                            <p className="text-sm font-extrabold text-ink truncate">{selectedAward.winner?.name}</p>
                             <p className="text-xs text-sub">{selectedAward.detail_summary}</p>
                           </div>
                         </div>
@@ -1513,23 +1889,11 @@ export default function QuarterlyWrappedModal({
                           <X className="h-4 w-4" />
                         </button>
                       </div>
-
-                      {Array.isArray(selectedAward.evidence_items) && selectedAward.evidence_items.length > 0 && (
-                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1 text-xs text-ink">
-                          {selectedAward.evidence_items.map((ev, idx) => (
-                            <li key={idx} className="flex items-start gap-1.5">
-                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-brand mt-0.5" />
-                              <span>{ev}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
                     </div>
                   )}
 
-                  {/* Award Cards Grid — Strictly Equal Height */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-stretch">
-                    {filteredAwards.map((aw, idx) => {
+                    {filteredAwards.slice(0, 6).map((aw, idx) => {
                       const IconComp = AWARD_ICON_MAP[aw.id] || Award;
                       const accent = AWARD_ACCENT_MAP[aw.category] || AWARD_ACCENT_MAP.pillar;
                       const isSelected = selectedAwardId === aw.id;
@@ -1542,7 +1906,7 @@ export default function QuarterlyWrappedModal({
                             playSfx("pop_expand");
                             setSelectedAwardId(isSelected ? null : aw.id);
                           }}
-                          className={`wrapped-card-enter flex h-full min-h-[96px] items-start gap-3 rounded-2xl border p-3.5 text-left transition-all duration-150 cursor-pointer ${
+                          className={`wrapped-card-enter flex h-full min-h-[86px] items-start gap-3 rounded-2xl border p-3 text-left transition-all duration-150 cursor-pointer ${
                             isSelected
                               ? "border-brand bg-brand/5 shadow-sm"
                               : isMe
@@ -1554,25 +1918,13 @@ export default function QuarterlyWrappedModal({
                           <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${accent.iconBg}`}>
                             <IconComp className="h-4 w-4" />
                           </div>
-                          <div className="min-w-0 flex-1 flex flex-col justify-between h-full">
-                            <div>
-                              <p className="text-xs font-bold text-ink truncate">
-                                {aw.title}
-                                {isMe ? <span className="ml-1.5 text-brand">· Kamu</span> : null}
-                              </p>
-                              <div className="mt-1 flex items-center gap-2">
-                                <Avatar
-                                  user={aw.winner}
-                                  size={22}
-                                  showStatus={false}
-                                  ringDeadline={false}
-                                />
-                                <span className="text-xs font-semibold text-ink truncate">
-                                  {aw.winner?.name}
-                                </span>
-                              </div>
-                            </div>
-                            <p className={`mt-1.5 text-xs font-bold tabular-nums truncate ${accent.metric}`}>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-ink truncate">
+                              {aw.title}
+                              {isMe ? <span className="ml-1.5 text-brand">· Kamu</span> : null}
+                            </p>
+                            <p className="text-xs text-sub truncate mt-0.5">{aw.winner?.name}</p>
+                            <p className={`mt-1 text-xs font-bold tabular-nums truncate ${accent.metric}`}>
                               {aw.headline_metric}
                             </p>
                           </div>
@@ -1584,9 +1936,9 @@ export default function QuarterlyWrappedModal({
               )}
 
               {/* ================================================================
-                  SLIDE 7 — PERINGKAT INTENSITAS BUKA ASLISPACE KAMU
+                  SLIDE 8 — PERINGKAT INTENSITAS BUKA ASLISPACE KAMU
                  ================================================================ */}
-              {slide === 6 && (
+              {slide === 7 && (
                 <div className="space-y-4">
                   <RedPatternBanner bannerUrl={activeBannerUrl} className="p-5 sm:p-6">
                     <p className="text-xs font-semibold text-rose-200">
@@ -1600,19 +1952,19 @@ export default function QuarterlyWrappedModal({
 
                     {/* 3 Strictly Equal-Height Intensity KPI Boxes */}
                     <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-3 items-stretch">
-                      <div className="wrapped-stagger-1 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
+                      <div className="wrapped-stagger-1 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
                           Peringkatmu
                         </p>
                         <p className="my-1.5 text-3xl sm:text-4xl font-extrabold text-amber-200 leading-none tabular-nums">
                           #<AnimatedNumber value={openRanking.my_rank || 1} />
                         </p>
-                        <p className="text-xs text-white/75 truncate">
+                        <p className="text-xs text-white/80 truncate">
                           dari {openRanking.total_members || 1} anggota · {openRanking.tier_label}
                         </p>
                       </div>
 
-                      <div className="wrapped-stagger-2 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
+                      <div className="wrapped-stagger-2 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
                           Total Buka App
                         </p>
@@ -1620,7 +1972,7 @@ export default function QuarterlyWrappedModal({
                           <AnimatedNumber value={openRanking.my_opens || 0} />
                           <span className="ml-1 text-base font-bold text-rose-200">kali</span>
                         </p>
-                        <p className="text-xs text-white/75 truncate tabular-nums">
+                        <p className="text-xs text-white/80 truncate tabular-nums">
                           {openRanking.is_top_one
                             ? "Paling konsisten hadir di aslispace"
                             : openRanking.gap_to_first_opens > 0
@@ -1629,7 +1981,7 @@ export default function QuarterlyWrappedModal({
                         </p>
                       </div>
 
-                      <div className="wrapped-stagger-3 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/14 p-4">
+                      <div className="wrapped-stagger-3 flex h-full min-h-[124px] flex-col justify-between rounded-2xl bg-black/55 backdrop-blur-sm border border-white/15 p-4">
                         <p className="text-[11px] font-bold uppercase tracking-wider text-rose-200">
                           Durasi Aktifmu
                         </p>
@@ -1637,7 +1989,7 @@ export default function QuarterlyWrappedModal({
                           <AnimatedNumber value={openRanking.my_hours || 0} decimals={1} />
                           <span className="ml-1 text-base font-bold text-emerald-200">jam</span>
                         </p>
-                        <p className="text-xs text-white/75 truncate tabular-nums">
+                        <p className="text-xs text-white/80 truncate tabular-nums">
                           {openRanking.my_active_days || 0} hari aktif di {qMeta.label}
                         </p>
                       </div>
@@ -1724,9 +2076,104 @@ export default function QuarterlyWrappedModal({
               )}
 
               {/* ================================================================
-                  SLIDE 8 — KARTU RINGKASAN PERSONAL 16:9
+                  SLIDE 9 — KARTU TARGET & RESOLUSI PRIBADI KUARTAL BERIKUTNYA
                  ================================================================ */}
-              {slide === 7 && (
+              {slide === 8 && (
+                <div className="space-y-4">
+                  <RedPatternBanner bannerUrl={activeBannerUrl} className="p-5 sm:p-6">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-brand/25 border border-rose-400/45 text-rose-200">
+                        <Target className="h-5 w-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-rose-200">
+                          Langkah Berikutnya · Menuju {qMeta.next_quarter_label || "Kuartal Berikutnya"}
+                        </p>
+                        <h2 className="mt-0.5 text-xl sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
+                          Apa target & resolusimu di {qMeta.next_quarter_label || "kuartal depan"}?
+                        </h2>
+                      </div>
+                    </div>
+                    <p className="mt-2.5 text-xs sm:text-sm text-white/85">
+                      Pilih hingga 3 fokus utama dan tulis satu komitmen singkat. Resolusimu akan tersimpan otomatis dan ikut tampil di Kartu Ringkasan 16:9!
+                    </p>
+                  </RedPatternBanner>
+
+                  <div className="rounded-2xl border border-border bg-surface2/50 p-4 sm:p-5 space-y-4">
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <p className="text-xs font-bold text-ink">Pilih Fokus Prioritas (maks. 3)</p>
+                        <span className="text-[11px] text-sub tabular-nums">{resTags.length}/3 dipilih</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {RESOLUTION_PRESETS.map((tag) => {
+                          const active = resTags.includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => handleToggleResTag(tag)}
+                              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all duration-150 active:scale-[0.98] cursor-pointer ${
+                                active
+                                  ? "border-brand bg-brand text-white shadow-sm"
+                                  : "border-border bg-surface text-ink hover:border-brand/45 hover:bg-surface2"
+                              }`}
+                            >
+                              {active && <Check className="h-3.5 w-3.5" />}
+                              <span>{tag}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="qrecap-resolution-note" className="block text-xs font-bold text-ink">
+                        Catatan Resolusi Pribadi untuk {qMeta.next_quarter_label || "Kuartal Depan"}
+                      </label>
+                      <textarea
+                        id="qrecap-resolution-note"
+                        rows={3}
+                        maxLength={240}
+                        value={resNote}
+                        onChange={(e) => {
+                          setResNote(e.target.value);
+                          setResolutionSaved(false);
+                        }}
+                        placeholder="Contoh: Ingin lebih rapi membagi jadwal fokus pagi, jaga on-time di atas 95%, dan bantu tim closing lebih cepat."
+                        className="w-full rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs sm:text-sm text-ink placeholder:text-sub/70 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 resize-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <p className="text-[11px] text-sub">
+                        {resolutionSaved ? (
+                          <span className="inline-flex items-center gap-1 font-semibold text-emerald-600 dark:text-emerald-400">
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Resolusi tersimpan untuk {qMeta.next_quarter_label || "kuartal depan"}
+                          </span>
+                        ) : (
+                          "Simpan agar tampil di Kartu Ringkasan Personal 16:9."
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleSaveResolution}
+                        disabled={savingResolution || (resTags.length === 0 && !resNote.trim())}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-4 text-xs font-bold text-white shadow-sm hover:opacity-95 disabled:opacity-50 disabled:cursor-not-allowed transition-all active:scale-[0.98] cursor-pointer"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        {savingResolution ? "Menyimpan..." : resolutionSaved ? "Perbarui Resolusi" : "Simpan Resolusi"}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ================================================================
+                  SLIDE 10 (FINAL) — KARTU RINGKASAN PERSONAL 16:9
+                 ================================================================ */}
+              {slide === 9 && (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>

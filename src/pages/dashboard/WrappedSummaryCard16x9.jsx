@@ -79,13 +79,16 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
 
   if (!data) return null;
 
-  const qMeta = data.quarter || {};
+  const qMeta = data.quarter_meta || data.quarter || {};
   const personal = data.personal_wrapped || {};
   const pUser = personal.user || {};
-  const pUsage = personal.app_usage || {};
+  const pUsage = personal.usage || personal.app_usage || {};
   const pTasks = personal.tasks || {};
   const pRhythm = personal.rhythm || {};
   const pComm = personal.communication || {};
+  const pPersona = personal.persona || null;
+  const pKudos = personal.kudos_received || {};
+  const pResolution = personal.resolution || null;
   const openRank = data.workspace_open_ranking || {};
   const myAward = personal.my_award || null;
 
@@ -93,7 +96,18 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
   const topBrand = Array.isArray(pTasks.top_brands) ? pTasks.top_brands[0] : null;
   const topCat = Array.isArray(pTasks.top_categories) ? pTasks.top_categories[0] : null;
   const hardest1 = Array.isArray(personal.hardest_tasks) ? personal.hardest_tasks[0] : null;
-  const topContact = Array.isArray(personal.top_contacts) ? personal.top_contacts[0] : null;
+  const topContact =
+    (Array.isArray(pComm.top_contacts) ? pComm.top_contacts[0] : null) ||
+    (Array.isArray(personal.top_contacts) ? personal.top_contacts[0] : null);
+
+  const resolutionTags = Array.isArray(pResolution?.focus_tags) ? pResolution.focus_tags.filter(Boolean) : [];
+  const resolutionNote = String(pResolution?.note || "").trim();
+  const resolutionSummary = resolutionNote
+    ? resolutionNote
+    : resolutionTags.length > 0
+      ? resolutionTags.slice(0, 3).join(" · ")
+      : "";
+  const headerRangeLabel = qMeta.data_range_label || qMeta.range_label || "";
 
   const totalComm =
     Number(pComm.messages_sent || 0) +
@@ -193,48 +207,62 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
 
   const zoneDetails = {
     rank: {
-      slideIdx: 6,
-      slideLabel: "Slide 7 · Intensitas Aslispace",
+      slideIdx: 7,
+      slideLabel: "Slide 8 · Intensitas Aslispace",
       text: `Kamu di peringkat #${openRank.my_rank || 1} dari ${openRank.total_members || 1} anggota (${openRank.tier_label || "Aktif"}) dengan ${pUsage.opens_count || 0}× buka aslispace.`,
     },
     usage: {
       slideIdx: 0,
-      slideLabel: "Slide 1 · Waktumu di App",
+      slideLabel: "Slide 1 · Mini Kuis & Waktu di Aslispace",
       text: `${pUsage.total_hours_label || "0"} jam aktif dalam ${pUsage.opens_count || 0}× buka aplikasi pada ${pUsage.active_days_count || 0} hari berbeda.`,
     },
-    tasks: {
+    persona: {
       slideIdx: 1,
-      slideLabel: "Slide 2 · Tugas & Fokus",
+      slideLabel: "Slide 2 · Persona Kerja & Momen Terbaik",
+      text: pPersona?.title
+        ? `Persona kerjamu: ${pPersona.title} — ${pPersona.tagline || "Pola kerja khas kuartal ini."}`
+        : "Lihat persona kerja unik serta rekor tugas tercepat dan teramai diskusimu.",
+    },
+    tasks: {
+      slideIdx: 2,
+      slideLabel: "Slide 3 · Tugas & Fokus",
       text: `${pTasks.completed || 0} tugas tuntas dari ${pTasks.total_touched || 0} ditangani · Ketepatan waktu ${pTasks.on_time_rate || 0}% · Fokus: ${cleanGroupName(topBrand?.name || topCat?.name, workspaceName)}.`,
     },
     focus: {
-      slideIdx: 1,
-      slideLabel: "Slide 2 · Tugas & Fokus",
+      slideIdx: 2,
+      slideLabel: "Slide 3 · Tugas & Fokus",
       text: `Fokus utama di ${cleanGroupName(topBrand?.name || topCat?.name, workspaceName)} dengan ${pTasks.checkpoints_done || 0} checkpoint diselesaikan.`,
     },
     hardest: {
-      slideIdx: 2,
-      slideLabel: "Slide 3 · 5 Tugas Menantang",
+      slideIdx: 3,
+      slideLabel: "Slide 4 · 5 Tugas Menantang",
       text: hardest1
         ? `Tugas paling menantang #1: "${hardest1.title}" (${hardest1.duration_label}, ${hardest1.comments_count} komentar, ${hardest1.checkpoints_count} checkpoint).`
         : "Semua tugas di kuartal ini berhasil dilewati tanpa hambatan panjang.",
     },
     rhythm: {
-      slideIdx: 3,
-      slideLabel: "Slide 4 · Prime Time & Streak",
+      slideIdx: 4,
+      slideLabel: "Slide 5 · Prime Time & Streak",
       text: `Prime Time ${pRhythm.prime_hour_label || "Belum tercatat"} · Hari paling produktif: ${pRhythm.peak_weekday_label || "—"} · Rekor streak ${pRhythm.longest_streak_days || 0} hari.`,
     },
     contact: {
-      slideIdx: 4,
-      slideLabel: "Slide 5 · Kontak & Komunikasi",
+      slideIdx: 5,
+      slideLabel: "Slide 6 · Kolaborasi & Kudos",
       text: topContact
-        ? `Paling sering terhubung dengan ${topContact.user?.name} (${topContact.dm_messages} DM · ${topContact.shared_tasks} tugas bareng). Total ${totalComm} interaksi.`
-        : `Total ${pComm.messages_sent || 0} pesan, ${pComm.meetings_attended || 0} rapat, dan ${pComm.comments_written || 0} komentar tugas.`,
+        ? `Paling sering terhubung dengan ${topContact.user?.name} (${topContact.dm_messages} DM · ${topContact.shared_tasks} tugas bareng) · ${pKudos.total_received || 0} kudos diterima.`
+        : `Total ${pComm.messages_sent || 0} pesan, ${pComm.meetings_attended || 0} rapat, ${pComm.comments_written || 0} komentar, dan ${pKudos.total_received || 0} kudos diterima.`,
     },
     award: {
-      slideIdx: 5,
-      slideLabel: "Slide 6 · Gelarmu & Tim",
+      slideIdx: 6,
+      slideLabel: "Slide 7 · Highlight Bisnis & Gelar Tim",
       text: `Gelar khususmu: ${myAward?.title || "Pilar Tim"} (${awardMetric}).`,
+    },
+    resolution: {
+      slideIdx: 8,
+      slideLabel: "Slide 9 · Target & Resolusi",
+      text: resolutionSummary
+        ? `Target ${qMeta.next_quarter_label || "kuartal berikutnya"}: ${resolutionSummary}`
+        : `Atur target & resolusi pribadimu untuk ${qMeta.next_quarter_label || "kuartal berikutnya"} di Slide 9.`,
     },
   };
 
@@ -340,7 +368,7 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
         <text x="1546" y="54" textAnchor="end" fill="#FFFFFF" fontSize="18" fontWeight="600">
           {qMeta.label || ""}
           <tspan fill="rgba(255,255,255,0.45)">  ·  </tspan>
-          <tspan fill="#FF5C72" fontWeight="700">{qMeta.range_label || ""}</tspan>
+          <tspan fill="#FF5C72" fontWeight="700">{headerRangeLabel}</tspan>
         </text>
 
         {/* 3. Decorative Hollow Wireframe Half-Circle (behind bottom-right of award circle) */}
@@ -447,14 +475,31 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
           </text>
           <text
             x="764"
-            y="328"
+            y="326"
             textAnchor="middle"
-            fill="rgba(255,255,255,0.72)"
-            fontSize="18"
+            fill="rgba(255,255,255,0.74)"
+            fontSize="17"
             fontWeight="500"
           >
             {truncateText(roleSubtitle, 32)}
           </text>
+          {pPersona?.title && (
+            <text
+              x="764"
+              y="356"
+              textAnchor="middle"
+              fill="#FDA4AF"
+              fontSize="13.5"
+              fontWeight="700"
+              letterSpacing="1.1"
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleZone("persona");
+              }}
+            >
+              {truncateText(String(pPersona.title).toUpperCase(), 24)}
+            </text>
+          )}
         </g>
 
         {/* 7. Top-Right Coral Pie-Wedge — On-Time % */}
@@ -548,7 +593,7 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
             strokeWidth={activeZone === "award" ? "2.5" : "1.5"}
           />
           <text x="868" y="452" textAnchor="middle" fill="#FF475C" fontSize="44" fontWeight="800">
-            06
+            07
           </text>
           {awardTitleLines.map((line, i) => (
             <text
@@ -665,28 +710,62 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
           );
         })}
 
-        {/* 13. Bottom Crimson Horizon Dome + Closing Message */}
-        <path
-          d="M 0 882 Q 800 660 1600 882 L 1600 900 L 0 900 Z"
-          fill={`url(#${idPrefix}_domeFill)`}
-        />
-        <path
-          d="M 0 882 Q 800 660 1600 882"
-          fill="none"
-          stroke={`url(#${idPrefix}_domeRim)`}
-          strokeWidth="2.4"
-        />
-        <text
-          x="800"
-          y="842"
-          textAnchor="middle"
-          fill="#FFFFFF"
-          fontSize="21"
-          fontWeight="600"
+        {/* 13. Bottom Crimson Horizon Dome + Closing Message & Saved Resolution */}
+        <g
+          role="button"
+          tabIndex={0}
+          onClick={() => toggleZone("resolution")}
+          onKeyDown={(e) => e.key === "Enter" && toggleZone("resolution")}
+          className="cursor-pointer"
         >
-          Terima kasih sudah berjuang di {qMeta.label || "kuartal ini"} — teruslah melaju bersama{" "}
-          {workspaceName}!
-        </text>
+          <path
+            d="M 0 882 Q 800 660 1600 882 L 1600 900 L 0 900 Z"
+            fill={`url(#${idPrefix}_domeFill)`}
+          />
+          <path
+            d="M 0 882 Q 800 660 1600 882"
+            fill="none"
+            stroke={`url(#${idPrefix}_domeRim)`}
+            strokeWidth="2.4"
+          />
+          {resolutionSummary ? (
+            <>
+              <text
+                x="800"
+                y="822"
+                textAnchor="middle"
+                fill="#FECDD3"
+                fontSize="16"
+                fontWeight="700"
+              >
+                Target {qMeta.next_quarter_label || "Kuartal Depan"}: {truncateText(resolutionSummary, 66)}
+              </text>
+              <text
+                x="800"
+                y="854"
+                textAnchor="middle"
+                fill="#FFFFFF"
+                fontSize="20"
+                fontWeight="600"
+              >
+                Terima kasih sudah berjuang di {qMeta.label || "kuartal ini"} — teruslah melaju bersama{" "}
+                {workspaceName}!
+              </text>
+            </>
+          ) : (
+            <text
+              x="800"
+              y="842"
+              textAnchor="middle"
+              fill="#FFFFFF"
+              fontSize="21"
+              fontWeight="600"
+            >
+              Terima kasih sudah berjuang di {qMeta.label || "kuartal ini"} — teruslah melaju bersama{" "}
+              {workspaceName}!
+            </text>
+          )}
+        </g>
       </svg>
     );
   };

@@ -77,7 +77,19 @@ function getLatestCompletedQuarterKeyWib() {
   const shifted = new Date(Date.now() + 7 * 60 * 60 * 1000);
   const year = shifted.getUTCFullYear();
   const q = Math.floor(shifted.getUTCMonth() / 3) + 1;
-  return q <= 1 ? `${year - 1}-Q4` : `${year}-Q${q - 1}`;
+  const prevYear = q <= 1 ? year - 1 : year;
+  const prevQ = q <= 1 ? 4 : q - 1;
+  // Data starts from Q4 2026; never auto-prompt for quarters earlier than 2026-Q4
+  if (prevYear * 4 + prevQ < 2026 * 4 + 4) return null;
+  return `${prevYear}-Q${prevQ}`;
+}
+
+function getTodayYmdWib() {
+  const shifted = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(shifted.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
 }
 
 const VALID_DASH_COLUMNS = ["meetings", "tasks", "messages"];
@@ -526,28 +538,48 @@ export default function Dashboard() {
       );
       if (Array.isArray(parsed)) localSeen = parsed.map(String);
     } catch {}
-    const alreadySeenLatest = serverSeen.includes(latestKey) || localSeen.includes(latestKey);
+    const alreadySeenLatest = Boolean(
+      latestKey && (serverSeen.includes(latestKey) || localSeen.includes(latestKey))
+    );
 
-    // Prefetch quickly (250ms) so clicking Quarterly Wrapped has zero delay
+    // Prefetch quickly (250ms) so clicking Q-Recap has zero delay
     const prefetchTimer = setTimeout(async () => {
       const data = await prefetchWrapped(uid, "");
       if (cancelled || !data) return;
       setWrappedPrefetchedData(data);
 
-      // Once-per-quarter auto-popup check (auto-shows once at start of new quarter, never repeats once seen)
-      if (!isSalesMode && !alreadySeenLatest && wrappedAutoCheckedUserRef.current !== uid) {
+      // Start-of-quarter auto-popup: triggers max 1x/day (WIB) in both General & Sales modes
+      // until the user finishes exploring through the final Summary Card slide (Slide 10).
+      const targetSeenKey = data?.quarter_meta?.latest_completed_key || latestKey;
+      const isCompletedAlready = Boolean(
+        !targetSeenKey ||
+          alreadySeenLatest ||
+          serverSeen.includes(targetSeenKey) ||
+          localSeen.includes(targetSeenKey)
+      );
+
+      if (
+        !isCompletedAlready &&
+        data?.should_auto_open &&
+        wrappedAutoCheckedUserRef.current !== uid
+      ) {
         wrappedAutoCheckedUserRef.current = uid;
-        const targetSeenKey = data?.quarter_meta?.latest_completed_key || latestKey;
-        if (data?.should_auto_open) {
+        const todayYmd = getTodayYmdWib();
+        const dailyPromptKey = roomStorageKey(`circle_wrapped_daily_prompt_v1_${uid}_${targetSeenKey}`);
+        let lastPromptedDay = "";
+        try {
+          lastPromptedDay = String(localStorage.getItem(dailyPromptKey) || "");
+        } catch {}
+
+        if (lastPromptedDay !== todayYmd) {
           setTimeout(() => {
             if (!cancelled) {
-              markWrappedSeenLocal(targetSeenKey);
-              api.post("/wrapped/mark-seen", { quarter: targetSeenKey }).catch(() => {});
+              try {
+                localStorage.setItem(dailyPromptKey, todayYmd);
+              } catch {}
               setWrappedOpen(true);
             }
           }, 900);
-        } else if (targetSeenKey) {
-          markWrappedSeenLocal(targetSeenKey);
         }
       }
     }, 250);
@@ -556,7 +588,7 @@ export default function Dashboard() {
       cancelled = true;
       clearTimeout(prefetchTimer);
     };
-  }, [me?.user_id, me?.seen_wrapped_quarters, isSalesMode, markWrappedSeenLocal]);
+  }, [me?.user_id, me?.seen_wrapped_quarters, markWrappedSeenLocal]);
 
   const loadData = useCallback(async (force = false) => {
     try {
@@ -1201,7 +1233,7 @@ export default function Dashboard() {
                     setMountedModes((prev) => (prev.sales ? prev : { ...prev, sales: true }));
                     setDashboardMode("sales");
                   }}
-                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
                     isSalesMode
                       ? "bg-brand text-white shadow-2xs"
                       : "text-sub hover:text-ink"
@@ -1221,7 +1253,7 @@ export default function Dashboard() {
                     setMountedModes((prev) => (prev.general ? prev : { ...prev, general: true }));
                     setDashboardMode("general");
                   }}
-                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                  className={`inline-flex h-8 flex-1 sm:flex-initial justify-center items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] active:scale-[0.98] cursor-pointer ${
                     !isSalesMode
                       ? "bg-brand text-white shadow-2xs"
                       : "text-sub hover:text-ink"
@@ -1273,6 +1305,26 @@ export default function Dashboard() {
                 >
                   <SlidersHorizontal size={15} className="text-rose-500 shrink-0" />
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
+                </GhostButton>
+
+                <GhostButton
+                  onClick={() => {
+                    const muted = (() => {
+                      try {
+                        return localStorage.getItem("qrapped_sfx_muted") === "1";
+                      } catch {
+                        return false;
+                      }
+                    })();
+                    playQrappedSound("open", { muted });
+                    setWrappedOpen(true);
+                  }}
+                  title="Q-Recap — Kilas Balik Kuartal Personal"
+                  data-testid="dashboard-quarterly-wrapped-btn"
+                  className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
+                >
+                  <Sparkles size={15} className="text-brand shrink-0" />
+                  <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
                 </GhostButton>
               </>
             ) : (
@@ -1331,7 +1383,7 @@ export default function Dashboard() {
         </div>
 
         {hasSalesAccess && mountedModes.sales && (
-          <div className={isSalesMode ? "block" : "hidden"} aria-hidden={!isSalesMode}>
+          <div className={isSalesMode ? "block animate-mode-switch" : "hidden"} aria-hidden={!isSalesMode}>
             <SalesDashboardOverview
               layout={salesWidgetLayout}
               createOpen={newDealOpen}
@@ -1344,7 +1396,7 @@ export default function Dashboard() {
         )}
 
         {mountedModes.general && (
-        <div className={!isSalesMode ? "space-y-4 sm:space-y-6" : "hidden"} aria-hidden={isSalesMode}>
+        <div className={!isSalesMode ? "space-y-4 sm:space-y-6 animate-mode-switch" : "hidden"} aria-hidden={isSalesMode}>
         {/* ============================================================ */}
         {/* TEAM WORKLOAD & MONTHLY PERFORMANCE SECTION (MOVED TO TOP)   */}
         {/* ============================================================ */}

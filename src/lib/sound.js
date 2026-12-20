@@ -1058,6 +1058,43 @@ export function playQrappedSound(effect = "whoosh_next", { muted = false } = {})
         break;
       }
 
+      case "quiz_correct": {
+        // Joyful arcade sparkle fanfare when guessing right
+        playAirWhoosh(ctx, now, { duration: 0.16, startFreq: 480, endFreq: 2600, q: 1.7, peak: 0.18 * vol });
+        [587.33, 739.99, 880.0, 1174.66].forEach((f, idx) => {
+          playTone(ctx, {
+            type: idx === 3 ? "sine" : "triangle",
+            freq: f,
+            start: now + 0.04 + idx * 0.052,
+            dur: idx === 3 ? 0.36 : 0.18,
+            peak: (idx === 3 ? 0.14 : 0.11) * vol,
+          });
+        });
+        break;
+      }
+
+      case "quiz_reveal": {
+        // Friendly playful reveal chime when answer opens
+        playAirWhoosh(ctx, now, { duration: 0.16, startFreq: 420, endFreq: 2100, q: 1.6, peak: 0.16 * vol });
+        playTone(ctx, { type: "sine", freq: 523.25, start: now + 0.04, dur: 0.16, peak: 0.1 * vol });
+        playTone(ctx, { type: "triangle", freq: 783.99, start: now + 0.11, dur: 0.24, peak: 0.11 * vol });
+        break;
+      }
+
+      case "resolution_save": {
+        // Warm inspiring chord when saving next-quarter resolution
+        [523.25, 659.25, 987.77, 1318.51].forEach((f, idx) => {
+          playTone(ctx, {
+            type: idx >= 2 ? "sine" : "triangle",
+            freq: f,
+            start: now + idx * 0.045,
+            dur: 0.38,
+            peak: (idx >= 2 ? 0.095 : 0.11) * vol,
+          });
+        });
+        break;
+      }
+
       case "close": {
         // Gentle downward exit whoosh
         playAirWhoosh(ctx, now, { duration: 0.18, startFreq: 1800, endFreq: 280, q: 1.5, peak: 0.16 * vol });
