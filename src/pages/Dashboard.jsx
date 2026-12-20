@@ -1317,12 +1317,12 @@ export default function Dashboard() {
                     playQrappedSound("open", { muted });
                     setWrappedOpen(true);
                   }}
-                  title="Qrapped — Quarterly Wrapped"
+                  title="Q-Recap — Kilas Balik Kuartal Personal"
                   data-testid="dashboard-quarterly-wrapped-btn"
                   className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
                 >
                   <Sparkles size={15} className="text-brand shrink-0" />
-                  <span className="truncate">{tr("dash_qrapped", "Qrapped")}</span>
+                  <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
                 </GhostButton>
               </>
             )}

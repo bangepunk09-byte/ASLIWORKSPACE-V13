@@ -421,7 +421,7 @@ export default function QuarterlyWrappedModal({
           }
           setError("");
         } else if (!silent) {
-          setError(err?.response?.data?.detail || "Gagal memuat data Qrapped.");
+          setError(err?.response?.data?.detail || "Gagal memuat data Q-Recap.");
         }
       } finally {
         if (!silent) setLoading(false);
@@ -578,7 +578,7 @@ export default function QuarterlyWrappedModal({
     try {
       await downloadQuarterlyWrappedPNG(data);
       playSfx("download_png");
-      toast.success("Kartu ringkasan Qrapped personal berhasil diunduh (PNG).");
+      toast.success("Kartu ringkasan Q-Recap personal berhasil diunduh (PNG).");
     } catch (err) {
       toast.error(err?.message || "Gagal mengunduh gambar PNG.");
     } finally {
@@ -663,7 +663,7 @@ export default function QuarterlyWrappedModal({
       style={JAKARTA_FONT_STYLE}
       role="dialog"
       aria-modal="true"
-      aria-label="Qrapped Personal"
+      aria-label="Q-Recap Personal"
       data-testid="quarterly-wrapped-modal"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) handleClose();
@@ -689,7 +689,7 @@ export default function QuarterlyWrappedModal({
       >
         {/* Top Story Progress + Archive Quarter Picker Header */}
         <div className="shrink-0 border-b border-border bg-surface px-4 sm:px-6 pt-4 pb-3 space-y-2.5">
-          <div className="grid grid-cols-8 gap-1.5" role="tablist" aria-label="Tahap slide Qrapped">
+          <div className="grid grid-cols-8 gap-1.5" role="tablist" aria-label="Tahap slide Q-Recap">
             {SLIDE_LABELS.map((label, idx) => {
               const filled = idx <= slide;
               return (
@@ -717,7 +717,7 @@ export default function QuarterlyWrappedModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-xs text-sub min-w-0">
               <span className="font-bold text-ink truncate">
-                {pUser.name ? `${pUser.name}` : "Qrapped"}
+                {pUser.name ? `${pUser.name}` : "Q-Recap"}
               </span>
               <span aria-hidden="true">·</span>
               <span className="truncate">{SLIDE_LABELS[slide]}</span>
@@ -742,7 +742,7 @@ export default function QuarterlyWrappedModal({
               <button
                 type="button"
                 onClick={toggleSfxMute}
-                aria-label={sfxMuted ? "Aktifkan efek suara Qrapped" : "Bisukan efek suara Qrapped"}
+                aria-label={sfxMuted ? "Aktifkan efek suara Q-Recap" : "Bisukan efek suara Q-Recap"}
                 title={sfxMuted ? "Aktifkan suara" : "Bisukan suara"}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface2 text-sub hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer"
               >
@@ -752,7 +752,7 @@ export default function QuarterlyWrappedModal({
               <button
                 type="button"
                 onClick={handleClose}
-                aria-label="Tutup Qrapped"
+                aria-label="Tutup Q-Recap"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface2 text-sub hover:text-ink hover:bg-surface2/80 transition-colors cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -806,7 +806,7 @@ export default function QuarterlyWrappedModal({
                       />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-rose-200">
-                          Qrapped Personal · {qMeta.label} · {qMeta.range_label}
+                          Q-Recap Personal · {qMeta.label} · {qMeta.range_label}
                         </p>
                         <h2 className="mt-0.5 text-xl sm:text-2xl font-extrabold tracking-tight text-white [text-wrap:balance]">
                           Halo {firstName}, ini jejak kerjamu di {qMeta.label}

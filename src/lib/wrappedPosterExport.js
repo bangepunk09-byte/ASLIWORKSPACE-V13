@@ -200,7 +200,7 @@ export async function downloadQuarterlyWrappedPNG(data) {
 
   ctx.fillStyle = "rgba(255,255,255,0.88)";
   ctx.font = `500 18px ${FONT_STACK}`;
-  ctx.fillText("QRAPPED PERSONAL", 54 + wsW + dotW, 54);
+  ctx.fillText("Q-RECAP PERSONAL", 54 + wsW + dotW, 54);
 
   // Right quarter date
   ctx.textAlign = "right";
@@ -522,8 +522,8 @@ export async function downloadQuarterlyWrappedPNG(data) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-|-$/g, "");
-  const safeQuarter = String(qMeta.key || "qrapped").toLowerCase();
-  const filename = `qrapped-${safeUser}-${safeQuarter}-16x9.png`;
+  const safeQuarter = String(qMeta.key || "q-recap").toLowerCase();
+  const filename = `q-recap-${safeUser}-${safeQuarter}-16x9.png`;
 
   const url = canvas.toDataURL("image/png");
   const a = document.createElement("a");

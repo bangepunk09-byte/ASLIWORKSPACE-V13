@@ -263,7 +263,7 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
         className="block h-full w-full select-none"
         style={{ fontFamily: JAKARTA_FONT }}
         role="img"
-        aria-label={`Kartu Ringkasan Qrapped ${pUser.name || ""} ${qMeta.label || ""}`}
+        aria-label={`Kartu Ringkasan Q-Recap ${pUser.name || ""} ${qMeta.label || ""}`}
       >
         <defs>
           {/* Deep dark editorial canvas gradient */}
@@ -334,7 +334,7 @@ export function WrappedSummaryCard16x9({ data, onJumpSlide, sfxMuted = false }) 
           {workspaceName.toUpperCase()}
           <tspan fill="rgba(255,255,255,0.45)" fontWeight="600">  ·  </tspan>
           <tspan fill="rgba(255,255,255,0.88)" fontWeight="500" letterSpacing="0.8">
-            QRAPPED PERSONAL
+            Q-RECAP PERSONAL
           </tspan>
         </text>
         <text x="1546" y="54" textAnchor="end" fill="#FFFFFF" fontSize="18" fontWeight="600">

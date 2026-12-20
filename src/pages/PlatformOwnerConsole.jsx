@@ -1401,7 +1401,7 @@ export default function PlatformOwnerConsole() {
         } else if (slot === "wrapped_banner") {
           setWrappedBannerUrl(res.data.url);
           setWrappedBannerFileId(res.data.id || null);
-          toast.success("Pattern banner Qrapped berhasil diunggah. Klik Simpan untuk menerapkan.");
+          toast.success("Pattern banner Q-Recap berhasil diunggah. Klik Simpan untuk menerapkan.");
         } else {
           setLoginLogoUrl(res.data.url);
           setLoginLogoFileId(res.data.id || null);
@@ -1470,7 +1470,7 @@ export default function PlatformOwnerConsole() {
           });
         }
       }
-      toast.success("Branding platform & pattern Qrapped berhasil disimpan!");
+      toast.success("Branding platform & pattern Q-Recap berhasil disimpan!");
       await loadDashboard(ownerToken, { silent: true });
     } catch (err) {
       toast.error(errMsg(err, "Gagal menyimpan branding login & icon browser."));
@@ -2957,15 +2957,15 @@ export default function PlatformOwnerConsole() {
                               </label>
                             </div>
 
-                            {/* 5. Pattern Banner Qrapped (Mendukung GIF) */}
+                            {/* 5. Pattern Banner Q-Recap (Mendukung GIF) */}
                             <div className="rounded-2xl border border-border bg-surface2/40 p-4 space-y-3">
                               <div className="flex flex-wrap items-center justify-between gap-3">
                                 <div>
                                   <p className="text-xs font-extrabold text-ink">
-                                    5. Pattern Banner Qrapped (GIF / Gambar)
+                                    5. Pattern Banner Q-Recap (GIF / Gambar)
                                   </p>
                                   <p className="text-[11px] text-sub">
-                                    Atur latar belakang hero banner Qrapped (Quarterly Wrapped) seluruh workspace. Mendukung animasi GIF, PNG, JPG, atau WebP (maks 8 MB). Kosongkan untuk memakai pola orbital merah default.
+                                    Atur latar belakang hero banner Q-Recap (Quarterly Recap) seluruh workspace. Mendukung animasi GIF, PNG, JPG, atau WebP (maks 8 MB). Kosongkan untuk memakai pola orbital merah default.
                                   </p>
                                 </div>
                                 <div className="flex items-center gap-2">
@@ -3105,11 +3105,11 @@ export default function PlatformOwnerConsole() {
                               </div>
                             </div>
 
-                            {/* Live Preview: Qrapped Banner Pattern */}
+                            {/* Live Preview: Q-Recap Banner Pattern */}
                             <div className="space-y-2 pt-1">
                               <div className="flex items-center justify-between text-[11px]">
                                 <span className="font-extrabold uppercase tracking-wider text-sub">
-                                  Live Preview Banner Qrapped
+                                  Live Preview Banner Q-Recap
                                 </span>
                                 <span className="font-semibold text-brand">
                                   {wrappedBannerUrl ? "Custom / GIF" : "Default Pola Merah"}
@@ -3122,7 +3122,7 @@ export default function PlatformOwnerConsole() {
                                 />
                                 <div className="relative z-10 flex h-full flex-col justify-between">
                                   <p className="text-[10px] font-semibold text-rose-200">
-                                    Qrapped Personal · Q4 2026
+                                    Q-Recap Personal · Q4 2026
                                   </p>
                                   <div>
                                     <p className="text-sm font-extrabold leading-tight">

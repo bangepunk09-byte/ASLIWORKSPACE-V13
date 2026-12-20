@@ -2077,7 +2077,7 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
   app.get("/api/wrapped/quarterly", (req: Request, res: Response) => {
     const reqUser = getReqUser(req);
     if (!reqUser?.user_id) {
-      return res.status(401).json({ detail: "Autentikasi diperlukan untuk membuka Qrapped." });
+      return res.status(401).json({ detail: "Autentikasi diperlukan untuk membuka Q-Recap." });
     }
 
     const nowJkt = getJakartaParts(new Date());
