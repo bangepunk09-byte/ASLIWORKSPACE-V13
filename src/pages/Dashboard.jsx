@@ -92,6 +92,19 @@ function getTodayYmdWib() {
   return `${y}-${m}-${d}`;
 }
 
+/**
+ * Q-Recap menu & auto-popup are ONLY visible during the first 10 calendar days
+ * of a new quarter in WIB (Jan 1–10, Apr 1–10, Jul 1–10, Oct 1–10),
+ * starting once Q4 2026 has completed (Jan 1–10, 2027 onward).
+ */
+function isQRecapWindowOpenWib() {
+  const shifted = new Date(Date.now() + 7 * 60 * 60 * 1000);
+  const month = shifted.getUTCMonth() + 1; // 1..12
+  const day = shifted.getUTCDate(); // 1..31
+  const isFirst10DaysOfQuarter = (month - 1) % 3 === 0 && day >= 1 && day <= 10;
+  return isFirst10DaysOfQuarter && Boolean(getLatestCompletedQuarterKeyWib());
+}
+
 const VALID_DASH_COLUMNS = ["meetings", "tasks", "messages"];
 const VALID_DASH_DENSITIES = new Set(["spacious", "normal", "compact"]);
 const VALID_DASH_GRIDS = new Set(["3col", "2col", "focus"]);
@@ -510,10 +523,12 @@ export default function Dashboard() {
     [me?.user_id]
   );
 
-  // Warm background prefetch strictly scoped to `me.user_id` for 0ms instant popup open
+  const showQRecapMenu = isQRecapWindowOpenWib();
+
+  // Warm background prefetch strictly scoped to `me.user_id` only during the 10-day quarter-start window
   useEffect(() => {
     const uid = me?.user_id ? String(me.user_id) : "";
-    if (!uid) {
+    if (!uid || !showQRecapMenu) {
       setWrappedPrefetchedData(null);
       wrappedAutoCheckedUserRef.current = null;
       return;
@@ -588,7 +603,7 @@ export default function Dashboard() {
       cancelled = true;
       clearTimeout(prefetchTimer);
     };
-  }, [me?.user_id, me?.seen_wrapped_quarters, markWrappedSeenLocal]);
+  }, [me?.user_id, me?.seen_wrapped_quarters, markWrappedSeenLocal, showQRecapMenu]);
 
   const loadData = useCallback(async (force = false) => {
     try {
@@ -1267,8 +1282,8 @@ export default function Dashboard() {
             )}
           </div>
 
-          {/* Action Buttons in Top Right: 2-Col Mobile, 4-Col Tablet, Flex on Desktop */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap items-center gap-2 sm:gap-2.5 lg:gap-3 w-full lg:w-auto min-w-0">
+          {/* Action Buttons in Top Right: 2-Col Mobile, 3/4-Col Tablet, Flex on Desktop */}
+          <div className={`grid grid-cols-2 ${showQRecapMenu ? "sm:grid-cols-4" : "sm:grid-cols-3"} lg:flex lg:flex-wrap items-center gap-2 sm:gap-2.5 lg:gap-3 w-full lg:w-auto min-w-0`}>
             {isSalesMode ? (
               <>
                 <AccentButton
@@ -1307,25 +1322,27 @@ export default function Dashboard() {
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
                 </GhostButton>
 
-                <GhostButton
-                  onClick={() => {
-                    const muted = (() => {
-                      try {
-                        return localStorage.getItem("qrapped_sfx_muted") === "1";
-                      } catch {
-                        return false;
-                      }
-                    })();
-                    playQrappedSound("open", { muted });
-                    setWrappedOpen(true);
-                  }}
-                  title="Q-Recap — Kilas Balik Kuartal Personal"
-                  data-testid="dashboard-quarterly-wrapped-btn"
-                  className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
-                >
-                  <Sparkles size={15} className="text-brand shrink-0" />
-                  <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
-                </GhostButton>
+                {showQRecapMenu && (
+                  <GhostButton
+                    onClick={() => {
+                      const muted = (() => {
+                        try {
+                          return localStorage.getItem("qrapped_sfx_muted") === "1";
+                        } catch {
+                          return false;
+                        }
+                      })();
+                      playQrappedSound("open", { muted });
+                      setWrappedOpen(true);
+                    }}
+                    title="Q-Recap — Kilas Balik Kuartal Personal"
+                    data-testid="dashboard-quarterly-wrapped-btn"
+                    className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
+                  >
+                    <Sparkles size={15} className="text-brand shrink-0" />
+                    <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
+                  </GhostButton>
+                )}
               </>
             ) : (
               <>
@@ -1357,25 +1374,27 @@ export default function Dashboard() {
                   <span className="truncate">{tr("dash_customize_layout", "Atur Tata Letak")}</span>
                 </GhostButton>
 
-                <GhostButton
-                  onClick={() => {
-                    const muted = (() => {
-                      try {
-                        return localStorage.getItem("qrapped_sfx_muted") === "1";
-                      } catch {
-                        return false;
-                      }
-                    })();
-                    playQrappedSound("open", { muted });
-                    setWrappedOpen(true);
-                  }}
-                  title="Q-Recap — Kilas Balik Kuartal Personal"
-                  data-testid="dashboard-quarterly-wrapped-btn"
-                  className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
-                >
-                  <Sparkles size={15} className="text-brand shrink-0" />
-                  <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
-                </GhostButton>
+                {showQRecapMenu && (
+                  <GhostButton
+                    onClick={() => {
+                      const muted = (() => {
+                        try {
+                          return localStorage.getItem("qrapped_sfx_muted") === "1";
+                        } catch {
+                          return false;
+                        }
+                      })();
+                      playQrappedSound("open", { muted });
+                      setWrappedOpen(true);
+                    }}
+                    title="Q-Recap — Kilas Balik Kuartal Personal"
+                    data-testid="dashboard-quarterly-wrapped-btn"
+                    className="h-10 w-full min-w-0 lg:w-auto justify-center border-brand/30 font-semibold text-xs sm:text-sm px-2.5 sm:px-4 shadow-xs hover:border-brand/60 whitespace-nowrap"
+                  >
+                    <Sparkles size={15} className="text-brand shrink-0" />
+                    <span className="truncate">{tr("dash_q_recap", "Q-Recap")}</span>
+                  </GhostButton>
+                )}
               </>
             )}
             <ExpandWidthButton wideLayout={wideLayout} onToggle={toggleWideLayout} />

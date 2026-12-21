@@ -1058,10 +1058,18 @@ export default function QuarterlyWrappedModal({
                               <p className="text-xs text-white/80 leading-relaxed line-clamp-2 tabular-nums">
                                 {pUsage.avg_session_minutes > 0
                                   ? `Rata-rata ${pUsage.avg_session_minutes} menit per sesi · ${
-                                      pUsage.source === "tracked" ? "tercatat real-time" : "estimasi aktivitas historis"
+                                      pUsage.source === "tracked"
+                                        ? "tercatat real-time"
+                                        : pUsage.source === "blended"
+                                          ? "real-time + histori aktivitas"
+                                          : "estimasi aktivitas historis"
                                     }`
                                   : `Tercatat otomatis saat kamu aktif · ${
-                                      pUsage.source === "tracked" ? "real-time" : "estimasi aktivitas historis"
+                                      pUsage.source === "tracked"
+                                        ? "real-time"
+                                        : pUsage.source === "blended"
+                                          ? "real-time + histori"
+                                          : "estimasi aktivitas historis"
                                     }`}
                               </p>
                             </div>

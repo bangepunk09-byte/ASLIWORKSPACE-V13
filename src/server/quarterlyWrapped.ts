@@ -247,6 +247,122 @@ function estimateUsageFromTimestamps(timestamps: number[]): {
   return { opens, activeSeconds, hourlySeconds, weekdaySeconds, activeDays };
 }
 
+type UsageSourceKind = "tracked" | "blended" | "estimated";
+
+/**
+ * Combines real-time tracked pings with historical event-based estimates across
+ * distinct WIB calendar days so turning on real-time tracking mid-quarter NEVER
+ * wipes out a user's earlier historical activity in the same quarter, and never
+ * double-counts days already covered by real-time pings.
+ */
+function mergeTrackedAndHistoricalUsage(
+  trackedRaw: any,
+  timestamps: number[]
+): {
+  opens: number;
+  activeSeconds: number;
+  hourlyWeights: number[];
+  weekdayWeights: number[];
+  activeDays: Set<string>;
+  source: UsageSourceKind;
+} {
+  const hourlyWeights = new Array(24).fill(0);
+  const weekdayWeights = new Array(7).fill(0);
+  const activeDays = new Set<string>();
+
+  const hasTracked = Boolean(
+    trackedRaw && (Number(trackedRaw.opens || 0) > 0 || Number(trackedRaw.active_seconds || 0) > 0)
+  );
+
+  if (!hasTracked) {
+    const est = estimateUsageFromTimestamps(timestamps);
+    for (const d of est.activeDays) activeDays.add(d);
+    for (let h = 0; h < 24; h++) hourlyWeights[h] += Math.round(est.hourlySeconds[h] / 60);
+    for (let w = 0; w < 7; w++) weekdayWeights[w] += Math.round(est.weekdaySeconds[w] / 60);
+    return {
+      opens: est.opens,
+      activeSeconds: est.activeSeconds,
+      hourlyWeights,
+      weekdayWeights,
+      activeDays,
+      source: "estimated",
+    };
+  }
+
+  const trackedOpens = Math.max(1, Number(trackedRaw.opens || 0));
+  const trackedSeconds = Math.max(0, Number(trackedRaw.active_seconds || 0));
+  const trackedDaysSet = new Set<string>();
+
+  if (Array.isArray(trackedRaw.active_days)) {
+    for (const d of trackedRaw.active_days) {
+      if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+        trackedDaysSet.add(d);
+        activeDays.add(d);
+      }
+    }
+  }
+  if (trackedDaysSet.size === 0 && trackedRaw.last_ping_at) {
+    const lastMs = parseTimestampMs(trackedRaw.last_ping_at);
+    if (lastMs !== null) {
+      const ymd = getJakartaYmd(lastMs);
+      trackedDaysSet.add(ymd);
+      activeDays.add(ymd);
+    }
+  }
+
+  // Partition historical events into days NOT covered by tracker vs days covered by tracker
+  const untrackedTimestamps: number[] = [];
+  const trackedDayTimestamps: number[] = [];
+  for (const ts of timestamps) {
+    const ymd = getJakartaYmd(ts);
+    activeDays.add(ymd);
+    if (trackedDaysSet.has(ymd)) {
+      trackedDayTimestamps.push(ts);
+    } else {
+      untrackedTimestamps.push(ts);
+    }
+  }
+
+  const estUntracked = estimateUsageFromTimestamps(untrackedTimestamps);
+  const estOnTrackedDays = estimateUsageFromTimestamps(trackedDayTimestamps);
+
+  // On tracked days, take max(real-time tracked, event estimate) so partial first-day pings don't undercount
+  const opensOnTrackedDays = Math.max(trackedOpens, estOnTrackedDays.opens);
+  const secsOnTrackedDays = Math.max(trackedSeconds, estOnTrackedDays.activeSeconds);
+
+  const totalOpens = estUntracked.opens + opensOnTrackedDays;
+  const totalSeconds = estUntracked.activeSeconds + secsOnTrackedDays;
+
+  if (Array.isArray(trackedRaw.hourly_buckets) && trackedRaw.hourly_buckets.length === 24) {
+    for (let h = 0; h < 24; h++) {
+      hourlyWeights[h] += Math.round((Number(trackedRaw.hourly_buckets[h]) || 0) / 60);
+    }
+  }
+  if (Array.isArray(trackedRaw.weekday_buckets) && trackedRaw.weekday_buckets.length === 7) {
+    for (let w = 0; w < 7; w++) {
+      weekdayWeights[w] += Math.round((Number(trackedRaw.weekday_buckets[w]) || 0) / 60);
+    }
+  }
+  for (let h = 0; h < 24; h++) {
+    hourlyWeights[h] += Math.round(estUntracked.hourlySeconds[h] / 60);
+  }
+  for (let w = 0; w < 7; w++) {
+    weekdayWeights[w] += Math.round(estUntracked.weekdaySeconds[w] / 60);
+  }
+
+  const source: UsageSourceKind =
+    estUntracked.opens > 0 || estOnTrackedDays.activeSeconds > trackedSeconds ? "blended" : "tracked";
+
+  return {
+    opens: totalOpens,
+    activeSeconds: totalSeconds,
+    hourlyWeights,
+    weekdayWeights,
+    activeDays,
+    source,
+  };
+}
+
 function normalizeDivisionName(raw: any, fallbackName = "Aslispace"): string {
   const s = String(raw || "").trim();
   if (!s || s.toLowerCase() === "umum") return fallbackName;
@@ -378,7 +494,7 @@ interface MemberQuarterStats {
   salesFollowups: number;
   appOpens: number;
   activeSeconds: number;
-  usageSource: "tracked" | "estimated";
+  usageSource: UsageSourceKind;
   activityTimestamps: number[];
   totalPoints: number;
   scoreBreakdown: Array<{ label: string; value: string; points: number }>;
@@ -700,21 +816,13 @@ function collectQuarterMetricsForDivision(
   for (const st of statsMap.values()) {
     const uid = String(st.user.user_id);
     const tracked = usageQuarterBucket && typeof usageQuarterBucket === "object" ? usageQuarterBucket[uid] : null;
-    if (tracked && (Number(tracked.opens || 0) > 0 || Number(tracked.active_seconds || 0) > 0)) {
-      st.appOpens = Math.max(1, Number(tracked.opens || 0));
-      st.activeSeconds = Math.max(0, Number(tracked.active_seconds || 0));
-      st.usageSource = "tracked";
-      if (Array.isArray(tracked.active_days)) {
-        for (const ymd of tracked.active_days) {
-          const parsed = parseTimestampMs(ymd);
-          if (parsed !== null) st.activeWeeks.add(getIsoWeekKeyJakarta(parsed));
-        }
-      }
-    } else if (st.activityTimestamps.length > 0) {
-      const est = estimateUsageFromTimestamps(st.activityTimestamps);
-      st.appOpens = est.opens;
-      st.activeSeconds = est.activeSeconds;
-      st.usageSource = "estimated";
+    const mergedUsage = mergeTrackedAndHistoricalUsage(tracked, st.activityTimestamps);
+    st.appOpens = mergedUsage.opens;
+    st.activeSeconds = mergedUsage.activeSeconds;
+    st.usageSource = mergedUsage.source;
+    for (const ymd of mergedUsage.activeDays) {
+      const parsed = parseTimestampMs(ymd);
+      if (parsed !== null) st.activeWeeks.add(getIsoWeekKeyJakarta(parsed));
     }
 
     st.onTimeRate =
@@ -1920,6 +2028,7 @@ function buildPersonalWrapped(
     }
     if (!dealMembers.has(myId)) continue;
     dealsTouched += 1;
+    recordPersonalEvent(dMs);
     const val = Math.max(
       0,
       Number(d.deal_value ?? d.estimated_value ?? d.value ?? d.amount ?? 0) || 0
@@ -1948,42 +2057,13 @@ function buildPersonalWrapped(
       ? db.wrapped_usage_stats[targetKey][myId]
       : null;
 
-  let opensCount = 0;
-  let activeSeconds = 0;
-  let usageSource: "tracked" | "estimated" = "estimated";
-  const hourlyWeights = new Array(24).fill(0);
-  const weekdayWeights = new Array(7).fill(0);
-
-  if (trackedRaw && (Number(trackedRaw.opens || 0) > 0 || Number(trackedRaw.active_seconds || 0) > 0)) {
-    opensCount = Math.max(1, Number(trackedRaw.opens || 0));
-    activeSeconds = Math.max(0, Number(trackedRaw.active_seconds || 0));
-    usageSource = "tracked";
-    if (Array.isArray(trackedRaw.active_days)) {
-      for (const d of trackedRaw.active_days) {
-        if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
-          personalActiveDays.add(d);
-        }
-      }
-    }
-    if (Array.isArray(trackedRaw.hourly_buckets) && trackedRaw.hourly_buckets.length === 24) {
-      for (let h = 0; h < 24; h++) {
-        hourlyWeights[h] += Math.round((Number(trackedRaw.hourly_buckets[h]) || 0) / 60);
-      }
-    }
-    if (Array.isArray(trackedRaw.weekday_buckets) && trackedRaw.weekday_buckets.length === 7) {
-      for (let w = 0; w < 7; w++) {
-        weekdayWeights[w] += Math.round((Number(trackedRaw.weekday_buckets[w]) || 0) / 60);
-      }
-    }
-  } else if (personalTimestamps.length > 0) {
-    const est = estimateUsageFromTimestamps(personalTimestamps);
-    opensCount = est.opens;
-    activeSeconds = est.activeSeconds;
-    usageSource = "estimated";
-    for (const d of est.activeDays) personalActiveDays.add(d);
-    for (let h = 0; h < 24; h++) hourlyWeights[h] += Math.round(est.hourlySeconds[h] / 60);
-    for (let w = 0; w < 7; w++) weekdayWeights[w] += Math.round(est.weekdaySeconds[w] / 60);
-  }
+  const mergedPersonalUsage = mergeTrackedAndHistoricalUsage(trackedRaw, personalTimestamps);
+  const opensCount = mergedPersonalUsage.opens;
+  const activeSeconds = mergedPersonalUsage.activeSeconds;
+  const usageSource = mergedPersonalUsage.source;
+  const hourlyWeights = mergedPersonalUsage.hourlyWeights;
+  const weekdayWeights = mergedPersonalUsage.weekdayWeights;
+  for (const d of mergedPersonalUsage.activeDays) personalActiveDays.add(d);
 
   // Blend personal event counts into rhythm buckets if timer buckets are sparse
   const totalHourlyTracked = hourlyWeights.reduce((a, b) => a + b, 0);
@@ -2663,7 +2743,7 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
       opens: number;
       activeSeconds: number;
       activeDays: number;
-      source: "tracked" | "estimated";
+      source: UsageSourceKind;
     }> = [];
     const usageQuarterBucketAll =
       db.wrapped_usage_stats &&
@@ -2879,6 +2959,9 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
     const myDivStanding = allDivisionsStandings.find((d) => d.is_my_division);
     const wrappedBannerUrl = typeof getWrappedBannerUrl === "function" ? String(getWrappedBannerUrl() || "") : "";
 
+    const isFirst10DaysOfQuarter = (nowJkt.month - 1) % 3 === 0 && nowJkt.day >= 1 && nowJkt.day <= 10;
+    const isLaunchWindow = isFirst10DaysOfQuarter && hasCompletedSinceStart;
+
     return res.json({
       quarter_meta: {
         key: targetKey,
@@ -2897,10 +2980,12 @@ export function registerQuarterlyWrappedRoutes(app: Express, deps: QuarterlyWrap
         previous_label: prevRange.label,
         next_quarter_key: nextQ.key,
         next_quarter_label: nextQ.label,
+        is_launch_window: isLaunchWindow,
+        launch_window_days_left: isLaunchWindow ? Math.max(0, 10 - nowJkt.day + 1) : 0,
       },
       available_quarters: availableQuarters,
       seen_wrapped_quarters: seenQuarters,
-      should_auto_open: hasCompletedSinceStart && !seenQuarters.includes(latestCompleted.key),
+      should_auto_open: isLaunchWindow && !seenQuarters.includes(latestCompleted.key),
       has_activity: hasActivityInQuarter,
       workspace_name: String(db.workspace?.brand_name || db.workspace?.name || "aslispace"),
       wrapped_banner_url: wrappedBannerUrl,

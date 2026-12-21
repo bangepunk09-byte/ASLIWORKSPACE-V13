@@ -445,24 +445,42 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
     }
   }
 
-  // Merge local usage tracker
+  // Merge local real-time usage tracker with historical untracked activity days (zero double-counting)
   const localUsage = readLocalUsageStats(myId, targetKey);
-  let opensCount = Number(localUsage?.opens || 0);
-  let activeSeconds = Number(localUsage?.active_seconds || 0);
-  let usageSource = opensCount > 0 || activeSeconds > 0 ? "tracked" : "estimated";
+  const trackedOpens = Number(localUsage?.opens || 0);
+  const trackedSeconds = Number(localUsage?.active_seconds || 0);
+  const trackedDaysSet = new Set(
+    Array.isArray(localUsage?.active_days) ? localUsage.active_days.map(String) : []
+  );
+  trackedDaysSet.forEach((d) => activeDays.add(d));
 
-  if (localUsage?.active_days) {
-    localUsage.active_days.forEach((d) => activeDays.add(d));
-  }
   if (Array.isArray(localUsage?.hourly_buckets) && localUsage.hourly_buckets.length === 24) {
     for (let h = 0; h < 24; h++) hourly[h] += Math.round((Number(localUsage.hourly_buckets[h]) || 0) / 60);
   }
   if (Array.isArray(localUsage?.weekday_buckets) && localUsage.weekday_buckets.length === 7) {
     for (let w = 0; w < 7; w++) weekday[w] += Math.round((Number(localUsage.weekday_buckets[w]) || 0) / 60);
   }
-  if (usageSource === "estimated" && timestamps.length > 0) {
-    opensCount = Math.max(1, Math.min(timestamps.length, activeDays.size * 2));
+
+  let untrackedDaysCount = 0;
+  for (const d of activeDays) {
+    if (!trackedDaysSet.has(d)) untrackedDaysCount += 1;
+  }
+  const hasTracked = trackedOpens > 0 || trackedSeconds > 0;
+  const estUntrackedOpens = untrackedDaysCount > 0 ? untrackedDaysCount * 2 : 0;
+  const estUntrackedSeconds = estUntrackedOpens * 900;
+
+  let opensCount = 0;
+  let activeSeconds = 0;
+  let usageSource = "estimated";
+
+  if (hasTracked) {
+    opensCount = Math.max(1, trackedOpens) + estUntrackedOpens;
+    activeSeconds = trackedSeconds + estUntrackedSeconds;
+    usageSource = estUntrackedOpens > 0 ? "blended" : "tracked";
+  } else if (timestamps.length > 0 || activeDays.size > 0) {
+    opensCount = Math.max(1, Math.min(Math.max(timestamps.length, activeDays.size * 2), activeDays.size * 2));
     activeSeconds = opensCount * 900;
+    usageSource = "estimated";
   }
 
   let primeHour = 10;
@@ -590,13 +608,18 @@ export function buildLocalQuarterlyWrapped(ctx = {}, requestedQuarter = "") {
       }
       const uLocal = readLocalUsageStats(uid, targetKey);
       const daysSet = peerDaysMap.get(uid) || new Set();
-      if (Array.isArray(uLocal?.active_days)) {
-        uLocal.active_days.forEach((d) => daysSet.add(d));
-      }
-      const uOpens =
-        Number(uLocal?.opens || 0) > 0 ? Number(uLocal.opens) : daysSet.size > 0 ? daysSet.size * 2 : 0;
-      const uSecs =
-        Number(uLocal?.active_seconds || 0) > 0 ? Number(uLocal.active_seconds) : uOpens * 900;
+      const uTrackedDays = new Set(Array.isArray(uLocal?.active_days) ? uLocal.active_days.map(String) : []);
+      uTrackedDays.forEach((d) => daysSet.add(d));
+      let uUntrackedDays = 0;
+      daysSet.forEach((d) => {
+        if (!uTrackedDays.has(d)) uUntrackedDays += 1;
+      });
+      const uEstOpens = uUntrackedDays * 2;
+      const uEstSecs = uEstOpens * 900;
+      const uTrackedOpens = Number(uLocal?.opens || 0);
+      const uTrackedSecs = Number(uLocal?.active_seconds || 0);
+      const uOpens = uTrackedOpens > 0 ? uTrackedOpens + uEstOpens : uEstOpens;
+      const uSecs = uTrackedSecs > 0 ? uTrackedSecs + uEstSecs : uEstSecs;
       return {
         user: u,
         opens: uOpens,

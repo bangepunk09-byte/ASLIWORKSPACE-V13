@@ -2,10 +2,10 @@ import { useEffect, useRef } from "react";
 import { api, getAuthToken } from "../lib/api";
 import { getActiveRoomSlug, roomStorageKey } from "../lib/roomContext";
 
-const IDLE_TIMEOUT_MS = 3 * 60 * 1000; // 3 minutes without interaction pauses active timer
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes without interaction pauses active timer
 const NEW_OPEN_GAP_MS = 30 * 60 * 1000; // 30 minutes gap counts as a new app visit
 const TICK_INTERVAL_MS = 5 * 1000;
-const FLUSH_INTERVAL_SEC = 60;
+const FLUSH_INTERVAL_SEC = 45;
 const JAKARTA_OFFSET_MS = 7 * 60 * 60 * 1000;
 
 function getJakartaMeta(nowMs = Date.now()) {
@@ -147,8 +147,16 @@ export function useAppUsageTracker(userId) {
       flushPing({ isNewOpen: true });
     }
 
+    let lastMoveStamp = 0;
     const markInteraction = () => {
       lastInteractionRef.current = Date.now();
+    };
+    const markMouseMove = () => {
+      const now = Date.now();
+      if (now - lastMoveStamp >= 3000) {
+        lastMoveStamp = now;
+        lastInteractionRef.current = now;
+      }
     };
 
     const onVisibilityChange = () => {
@@ -171,9 +179,11 @@ export function useAppUsageTracker(userId) {
     };
 
     window.addEventListener("pointerdown", markInteraction, { passive: true });
+    window.addEventListener("mousemove", markMouseMove, { passive: true });
     window.addEventListener("keydown", markInteraction, { passive: true });
     window.addEventListener("scroll", markInteraction, { passive: true });
     window.addEventListener("touchstart", markInteraction, { passive: true });
+    window.addEventListener("focus", markInteraction, { passive: true });
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", onPageHide);
 
@@ -189,9 +199,11 @@ export function useAppUsageTracker(userId) {
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("pointerdown", markInteraction);
+      window.removeEventListener("mousemove", markMouseMove);
       window.removeEventListener("keydown", markInteraction);
       window.removeEventListener("scroll", markInteraction);
       window.removeEventListener("touchstart", markInteraction);
+      window.removeEventListener("focus", markInteraction);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", onPageHide);
       flushPing({ useKeepalive: true });
