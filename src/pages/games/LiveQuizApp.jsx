@@ -487,14 +487,14 @@ function SessionResultsModal({ sessionId, onClose, onExport }) {
                             {p.team_name && <p className="text-[11px] text-sub">{p.team_name}</p>}
                           </td>
                           <td className="px-3 py-2.5 text-right font-extrabold text-ink tabular-nums">
-                            {p.total_score.toLocaleString("id-ID")}
+                            {Number(p.total_score || 0).toLocaleString("id-ID")}
                           </td>
                           <td className="px-3 py-2.5 text-right tabular-nums text-sub">
-                            <span className="font-semibold text-emerald-600">{p.correct_answers}</span> /{" "}
-                            <span className="font-semibold text-rose-600">{p.incorrect_answers}</span>
+                            <span className="font-semibold text-emerald-600">{p.correct_answers ?? 0}</span> /{" "}
+                            <span className="font-semibold text-rose-600">{p.incorrect_answers ?? 0}</span>
                           </td>
                           <td className="px-3 py-2.5 text-right tabular-nums text-sub">
-                            {(p.average_response_time_ms / 1000).toFixed(1)}s
+                            {(Number(p.average_response_time_ms || 0) / 1000).toFixed(1)}s
                           </td>
                         </tr>
                       ))}
@@ -529,8 +529,8 @@ function SessionResultsModal({ sessionId, onClose, onExport }) {
                                 ans.is_correct ? "text-emerald-600" : "text-rose-600"
                               }`}
                             >
-                              {ans.is_correct ? `+${ans.points_earned}` : "0 pts"} ·{" "}
-                              {(ans.response_time_ms / 1000).toFixed(1)}s
+                              {ans.is_correct ? `+${Number(ans.points_earned || 0)}` : "0 pts"} ·{" "}
+                              {(Number(ans.response_time_ms || 0) / 1000).toFixed(1)}s
                             </span>
                           </div>
                           <p className="text-[11px] text-sub line-clamp-1">{ans.question_text}</p>
@@ -566,8 +566,13 @@ function readStudioCache(roomSlug) {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === "object") {
-      liveQuizStudioCache.set(roomSlug, parsed);
-      return parsed;
+      const sanitized = {
+        ...parsed,
+        quizzes: Array.isArray(parsed.quizzes) ? parsed.quizzes : undefined,
+        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : undefined,
+      };
+      liveQuizStudioCache.set(roomSlug, sanitized);
+      return sanitized;
     }
   } catch {}
   return null;
@@ -629,7 +634,7 @@ export default function LiveQuizApp({
   const [monthlyMonth, setMonthlyMonth] = useState(() => new Date().toISOString().slice(0, 7));
   const [monthlyData, setMonthlyData] = useState(() => cachedStudio?.monthlyData || null);
   const [monthlyLoading, setMonthlyLoading] = useState(false);
-  const [loading, setLoading] = useState(() => !(cachedStudio?.quizzes?.length >= 0 && cachedStudio?.quizzes));
+  const [loading, setLoading] = useState(() => !Array.isArray(cachedStudio?.quizzes));
   const [launchingQuizId, setLaunchingQuizId] = useState("");
 
   // Filters
@@ -823,9 +828,9 @@ export default function LiveQuizApp({
     if (q) {
       list = list.filter(
         (item) =>
-          item.title.toLowerCase().includes(q) ||
-          (item.description || "").toLowerCase().includes(q) ||
-          (item.created_by_name || "").toLowerCase().includes(q)
+          String(item?.title || "").toLowerCase().includes(q) ||
+          String(item?.description || "").toLowerCase().includes(q) ||
+          String(item?.created_by_name || "").toLowerCase().includes(q)
       );
     }
     list.sort((a, b) => {
@@ -1587,7 +1592,7 @@ export default function LiveQuizApp({
               )}
             </section>
           </div>
-        ) : (
+        ) : activeTab === "analytics" ? (
           /* ===================== HISTORY & ANALYTICS ===================== */
           <div className="space-y-6">
             <div>
@@ -1631,7 +1636,10 @@ export default function LiveQuizApp({
                         <XAxis
                           dataKey="quiz_title"
                           tick={{ fontSize: 11 }}
-                          tickFormatter={(v) => (v.length > 16 ? `${v.slice(0, 16)}…` : v)}
+                          tickFormatter={(v) => {
+                            const s = String(v || "");
+                            return s.length > 16 ? `${s.slice(0, 16)}…` : s;
+                          }}
                         />
                         <YAxis domain={[0, 100]} tick={{ fontSize: 11 }} />
                         <Tooltip />
@@ -1699,10 +1707,10 @@ export default function LiveQuizApp({
                       </td>
                       <td className="px-5 py-4">
                         <span className="font-bold text-ink">{row.winner_name}</span>{" "}
-                        <span className="text-sub tabular-nums">({row.winner_score.toLocaleString("id-ID")})</span>
+                        <span className="text-sub tabular-nums">({Number(row.winner_score || 0).toLocaleString("id-ID")})</span>
                       </td>
                       <td className="px-5 py-4 text-right tabular-nums text-ink">
-                        {row.average_score.toLocaleString("id-ID")} · {row.average_accuracy}%
+                        {Number(row.average_score || 0).toLocaleString("id-ID")} · {row.average_accuracy ?? 0}%
                       </td>
                       <td className="px-5 py-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
@@ -1735,7 +1743,7 @@ export default function LiveQuizApp({
               </table>
             </div>
           </div>
-        )}
+        ) : null}
 
         {/* MONTHLY LEADERBOARD TAB */}
         {activeTab === "monthly" && (
@@ -1790,7 +1798,7 @@ export default function LiveQuizApp({
                 </div>
                 <div className="text-right">
                   <p className="text-lg font-black text-brand tabular-nums">
-                    {monthlyData.my_rank.total_score.toLocaleString("id-ID")}
+                    {Number(monthlyData.my_rank.total_score || 0).toLocaleString("id-ID")}
                   </p>
                   <p className="text-[10px] font-semibold text-sub">total poin</p>
                 </div>
@@ -1837,7 +1845,7 @@ export default function LiveQuizApp({
                           {entry.display_name}
                         </p>
                         <p className="text-xs font-black text-brand tabular-nums">
-                          {entry.total_score.toLocaleString("id-ID")} poin
+                          {Number(entry.total_score || 0).toLocaleString("id-ID")} poin
                         </p>
                         <p className="text-[11px] text-sub tabular-nums">
                           {entry.wins}× juara · {entry.accuracy}% akurat
@@ -1922,7 +1930,7 @@ export default function LiveQuizApp({
                         {row.accuracy}%
                       </td>
                       <td className="px-5 py-4 text-right font-black tabular-nums text-ink">
-                        {row.total_score.toLocaleString("id-ID")}
+                        {Number(row.total_score || 0).toLocaleString("id-ID")}
                       </td>
                     </tr>
                   ))}

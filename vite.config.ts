@@ -70,10 +70,10 @@ export default defineConfig(() => {
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'html-nav-cache',
-                networkTimeoutSeconds: 8,
+                networkTimeoutSeconds: 4,
                 expiration: {
                   maxEntries: 4,
-                  maxAgeSeconds: 60,
+                  maxAgeSeconds: 30,
                 },
                 cacheableResponse: {
                   statuses: [200],
@@ -81,7 +81,7 @@ export default defineConfig(() => {
               },
             },
             {
-              // Content-hashed Vite JS/CSS chunks are immutable — cache only valid non-HTML responses
+              // Content-hashed Vite JS/CSS chunks are immutable — cache only valid HTTP 200 non-HTML responses
               urlPattern: ({ url }) =>
                 url.pathname.startsWith('/assets/') &&
                 (url.pathname.endsWith('.js') || url.pathname.endsWith('.css')),
@@ -89,11 +89,11 @@ export default defineConfig(() => {
               options: {
                 cacheName: 'vite-immutable-chunks',
                 expiration: {
-                  maxEntries: 80,
+                  maxEntries: 120,
                   maxAgeSeconds: 60 * 60 * 24 * 365,
                 },
                 cacheableResponse: {
-                  statuses: [0, 200],
+                  statuses: [200],
                 },
                 plugins: [
                   {
@@ -109,7 +109,9 @@ export default defineConfig(() => {
             },
             {
               urlPattern: ({ url }) =>
-                url.pathname.startsWith('/assets/') ||
+                (url.pathname.startsWith('/assets/') &&
+                  !url.pathname.endsWith('.js') &&
+                  !url.pathname.endsWith('.css')) ||
                 url.pathname.startsWith('/api/files/') ||
                 url.pathname.startsWith('/api/public/login-image/') ||
                 url.pathname.startsWith('/api/platform-branding/file/'),

@@ -159,7 +159,7 @@ export function buildDocumentVaultOverviewForUser(
   ensureDocumentVaultCollection(db);
   const pipelines = ensureSalesPipelines(db);
   const accessiblePipelines = pipelines.filter((p) =>
-    canUserAccessPipeline(reqUser, p, db)
+    canUserAccessPipeline(db, reqUser, p)
   );
   const accessiblePipelineIds = new Set(accessiblePipelines.map((p) => p.id));
   const pipelineMap = new Map(accessiblePipelines.map((p) => [p.id, p]));
@@ -884,7 +884,7 @@ export function registerDocumentVaultRoutes(app: Express, deps: SalesPipelineDep
         return res.status(404).json({ detail: "Deal terkait tidak ditemukan." });
       }
       const pipe = pipelines.find((p) => p.id === getDealPipelineId(deal));
-      if (pipe && !canUserAccessPipeline(reqUser, pipe, db)) {
+      if (pipe && !canUserAccessPipeline(db, reqUser, pipe)) {
         return res.status(403).json({ detail: "Anda tidak memiliki akses ke pipeline deal tersebut." });
       }
       if (!companyName) {

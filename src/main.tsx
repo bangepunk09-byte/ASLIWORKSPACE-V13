@@ -48,13 +48,17 @@ const initServiceWorker = () => {
     return;
   }
   try {
+    const hadController =
+      typeof navigator !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      Boolean(navigator.serviceWorker.controller);
     const updateSW = registerSW({
       immediate: true,
       onNeedRefresh() {
         updateSW(true);
       },
     });
-    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && hadController) {
       let refreshing = false;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
         if (refreshing) return;

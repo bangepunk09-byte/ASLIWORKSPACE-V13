@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Component, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Gamepad2,
@@ -7,21 +7,94 @@ import {
   Minimize2,
   Play,
   Plus,
+  RefreshCw,
   Trophy,
   Users,
   Zap,
 } from "lucide-react";
 import { api } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
+import { isChunkLoadError, lazyWithRetry, recoverFromChunkError } from "../../lib/lazyWithRetry";
 import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
 import { ExpandWidthButton, PageHeader } from "../../components/common";
 import { formatGamePin } from "./liveQuizHelpers";
 import { playQuizSfx, stopQuizBgm, unlockQuizAudio } from "./liveQuizAudio";
 import liveQuizCover from "../../assets/images/live_quiz_cover_1798192957781.jpg";
 
-const LiveQuizApp = lazy(() => import("./LiveQuizApp"));
-const LiveQuizHost = lazy(() => import("./LiveQuizHost"));
-const LiveQuizJoin = lazy(() => import("./LiveQuizJoin"));
+const loadLiveQuizApp = () => import("./LiveQuizApp");
+const loadLiveQuizHost = () => import("./LiveQuizHost");
+const loadLiveQuizJoin = () => import("./LiveQuizJoin");
+
+const LiveQuizApp = lazyWithRetry(loadLiveQuizApp, "games_studio");
+const LiveQuizHost = lazyWithRetry(loadLiveQuizHost, "games_host");
+const LiveQuizJoin = lazyWithRetry(loadLiveQuizJoin, "games_join");
+
+class StageErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, isChunk: false };
+  }
+  static getDerivedStateFromError(error) {
+    return { hasError: true, isChunk: isChunkLoadError(error) };
+  }
+  componentDidCatch(error, info) {
+    console.error("GamesHub StageErrorBoundary caught error:", error, info);
+    if (isChunkLoadError(error)) {
+      void recoverFromChunkError("games_stage");
+    }
+  }
+  componentDidUpdate(prevProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, isChunk: false });
+    }
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-[540px] w-full flex-col items-center justify-center gap-3 bg-background p-8 text-center">
+          <Gamepad2 size={36} className="text-brand/70" />
+          <p className="text-base font-bold text-ink">
+            {this.state.isChunk
+              ? "Versi game baru tersedia atau koneksi sempat terputus."
+              : "Tampilan game mengalami kendala sementara."}
+          </p>
+          <p className="max-w-sm text-xs text-sub">
+            Klik muat ulang untuk membuka ulang panggung game tanpa keluar dari workspace.
+          </p>
+          <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (this.state.isChunk) {
+                  window.location.reload();
+                } else {
+                  this.setState({ hasError: false, isChunk: false });
+                }
+              }}
+              className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover cursor-pointer"
+            >
+              <RefreshCw size={14} />
+              Muat Ulang Game
+            </button>
+            {typeof this.props.onResetCover === "function" && (
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, isChunk: false });
+                  this.props.onResetCover();
+                }}
+                className="inline-flex h-10 items-center rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+              >
+                Kembali ke Cover
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 function StageLoader({ label = "Menyiapkan panggung kuis..." }) {
   return (
@@ -43,7 +116,11 @@ function readCachedGamesOverview(roomKey) {
     const raw = sessionStorage.getItem(`${GAMES_OVERVIEW_STORAGE_PREFIX}${roomKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      (parsed.active_sessions === undefined || Array.isArray(parsed.active_sessions))
+    ) {
       gamesOverviewCache.set(roomKey, parsed);
       return parsed;
     }
@@ -81,14 +158,10 @@ export default function GamesHub() {
     setCoverFailed(false);
   }, [gameCoverSrc]);
 
-  // Preload lazy stage chunks so clicking "Mainkan Sekarang" or "Buat Kuis" opens instantaneously
-  useEffect(() => {
-    const t = setTimeout(() => {
-      import("./LiveQuizApp").catch(() => {});
-      import("./LiveQuizHost").catch(() => {});
-      import("./LiveQuizJoin").catch(() => {});
-    }, 180);
-    return () => clearTimeout(t);
+  // Warm lazy stage chunks on user hover/focus intent (avoids automatic vite:preloadError reloads after deploy)
+  const warmStudioChunk = useCallback(() => {
+    if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+    loadLiveQuizApp().catch(() => {});
   }, []);
 
   // Embedded stage controller: plays directly inside the featured game viewport area
@@ -300,6 +373,8 @@ export default function GamesHub() {
                     <button
                       type="button"
                       onClick={() => openStudioInStage(true)}
+                      onPointerEnter={warmStudioChunk}
+                      onFocus={warmStudioChunk}
                       data-testid="games-cover-create-btn"
                       className="inline-flex h-12 shrink-0 items-center justify-center gap-1.5 rounded-2xl border border-white/25 bg-white/15 px-4 text-sm font-bold text-white backdrop-blur-sm transition-colors hover:bg-white/25 whitespace-nowrap cursor-pointer"
                     >
@@ -309,6 +384,8 @@ export default function GamesHub() {
                     <button
                       type="button"
                       onClick={() => openStudioInStage(false)}
+                      onPointerEnter={warmStudioChunk}
+                      onFocus={warmStudioChunk}
                       data-testid="launch-live-quiz-btn"
                       className="inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-2xl border-b-4 border-rose-800 bg-brand px-6 text-sm font-extrabold text-white shadow-lg transition-all hover:bg-brand-hover active:translate-y-0.5 active:border-b-0 whitespace-nowrap cursor-pointer"
                     >
@@ -357,45 +434,52 @@ export default function GamesHub() {
                 </div>
               </div>
             </>
-          ) : stageMode === "studio" ? (
-            <Suspense fallback={<StageLoader label="Memuat Live Quiz..." />}>
-              <LiveQuizApp
-                embedded
-                initialOverview={overview}
-                initialOpenBuilder={studioOpenCreate}
-                onBackToCover={returnToCover}
-                onLaunchHost={openHostInStage}
-                onOpenJoin={openJoinInStage}
-                controlledFullscreen={stageFullscreen}
-                onToggleFullscreen={toggleStageFullscreen}
-              />
-            </Suspense>
-          ) : stageMode === "host" ? (
-            <Suspense fallback={<StageLoader label="Menyiapkan layar Host & Radar Lobi..." />}>
-              <LiveQuizHost
-                embedded
-                sessionId={activeHostSessionId}
-                onExit={() => {
-                  stopQuizBgm();
-                  setStageMode("studio");
-                  loadSummary();
-                }}
-                onTestJoin={(pin) => openJoinInStage(pin)}
-                controlledFullscreen={stageFullscreen}
-                onToggleFullscreen={toggleStageFullscreen}
-              />
-            </Suspense>
           ) : (
-            <Suspense fallback={<StageLoader label="Memuat ruang gabung peserta..." />}>
-              <LiveQuizJoin
-                embedded
-                useAccountProfile
-                initialPin={activeJoinPin}
-                onExit={returnToCover}
-                controlledFullscreen={stageFullscreen}
-                onToggleFullscreen={toggleStageFullscreen}
-              />
-            </Suspense>
+            <StageErrorBoundary
+              resetKey={`${stageMode}:${activeHostSessionId}:${activeJoinPin}`}
+              onResetCover={returnToCover}
+            >
+              {stageMode === "studio" ? (
+                <Suspense fallback={<StageLoader label="Memuat Live Quiz..." />}>
+                  <LiveQuizApp
+                    embedded
+                    initialOverview={overview}
+                    initialOpenBuilder={studioOpenCreate}
+                    onBackToCover={returnToCover}
+                    onLaunchHost={openHostInStage}
+                    onOpenJoin={openJoinInStage}
+                    controlledFullscreen={stageFullscreen}
+                    onToggleFullscreen={toggleStageFullscreen}
+                  />
+                </Suspense>
+              ) : stageMode === "host" ? (
+                <Suspense fallback={<StageLoader label="Menyiapkan layar Host & Radar Lobi..." />}>
+                  <LiveQuizHost
+                    embedded
+                    sessionId={activeHostSessionId}
+                    onExit={() => {
+                      stopQuizBgm();
+                      setStageMode("studio");
+                      loadSummary();
+                    }}
+                    onTestJoin={(pin) => openJoinInStage(pin)}
+                    controlledFullscreen={stageFullscreen}
+                    onToggleFullscreen={toggleStageFullscreen}
+                  />
+                </Suspense>
+              ) : (
+                <Suspense fallback={<StageLoader label="Memuat ruang gabung peserta..." />}>
+                  <LiveQuizJoin
+                    embedded
+                    useAccountProfile
+                    initialPin={activeJoinPin}
+                    onExit={returnToCover}
+                    controlledFullscreen={stageFullscreen}
+                    onToggleFullscreen={toggleStageFullscreen}
+                  />
+                </Suspense>
+              )}
+            </StageErrorBoundary>
           )}
         </article>
 
