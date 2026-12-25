@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ArrowRight,
@@ -213,6 +213,10 @@ export default function Login({ roomSlugOverride = null }) {
 
   // 'signin' | 'rooms'
   const [step, setStep] = useState("signin");
+  const hadStepSwitchRef = useRef(false);
+  useEffect(() => {
+    if (step !== "signin") hadStepSwitchRef.current = true;
+  }, [step]);
   const [googleAccount, setGoogleAccount] = useState(null); // { email, name, picture, idToken, rooms, is_platform_owner }
   const [pendingRoomForCode, setPendingRoomForCode] = useState(null); // { slug, name }
   const [recentGoogleAccounts, setRecentGoogleAccounts] = useState(() => getRecentGoogleAccounts());
@@ -758,7 +762,7 @@ export default function Login({ roomSlugOverride = null }) {
 
       {/* Right Auth / Room Picker Panel */}
       <div className="animate-login-card-enter flex w-full flex-col items-center justify-center px-3 py-6 sm:px-8 lg:w-[540px] lg:shrink-0 lg:overflow-y-auto scroll-thin">
-        <div className="w-full max-w-[440px] space-y-6">
+        <div className="w-full max-w-[440px] space-y-6 overflow-x-clip">
           {/* Top Brand Bar (Platform Wordmark Logo — configurable in Platform Owner Console) */}
           <div className="flex h-11 sm:h-12 items-center justify-center" data-testid="login-brand-bar">
             <img
@@ -782,7 +786,11 @@ export default function Login({ roomSlugOverride = null }) {
 
           {/* Step 1: Google-Only Sign In */}
           {step === "signin" && (
-            <div className="space-y-5 pt-2" data-testid="login-signin-step">
+            <div
+              key="login-step-signin"
+              className={`${hadStepSwitchRef.current ? "animate-oobe-step-prev " : ""}space-y-5 pt-2`}
+              data-testid="login-signin-step"
+            >
               <div className="text-center space-y-1.5">
                 <h1
                   className="text-3xl sm:text-[34px] font-extrabold tracking-tight text-ink leading-tight"
@@ -877,7 +885,7 @@ export default function Login({ roomSlugOverride = null }) {
 
           {/* Step 2: Post-Google Onboarding (Unbound: Invite Code or Create Room | Bound fallback on error) */}
           {step === "rooms" && googleAccount && (
-            <div className="space-y-5" data-testid="login-rooms-step">
+            <div key="login-step-rooms" className="animate-oobe-step-next space-y-5" data-testid="login-rooms-step">
               {/* Signed-in Google Profile Card */}
               <div className="flex items-center justify-between gap-3 rounded-[24px] border border-slate-200/90 dark:border-slate-800 bg-surface px-4 py-3 shadow-xs">
                 <div className="flex items-center gap-3 min-w-0">

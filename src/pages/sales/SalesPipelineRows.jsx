@@ -19,6 +19,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
+import { AppSelect } from "../../components/ui/select";
 import {
   INVOICE_STATUS_MAP,
   LEGAL_POSITION_MAP,
@@ -144,19 +145,20 @@ export const SalesTablePagination = memo(function SalesTablePagination({
           {t("sales_pagination_clients", "klien")}
         </span>
         <span className="text-border">·</span>
-        <label className="inline-flex items-center gap-1.5">
+        <div className="inline-flex items-center gap-1.5">
           <span>{t("sales_pagination_per_page", "Per halaman:")}</span>
-          <select
+          <AppSelect
             value={isAll ? "0" : String(pageSize)}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="h-7 rounded-lg border border-border bg-surface px-2 text-[11px] font-bold text-ink outline-none transition focus:border-brand cursor-pointer"
+            aria-label={t("sales_pagination_per_page", "Per halaman")}
+            className="h-7 w-24 text-[11px]"
           >
             <option value="25">25</option>
             <option value="50">50</option>
             <option value="100">100</option>
             <option value="0">{t("sales_pagination_all", "Semua")}</option>
-          </select>
-        </label>
+          </AppSelect>
+        </div>
         {isAll && onExpandAllCap && endIdx < totalItems && (
           <button
             type="button"

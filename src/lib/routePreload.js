@@ -5,6 +5,7 @@ import { OWNER_CONSOLE_PATH } from "./roomContext";
 import { writeCachedSalesOverview } from "./salesCache";
 import { writeCachedBookingOverview } from "./bookingCache";
 import { writeCachedMarketingSocial } from "./marketingCache";
+import { writeCachedLibraryOverview } from "./libraryCache";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
 export const routeLoaders = {
@@ -21,9 +22,14 @@ export const routeLoaders = {
   "/schedule": () => import("../pages/Schedule"),
   "/projects": () => import("../pages/Projects"),
   "/marketplace": () => import("../pages/Marketplace"),
+  "/games": () => import("../pages/games/GamesHub"),
+  "/live-quiz": () => import("../pages/games/LiveQuizApp"),
+  "/live-quiz/host": () => import("../pages/games/LiveQuizHost"),
+  "/quiz/join": () => import("../pages/games/LiveQuizJoin"),
   "/archives": () => import("../pages/EmployeeArchives"),
   "/hr": () => import("../pages/hr/HRHub"),
   "/sales": () => import("../pages/sales/SalesPipeline"),
+  "/doc-vault": () => import("../pages/documents/DocumentVault"),
   "/bookings": () => import("../pages/booking/BookingHub"),
   "/marketing": () => import("../pages/marketing/MarketingHub"),
   "/settings": () => import("../pages/Settings"),
@@ -141,6 +147,9 @@ export function prefetchRouteData(path) {
     case "/marketplace":
       warm("/marketplace/state");
       break;
+    case "/games":
+      warm("/live-quiz/overview");
+      break;
     case "/archives":
       warm("/employee-archives");
       break;
@@ -163,6 +172,14 @@ export function prefetchRouteData(path) {
           if (r?.data) {
             writeCachedSalesOverview(r.data, null, r.data.active_pipeline_id || pipeId || "default");
           }
+        })
+        .catch(() => {});
+      break;
+    case "/doc-vault":
+      api
+        .get("/document-vault/overview")
+        .then((r) => {
+          if (r?.data) writeCachedLibraryOverview(r.data, null);
         })
         .catch(() => {});
       break;

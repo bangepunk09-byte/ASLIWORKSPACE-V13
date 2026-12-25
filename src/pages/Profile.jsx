@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCard, Link2, Phone, Newspaper, CornerDownRight, Heart, BarChart3, Paperclip, Hash, ArrowUpRight, BadgeCheck, Sparkles, Palette, ImagePlus, RotateCcw, Check, Trash2, Clock, Video, Plus, ExternalLink, CalendarPlus } from "lucide-react";
+import { MessageCircle, Mail, MapPin, Briefcase, Users2, Pencil, Calendar, IdCard, Link2, Phone, Newspaper, CornerDownRight, Heart, BarChart3, Paperclip, Hash, ArrowUpRight, BadgeCheck, Sparkles, Palette, ImagePlus, RotateCcw, Check, Trash2, Clock, Video, Plus, ExternalLink, CalendarPlus, Crown, Medal, Target, Flame, Zap, Trophy } from "lucide-react";
 import { toast } from "sonner";
 import { useApp } from "../context/AppContext";
 import { api, errMsg, fileUrl, uploadFile } from "../lib/api";
@@ -636,6 +636,26 @@ export default function Profile() {
   const [profileMeetings, setProfileMeetings] = useState([]);
   const [statsPeriod, setStatsPeriod] = useState("week"); // "week" | "month"
   const [setMeetingOpen, setSetMeetingOpen] = useState(false);
+  const [quizBadges, setQuizBadges] = useState(null);
+
+  useEffect(() => {
+    if (!uid) {
+      setQuizBadges(null);
+      return undefined;
+    }
+    let cancelled = false;
+    api
+      .get(`/live-quiz/badges/${encodeURIComponent(uid)}`, { noCache: true })
+      .then((r) => {
+        if (!cancelled && r?.data) setQuizBadges(r.data);
+      })
+      .catch(() => {
+        if (!cancelled) setQuizBadges(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [uid]);
 
   const loadProfileMeetings = useCallback(() => {
     if (!uid) return;
@@ -1114,6 +1134,95 @@ export default function Profile() {
                 );
               })}
           </section>
+
+          {/* Badge Juara Live Quiz */}
+          {quizBadges && (quizBadges.badges?.length > 0 || quizBadges.total_sessions > 0) && (
+            <section
+              className="card min-w-0 overflow-hidden p-4 sm:p-5"
+              data-testid="profile-live-quiz-badges"
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                    <Trophy size={14} />
+                  </div>
+                  <h3 className="truncate text-sm font-bold text-ink">Pencapaian Live Quiz</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(withRoom("/games"))}
+                  className="text-[11px] font-bold text-brand hover:underline cursor-pointer shrink-0"
+                >
+                  Klasemen
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface2/70 p-2.5 text-center">
+                <div>
+                  <p className="text-[10px] font-semibold text-sub">Juara #1</p>
+                  <p className="text-sm font-black tabular-nums text-amber-600 dark:text-amber-300">
+                    {quizBadges.total_wins || 0}×
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold text-sub">Podium</p>
+                  <p className="text-sm font-black tabular-nums text-ink">
+                    {quizBadges.total_podiums || 0}×
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold text-sub">Skor</p>
+                  <p className="text-sm font-black tabular-nums text-brand">
+                    {Number(quizBadges.total_score || 0).toLocaleString("id-ID")}
+                  </p>
+                </div>
+              </div>
+
+              {Array.isArray(quizBadges.badges) && quizBadges.badges.length > 0 && (
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {quizBadges.badges.map((b) => {
+                    const meta =
+                      b.id === "champion"
+                        ? { Icon: Crown, cls: "border-amber-400/50 bg-amber-500/12 text-amber-700 dark:text-amber-300" }
+                        : b.id === "podium"
+                        ? { Icon: Medal, cls: "border-sky-400/50 bg-sky-500/12 text-sky-700 dark:text-sky-300" }
+                        : b.id === "sharpshooter"
+                        ? { Icon: Target, cls: "border-emerald-400/50 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300" }
+                        : b.id === "streak_master"
+                        ? { Icon: Flame, cls: "border-rose-400/50 bg-rose-500/12 text-rose-700 dark:text-rose-300" }
+                        : { Icon: Zap, cls: "border-violet-400/50 bg-violet-500/12 text-violet-700 dark:text-violet-300" };
+                    const BIcon = meta.Icon;
+                    return (
+                      <span
+                        key={b.id}
+                        title={b.description}
+                        className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1 text-[11px] font-bold ${meta.cls}`}
+                      >
+                        <BIcon size={12} />
+                        <span>{b.label}</span>
+                        {b.count > 1 && <span className="opacity-75 tabular-nums">×{b.count}</span>}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              {Array.isArray(quizBadges.recent_wins) && quizBadges.recent_wins.length > 0 && (
+                <div className="mt-3 space-y-1.5 border-t border-border/70 pt-2.5">
+                  {quizBadges.recent_wins.slice(0, 2).map((w) => (
+                    <div key={w.session_id} className="flex items-center justify-between gap-2 text-[11px]">
+                      <span className="truncate font-semibold text-ink">
+                        #{w.rank} · {w.quiz_title}
+                      </span>
+                      <span className="shrink-0 font-bold tabular-nums text-sub">
+                        {Number(w.score || 0).toLocaleString("id-ID")} pt
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Statistik & Jadwal Meeting Card */}
           <section

@@ -73,7 +73,7 @@ export default function Onboarding() {
   };
   return (
     <div className="flex min-h-dvh items-center justify-center bg-surface2 px-3 py-6 sm:px-4 sm:py-10" data-testid="onboarding-page">
-      <form onSubmit={submit} className="card w-full max-w-xl p-5 sm:p-8">
+      <form onSubmit={submit} className="animate-oobe-card card w-full max-w-xl p-5 sm:p-8">
         <div className="flex items-center gap-3"><Logo ws={ws} size={40} /><div><h1 className="text-xl sm:text-2xl font-bold">{t("onb_title", "Lengkapi profil kamu")}</h1><p className="text-xs sm:text-sm text-sub">{t("onb_subtitle", "Sekali saja, supaya rekan kerja mudah menemukanmu di Direktori Drive.")}</p></div></div>
         <div className="mt-6 grid gap-4 sm:grid-cols-2">
           <Field label={t("onb_name_label", "Nama lengkap")} req><input value={f.name} onChange={set("name")} className={inp} data-testid="onb-name-input" /></Field>
@@ -85,14 +85,14 @@ export default function Onboarding() {
           <Field label={t("onb_empid_label", "ID Employee")}><input value={f.employee_id} onChange={set("employee_id")} placeholder={t("onb_empid_ph", "mis. EMP-001")} className={inp} data-testid="onb-empid-input" /></Field>
           <Field label={t("onb_empstatus_label", "Status Kepegawaian")}><AppSelect value={f.employment_status} onChange={set("employment_status")} placeholder={t("onb_empstatus_ph", "Pilih status")} className={inp} data-testid="onb-empstatus-select">{EMPLOYMENT_OPTIONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</AppSelect></Field>
           {needsContractPeriod && (
-            <>
+            <div className="sm:col-span-2 grid gap-4 sm:grid-cols-2 animate-oobe-step">
               <Field label={`Mulai ${getContractPeriodLabel(f.employment_status)}`} req>
                 <DatePicker showQuickPresets={false} value={f.contract_start} onChange={(val) => setF({ ...f, contract_start: val })} placeholder="Pilih tanggal mulai" className={inp} data-testid="onb-contract-start-input" />
               </Field>
               <Field label={`Akhir ${getContractPeriodLabel(f.employment_status)}`} req>
                 <DatePicker showQuickPresets={false} value={f.contract_end} onChange={(val) => setF({ ...f, contract_end: val })} placeholder="Pilih tanggal berakhir" className={inp} data-testid="onb-contract-end-input" />
               </Field>
-            </>
+            </div>
           )}
           <Field label={t("onb_joindate_label", "Tanggal Bergabung")}><DatePicker showQuickPresets={false} value={f.join_date} onChange={(val) => setF({ ...f, join_date: val })} placeholder={t("onb_joindate_ph", "Pilih tanggal bergabung")} className={inp} data-testid="onb-joindate-input" /></Field>
         </div>

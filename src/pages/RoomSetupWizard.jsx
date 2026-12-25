@@ -86,8 +86,48 @@ export default function RoomSetupWizard() {
   const canConfigureWorkspaceModules = isCreatorSetup;
 
   const [step, setStep] = useState(1); // 1 | 2 | "greeting"
+  const [stepDir, setStepDir] = useState(0); // 0 = initial, 1 = next, -1 = prev
+  const [exitingDir, setExitingDir] = useState(0); // 0 = idle, 1 = exiting left, -1 = exiting right
+  const stepTimerRef = useRef(null);
   const [saving, setSaving] = useState(false);
   const [showGreetingQuickLink, setShowGreetingQuickLink] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (stepTimerRef.current) {
+        clearTimeout(stepTimerRef.current);
+        stepTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const transitionToStep = (nextStep) => {
+    if (nextStep === step) return;
+    const order = (v) => (v === "greeting" ? 3 : Number(v) || 1);
+    const dir = order(nextStep) >= order(step) ? 1 : -1;
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+    if (stepTimerRef.current || prefersReduced) {
+      if (stepTimerRef.current) {
+        clearTimeout(stepTimerRef.current);
+        stepTimerRef.current = null;
+      }
+      setExitingDir(0);
+      setStepDir(dir);
+      setStep(nextStep);
+      return;
+    }
+
+    setExitingDir(dir);
+    stepTimerRef.current = setTimeout(() => {
+      stepTimerRef.current = null;
+      setStepDir(dir);
+      setStep(nextStep);
+      setExitingDir(0);
+    }, 220);
+  };
 
   // Step 1: Theme & Appearance state
   const [themeMode, setThemeMode] = useState(
@@ -191,10 +231,10 @@ export default function RoomSetupWizard() {
     if (step !== "greeting") return undefined;
     quickLinkTimerRef.current = setTimeout(() => {
       setShowGreetingQuickLink(true);
-    }, 250);
+    }, 520);
     redirectTimerRef.current = setTimeout(() => {
       navigate(dashboardUrl, { replace: true });
-    }, 950);
+    }, 1850);
     return () => {
       if (quickLinkTimerRef.current) clearTimeout(quickLinkTimerRef.current);
       if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
@@ -299,7 +339,7 @@ export default function RoomSetupWizard() {
       );
 
       setThemeDraft(null);
-      setStep("greeting");
+      transitionToStep("greeting");
     } catch (err) {
       toast.error(errMsg(err, tr("onb_setup_err_save", "Gagal menyimpan pengaturan tampilan awal")));
     } finally {
@@ -402,13 +442,13 @@ export default function RoomSetupWizard() {
             <div className="hidden sm:flex items-center gap-2 text-xs font-bold text-sub">
               <button
                 type="button"
-                onClick={() => setStep(1)}
+                onClick={() => transitionToStep(1)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
                   step === 1 ? "text-ink bg-surface/90 border border-border" : "text-sub hover:text-ink"
                 }`}
               >
                 <span
-                  className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-extrabold text-white"
+                  className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-extrabold text-white transition-colors duration-300"
                   style={{ backgroundColor: step >= 1 ? "var(--c-accent)" : "var(--c-muted)" }}
                 >
                   {step > 1 ? <Check size={10} strokeWidth={3} /> : "1"}
@@ -418,13 +458,13 @@ export default function RoomSetupWizard() {
               <span className="text-border">/</span>
               <button
                 type="button"
-                onClick={() => setStep(2)}
+                onClick={() => transitionToStep(2)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
                   step === 2 ? "text-ink bg-surface/90 border border-border" : "text-sub hover:text-ink"
                 }`}
               >
                 <span
-                  className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-extrabold text-white"
+                  className="flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-extrabold text-white transition-colors duration-300"
                   style={{ backgroundColor: step === 2 ? "var(--c-accent)" : "var(--c-muted)" }}
                 >
                   2
@@ -448,9 +488,23 @@ export default function RoomSetupWizard() {
 
       {/* Center OOBE Setup Card */}
       <main className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 items-center px-4 py-4 sm:px-8 sm:py-6">
-        <div className="w-full rounded-3xl border border-border bg-surface/95 shadow-2xl p-5 sm:p-8 lg:p-9 backdrop-blur-md">
+        <div className="animate-oobe-card w-full overflow-hidden rounded-3xl border border-border bg-surface/95 shadow-2xl p-5 sm:p-8 lg:p-9 backdrop-blur-md">
           {step === 1 && (
-            <div key="step-1" className="animate-oobe-step space-y-6" data-testid="setup-step-theme">
+            <div
+              key="step-1"
+              className={`${
+                exitingDir > 0
+                  ? "animate-oobe-exit-next"
+                  : exitingDir < 0
+                  ? "animate-oobe-exit-prev"
+                  : stepDir > 0
+                  ? "animate-oobe-step-next"
+                  : stepDir < 0
+                  ? "animate-oobe-step-prev"
+                  : "animate-oobe-step"
+              } space-y-6`}
+              data-testid="setup-step-theme"
+            >
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-border pb-4">
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand">
@@ -721,7 +775,21 @@ export default function RoomSetupWizard() {
           )}
 
           {canConfigureWorkspaceModules && step === 2 && (
-            <div key="step-2" className="animate-oobe-step space-y-6" data-testid="setup-step-modules">
+            <div
+              key="step-2"
+              className={`${
+                exitingDir > 0
+                  ? "animate-oobe-exit-next"
+                  : exitingDir < 0
+                  ? "animate-oobe-exit-prev"
+                  : stepDir > 0
+                  ? "animate-oobe-step-next"
+                  : stepDir < 0
+                  ? "animate-oobe-step-prev"
+                  : "animate-oobe-step"
+              } space-y-6`}
+              data-testid="setup-step-modules"
+            >
               <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 border-b border-border pb-4">
                 <div>
                   <div className="inline-flex items-center gap-1.5 text-xs font-bold text-brand">
@@ -858,7 +926,7 @@ export default function RoomSetupWizard() {
               <button
                 type="button"
                 disabled={saving}
-                onClick={() => setStep(1)}
+                onClick={() => transitionToStep(1)}
                 className="btn-ghost h-11 border border-border px-5 text-xs sm:text-sm font-bold text-ink inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                 data-testid="setup-back-btn"
               >
@@ -877,7 +945,7 @@ export default function RoomSetupWizard() {
               {canConfigureWorkspaceModules && step === 1 ? (
                 <button
                   type="button"
-                  onClick={() => setStep(2)}
+                  onClick={() => transitionToStep(2)}
                   className="btn-accent h-11 px-6 text-xs sm:text-sm font-extrabold shadow-sm inline-flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
                   data-testid="setup-next-btn"
                 >

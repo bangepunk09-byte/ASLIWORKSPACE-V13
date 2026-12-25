@@ -18,7 +18,7 @@ const PopoverContent = React.forwardRef(({ className, align = "center", sideOffs
       collisionPadding={collisionPadding}
       avoidCollisions
       className={cn(
-        "pointer-events-auto z-[300] w-72 max-w-[calc(100vw-1.5rem)] max-h-[min(85dvh,calc(var(--radix-popover-content-available-height,85dvh)-8px))] overflow-y-auto overscroll-contain rounded-2xl border border-[var(--c-border)] bg-[var(--c-surface)] p-4 text-[var(--c-text)] shadow-xl outline-none animate-popover-enter",
+        "pointer-events-auto z-[300] w-72 max-w-[calc(100vw-1.5rem)] max-h-[min(85dvh,calc(var(--radix-popover-content-available-height,85dvh)-8px))] overflow-y-auto overscroll-contain rounded-2xl border border-border bg-surface p-4 text-ink shadow-xl shadow-slate-900/12 dark:shadow-black/45 outline-none animate-popover-enter",
         className
       )}
       {...props} />

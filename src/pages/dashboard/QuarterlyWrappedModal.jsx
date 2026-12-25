@@ -286,7 +286,7 @@ function SportsStandingRow({
   const theme = SPORTS_RANK_THEMES[Math.min(index, SPORTS_RANK_THEMES.length - 1)];
 
   return (
-    <div className="wrapped-row-enter space-y-1.5" style={{ animationDelay: `${index * 48}ms` }}>
+    <div className="wrapped-row-enter space-y-1.5" style={{ animationDelay: `${index * 75}ms` }}>
       <button
         type="button"
         onClick={onToggle}
@@ -431,6 +431,7 @@ export default function QuarterlyWrappedModal({
   const [error, setError] = useState("");
   const [slide, setSlide] = useState(0);
   const [direction, setDirection] = useState(1);
+  const [exitDir, setExitDir] = useState(0);
   const [expandedTaskId, setExpandedTaskId] = useState(null);
   const [expandedOpenerId, setExpandedOpenerId] = useState(null);
   const [awardFilter, setAwardFilter] = useState("all");
@@ -445,6 +446,8 @@ export default function QuarterlyWrappedModal({
 
   const touchStartXRef = useRef(null);
   const markedRef = useRef(false);
+  const stageRef = useRef(null);
+  const slideTimerRef = useRef(null);
 
   const syncResolutionFromPayload = useCallback((payload) => {
     const res = payload?.personal_wrapped?.resolution;
@@ -500,8 +503,13 @@ export default function QuarterlyWrappedModal({
   // Instant open with cached/local seed (zero delay), quiet server refresh in background
   useEffect(() => {
     if (!open) return;
+    if (slideTimerRef.current) {
+      clearTimeout(slideTimerRef.current);
+      slideTimerRef.current = null;
+    }
     setSlide(0);
     setDirection(1);
+    setExitDir(0);
     setAwardFilter("all");
     setExpandedTaskId(null);
     setExpandedOpenerId(null);
@@ -591,13 +599,20 @@ export default function QuarterlyWrappedModal({
     onOpenChange(false);
   }, [onOpenChange, playSfx]);
 
+  useEffect(() => {
+    return () => {
+      if (slideTimerRef.current) {
+        clearTimeout(slideTimerRef.current);
+        slideTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const goToSlide = useCallback(
     (nextIdx) => {
       const clamped = Math.max(0, Math.min(TOTAL_SLIDES - 1, nextIdx));
-      if (clamped === slide) return;
-      const forward = clamped > slide;
-      setDirection(forward ? 1 : -1);
-      setSlide(clamped);
+      if (clamped === slide && !slideTimerRef.current) return;
+      const forward = clamped >= slide;
 
       if (forward && clamped === 1) {
         playSfx("reveal_award");
@@ -608,15 +623,46 @@ export default function QuarterlyWrappedModal({
       } else {
         playSfx(forward ? "whoosh_next" : "whoosh_prev");
       }
+
+      const prefersReduced =
+        typeof window !== "undefined" &&
+        window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+      // If rapid-clicking mid-transition or reduced motion, commit cleanly without stacking delays
+      if (slideTimerRef.current || prefersReduced) {
+        if (slideTimerRef.current) {
+          clearTimeout(slideTimerRef.current);
+          slideTimerRef.current = null;
+        }
+        if (stageRef.current) stageRef.current.scrollTop = 0;
+        setExitDir(0);
+        setDirection(forward ? 1 : -1);
+        setSlide(clamped);
+        return;
+      }
+
+      setExitDir(forward ? 1 : -1);
+      slideTimerRef.current = setTimeout(() => {
+        slideTimerRef.current = null;
+        if (stageRef.current) stageRef.current.scrollTop = 0;
+        setDirection(forward ? 1 : -1);
+        setSlide(clamped);
+        setExitDir(0);
+      }, 220);
     },
     [slide, playSfx]
   );
 
   const handleQuarterChange = (nextKey) => {
+    if (slideTimerRef.current) {
+      clearTimeout(slideTimerRef.current);
+      slideTimerRef.current = null;
+    }
     playSfx("quarter_switch");
     setSelectedQuarter(nextKey);
     setSlide(0);
     setDirection(1);
+    setExitDir(0);
     setQuizChoice(null);
     setQuizRevealed(false);
     const cached = getCachedWrapped(effectiveUserId, nextKey);
@@ -813,7 +859,14 @@ export default function QuarterlyWrappedModal({
   // Live Platform Owner Console banner URL (GIF / Image) takes immediate effect, fallback to default red orbital arcs
   const activeBannerUrl = platformWrappedBannerUrl || String(data?.wrapped_banner_url || "").trim();
 
-  const slideAnimClass = direction >= 0 ? "wrapped-slide-next" : "wrapped-slide-prev";
+  const slideAnimClass =
+    exitDir > 0
+      ? "wrapped-slide-exit-next"
+      : exitDir < 0
+      ? "wrapped-slide-exit-prev"
+      : direction >= 0
+      ? "wrapped-slide-next"
+      : "wrapped-slide-prev";
   const firstName = String(pUser.name || "Kamu").trim().split(/\s+/)[0];
 
   const hourlyDist = Array.isArray(pRhythm.hourly_distribution) ? pRhythm.hourly_distribution : [];
@@ -869,7 +922,7 @@ export default function QuarterlyWrappedModal({
                 >
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface2">
                     <div
-                      className={`h-full w-full origin-left rounded-full bg-brand transition-transform duration-300 ease-out ${
+                      className={`h-full w-full origin-left rounded-full bg-brand transition-transform duration-500 ease-out ${
                         filled ? "scale-x-100" : "scale-x-0"
                       }`}
                     />
@@ -926,8 +979,11 @@ export default function QuarterlyWrappedModal({
           </div>
         </div>
 
-        {/* Main Scrollable Slide Stage (Consistent height container across all 8 slides) */}
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 sm:py-5">
+        {/* Main Scrollable Slide Stage (Consistent height container across all slides) */}
+        <div
+          ref={stageRef}
+          className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 sm:px-6 py-4 sm:py-5"
+        >
           {loading && !data ? (
             <div className="space-y-4">
               <RedPatternBanner bannerUrl={activeBannerUrl} className="p-6 sm:p-7 min-h-[260px] flex flex-col justify-center">

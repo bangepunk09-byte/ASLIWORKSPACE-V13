@@ -9,7 +9,7 @@ import { humanizeLogAction, resolveActorName } from "../../lib/logHumanizer";
 import { Switch } from "../../components/ui/switch";
 import { AppSelect, Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "../../components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "../../components/ui/dialog";
-import { ItemChip, DEFAULT_ITEM_TYPES, isDarkHex } from "../tasks/fields";
+import { ItemChip, DEFAULT_ITEM_TYPES, getItemTypesForDivision, getDefaultItemTypesForDivision, isDarkHex } from "../tasks/fields";
 import { PasswordStrengthMeter } from "../../components/PasswordStrengthMeter";
 import { DivisionDeleteDialog } from "../../components/DivisionDeleteDialog";
 import SalesPipelineManagerModal from "../sales/SalesPipelineManagerModal";
@@ -1205,16 +1205,16 @@ export function PeopleAccess() {
               Menampilkan {(safeUsersPage - 1) * usersPageSize + 1}–{Math.min(safeUsersPage * usersPageSize, filteredAdminUsers.length)} dari {filteredAdminUsers.length} anggota
             </span>
             <div className="flex items-center gap-2">
-              <select
-                value={usersPageSize}
+              <AppSelect
+                value={String(usersPageSize)}
                 onChange={(e) => setUsersPageSize(Number(e.target.value))}
                 aria-label="Anggota per halaman"
-                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+                className="h-8 w-28 text-xs"
               >
                 {[25, 50, 100].map((n) => (
-                  <option key={n} value={n}>{n} / hal</option>
+                  <option key={n} value={String(n)}>{n} / hal</option>
                 ))}
-              </select>
+              </AppSelect>
               {usersTotalPages > 1 && (
                 <div className="flex items-center gap-1">
                   <button
@@ -2020,16 +2020,16 @@ export function FeatureAccessAdmin() {
               Menampilkan {(safeFeatPage - 1) * featPageSize + 1}–{Math.min(safeFeatPage * featPageSize, filteredFeatureUsers.length)} dari {filteredFeatureUsers.length} anggota
             </span>
             <div className="flex items-center gap-2">
-              <select
-                value={featPageSize}
+              <AppSelect
+                value={String(featPageSize)}
                 onChange={(e) => setFeatPageSize(Number(e.target.value))}
                 aria-label="Anggota per halaman"
-                className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+                className="h-8 w-28 text-xs"
               >
                 {[25, 50, 100].map((n) => (
-                  <option key={n} value={n}>{n} / hal</option>
+                  <option key={n} value={String(n)}>{n} / hal</option>
                 ))}
-              </select>
+              </AppSelect>
               {featTotalPages > 1 && (
                 <div className="flex items-center gap-1">
                   <button
@@ -2929,15 +2929,52 @@ function ColorSwatch({ value, onSave, testid }) {
 }
 
 export function ItemTypesAdmin() {
-  const { ws, reloadWs, t: tr } = useApp();
+  const { ws, users, boards, reloadWs, t: tr } = useApp();
   const [n, setN] = useState("");
   const [color, setColor] = useState("#2563EB");
-  const rawList = Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured) ? ws.item_types : DEFAULT_ITEM_TYPES;
+  const [selectedDivision, setSelectedDivision] = useState("");
+
+  const divisionOptions = useMemo(() => {
+    const collected = collectWorkspaceDivisions(ws, users, boards);
+    const seen = new Set(collected.map((d) => String(d || "").trim().toLowerCase()));
+    const merged = [...collected];
+    ["Marketing", "Legal", "Finance", "Sales"].forEach((presetDiv) => {
+      if (!seen.has(presetDiv.toLowerCase())) {
+        seen.add(presetDiv.toLowerCase());
+        merged.push(presetDiv);
+      }
+    });
+    return merged;
+  }, [ws, users, boards]);
+
+  const deptKey = String(selectedDivision || "").trim().toLowerCase();
+  const defaultPresetForActive = useMemo(
+    () => (deptKey ? getDefaultItemTypesForDivision(selectedDivision) : DEFAULT_ITEM_TYPES),
+    [deptKey, selectedDivision]
+  );
+
+  const rawList = deptKey
+    ? getItemTypesForDivision(ws, selectedDivision)
+    : (Array.isArray(ws?.item_types) && (ws.item_types.length > 0 || ws?.item_types_configured)
+        ? ws.item_types
+        : DEFAULT_ITEM_TYPES);
   const combinedMap = new Map();
   rawList.forEach((i) => i?.name && combinedMap.set(i.name.toLowerCase(), i));
   const list = Array.from(combinedMap.values());
 
-  const save = (l, msg) => run(() => api.patch("/workspace", { item_types: l, item_types_configured: true }), msg).then(reloadWs);
+  const save = (l, msg) => {
+    if (deptKey) {
+      const nextByDiv = {
+        ...(ws?.item_types_by_division && typeof ws.item_types_by_division === "object"
+          ? ws.item_types_by_division
+          : {}),
+        [deptKey]: l,
+      };
+      return run(() => api.patch("/workspace", { item_types_by_division: nextByDiv }), msg).then(reloadWs);
+    }
+    return run(() => api.patch("/workspace", { item_types: l, item_types_configured: true }), msg).then(reloadWs);
+  };
+
   const add = () => {
     const trimmed = n.trim();
     if (!trimmed) return;
@@ -2947,26 +2984,76 @@ export function ItemTypesAdmin() {
         name: trimmed,
         color,
         text_color: isDark ? "#FFFFFF" : "#1E293B",
-        border_color: color
+        border_color: color,
+        ...(selectedDivision ? { department: selectedDivision } : {}),
       }),
-      tr("admin_item_added", "Item ditambahkan")
+      `${tr("admin_item_added", "Item ditambahkan")}${selectedDivision ? ` (${selectedDivision})` : ""}`
     ).then(() => { setN(""); reloadWs(); });
   };
+
   return (
     <Card title={tr("admin_item_types_title", "Jenis Item Tugas")} testid="item-types-admin">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <p className="text-xs text-sub">{tr("admin_item_types_desc", "Daftar jenis item resmi dan kustom untuk tugas. Anda dapat menambah jenis item baru, mengatur warna, atau menghapusnya.")}</p>
+        <p className="text-xs text-sub">
+          {tr(
+            "admin_item_types_desc",
+            "Daftar jenis tugas dapat berbeda di tiap divisi (Marketing, Legal, Finance, Sales, dll). Pilih divisi di bawah untuk menyesuaikan atau mereset daftar default-nya."
+          )}
+        </p>
         <button
           type="button"
-          onClick={() => save(DEFAULT_ITEM_TYPES, tr("admin_item_types_reset_msg", "Daftar jenis item direset ke 13 standar"))}
+          onClick={() =>
+            save(
+              defaultPresetForActive,
+              selectedDivision
+                ? `Daftar jenis item divisi ${selectedDivision} direset ke ${defaultPresetForActive.length} default`
+                : tr("admin_item_types_reset_msg", "Daftar jenis item direset ke 13 standar")
+            )
+          }
           className="rounded-full border px-3 py-1 text-[11px] font-semibold text-sub hover:border-brand hover:text-brand transition-colors cursor-pointer"
           data-testid="item-type-reset-btn"
         >
-          {tr("admin_item_types_reset_btn", "Reset Default (13 Item)")}
+          {selectedDivision
+            ? `Reset Default ${selectedDivision} (${defaultPresetForActive.length} Item)`
+            : tr("admin_item_types_reset_btn", "Reset Default (13 Item)")}
         </button>
       </div>
+
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-xs font-semibold text-sub shrink-0">Divisi:</span>
+        <div className="min-w-[200px] flex-1 max-w-xs">
+          <AppSelect
+            value={selectedDivision}
+            onChange={(e) => setSelectedDivision(e.target.value)}
+            className={`${inp} w-full`}
+            data-testid="item-type-division-select"
+          >
+            <option value="">Default Global (Marketing)</option>
+            {divisionOptions.map((divName) => (
+              <option key={divName} value={divName}>
+                Divisi {divName}
+              </option>
+            ))}
+          </AppSelect>
+        </div>
+        <span className="text-[11px] text-sub">
+          {list.length} jenis tugas aktif
+        </span>
+      </div>
+
       <div className="flex items-center gap-2">
-        <input value={n} onChange={(e) => setN(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder={tr("admin_item_name_placeholder", "Nama item baru...")} className={`${inp} flex-1 min-w-0`} data-testid="item-type-name-input" />
+        <input
+          value={n}
+          onChange={(e) => setN(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && add()}
+          placeholder={
+            selectedDivision
+              ? `Tambah jenis item untuk ${selectedDivision}...`
+              : tr("admin_item_name_placeholder", "Nama item baru...")
+          }
+          className={`${inp} flex-1 min-w-0`}
+          data-testid="item-type-name-input"
+        />
         <input type="color" value={color} onChange={(e) => setColor(e.target.value)} className="h-10 w-10 shrink-0 cursor-pointer rounded-lg border p-1" title={tr("admin_item_color_pick", "Pilih warna item")} />
         <button type="button" onClick={add} className="btn-accent h-10 px-5 text-sm font-semibold whitespace-nowrap shrink-0 inline-flex items-center justify-center gap-1.5 cursor-pointer" data-testid="item-type-add-btn"><Plus size={14} className="shrink-0" /><span>{tr("admin_add_btn", "Tambah")}</span></button>
       </div>
@@ -2980,7 +3067,7 @@ export function ItemTypesAdmin() {
             )}
             testid={`item-type-color-${it.name.replace(/\s/g, "-")}`}
           />
-          <span className="flex-1"><ItemChip name={it.name} /></span>
+          <span className="flex-1"><ItemChip name={it.name} department={selectedDivision} /></span>
           <button onClick={() => save(list.filter((_, j) => j !== i), tr("admin_item_deleted", "Item dihapus"))} className="text-sub hover:text-rose-500 cursor-pointer" aria-label={`${tr("admin_delete_prefix", "Hapus")} ${it.name}`} data-testid={`item-type-remove-${it.name.replace(/\s/g, "-")}`}><Trash2 size={14} /></button>
         </div>))}</div>
     </Card>

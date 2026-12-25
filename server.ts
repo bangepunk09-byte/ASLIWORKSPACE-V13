@@ -46,6 +46,7 @@ import {
   syncSalesDealOnTaskAttachmentsChange,
   syncSalesDealOnChatApprovalReply,
 } from './src/server/salesPipeline.js';
+import { registerDocumentVaultRoutes } from './src/server/documentVault.js';
 import {
   registerSalesDailyTaskRoutes,
   evaluateSalesDailyTaskMiddayReminders,
@@ -57,6 +58,7 @@ import {
   evaluateDailySocialAccountSync,
 } from './src/server/marketingHub.js';
 import { registerQuarterlyWrappedRoutes } from './src/server/quarterlyWrapped.js';
+import { registerLiveQuizRoutes } from './src/server/liveQuiz.js';
 import {
   registerBookingHubRoutes,
   ensureBookingState,
@@ -134,6 +136,8 @@ import {
   DEFAULT_PLATFORM_LOGIN_HERO_IMAGE,
   DEFAULT_PLATFORM_LOGIN_BRANDING,
   sanitizePlatformLoginBrandingUrl,
+  sanitizeGameJoinBaseUrl,
+  sanitizeGameJoinPath,
   normalizePlatformLoginBranding,
 } from './src/server/saasPlatform.ts';
 import {
@@ -154,6 +158,7 @@ async function startServer() {
   const app = express();
   const server = createServer(app);
   const wss = new WebSocketServer({ noServer: true });
+  const liveQuizWss = new WebSocketServer({ noServer: true });
   const hmrWss = new WebSocketServer({
     noServer: true,
     handleProtocols: (protocols) => {
@@ -168,6 +173,10 @@ async function startServer() {
     if (pathname === '/api/ws') {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
+      });
+    } else if (pathname === '/api/live-quiz/ws') {
+      liveQuizWss.handleUpgrade(request, socket, head, (ws) => {
+        liveQuizWss.emit('connection', ws, request);
       });
     } else {
       // Accept Vite HMR or auxiliary WebSocket upgrades cleanly so @vite/client never throws "WebSocket closed without opened"
@@ -798,6 +807,7 @@ async function startServer() {
     hr_leave_records: [],
     hr_contract_reminders: [],
     sales_deals: [],
+    document_vault_files: [],
     sales_daily_tasks: [],
     sales_daily_weekly_recaps: [],
     booking_outlets: [],
@@ -2891,7 +2901,7 @@ async function startServer() {
     return luminance < 0.55;
   }
 
-  // 13 Standard Task Item Types
+  // 13 Standard Task Item Types (Marketing / Global default)
   const DEFAULT_WORKSPACE_ITEM_TYPES = [
     { name: "Feed Post", color: "#FFF2F4", text_color: "#FF5364", border_color: "#FFC7CE" },
     { name: "Reels", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
@@ -2907,6 +2917,58 @@ async function startServer() {
     { name: "Photo Editing", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
     { name: "Printing", color: "#1E293B", text_color: "#FFFFFF", border_color: "#0F172A" }
   ];
+
+  const DEFAULT_DIVISION_ITEM_TYPES: Record<string, Array<{ name: string; color: string; text_color: string; border_color: string }>> = {
+    marketing: DEFAULT_WORKSPACE_ITEM_TYPES,
+    legal: [
+      { name: "NDA", color: "#EDE9FE", text_color: "#5B21B6", border_color: "#DDD6FE" },
+      { name: "PKS", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+      { name: "Review Kontrak", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+      { name: "Addendum", color: "#E0E7FF", text_color: "#4338CA", border_color: "#C7D2FE" },
+      { name: "Legalitas & Perizinan", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+      { name: "Surat Kuasa / Somasi", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+      { name: "Legal Opinion", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+      { name: "Dokumen Compliance", color: "#F1F5F9", text_color: "#334155", border_color: "#CBD5E1" }
+    ],
+    finance: [
+      { name: "Invoice & Penagihan", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+      { name: "Pembayaran Vendor", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
+      { name: "Reimbursement", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+      { name: "Pajak & Faktur", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" },
+      { name: "Laporan Keuangan", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+      { name: "Rekonsiliasi Bank", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+      { name: "Budgeting & Cashflow", color: "#F3E8FF", text_color: "#7E22CE", border_color: "#E9D5FF" },
+      { name: "Audit & Verifikasi", color: "#F1F5F9", text_color: "#334155", border_color: "#CBD5E1" }
+    ],
+    sales: [
+      { name: "Prospek / Lead", color: "#DBEAFE", text_color: "#1D4ED8", border_color: "#BFDBFE" },
+      { name: "Follow-Up Klien", color: "#FEF3C7", text_color: "#B45309", border_color: "#FDE68A" },
+      { name: "Proposal & Penawaran", color: "#DDD6FE", text_color: "#4C1D95", border_color: "#C4B5FD" },
+      { name: "Presentasi / Demo", color: "#FFEDD5", text_color: "#C2410C", border_color: "#FED7AA" },
+      { name: "Negosiasi & Closing", color: "#DCFCE7", text_color: "#15803D", border_color: "#BBF7D0" },
+      { name: "Onboarding Klien", color: "#CCFBF1", text_color: "#0F766E", border_color: "#99F6E4" },
+      { name: "Account Management", color: "#E0F2FE", text_color: "#0369A1", border_color: "#BAE6FD" },
+      { name: "Renewal / Upsell", color: "#FFE4E6", text_color: "#BE123C", border_color: "#FECDD3" }
+    ]
+  };
+
+  function resolveDivisionItemTypePresetKey(deptKey: string): string | null {
+    const key = String(deptKey || "").trim().toLowerCase();
+    if (!key) return null;
+    if (/(legal|hukum|compliance)/.test(key)) return "legal";
+    if (/(finance|keuangan|accounting|akuntansi|tax|pajak)/.test(key)) return "finance";
+    if (/(sales|commercial|bizdev|business dev|penjualan|\bbd\b)/.test(key)) return "sales";
+    if (/(marketing|creative|brand|social|sosmed|content|konten|media)/.test(key)) return "marketing";
+    return null;
+  }
+
+  function getDefaultItemTypesForDivision(deptKey: string, fallbackGlobal: any[]) {
+    const presetKey = resolveDivisionItemTypePresetKey(deptKey);
+    if (presetKey && presetKey !== "marketing" && DEFAULT_DIVISION_ITEM_TYPES[presetKey]) {
+      return DEFAULT_DIVISION_ITEM_TYPES[presetKey].map((x) => ({ ...x }));
+    }
+    return fallbackGlobal.map((x: any) => ({ ...x }));
+  }
 
   const LEGACY_DEFAULT_ITEM_NAMES = new Set([
     "article asset",
@@ -5443,6 +5505,7 @@ async function startServer() {
       "marketplace_carts",
       "marketplace_wishlists",
       "sales_deals",
+      "document_vault_files",
       "sales_daily_tasks",
       "sales_daily_weekly_recaps",
       "sales_settings",
@@ -5987,6 +6050,7 @@ async function startServer() {
       "marketplace_reviews",
       "marketplace_vouchers",
       "sales_deals",
+      "document_vault_files",
       "sales_daily_tasks",
       "sales_daily_weekly_recaps",
     ];
@@ -6975,6 +7039,7 @@ async function startServer() {
       "marketplace_reviews",
       "marketplace_vouchers",
       "sales_deals",
+      "document_vault_files",
       "sales_daily_tasks",
       "sales_daily_weekly_recaps",
     ];
@@ -24182,6 +24247,7 @@ async function startServer() {
     },
   };
   registerSalesPipelineRoutes(app, salesPipelineDepsRef);
+  registerDocumentVaultRoutes(app, salesPipelineDepsRef);
   registerSalesDailyTaskRoutes(app, salesPipelineDepsRef);
   registerMarketingHubRoutes(app, salesPipelineDepsRef);
   registerQuarterlyWrappedRoutes(app, {
@@ -24189,6 +24255,24 @@ async function startServer() {
     getReqUser,
     saveDbToFile,
     getWrappedBannerUrl: () => saas.getPublicLoginBranding().wrapped_banner_url || "",
+  });
+  registerLiveQuizRoutes(app, {
+    db,
+    getReqUser,
+    saveDbToFile,
+    getActiveRoomSlug: () => roomAls.getStore()?.slug || DEFAULT_ROOM_SLUG,
+    getAllRoomSlugs: () => {
+      const slugs = [DEFAULT_ROOM_SLUG];
+      for (const s of Object.keys(saas?.roomsMeta || {})) {
+        if (!slugs.includes(s)) slugs.push(s);
+      }
+      return slugs;
+    },
+    getRoomDb: (slug: string) => saas.getRoomDb(slug),
+    runInRoom: <T,>(slug: string, fn: () => T) => roomAls.run({ slug, db: saas.getRoomDb(slug) }, fn),
+    verifyAuthenticatedUserFromToken,
+    parseCookies,
+    liveQuizWss,
   });
   registerBookingHubRoutes(app, {
     db,
@@ -24410,7 +24494,13 @@ async function startServer() {
     if (deptKey && Array.isArray(byDiv[deptKey])) {
       return res.json(byDiv[deptKey]);
     }
-    res.json(db.workspace.item_types || DEFAULT_WORKSPACE_ITEM_TYPES);
+    const baseGlobal = Array.isArray(db.workspace.item_types)
+      ? db.workspace.item_types
+      : [...DEFAULT_WORKSPACE_ITEM_TYPES];
+    if (deptKey) {
+      return res.json(getDefaultItemTypesForDivision(deptKey, baseGlobal));
+    }
+    res.json(baseGlobal);
   });
 
   app.post("/api/item-types", (req, res) => {
@@ -24433,7 +24523,7 @@ async function startServer() {
         db.workspace.item_types_by_division = {};
       }
       if (!Array.isArray(db.workspace.item_types_by_division[deptKey])) {
-        db.workspace.item_types_by_division[deptKey] = baseGlobal.map((x: any) => ({ ...x }));
+        db.workspace.item_types_by_division[deptKey] = getDefaultItemTypesForDivision(deptKey, baseGlobal);
       }
       const divList = db.workspace.item_types_by_division[deptKey];
       let existing = divList.find((x: any) => String(x?.name || "").toLowerCase() === name.toLowerCase());
@@ -24490,7 +24580,7 @@ async function startServer() {
         : [...DEFAULT_WORKSPACE_ITEM_TYPES];
       const currentDivList = Array.isArray(db.workspace.item_types_by_division[deptKey])
         ? db.workspace.item_types_by_division[deptKey]
-        : baseGlobal.map((x: any) => ({ ...x }));
+        : getDefaultItemTypesForDivision(deptKey, baseGlobal);
       const nextDivList = currentDivList.filter(
         (x: any) => String(x?.name || "").trim().toLowerCase() !== targetLower
       );
@@ -28623,7 +28713,11 @@ async function startServer() {
 
   app.get("/api/platform-branding/file/:id", async (req, res) => {
     const rawId = String(req.params.id || "").trim();
-    if (!/^(loginlogo|favicon|loginhero|wrappedbanner)_[a-zA-Z0-9_-]{6,80}$/.test(rawId)) {
+    if (
+      !/^(loginlogo|favicon|loginhero|wrappedbanner|gamecover|gamelogo|gamemascot|gameplanet)_[a-zA-Z0-9_-]{6,80}$/.test(
+        rawId
+      )
+    ) {
       return res.status(404).json({ detail: "Asset branding tidak ditemukan." });
     }
     try {
@@ -28657,16 +28751,28 @@ async function startServer() {
         ? "loginhero"
         : rawSlot === "wrapped_banner" || rawSlot === "wrappedbanner"
         ? "wrappedbanner"
+        : rawSlot === "game_cover" || rawSlot === "gamecover"
+        ? "gamecover"
+        : rawSlot === "game_logo" || rawSlot === "gamelogo"
+        ? "gamelogo"
+        : rawSlot === "game_mascot" || rawSlot === "gamemascot"
+        ? "gamemascot"
+        : rawSlot === "game_planet" || rawSlot === "gameplanet"
+        ? "gameplanet"
         : "loginlogo";
     const mime = String(req.file.mimetype || "").toLowerCase();
     const ext = ALLOWED_BRANDING_IMAGE_MIME[mime];
     if (!ext) {
       return res.status(400).json({ detail: "Format tidak didukung. Gunakan PNG, JPG, WebP, AVIF, GIF, atau ICO (tanpa SVG)." });
     }
-    const maxBytes = slot === "wrappedbanner" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
+    const maxBytes =
+      slot === "wrappedbanner" || slot === "gamecover" ? 8 * 1024 * 1024 : 5 * 1024 * 1024;
     if (req.file.size > maxBytes) {
       return res.status(400).json({
-        detail: slot === "wrappedbanner" ? "Ukuran file pattern banner maksimal 8 MB." : "Ukuran file branding maksimal 5 MB.",
+        detail:
+          slot === "wrappedbanner" || slot === "gamecover"
+            ? "Ukuran file banner/cover maksimal 8 MB."
+            : "Ukuran file branding maksimal 5 MB.",
       });
     }
 
@@ -28698,27 +28804,32 @@ async function startServer() {
       console.warn("[PlatformBranding] Failed to persist branding image to PostgreSQL:", e);
     });
 
+    const slotAuditAction: Record<string, string> = {
+      favicon: "UPLOAD_PLATFORM_FAVICON",
+      loginhero: "UPLOAD_LOGIN_HERO_IMAGE",
+      wrappedbanner: "UPLOAD_WRAPPED_BANNER_PATTERN",
+      gamecover: "UPLOAD_GAME_COVER_IMAGE",
+      gamelogo: "UPLOAD_GAME_LOGO_IMAGE",
+      gamemascot: "UPLOAD_GAME_MASCOT_IMAGE",
+      gameplanet: "UPLOAD_GAME_PLANET_IMAGE",
+      loginlogo: "UPLOAD_LOGIN_LOGO",
+    };
+    const slotAuditLabel: Record<string, string> = {
+      favicon: "icon browser platform (favicon)",
+      loginhero: "gambar latar utama halaman login",
+      wrappedbanner: "pattern banner Quarterly Wrapped",
+      gamecover: "cover / banner modul Game",
+      gamelogo: "logo / ikon modul Game",
+      gamemascot: "maskot radar ruang tunggu kuis",
+      gameplanet: "ornamen planet radar ruang tunggu kuis",
+      loginlogo: "logo header halaman login",
+    };
     saas.recordAudit({
       actor_email: owner.email,
-      action:
-        slot === "favicon"
-          ? "UPLOAD_PLATFORM_FAVICON"
-          : slot === "loginhero"
-          ? "UPLOAD_LOGIN_HERO_IMAGE"
-          : slot === "wrappedbanner"
-          ? "UPLOAD_WRAPPED_BANNER_PATTERN"
-          : "UPLOAD_LOGIN_LOGO",
+      action: slotAuditAction[slot] || "UPLOAD_LOGIN_LOGO",
       category: "system",
       target: fileId,
-      detail: `Mengunggah ${
-        slot === "favicon"
-          ? "icon browser platform (favicon)"
-          : slot === "loginhero"
-          ? "gambar latar utama halaman login"
-          : slot === "wrappedbanner"
-          ? "pattern banner Quarterly Wrapped"
-          : "logo header halaman login"
-      } (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
+      detail: `Mengunggah ${slotAuditLabel[slot] || "aset branding platform"} (${mime}, ${Math.round(req.file.size / 1024)} KB).`,
     });
     saas.savePlatformState();
 
@@ -28789,14 +28900,97 @@ async function startServer() {
       return res.status(400).json({ detail: "Catatan keamanan footer login tidak boleh kosong." });
     }
 
+    const rawTransitionMode =
+      req.body?.theme_transition_mode !== undefined
+        ? req.body.theme_transition_mode
+        : saas.loginBranding.theme_transition_mode;
+
+    const rawTransitionDuration =
+      req.body?.theme_transition_duration !== undefined
+        ? req.body.theme_transition_duration
+        : saas.loginBranding.theme_transition_duration;
+
+    const rawTransitionDurationMs =
+      req.body?.theme_transition_duration_ms !== undefined
+        ? req.body.theme_transition_duration_ms
+        : saas.loginBranding.theme_transition_duration_ms;
+
+    const validateOptionalUrl = (field: string, fallback: string) => {
+      const rawVal =
+        req.body?.[field] !== undefined ? String(req.body[field] ?? "").trim() : fallback || "";
+      if (!rawVal) return { ok: true, value: "" };
+      const clean = sanitizePlatformLoginBrandingUrl(rawVal, "");
+      if (!clean) return { ok: false, value: "" };
+      return { ok: true, value: clean };
+    };
+
+    const gCover = validateOptionalUrl("game_cover_url", saas.loginBranding.game_cover_url);
+    if (!gCover.ok) return res.status(400).json({ detail: "URL cover Game tidak valid." });
+    const gLogo = validateOptionalUrl("game_logo_url", saas.loginBranding.game_logo_url);
+    if (!gLogo.ok) return res.status(400).json({ detail: "URL logo Game tidak valid." });
+    const gMascot = validateOptionalUrl("game_mascot_url", saas.loginBranding.game_mascot_url);
+    if (!gMascot.ok) return res.status(400).json({ detail: "URL maskot radar Game tidak valid." });
+    const gPlanet = validateOptionalUrl("game_planet_url", saas.loginBranding.game_planet_url);
+    if (!gPlanet.ok) return res.status(400).json({ detail: "URL ornamen planet Game tidak valid." });
+
+    const gameHubTitle =
+      req.body?.game_hub_title !== undefined
+        ? String(req.body.game_hub_title || "").trim().slice(0, 60)
+        : saas.loginBranding.game_hub_title;
+    const gameName =
+      req.body?.game_name !== undefined
+        ? String(req.body.game_name || "").trim().slice(0, 80)
+        : saas.loginBranding.game_name;
+    const gameBrandPrefix =
+      req.body?.game_brand_prefix !== undefined
+        ? String(req.body.game_brand_prefix || "").trim().slice(0, 40)
+        : saas.loginBranding.game_brand_prefix;
+    const gameBrandAccent =
+      req.body?.game_brand_accent !== undefined
+        ? String(req.body.game_brand_accent || "").trim().slice(0, 40)
+        : saas.loginBranding.game_brand_accent;
+    const gameDescription =
+      req.body?.game_description !== undefined
+        ? String(req.body.game_description || "").trim().slice(0, 280)
+        : saas.loginBranding.game_description;
+
+    const rawGameJoinBaseUrl =
+      req.body?.game_join_base_url !== undefined
+        ? req.body.game_join_base_url
+        : saas.loginBranding.game_join_base_url;
+    const safeGameJoinBaseUrl = sanitizeGameJoinBaseUrl(rawGameJoinBaseUrl);
+    if (safeGameJoinBaseUrl === null) {
+      return res.status(400).json({
+        detail: "Domain kustom link join game tidak valid. Gunakan format seperti https://quiz.domainkamu.com",
+      });
+    }
+    const safeGameJoinPath =
+      req.body?.game_join_path !== undefined
+        ? sanitizeGameJoinPath(req.body.game_join_path)
+        : saas.loginBranding.game_join_path;
+
     saas.loginBranding = normalizePlatformLoginBranding({
       logo_url: safeLogoUrl,
       favicon_url: safeFaviconUrl,
       hero_image_url: safeHeroImageUrl,
       wrapped_banner_url: safeWrappedBannerUrl || "",
+      game_hub_title: gameHubTitle,
+      game_name: gameName,
+      game_brand_prefix: gameBrandPrefix,
+      game_brand_accent: gameBrandAccent,
+      game_description: gameDescription,
+      game_cover_url: gCover.value,
+      game_logo_url: gLogo.value,
+      game_mascot_url: gMascot.value,
+      game_planet_url: gPlanet.value,
+      game_join_base_url: safeGameJoinBaseUrl,
+      game_join_path: safeGameJoinPath,
       heading,
       subtitle,
       footer_note: footerNote,
+      theme_transition_mode: rawTransitionMode,
+      theme_transition_duration: rawTransitionDuration,
+      theme_transition_duration_ms: rawTransitionDurationMs,
       updated_at: new Date().toISOString(),
       updated_by: owner.email,
     });
@@ -28806,7 +29000,7 @@ async function startServer() {
       action: "UPDATE_PLATFORM_LOGIN_BRANDING",
       category: "system",
       target: "global_login_branding",
-      detail: `Memperbarui branding halaman login, icon browser & pattern Quarterly Wrapped (Heading: "${saas.loginBranding.heading}", Wrapped Banner: ${saas.loginBranding.wrapped_banner_url || "Default Pola Merah"}).`,
+      detail: `Memperbarui branding platform, Game (${saas.loginBranding.game_name}), pattern Wrapped & transisi tema (Heading: "${saas.loginBranding.heading}", Transisi Tema: ${saas.loginBranding.theme_transition_mode}, Durasi: ${saas.loginBranding.theme_transition_duration} / ${saas.loginBranding.theme_transition_duration_ms}ms).`,
     });
     saas.savePlatformState();
     bootstrapResponseCache.clear();

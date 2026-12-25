@@ -30,6 +30,7 @@ const Projects = lazyWithRetry(routeLoaders["/projects"], "projects");
 const EmployeeArchives = lazyWithRetry(routeLoaders["/archives"], "archives");
 const HRHub = lazyWithRetry(routeLoaders["/hr"], "hr");
 const SalesPipeline = lazyWithRetry(routeLoaders["/sales"], "sales");
+const DocumentVault = lazyWithRetry(routeLoaders["/doc-vault"], "doc_vault");
 const MarketingHub = lazyWithRetry(routeLoaders["/marketing"], "marketing");
 
 function BookingsLegacyRedirect() {
@@ -51,6 +52,10 @@ const Onboarding = lazyWithRetry(routeLoaders["/onboarding"], "onboarding");
 const RoomSetupWizard = lazyWithRetry(routeLoaders["/setup"], "room_setup");
 const Schedule = lazyWithRetry(routeLoaders["/schedule"], "schedule");
 const Marketplace = lazyWithRetry(routeLoaders["/marketplace"], "marketplace");
+const GamesHub = lazyWithRetry(routeLoaders["/games"], "games_hub");
+const LiveQuizApp = lazyWithRetry(routeLoaders["/live-quiz"], "live_quiz_app");
+const LiveQuizHost = lazyWithRetry(routeLoaders["/live-quiz/host"], "live_quiz_host");
+const LiveQuizJoin = lazyWithRetry(routeLoaders["/quiz/join"], "live_quiz_join");
 const PublicOfferingPage = lazyWithRetry(() => import("./pages/hr/PublicOfferingPage"), "public_offering");
 const PublicBookingPage = lazyWithRetry(() => import("./pages/booking/PublicBookingPage"), "public_booking");
 const NotificationList = lazyWithRetry(
@@ -312,6 +317,7 @@ const workspaceChildRoutes = (
     <Route path="employee" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="hr" element={<LazyPage><HRHub /></LazyPage>} />
     <Route path="sales" element={<LazyPage><SalesPipeline /></LazyPage>} />
+    <Route path="doc-vault" element={<LazyPage><DocumentVault /></LazyPage>} />
     <Route path="bookings" element={<BookingsLegacyRedirect />} />
     <Route path="marketing" element={<LazyPage><MarketingHub /></LazyPage>} />
     <Route path="people" element={<Navigate to="../org?view=employee" replace />} />
@@ -323,6 +329,11 @@ const workspaceChildRoutes = (
     <Route path="projects/:pid" element={<LazyPage><Projects /></LazyPage>} />
     <Route path="marketplace" element={<LazyPage><Marketplace /></LazyPage>} />
     <Route path="marketplace/:itemId" element={<LazyPage><Marketplace /></LazyPage>} />
+    <Route path="games" element={<LazyPage><GamesHub /></LazyPage>} />
+    <Route path="games/live-quiz" element={<LazyPage><LiveQuizApp embedded /></LazyPage>} />
+    <Route path="games/live-quiz/host/:sessionId" element={<LazyPage><LiveQuizHost embedded /></LazyPage>} />
+    <Route path="games/join" element={<LazyPage><LiveQuizJoin embedded /></LazyPage>} />
+    <Route path="games/join/:pin" element={<LazyPage><LiveQuizJoin embedded /></LazyPage>} />
     <Route
       path="notifications"
       element={
@@ -434,6 +445,102 @@ function Router() {
           <Suspense fallback={<Spinner label="Memuat Form Booking" />}>
             <PublicBookingPage />
           </Suspense>
+        }
+      />
+      <Route
+        path="/play"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/play/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/j/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/quiz/join"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/quiz/join/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:slug/quiz/join"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:slug/quiz/join/:pin"
+        element={
+          <Suspense fallback={<Spinner label="Memuat Live Quiz" fullScreen />}>
+            <LiveQuizJoin />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/w/:slug/live-quiz"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat ASLISPACE Live Quiz" fullScreen />}>
+              <LiveQuizApp />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/live-quiz/host/:sessionId"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat Host Live Quiz" fullScreen />}>
+              <LiveQuizHost />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/live-quiz"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat ASLISPACE Live Quiz" fullScreen />}>
+              <LiveQuizApp />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/live-quiz/host/:sessionId"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat Host Live Quiz" fullScreen />}>
+              <LiveQuizHost />
+            </Suspense>
+          </Protected>
         }
       />
       <Route

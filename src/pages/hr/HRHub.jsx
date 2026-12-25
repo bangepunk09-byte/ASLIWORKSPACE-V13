@@ -188,6 +188,38 @@ const OFFER_STATUS_LABELS = {
   declined: "Ditolak",
 };
 
+const hrRoomInviteCodeCache = new Map();
+const HR_INVITE_CODE_STORAGE_PREFIX = "asli_hr_room_invite_code_v1:";
+
+function readCachedRoomInviteCode(roomKey) {
+  if (!roomKey) return "";
+  const mem = hrRoomInviteCodeCache.get(roomKey);
+  if (mem) return mem;
+  try {
+    const saved = sessionStorage.getItem(`${HR_INVITE_CODE_STORAGE_PREFIX}${roomKey}`) || "";
+    if (saved) {
+      hrRoomInviteCodeCache.set(roomKey, saved);
+      return saved;
+    }
+  } catch {}
+  return "";
+}
+
+function writeCachedRoomInviteCode(roomKey, code) {
+  if (!roomKey) return;
+  if (code) {
+    hrRoomInviteCodeCache.set(roomKey, code);
+    try {
+      sessionStorage.setItem(`${HR_INVITE_CODE_STORAGE_PREFIX}${roomKey}`, code);
+    } catch {}
+  } else {
+    hrRoomInviteCodeCache.delete(roomKey);
+    try {
+      sessionStorage.removeItem(`${HR_INVITE_CODE_STORAGE_PREFIX}${roomKey}`);
+    } catch {}
+  }
+}
+
 export default function HRHub() {
   const { me, ws, users: ctxUsers, boards: ctxBoards, canAccessHr, subscribe, currentRoomSlug, reloadUsers, setSession, t } = useApp();
   const localizedEmploymentOptions = useMemo(() => getLocalizedEmploymentOptions(t), [t]);
@@ -240,23 +272,58 @@ export default function HRHub() {
   const [error, setError] = useState("");
   const { containerRef, wideLayout, toggleWideLayout } = useSmoothExpandWidth("circle_hr_wide_layout");
 
-  // Kode Room HR (otomatis berubah setiap selesai disalin)
-  const [roomInviteCode, setRoomInviteCode] = useState("");
+  // Kode Room HR (instant cache + otomatis berubah setiap selesai disalin)
+  const [roomInviteCode, setRoomInviteCode] = useState(() => readCachedRoomInviteCode(roomKey));
+  const [roomInviteAllowed, setRoomInviteAllowed] = useState(() =>
+    Boolean(readCachedRoomInviteCode(roomKey)) || null
+  );
   const [copiedRoomCode, setCopiedRoomCode] = useState(false);
   const [busyCopyRoomCode, setBusyCopyRoomCode] = useState(false);
+  const [codeFlashKey, setCodeFlashKey] = useState(0);
 
   useEffect(() => {
-    if (!canAccessHr) return undefined;
+    if (!canAccessHr) {
+      setRoomInviteAllowed(false);
+      return undefined;
+    }
+    const cached = readCachedRoomInviteCode(roomKey);
+    if (cached) {
+      setRoomInviteCode(cached);
+      setRoomInviteAllowed(true);
+    }
     let active = true;
     api
       .get("/admin/room-invite-code", { noCache: true })
       .then((r) => {
-        if (active && r.data?.invite_code) setRoomInviteCode(r.data.invite_code);
+        if (!active) return;
+        const next = r.data?.invite_code || "";
+        if (next) {
+          setRoomInviteCode((prev) => {
+            if (prev && prev !== next) setCodeFlashKey((k) => k + 1);
+            return next;
+          });
+          setRoomInviteAllowed(true);
+          writeCachedRoomInviteCode(roomKey, next);
+        } else {
+          setRoomInviteAllowed(false);
+          writeCachedRoomInviteCode(roomKey, "");
+        }
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!active) return;
+        const status = err?.response?.status;
+        if (status === 401 || status === 403 || !readCachedRoomInviteCode(roomKey)) {
+          setRoomInviteAllowed(false);
+        }
+      });
     const unsub = subscribe?.((e) => {
       if (e.type === "room_invite_code:changed" && e.invite_code && (!e.slug || e.slug === roomKey)) {
-        setRoomInviteCode(e.invite_code);
+        setRoomInviteCode((prev) => {
+          if (prev !== e.invite_code) setCodeFlashKey((k) => k + 1);
+          return e.invite_code;
+        });
+        setRoomInviteAllowed(true);
+        writeCachedRoomInviteCode(roomKey, e.invite_code);
       }
     });
     return () => {
@@ -287,6 +354,8 @@ export default function HRHub() {
       const r = await api.post("/admin/room-invite-code/copy-rotate", { copied_code: codeToCopy });
       if (r.data?.invite_code) {
         setRoomInviteCode(r.data.invite_code);
+        setCodeFlashKey((k) => k + 1);
+        writeCachedRoomInviteCode(roomKey, r.data.invite_code);
         invalidateApiGetCache("/billing/overview");
         toast.success(`Kode ${codeToCopy} disalin! Kode room langsung berubah ke ${r.data.invite_code}.`);
       } else {
@@ -956,10 +1025,10 @@ export default function HRHub() {
         </button>
       </div>
 
-      {/* Kode Room Undangan HR (Auto-Rotate setiap disalin) */}
-      {roomInviteCode && (
+      {/* Kode Room Undangan HR (Auto-Rotate setiap disalin — reserved space + smooth fade) */}
+      {canAccessHr && roomInviteAllowed !== false && (
         <div
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface px-4 py-3 shadow-2xs"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-surface px-4 py-3 shadow-2xs transition-all duration-300 ease-out"
           data-testid="hr-room-invite-code-bar"
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -974,15 +1043,23 @@ export default function HRHub() {
             </div>
           </div>
           <div className="flex items-center gap-2.5 shrink-0">
-            <span
-              className="rounded-xl border border-border bg-surface2/70 px-3 py-1.5 font-sans text-sm font-extrabold tracking-wide text-brand tabular-nums select-all"
-              data-testid="hr-room-invite-code-value"
-            >
-              {roomInviteCode}
-            </span>
+            {roomInviteCode ? (
+              <span
+                key={codeFlashKey}
+                className="rounded-xl border border-border bg-surface2/70 px-3 py-1.5 font-sans text-sm font-extrabold tracking-wide text-brand tabular-nums select-all transition-opacity duration-300 ease-out"
+                data-testid="hr-room-invite-code-value"
+              >
+                {roomInviteCode}
+              </span>
+            ) : (
+              <span
+                aria-hidden="true"
+                className="h-8 w-[124px] animate-pulse rounded-xl border border-border bg-surface2/80"
+              />
+            )}
             <button
               type="button"
-              disabled={busyCopyRoomCode}
+              disabled={!roomInviteCode || busyCopyRoomCode}
               onClick={handleCopyRoomInviteCode}
               data-testid="hr-copy-room-invite-code-btn"
               className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-brand px-3.5 text-xs font-bold text-white shadow-xs hover:opacity-95 transition-opacity cursor-pointer disabled:opacity-50 whitespace-nowrap"
@@ -1494,16 +1571,16 @@ export default function HRHub() {
                 Menampilkan {(safeEmpPage - 1) * empPageSize + 1}–{Math.min(safeEmpPage * empPageSize, filteredEmployees.length)} dari {filteredEmployees.length} karyawan
               </span>
               <div className="flex items-center gap-2">
-                <select
-                  value={empPageSize}
+                <AppSelect
+                  value={String(empPageSize)}
                   onChange={(e) => setEmpPageSize(Number(e.target.value))}
                   aria-label="Baris per halaman"
-                  className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+                  className="h-8 w-28 text-xs"
                 >
                   {[25, 50, 100, 200].map((n) => (
-                    <option key={n} value={n}>{n} / hal</option>
+                    <option key={n} value={String(n)}>{n} / hal</option>
                   ))}
-                </select>
+                </AppSelect>
                 {empTotalPages > 1 && (
                   <div className="flex items-center gap-1">
                     <button
@@ -1819,16 +1896,16 @@ export default function HRHub() {
                 Menampilkan {(safeCandPage - 1) * candPageSize + 1}–{Math.min(safeCandPage * candPageSize, filteredCandidates.length)} dari {filteredCandidates.length} kandidat
               </span>
               <div className="flex items-center gap-2">
-                <select
-                  value={candPageSize}
+                <AppSelect
+                  value={String(candPageSize)}
                   onChange={(e) => setCandPageSize(Number(e.target.value))}
                   aria-label="Kandidat per halaman"
-                  className="h-8 rounded-lg border border-border bg-surface px-2 text-xs font-medium text-ink outline-none"
+                  className="h-8 w-28 text-xs"
                 >
                   {[25, 50, 100, 200].map((n) => (
-                    <option key={n} value={n}>{n} / hal</option>
+                    <option key={n} value={String(n)}>{n} / hal</option>
                   ))}
-                </select>
+                </AppSelect>
                 {candTotalPages > 1 && (
                   <div className="flex items-center gap-1">
                     <button

@@ -41,6 +41,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "../../components/ui/dropdown-menu";
+import { SlidingTabsTrack } from "../../components/ui/SlidingTabsTrack";
 import { useSmoothExpandWidth, runSmoothExpandTransition } from "../../lib/useSmoothExpandWidth";
 import {
   getInitialBookingOverview,
@@ -490,19 +491,20 @@ const BookingTablePagination = memo(function BookingTablePagination({
           <strong className="text-ink">{totalItems}</strong> client
         </span>
         <span className="text-border">·</span>
-        <label className="inline-flex items-center gap-1.5">
+        <div className="inline-flex items-center gap-1.5">
           <span>Per halaman:</span>
-          <select
+          <AppSelect
             value={isAll ? "0" : String(pageSize)}
             onChange={(e) => onPageSizeChange(Number(e.target.value))}
-            className="h-7 rounded-lg border border-border bg-surface px-2 text-[11px] font-bold text-ink outline-none transition focus:border-brand cursor-pointer"
+            aria-label="Per halaman"
+            className="h-7 w-24 text-[11px]"
           >
             <option value="25">25</option>
             <option value="50">50</option>
             <option value="100">100</option>
             <option value="0">Semua</option>
-          </select>
-        </label>
+          </AppSelect>
+        </div>
         {isAll && renderedCount < totalItems && (
           <button
             type="button"
@@ -1252,62 +1254,70 @@ export default function BookingHub({
           className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface px-3.5 py-2.5"
           data-testid="sales-pipeline-switcher-bar"
         >
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-            <span className="mr-1 text-[11px] font-bold uppercase tracking-wider text-sub">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <span className="mr-0.5 text-[11px] font-bold uppercase tracking-wider text-sub">
               Sub-Menu Pipeline
             </span>
-            {pipelines.map((p) => {
-              const active = p.id === activePipelineId;
-              const isB2c = p.pipeline_mode === "b2c";
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onSelectPipeline?.(p.id)}
-                  onMouseEnter={() => onPrefetchPipeline?.(p)}
-                  onFocus={() => onPrefetchPipeline?.(p)}
-                  data-testid={`sales-pipeline-tab-${p.id}`}
-                  className={`inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-all duration-200 ease-out cursor-pointer ${
-                    active
-                      ? "bg-brand text-white shadow-2xs"
-                      : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
-                  }`}
-                >
-                  <span className="truncate max-w-[200px]">{p.name}</span>
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider ${
+            <SlidingTabsTrack
+              activeKey={activePipelineId}
+              persistKey="sales-pipeline-switcher"
+              className="flex flex-wrap items-center gap-1.5 min-w-0"
+              indicatorClassName="rounded-xl bg-brand shadow-2xs"
+            >
+              {pipelines.map((p) => {
+                const active = p.id === activePipelineId;
+                const isB2c = p.pipeline_mode === "b2c";
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-sliding-active={active ? "true" : "false"}
+                    onClick={() => onSelectPipeline?.(p.id)}
+                    onMouseEnter={() => onPrefetchPipeline?.(p)}
+                    onFocus={() => onPrefetchPipeline?.(p)}
+                    data-testid={`sales-pipeline-tab-${p.id}`}
+                    className={`relative z-10 inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
                       active
-                        ? "bg-white/20 text-white"
-                        : isB2c
-                        ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                        : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
+                        ? "border border-transparent text-white"
+                        : "border border-border bg-surface2/60 text-ink hover:bg-surface2"
                     }`}
                   >
-                    {isB2c ? "B2C" : "B2B"}
-                  </span>
-                  {p.company_label && (
+                    <span className="truncate max-w-[200px]">{p.name}</span>
                     <span
-                      className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[140px] ${
-                        active ? "text-white/80" : "text-sub"
-                      }`}
-                    >
-                      · {p.company_label}
-                    </span>
-                  )}
-                  {typeof p.active_deals_count === "number" && (
-                    <span
-                      className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums ${
+                      className={`rounded px-1.5 py-0.5 text-[9.5px] font-extrabold uppercase tracking-wider transition-colors duration-200 ${
                         active
                           ? "bg-white/20 text-white"
-                          : "bg-surface text-sub border border-border/70"
+                          : isB2c
+                          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          : "bg-sky-500/15 text-sky-700 dark:text-sky-300"
                       }`}
                     >
-                      {p.active_deals_count}
+                      {isB2c ? "B2C" : "B2B"}
                     </span>
-                  )}
-                </button>
-              );
-            })}
+                    {p.company_label && (
+                      <span
+                        className={`hidden sm:inline text-[10.5px] font-semibold truncate max-w-[140px] transition-colors duration-200 ${
+                          active ? "text-white/80" : "text-sub"
+                        }`}
+                      >
+                        · {p.company_label}
+                      </span>
+                    )}
+                    {typeof p.active_deals_count === "number" && (
+                      <span
+                        className={`rounded-md px-1.5 py-0.5 text-[10px] font-bold tabular-nums transition-colors duration-200 ${
+                          active
+                            ? "bg-white/20 text-white"
+                            : "bg-surface text-sub border border-border/70"
+                        }`}
+                      >
+                        {p.active_deals_count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </SlidingTabsTrack>
             {isSwitchingPipeline && (
               <span className="ml-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-sub">
                 <span className="h-3 w-3 animate-spin rounded-full border-2 border-brand border-t-transparent" />
@@ -1544,13 +1554,18 @@ export default function BookingHub({
 
       {/* Primary Section Tabs + Layout Switcher Pill (Default: Tabel Compact + Mode Card) */}
       <div className="flex flex-col gap-2.5 lg:flex-row lg:flex-wrap lg:items-center lg:justify-between">
-        <div className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
+        <SlidingTabsTrack
+          activeKey={activeTab}
+          className="flex w-full lg:w-auto items-center gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0"
+          indicatorClassName="rounded-xl bg-brand shadow-xs"
+        >
           <button
             type="button"
+            data-sliding-active={activeTab === "pipeline" ? "true" : "false"}
             onClick={() => setActiveTab("pipeline")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "pipeline"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -1560,10 +1575,11 @@ export default function BookingHub({
 
           <button
             type="button"
+            data-sliding-active={activeTab === "calendar" ? "true" : "false"}
             onClick={() => setActiveTab("calendar")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "calendar"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -1573,10 +1589,11 @@ export default function BookingHub({
 
           <button
             type="button"
+            data-sliding-active={activeTab === "invoices" ? "true" : "false"}
             onClick={() => setActiveTab("invoices")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "invoices"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
@@ -1586,26 +1603,32 @@ export default function BookingHub({
 
           <button
             type="button"
+            data-sliding-active={activeTab === "settings" ? "true" : "false"}
             onClick={() => setActiveTab("settings")}
-            className={`inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition cursor-pointer ${
+            className={`relative z-10 inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors duration-200 cursor-pointer ${
               activeTab === "settings"
-                ? "bg-brand text-white shadow-xs"
+                ? "border border-transparent text-white"
                 : "border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink"
             }`}
           >
             <Store className="h-3.5 w-3.5 shrink-0" />
             <span>Outlet & Form Publik</span>
           </button>
-        </div>
+        </SlidingTabsTrack>
 
         {activeTab === "pipeline" && (
           <div className="flex w-full lg:w-auto items-center justify-end gap-2">
-            <div className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-full border border-border bg-surface p-1 shadow-xs">
+            <SlidingTabsTrack
+              activeKey={pipelineLayout}
+              className="inline-flex h-9 flex-1 lg:flex-initial items-center rounded-full border border-border bg-surface p-1 shadow-xs"
+              indicatorClassName="rounded-full bg-brand shadow-xs"
+            >
               <button
                 type="button"
+                data-sliding-active={pipelineLayout === "table" ? "true" : "false"}
                 onClick={() => setPipelineLayout("table")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  pipelineLayout === "table" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
+                className={`relative z-10 inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                  pipelineLayout === "table" ? "text-white" : "text-sub hover:text-ink"
                 }`}
               >
                 <Table2 className="h-3.5 w-3.5 shrink-0" />
@@ -1613,22 +1636,23 @@ export default function BookingHub({
               </button>
               <button
                 type="button"
+                data-sliding-active={pipelineLayout === "card" ? "true" : "false"}
                 onClick={() => setPipelineLayout("card")}
-                className={`inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-                  pipelineLayout === "card" ? "bg-brand text-white shadow-xs" : "text-sub hover:text-ink"
+                className={`relative z-10 inline-flex h-7 flex-1 lg:flex-initial justify-center items-center gap-1.5 rounded-full px-3 text-xs font-semibold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+                  pipelineLayout === "card" ? "text-white" : "text-sub hover:text-ink"
                 }`}
               >
                 <LayoutGrid className="h-3.5 w-3.5 shrink-0" />
                 <span>Mode Card</span>
               </button>
-            </div>
+            </SlidingTabsTrack>
           </div>
         )}
       </div>
 
       {/* TAB 1: PIPELINE BOOKING (Quick Filter Chips + SearchBar + AppSelect Filter Bar + Table/Card View) */}
       {activeTab === "pipeline" && (
-        <div key="bk-tab-pipeline" data-tab-panel className="space-y-3.5 animate-tab-in">
+        <div key="bk-tab-pipeline" data-tab-panel className="space-y-3.5 animate-sales-soft-fade">
           {/* Quick View Presets + Uniform AppSelect Filter Bar */}
           <div className="space-y-2.5">
             <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar lg:flex-wrap pb-0.5 lg:pb-0">
@@ -1735,7 +1759,7 @@ export default function BookingHub({
 
           {/* DEFAULT VIEW: COMPACT CLIENT LIST TABLE (Mirroring SalesPipelineTableRow) */}
           {pipelineLayout === "table" ? (
-            <div key="bk-layout-table" className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-tab-in">
+            <div key="bk-layout-table" className="overflow-hidden rounded-2xl border border-border bg-surface shadow-xs animate-sales-soft-fade">
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[920px] table-fixed text-left text-xs">
                   <thead>
@@ -1798,7 +1822,7 @@ export default function BookingHub({
             </div>
           ) : (
             /* MODE CARD (Kanban Board Matching SalesKanbanCard & Board.jsx) */
-            <div key="bk-layout-card" className="space-y-3 animate-tab-in">
+            <div key="bk-layout-card" className="space-y-3 animate-sales-soft-fade">
               {/* Stage Quick-Jump Pill Strip */}
               <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {BOOKING_STAGES.map((st) => {
@@ -1954,7 +1978,7 @@ export default function BookingHub({
 
       {/* TAB 2: ROOM SCHEDULE CALENDAR */}
       {activeTab === "calendar" && (
-        <div key="bk-tab-calendar" data-tab-panel className="animate-tab-in">
+        <div key="bk-tab-calendar" data-tab-panel className="animate-sales-soft-fade">
           <BookingCalendarView
             outlet={activeOutlet}
             bookings={data.bookings || []}
@@ -1969,7 +1993,7 @@ export default function BookingHub({
 
       {/* TAB 3: INVOICE STUDIO & PDF EXPORT */}
       {activeTab === "invoices" && (
-        <div key="bk-tab-invoices" data-tab-panel className="animate-tab-in">
+        <div key="bk-tab-invoices" data-tab-panel className="animate-sales-soft-fade">
           <BookingInvoiceStudio
             outlet={activeOutlet}
             outlets={data.outlets || []}
@@ -2007,7 +2031,7 @@ export default function BookingHub({
 
       {/* TAB 4: OUTLETS, ROOMS & PUBLIC FORM EDITOR */}
       {activeTab === "settings" && (
-        <div key="bk-tab-settings" data-tab-panel className="animate-tab-in">
+        <div key="bk-tab-settings" data-tab-panel className="animate-sales-soft-fade">
           <BookingOutletSettings
             outlet={activeOutlet}
             teamMembers={data.team_members || []}

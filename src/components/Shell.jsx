@@ -700,7 +700,7 @@ function MobileNav({ openSearch, scrolled = false }) {
   const isSuperAdmin = me?.role === "super_admin";
   const marketplaceOn = ws?.marketplace_enabled !== false;
   const collabItems = orderedNav.filter(
-    (n) => ["schedule", "directory", "groups", "marketplace"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
+    (n) => ["schedule", "directory", "groups", "marketplace", "games"].includes(n.id) && (!n.requiresMarketplace || marketplaceOn)
   );
   const hasMultiSalesDropdown = canAccessSales && accessibleSalesPipelines.length >= 2;
   const orgItems = orderedNav.filter(
@@ -717,12 +717,12 @@ function MobileNav({ openSearch, scrolled = false }) {
 
   return (
     <>
-      {/* Mobile Top App Bar (48px height, clean 3-zone structure, unified surface color with status bar) */}
+      {/* Mobile Top App Bar (48px height, clean 3-zone structure, unified solid surface color with status bar) */}
       <header
-        className={`md:hidden shrink-0 z-30 flex min-h-12 w-full max-w-full items-center justify-between gap-2 border-b bg-surface/95 backdrop-blur-md px-3 pt-safe select-none transition-[box-shadow,border-color] duration-200 ${
+        className={`md:hidden shrink-0 z-30 flex min-h-12 w-full max-w-full items-center justify-between gap-2 border-b bg-surface px-3 pt-safe select-none transition-[box-shadow,border-color] duration-200 ${
           scrolled
             ? "border-slate-200/95 dark:border-slate-700/90 shadow-[0_6px_20px_-10px_rgba(15,23,42,0.18)]"
-            : "border-slate-200/80 dark:border-slate-800/80 shadow-none"
+            : "border-transparent shadow-none"
         }`}
         data-testid="mobile-header"
       >

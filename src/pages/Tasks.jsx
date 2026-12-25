@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CheckSquare, Plus, Search, Download, KanbanSquare, List, GanttChart, CalendarDays, SlidersHorizontal, X, Archive, ChevronDown, Users, Printer, Upload, FileSpreadsheet, Pencil, Check } from "lucide-react";
+import { CheckSquare, Plus, Search, Download, KanbanSquare, List, GanttChart, CalendarDays, SlidersHorizontal, X, Archive, ChevronDown, Users, Printer, FileSpreadsheet, Pencil, Check } from "lucide-react";
 import { toast } from "sonner";
 import { api, errMsg, downloadFrom } from "../lib/api";
 import { playSound } from "../lib/sound";
@@ -15,7 +15,6 @@ import { readStoredWideLayout, runSmoothExpandTransition } from "../lib/useSmoot
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "../components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { AppSelect } from "../components/ui/select";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "../components/ui/dialog";
 import Board from "./tasks/Board";
 import ListView, { ColumnMenu, COLS, DEFAULT_HIDDEN } from "./tasks/ListView";
 import { DEFAULT_ITEM_TYPES } from "./tasks/fields";
@@ -28,6 +27,7 @@ import BoardMembersModal from "./tasks/BoardMembersModal";
 import ArchiveView from "./tasks/ArchiveView";
 import PrintPreviewDialog from "../components/PrintPreviewDialog";
 import { tryNativePrint } from "../lib/printReport";
+import { exportTasksToStyledExcel } from "../lib/tasksExcelExport";
 
 export const SAVED_VIEWS = [["all", "Semua Tugas"], ["active", "Aktif"], ["my", "Tugas Saya"], ["requested", "Request Saya"], ["assigned", "Ditugaskan ke Saya"], ["today", "Deadline Hari Ini"], ["upcoming", "Mendatang"], ["overdue", "Overdue"], ["issues", "Ada Kendala"], ["completed", "Selesai"], ["archived", "Arsip"]];
 const VIEWS = [["board", "Board", KanbanSquare], ["list", "List", List], ["timeline", "Timeline", GanttChart], ["calendar", "Calendar", CalendarDays]];
@@ -451,82 +451,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
     return Array.isArray(ctxTasks) ? ctxTasks : (isDefaultRoom ? INITIAL_TASKS : []);
   });
   const [loading] = useState(false);
-  const [importModal, setImportModal] = useState(null); // null | "csv" | "json"
-  const [allImportBoards, setAllImportBoards] = useState(() => GLOBAL_ALL_BOARDS_CACHE || GLOBAL_BOARDS_CACHE || (isDefaultRoom ? DEFAULT_BOARDS : []));
-  const [importTargetBoardId, setImportTargetBoardId] = useState("");
-  const [overrideImportBoard, setOverrideImportBoard] = useState(true);
-  const jsonInputRef = useRef(null);
-  const csvInputRef = useRef(null);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const isSuperAdmin = me?.role === "super_admin";
-  const openImportModal = (type) => {
-    if (!isSuperAdmin) return toast.error(t("tasks_import_only_admin", "Hanya Super Admin yang dapat mengimpor tugas."));
-    setImportTargetBoardId(boardId || boards.find((b) => b.department?.toLowerCase() === me?.department?.toLowerCase())?.id || allImportBoards[0]?.id || "");
-    setOverrideImportBoard(true);
-    setImportModal(type);
-  };
-
-  const importCSVTasks = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsedItems = parseCSV(text);
-      if (!parsedItems.length) {
-        return toast.error(t("tasks_import_csv_empty", "File CSV tidak berisi data tugas yang valid. Pastikan header memiliki kolom Title/Judul."));
-      }
-      const targetBoard = allImportBoards.find((b) => b.id === importTargetBoardId) || boards.find((b) => b.id === importTargetBoardId);
-      const { data } = await api.post("/tasks/import-csv", {
-        items: parsedItems,
-        board_id: importTargetBoardId || boardId || undefined,
-        department: targetBoard?.department || undefined,
-        override_board: Boolean(importTargetBoardId && overrideImportBoard)
-      });
-      setImportModal(null);
-      toast.success(`Berhasil mengimpor ${data.count || parsedItems.length} kartu tugas ke ${targetBoard?.name || "Board tujuan"}!`);
-      if (importTargetBoardId && boards.some((b) => b.id === importTargetBoardId) && importTargetBoardId !== boardId) {
-        setBoardId(importTargetBoardId);
-        params.set("board", importTargetBoardId);
-        setParams(params);
-      }
-      loadBoards();
-      load();
-    } catch (err) {
-      toast.error(errMsg(err, t("tasks_import_csv_err", "Gagal mengimpor file CSV")));
-    } finally {
-      e.target.value = "";
-    }
-  };
-
-  const importJSONTasks = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const items = Array.isArray(parsed) ? parsed : (parsed.items || parsed.tasks || [parsed]);
-      const targetBoard = allImportBoards.find((b) => b.id === importTargetBoardId) || boards.find((b) => b.id === importTargetBoardId);
-      const { data } = await api.post("/tasks/import", {
-        items,
-        board_id: importTargetBoardId || boardId || undefined,
-        department: targetBoard?.department || undefined,
-        override_board: Boolean(importTargetBoardId && overrideImportBoard)
-      });
-      setImportModal(null);
-      toast.success(`Berhasil mengimpor ${data.count || items.length} kartu tugas ke ${targetBoard?.name || "Board tujuan"}!`);
-      if (importTargetBoardId && boards.some((b) => b.id === importTargetBoardId) && importTargetBoardId !== boardId) {
-        setBoardId(importTargetBoardId);
-        params.set("board", importTargetBoardId);
-        setParams(params);
-      }
-      loadBoards();
-      load();
-    } catch (err) {
-      toast.error(errMsg(err, t("tasks_import_json_err", "Gagal mengimpor file JSON")));
-    } finally {
-      e.target.value = "";
-    }
-  };
 
   const [projects, setProjects] = useState(() => {
     try {
@@ -595,7 +522,6 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
       api.get("/boards", { params: { all: "1" } }).then((r) => {
         if (Array.isArray(r.data)) {
           GLOBAL_ALL_BOARDS_CACHE = r.data;
-          setAllImportBoards(r.data);
         }
       }).catch(() => {});
     }
@@ -1093,6 +1019,35 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   const exp = async (format, ids) => {
     if (!isSuperAdmin) return toast.error(t("tasks_export_only_admin", "Hanya Super Admin yang dapat mengekspor tugas."));
+    if (format === "xlsx") {
+      if (exportingExcel) return;
+      setExportingExcel(true);
+      try {
+        const res = await api.get("/tasks/export", {
+          params: { ...query(), format: "json", ...(ids ? { ids: ids.join(",") } : {}) },
+          noCache: true
+        });
+        const list = Array.isArray(res.data) ? res.data : [];
+        const fileName = listPeriodSlug ? `asli-tasks-${listPeriodSlug}.xlsx` : `asli-tasks.xlsx`;
+        await exportTasksToStyledExcel({
+          tasks: list,
+          users,
+          boards: Array.isArray(GLOBAL_ALL_BOARDS_CACHE) && GLOBAL_ALL_BOARDS_CACHE.length ? GLOBAL_ALL_BOARDS_CACHE : boards,
+          labels,
+          statuses: activeStatuses,
+          workspaceName: ws?.brand_name || ws?.name || "ASLISPACE",
+          boardName: activeBoardName,
+          periodLabel: listPeriodLabel,
+          fileName
+        });
+        toast.success(`Berhasil mengekspor ${list.length} tugas ke Excel`);
+      } catch (e) {
+        toast.error(errMsg(e, t("tasks_export_err", "Ekspor Excel gagal")));
+      } finally {
+        setExportingExcel(false);
+      }
+      return;
+    }
     try {
       const fileName = listPeriodSlug ? `asli-tasks-${listPeriodSlug}.${format}` : `asli-tasks.${format}`;
       const res = await downloadFrom("/tasks/export", { ...query(), format, ...(ids ? { ids: ids.join(",") } : {}) }, fileName);
@@ -1307,13 +1262,6 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
 
   return (
     <div className="w-full min-w-0">
-      {isSuperAdmin && (
-        <>
-          <input type="file" ref={jsonInputRef} onChange={importJSONTasks} accept=".json,application/json" hidden className="hidden" />
-          <input type="file" ref={csvInputRef} onChange={importCSVTasks} accept=".csv,text/csv" hidden className="hidden" />
-        </>
-      )}
-
       {/* Print-only executive header */}
       <div className="hidden print:block border-b-2 border-slate-800 pb-3 mb-4">
         <div className="flex items-end justify-between">
@@ -1354,32 +1302,30 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                     <DropdownMenuTrigger asChild>
                       <button
                         type="button"
-                        className="btn-ghost group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer"
+                        disabled={exportingExcel}
+                        className="btn-ghost group inline-flex h-10 flex-1 lg:flex-initial justify-center shrink-0 whitespace-nowrap items-center gap-2 rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors hover:bg-surface2 focus:outline-none focus:border-brand cursor-pointer disabled:opacity-60"
                         data-testid="export-menu-btn"
                       >
                         <Download size={14} className="text-sub" />
-                        <span>{t("tasks_export_import", "Ekspor / Impor")}</span>
+                        <span>{exportingExcel ? t("tasks_exporting", "Menyiapkan...") : t("tasks_export_only", "Ekspor")}</span>
                         <ChevronDown size={14} className="text-sub opacity-75 shrink-0 transition-transform duration-150 ease-out group-data-[state=open]:rotate-180" />
                       </button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent className="bg-surface min-w-[220px]" align="end">
+                      <DropdownMenuItem onClick={() => exp("xlsx")} disabled={exportingExcel} data-testid="export-xlsx-btn">
+                        <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("tasks_export_xlsx", "Ekspor Excel (.xlsx)")}
+                      </DropdownMenuItem>
+                      {selected.length > 0 && (
+                        <DropdownMenuItem onClick={() => exp("xlsx", selected)} disabled={exportingExcel} data-testid="export-selected-btn">
+                          <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("tasks_export_selected_prefix", "Ekspor")} {selected.length} {t("tasks_selected_suffix", "terpilih (.xlsx)")}
+                        </DropdownMenuItem>
+                      )}
+                      <div className="my-1 border-t opacity-50" />
                       <DropdownMenuItem onClick={() => exp("csv")} data-testid="export-csv-btn">
                         <Download size={13} className="mr-2" /> {t("tasks_export_csv", "Ekspor CSV")}
                       </DropdownMenuItem>
-                      {selected.length > 0 && (
-                        <DropdownMenuItem onClick={() => exp("csv", selected)} data-testid="export-selected-btn">
-                          <Download size={13} className="mr-2" /> {t("tasks_export_selected_prefix", "Ekspor")} {selected.length} {t("tasks_selected_suffix", "terpilih")}
-                        </DropdownMenuItem>
-                      )}
                       <DropdownMenuItem onClick={() => exp("json")} data-testid="export-json-btn">
                         <Download size={13} className="mr-2" /> {t("tasks_export_json", "Ekspor JSON")}
-                      </DropdownMenuItem>
-                      <div className="my-1 border-t opacity-50" />
-                      <DropdownMenuItem onClick={() => openImportModal("csv")} data-testid="import-csv-btn">
-                        <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("tasks_import_csv", "Impor File CSV")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => openImportModal("json")} data-testid="import-json-btn">
-                        <Upload size={13} className="mr-2 text-blue-600 dark:text-blue-400" /> {t("tasks_import_json", "Impor File JSON")}
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
@@ -1428,14 +1374,9 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
             <Plus size={14} /> {t("tasks_new_btn", "Tugas Baru")}
           </AccentButton>
           {isSuperAdmin && (
-            <>
-              <GhostButton onClick={() => openImportModal("csv")} className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="import-csv-compact-btn">
-                <Upload size={14} /> {t("tasks_import_short", "Impor")}
-              </GhostButton>
-              <GhostButton onClick={() => exp("csv")} className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="export-csv-btn">
-                <Download size={14} /> {t("tasks_export_short", "Ekspor")}
-              </GhostButton>
-            </>
+            <GhostButton onClick={() => exp("xlsx")} disabled={exportingExcel} className="h-10 shrink-0 whitespace-nowrap rounded-full px-4 text-xs sm:text-sm font-semibold" data-testid="export-xlsx-compact-btn">
+              <FileSpreadsheet size={14} className="text-emerald-600 dark:text-emerald-400" /> {exportingExcel ? t("tasks_exporting", "Menyiapkan...") : t("tasks_export_excel_short", "Ekspor Excel")}
+            </GhostButton>
           )}
           <button
             type="button"
@@ -1952,76 +1893,6 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
           )
           : view === "timeline" ? <Timeline tasks={visibleTasks} onOpen={open} onPatchTask={updateTaskLocally} reload={load} initialFilterMode={urlBottleneckParam ? "bottleneck" : "all"} /> : <Calendar tasks={visibleTasks} onOpen={open} />}
         </div>
-
-      {/* Import Target Division/Board Modal (Super Admin Only) */}
-      <Dialog open={isSuperAdmin && !!importModal} onOpenChange={(v) => !v && setImportModal(null)}>
-        <DialogContent className="bg-surface rounded-3xl max-w-md" data-testid="task-import-dialog">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-lg font-bold">
-              {importModal === "json" ? <Upload size={18} className="text-blue-600" /> : <FileSpreadsheet size={18} className="text-emerald-600" />}
-              {t("tasks_import_modal_title", "Impor Tugas")} {importModal === "json" ? "JSON" : "CSV"}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-4 py-1">
-            <div>
-              <label className="mb-1.5 block text-xs font-bold uppercase tracking-wider text-sub">
-                {t("tasks_import_target_label", "Divisi / Board Tujuan")}
-              </label>
-              <AppSelect
-                value={importTargetBoardId}
-                onChange={(e) => setImportTargetBoardId(e.target.value)}
-                className="h-10 w-full rounded-full border border-border bg-surface px-3.5 text-xs sm:text-sm font-semibold text-ink"
-                data-testid="import-target-board-select"
-              >
-                <option value="">{t("tasks_import_auto_option", "Otomatis sesuai kolom di file")}</option>
-                {allImportBoards.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name} {b.department && b.department !== b.name ? `· ${b.department}` : ""}
-                  </option>
-                ))}
-              </AppSelect>
-            </div>
-            {importTargetBoardId && (
-              <label className="flex items-start gap-2 rounded-xl border bg-surface2/60 p-3 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={overrideImportBoard}
-                  onChange={(e) => setOverrideImportBoard(e.target.checked)}
-                  className="mt-0.5 accent-[var(--c-accent)]"
-                  data-testid="import-override-board-checkbox"
-                />
-                <span className="text-ink">
-                  <b>{t("tasks_import_override_title", "Masukkan semua data impor ke board ini")}</b>
-                  <span className="block text-sub mt-0.5">
-                    {t("tasks_import_override_desc", "Centang agar semua baris masuk ke divisi terpilih meski file tidak memiliki kolom Board/Department atau nilainya berbeda.")}
-                  </span>
-                </span>
-              </label>
-            )}
-            <div className="rounded-xl bg-surface2 p-3 text-xs text-sub space-y-1">
-              <p className="font-semibold text-ink">{t("tasks_import_supported_cols", "Kolom yang didukung:")}</p>
-              <p>Title, Requestor, Assignee, Brand, Item, Priority, Link, Deadline, Status, Progress, ApprovedBy, Checkpoints, Description, Department/Board</p>
-              <p className="opacity-80">{t("tasks_import_supported_desc", "Mendukung pemisah koma dan titik koma dari Excel.")}</p>
-            </div>
-          </div>
-          <DialogFooter className="gap-2">
-            <GhostButton type="button" onClick={() => setImportModal(null)} className="h-10 rounded-full px-4 text-sm">
-              {t("tasks_cancel_btn", "Batal")}
-            </GhostButton>
-            <AccentButton
-              type="button"
-              onClick={() => {
-                if (importModal === "json") jsonInputRef.current?.click();
-                else csvInputRef.current?.click();
-              }}
-              className="h-10 rounded-full px-5 text-sm font-semibold"
-              data-testid="confirm-pick-import-file-btn"
-            >
-              {t("tasks_import_pick_btn", "Pilih File & Impor")}
-            </AccentButton>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <TaskCreate
         open={!!create}

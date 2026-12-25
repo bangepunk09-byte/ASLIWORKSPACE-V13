@@ -1,8 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 import { api, wsUrl, fileUrl, setAuthUserId, setAuthToken, getAuthToken, getAuthGeneration, invalidateApiGetCache, switchActiveRoom } from "../lib/api";
 import { DEFAULT_ROOM_SLUG, getActiveRoomSlug, setActiveRoomSlug, extractRoomSlugFromPath, roomStorageKey, recordRecentGoogleAccount } from "../lib/roomContext";
-import { applyTheme, buildTheme } from "../lib/theme";
+import { applyTheme, buildTheme, resolveMode, runThemeTransition } from "../lib/theme";
 import { getTranslation, getEffectiveCopywriting } from "../lib/i18nCore";
 import { playSound, setWorkspaceSoundConfig } from "../lib/sound";
 import {
@@ -320,6 +321,8 @@ export function AppProvider({ children }) {
     } catch {}
   }, []);
   const [themeDraft, setThemeDraft] = useState(null);
+  const themeDraftRef = useRef(themeDraft);
+  themeDraftRef.current = themeDraft;
   const [topNotif, setTopNotif] = useState(null);
   const [tasks, setTasks] = useState(() => {
     try {
@@ -419,6 +422,8 @@ export function AppProvider({ children }) {
       return fallback;
     }
   });
+  const platformNoticesRef = useRef(platformNotices);
+  platformNoticesRef.current = platformNotices;
   const setPlatformNotices = useCallback((updater, ridOverride = null) => {
     setPlatformNoticesState((prev) => {
       const next = typeof updater === "function" ? updater(prev) : updater;
@@ -1254,10 +1259,27 @@ export function AppProvider({ children }) {
     const effectiveMode = prefs?.theme_mode || ws?.theme?.default_mode || "light";
     if (effectiveMode !== "system") return undefined;
     const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const fn = () => applyTheme(buildTheme(ws?.theme, prefs, themeDraft));
+    const fn = () =>
+      runThemeTransition(
+        () => {
+          applyTheme(buildTheme(ws?.theme, prefs, themeDraft));
+        },
+        {
+          mode: platformNotices?.login_branding?.theme_transition_mode || "circular",
+          duration: platformNotices?.login_branding?.theme_transition_duration || "medium",
+          durationMs: platformNotices?.login_branding?.theme_transition_duration_ms,
+        }
+      );
     mq.addEventListener("change", fn);
     return () => mq.removeEventListener("change", fn);
-  }, [prefs, ws?.theme, themeDraft]);
+  }, [
+    prefs,
+    ws?.theme,
+    themeDraft,
+    platformNotices?.login_branding?.theme_transition_mode,
+    platformNotices?.login_branding?.theme_transition_duration,
+    platformNotices?.login_branding?.theme_transition_duration_ms,
+  ]);
 
   useEffect(() => {
     if (!me?.user_id || me?.is_demo || me?.needs_onboarding || me?.is_verified) return;
@@ -2110,11 +2132,54 @@ export function AppProvider({ children }) {
   }), [setSession]);
 
   const savePrefs = useCallback(async (patch) => {
-    setSession((s) => {
-      const nextPrefs = { ...(s?.prefs || {}), ...patch };
-      scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs"), nextPrefs);
-      return s ? { ...s, prefs: nextPrefs } : s;
-    });
+    const hasThemeModeChange = patch && Object.prototype.hasOwnProperty.call(patch, "theme_mode");
+    const currentLiveMode =
+      typeof document !== "undefined" && document.documentElement.classList.contains("dark")
+        ? "dark"
+        : "light";
+    const nextResolvedMode = hasThemeModeChange
+      ? resolveMode(patch.theme_mode || wsRef.current?.theme?.default_mode || "light")
+      : currentLiveMode;
+
+    const commitLocalPrefs = () => {
+      let computedPrefs = null;
+      setSession((s) => {
+        const nextPrefs = { ...(s?.prefs || {}), ...patch };
+        computedPrefs = nextPrefs;
+        scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs"), nextPrefs);
+        return s ? { ...s, prefs: nextPrefs } : s;
+      });
+      return computedPrefs;
+    };
+
+    if (hasThemeModeChange && nextResolvedMode !== currentLiveMode) {
+      const lb = platformNoticesRef.current?.login_branding;
+      const transitionMode = lb?.theme_transition_mode || "circular";
+      const transitionDuration = lb?.theme_transition_duration || "medium";
+      const transitionDurationMs = lb?.theme_transition_duration_ms;
+      runThemeTransition(
+        () => {
+          let computedPrefs = null;
+          flushSync(() => {
+            setSession((s) => {
+              const nextPrefs = { ...(s?.prefs || {}), ...patch };
+              computedPrefs = nextPrefs;
+              scheduleJsonStorageWrite(roomStorageKey("circle_user_prefs"), nextPrefs);
+              return s ? { ...s, prefs: nextPrefs } : s;
+            });
+          });
+          applyTheme(buildTheme(wsRef.current?.theme, computedPrefs || patch, themeDraftRef.current));
+        },
+        {
+          mode: transitionMode,
+          duration: transitionDuration,
+          durationMs: transitionDurationMs,
+        }
+      );
+    } else {
+      commitLocalPrefs();
+    }
+
     try {
       const { data } = await api.put("/prefs", patch);
       setSession((s) => {
