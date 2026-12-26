@@ -440,23 +440,25 @@ html[data-shape="sharp"] .rounded-md {
   }
 }
 
+.opt-scroll-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 156px;
+}
+
 .animate-pipeline-enter {
-  animation: pipeline-content-enter 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  animation: pipeline-content-enter 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-sales-soft-fade {
-  animation: sales-soft-fade 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  animation: sales-soft-fade 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .animate-sales-card-settle {
-  animation: sales-card-settle 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
-  will-change: transform, opacity;
+  animation: sales-card-settle 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .animate-mode-switch {
-  animation: mode-switch-in 210ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  animation: mode-switch-in 180ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
 
 .asli-kpi-card {

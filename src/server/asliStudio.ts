@@ -62,6 +62,17 @@ function getDefaultFolders() {
   ];
 }
 
+function getDefaultStudioConfig() {
+  return {
+    hero_eyebrow: "Mulai Membuat",
+    hero_title: "Desain, Edit Foto, dalam Satu Editor",
+    hero_subtitle: "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.",
+    hero_banner_url: "",
+    studio_logo_url: "",
+    updated_at: new Date().toISOString(),
+  };
+}
+
 function ensureAsliStudioCollections(db: any) {
   let dirty = false;
   if (!Array.isArray(db.asli_studio_projects)) {
@@ -86,6 +97,10 @@ function ensureAsliStudioCollections(db: any) {
   }
   if (!Array.isArray(db.asli_studio_exports)) {
     db.asli_studio_exports = [];
+    dirty = true;
+  }
+  if (!db.asli_studio_config || typeof db.asli_studio_config !== "object") {
+    db.asli_studio_config = getDefaultStudioConfig();
     dirty = true;
   }
   return dirty;
@@ -146,14 +161,129 @@ export function registerAsliStudioRoutes(app: any, deps: MiniStudioDeps) {
       folders: db.asli_studio_folders || [],
       assets: db.asli_studio_assets || [],
       brand_kit: db.asli_studio_brand_kit,
+      studio_config: db.asli_studio_config || getDefaultStudioConfig(),
       exports: (db.asli_studio_exports || []).slice(0, 40),
       ai_status: {
         configured: aiEndpointConfigured,
-        provider: aiEndpointConfigured ? "External AI Image Service" : null,
+        provider: aiEndpointConfigured ? "External AI Image Service" : "Smart Studio Engine (Lokal)",
         message: aiEndpointConfigured
-          ? "Layanan AI retouching terhubung dan siap digunakan."
-          : "Fitur AI Photo Tools (Background Removal, Generative Fill, Upscale, Relighting) memerlukan konfigurasi endpoint layanan AI eksternal (ASLI_STUDIO_AI_IMAGE_ENDPOINT).",
+          ? "Layanan AI cloud terhubung dan siap digunakan."
+          : "Smart AI Engine Lokal siap dipakai langsung untuk Hapus Background & Expand Gambar.",
       },
+    });
+  });
+
+  app.patch("/api/asli-studio/config", (req: any, res: any) => {
+    const reqUser = requireStudioUser(req, res);
+    if (!reqUser) return;
+
+    const current = {
+      ...getDefaultStudioConfig(),
+      ...(db.asli_studio_config || {}),
+    };
+
+    if (typeof req.body?.hero_eyebrow === "string") {
+      current.hero_eyebrow = cleanStr(req.body.hero_eyebrow, 60, current.hero_eyebrow);
+    }
+    if (typeof req.body?.hero_title === "string") {
+      current.hero_title = cleanStr(req.body.hero_title, 140, current.hero_title);
+    }
+    if (typeof req.body?.hero_subtitle === "string") {
+      current.hero_subtitle = cleanStr(req.body.hero_subtitle, 280, current.hero_subtitle);
+    }
+    if (req.body?.hero_banner_url !== undefined) {
+      const rawUrl = String(req.body.hero_banner_url || "").trim();
+      if (rawUrl === "") {
+        current.hero_banner_url = "";
+      } else if (isSafeMediaUrl(rawUrl)) {
+        current.hero_banner_url = rawUrl;
+      } else {
+        return res.status(400).json({ detail: "URL banner tidak valid." });
+      }
+    }
+    if (req.body?.studio_logo_url !== undefined) {
+      const rawUrl = String(req.body.studio_logo_url || "").trim();
+      if (rawUrl === "") {
+        current.studio_logo_url = "";
+      } else if (isSafeMediaUrl(rawUrl)) {
+        current.studio_logo_url = rawUrl;
+      } else {
+        return res.status(400).json({ detail: "URL logo studio tidak valid." });
+      }
+    }
+
+    current.updated_at = new Date().toISOString();
+    db.asli_studio_config = current;
+    saveDbToFile(false);
+    createAuditLog?.(reqUser.user_id, "asli_studio_update_config");
+    res.json(current);
+  });
+
+  app.post("/api/asli-studio/ai-image", async (req: any, res: any) => {
+    const reqUser = requireStudioUser(req, res);
+    if (!reqUser) return;
+
+    const action = cleanStr(req.body?.action, 32).toLowerCase();
+    if (action !== "remove_bg" && action !== "expand") {
+      return res.status(400).json({ detail: "Aksi AI tidak valid. Gunakan remove_bg atau expand." });
+    }
+    const prompt = cleanStr(req.body?.prompt, 400, "");
+    const aspectRatio = cleanStr(req.body?.aspect_ratio, 20, "4:5");
+    const imageUrl = typeof req.body?.image_url === "string" ? req.body.image_url.trim() : "";
+
+    if (!imageUrl || imageUrl.length > 10 * 1024 * 1024) {
+      return res.status(400).json({ detail: "Sumber gambar tidak valid." });
+    }
+
+    const endpoint = process.env.ASLI_STUDIO_AI_IMAGE_ENDPOINT;
+    const apiKey = process.env.ASLI_STUDIO_AI_IMAGE_KEY;
+
+    if (endpoint && apiKey) {
+      try {
+        const parsedEndpoint = new URL(endpoint);
+        if (parsedEndpoint.protocol !== "https:") {
+          return res.status(400).json({ detail: "Endpoint AI harus menggunakan HTTPS." });
+        }
+        const upstreamRes = await fetch(parsedEndpoint.toString(), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            action,
+            prompt,
+            aspect_ratio: aspectRatio,
+            image_url: isSafeMediaUrl(imageUrl) ? imageUrl : undefined,
+            image_data_url: imageUrl.startsWith("data:image/") ? imageUrl : undefined,
+          }),
+          signal: AbortSignal.timeout(30000),
+        });
+        if (upstreamRes.ok) {
+          const payload: any = await upstreamRes.json();
+          if (payload?.data_url || payload?.url) {
+            return res.json({
+              mode: "cloud",
+              data_url: payload.data_url || null,
+              url: isSafeMediaUrl(payload.url) ? payload.url : null,
+              message: action === "remove_bg" ? "Background dihapus via layanan AI." : "Gambar diperluas via layanan AI.",
+            });
+          }
+        }
+      } catch (err) {
+        console.warn("External AI image endpoint fallback to local engine:", err);
+      }
+    }
+
+    return res.json({
+      mode: "local",
+      action,
+      prompt,
+      aspect_ratio: aspectRatio,
+      message:
+        action === "remove_bg"
+          ? "Diproses dengan Smart Cutout Engine."
+          : "Diproses dengan Smart Outpaint Engine.",
     });
   });
 

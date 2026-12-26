@@ -1997,6 +1997,7 @@ export function AppProvider({ children }) {
     };
     connect();
     const ping = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       if (sock.current?.readyState === 1) {
         sock.current.send(JSON.stringify({ type: "ping", user_id: me.user_id }));
       }
@@ -2491,6 +2492,7 @@ export function AppProvider({ children }) {
     }, 2200);
 
     const interval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       runOpenSync({ force: true, allowAutoPrompt: false });
     }, 10 * 60 * 1000);
 

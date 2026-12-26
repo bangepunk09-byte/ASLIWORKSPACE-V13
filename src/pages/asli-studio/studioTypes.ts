@@ -100,6 +100,15 @@ export interface AiStatusInfo {
   message: string;
 }
 
+export interface StudioConsoleConfig {
+  hero_eyebrow: string;
+  hero_title: string;
+  hero_subtitle: string;
+  hero_banner_url: string;
+  studio_logo_url: string;
+  updated_at?: string;
+}
+
 // ==========================================
 // 1. GRAPHIC DESIGN EDITOR TYPES
 // ==========================================
@@ -112,9 +121,9 @@ export interface ArtboardPreset {
 }
 
 export const ARTBOARD_PRESETS: ArtboardPreset[] = [
-  { id: "ig_post", name: "Instagram Post", category: "Social", width: 1080, height: 1080 },
+  { id: "ig_post", name: "Instagram Post", category: "Social", width: 1080, height: 1350 },
+  { id: "ig_square", name: "Instagram Square (1:1)", category: "Social", width: 1080, height: 1080 },
   { id: "ig_story", name: "Instagram Story", category: "Social", width: 1080, height: 1920 },
-  { id: "ig_portrait", name: "Instagram Portrait", category: "Social", width: 1080, height: 1350 },
   { id: "fb_post", name: "Facebook Post", category: "Social", width: 1200, height: 630 },
   { id: "fb_cover", name: "Facebook Cover", category: "Social", width: 1640, height: 624 },
   { id: "linkedin_post", name: "LinkedIn Post", category: "Social", width: 1200, height: 1200 },
@@ -200,6 +209,8 @@ export interface GraphicNode {
   // Path specific
   points?: PathPoint[];
   closedPath?: boolean;
+  // Polygon clip / mask for images (normalized 0..1 inside node box)
+  clipPoints?: PathPoint[];
   // Image & Unified Photo Studio specific
   src?: string;
   originalSrc?: string;
@@ -402,6 +413,20 @@ export interface PhotoProjectData {
 // ==========================================
 export type VideoTrackType = "video" | "overlay" | "text" | "audio";
 
+export type VideoTransitionType =
+  | "none"
+  | "fade"
+  | "slide-left"
+  | "slide-right"
+  | "slide-up"
+  | "slide-down"
+  | "zoom"
+  | "zoom-out"
+  | "wipe-right"
+  | "wipe-up"
+  | "blur-dissolve"
+  | "pop";
+
 export interface VideoClip {
   id: string;
   trackId: string;
@@ -423,11 +448,14 @@ export interface VideoClip {
   scale: number; // 0.1..3
   rotation: number;
   opacity: number;
+  easyEase?: boolean;
   keyframeEnd?: { enabled: boolean; x: number; y: number; scale: number; rotation: number; opacity: number };
-  // Effects
+  // Effects & Custom Transitions
   speed: number;
-  transitionIn: "none" | "fade" | "slide-left" | "slide-up" | "zoom";
+  transitionIn: VideoTransitionType;
   transitionDuration: number;
+  transitionOut?: VideoTransitionType;
+  transitionOutDuration?: number;
   brightness: number;
   contrast: number;
   saturation: number;
@@ -549,11 +577,35 @@ export interface DocumentProjectData {
 export const STUDIO_FONTS = [
   "DM Sans",
   "Plus Jakarta Sans",
-  "Playfair Display",
+  "Montserrat",
+  "Poppins",
+  "Outfit",
+  "Manrope",
+  "Syne",
+  "Space Grotesk",
+  "Unbounded",
+  "Anton",
+  "Bebas Neue",
+  "Oswald",
   "Barlow Condensed",
+  "Big Shoulders Display",
+  "Archivo Black",
+  "Playfair Display",
+  "Cormorant Garamond",
+  "Bodoni Moda",
+  "Fraunces",
+  "Cinzel",
+  "DM Serif Display",
+  "Instrument Serif",
+  "Libre Baskerville",
+  "Lora",
+  "Dancing Script",
+  "Pacifico",
+  "Sacramento",
+  "Caveat",
+  "Space Mono",
+  "JetBrains Mono",
   "Georgia",
-  "Times New Roman",
-  "Courier New",
   "system-ui",
 ];
 

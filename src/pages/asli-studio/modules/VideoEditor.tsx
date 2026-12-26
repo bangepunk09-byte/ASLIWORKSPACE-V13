@@ -8,6 +8,7 @@ import {
   Image as ImageIcon,
   Layers,
   Lock,
+  Magnet,
   Music,
   Pause,
   Play,
@@ -26,8 +27,23 @@ import {
   VolumeX,
 } from "lucide-react";
 import { AppSelect } from "../../../components/ui/select";
-import { STUDIO_FONTS, uid, type StudioAsset, type VideoClip, type VideoProjectData } from "../studioTypes";
+import { STUDIO_FONTS, uid, type StudioAsset, type VideoClip, type VideoProjectData, type VideoTransitionType } from "../studioTypes";
 import { triggerDownload } from "../studioExporters";
+
+const VIDEO_TRANSITIONS: Array<{ id: VideoTransitionType; label: string; badge: string }> = [
+  { id: "none", label: "Tanpa Transisi", badge: "OFF" },
+  { id: "fade", label: "Fade / Dissolve", badge: "FADE" },
+  { id: "slide-left", label: "Slide Kiri", badge: "←" },
+  { id: "slide-right", label: "Slide Kanan", badge: "→" },
+  { id: "slide-up", label: "Slide Atas", badge: "↑" },
+  { id: "slide-down", label: "Slide Bawah", badge: "↓" },
+  { id: "zoom", label: "Zoom In", badge: "IN+" },
+  { id: "zoom-out", label: "Zoom Out", badge: "OUT-" },
+  { id: "wipe-right", label: "Wipe Horisontal", badge: "WIPE H" },
+  { id: "wipe-up", label: "Wipe Vertikal", badge: "WIPE V" },
+  { id: "blur-dissolve", label: "Blur Dissolve", badge: "BLUR" },
+  { id: "pop", label: "Pop Bounce", badge: "POP" },
+];
 
 export interface VideoEditorProps {
   data: VideoProjectData;
@@ -47,6 +63,13 @@ function fmtTime(sec: number): string {
   return `${String(m).padStart(2, "0")}:${rem}`;
 }
 
+function smoothStep(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+const TRACK_ROW_HEIGHT = 44;
+
 export default function VideoEditor({
   data,
   onChange,
@@ -61,16 +84,32 @@ export default function VideoEditor({
   const [isPlaying, setIsPlaying] = useState(false);
   const [selectedClipId, setSelectedClipId] = useState<string>(data.clips[0]?.id || "");
   const [timelineZoom, setTimelineZoom] = useState(72); // pixels per second
-  const [leftTab, setLeftTab] = useState<"media" | "text" | "scenes">("media");
+  const [snapEnabled, setSnapEnabled] = useState(true);
+  const [snapLineTime, setSnapLineTime] = useState<number | null>(null);
+  const [hoverTrackId, setHoverTrackId] = useState<string | null>(null);
+  const [leftTab, setLeftTab] = useState<"media" | "text" | "scenes" | "transitions">("media");
+  const [transitionPhase, setTransitionPhase] = useState<"in" | "out">("in");
+  const [transitionTargetScope, setTransitionTargetScope] = useState<"selected" | "backgrounds" | "texts">("selected");
+  const [customTransitionDur, setCustomTransitionDur] = useState<number>(0.6);
   const [exportingWebm, setExportingWebm] = useState(false);
   const [exportProgress, setExportProgress] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const mediaUploadRef = useRef<HTMLInputElement>(null);
+  const rulerRef = useRef<HTMLDivElement>(null);
+  const playheadNeedleRef = useRef<HTMLDivElement>(null);
+  const timeDisplayRef = useRef<HTMLSpanElement>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const videoCacheRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const audioCacheRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const dragRef = useRef<any>(null);
+  const timelineDragRafRef = useRef<number>(0);
+  const currentTimeRef = useRef<number>(currentTime);
+  const timelineZoomRef = useRef<number>(timelineZoom);
+  timelineZoomRef.current = timelineZoom;
+  if (!isPlaying) {
+    currentTimeRef.current = currentTime;
+  }
 
   const selectedClip = useMemo(
     () => data.clips.find((c) => c.id === selectedClipId) || null,
@@ -163,9 +202,11 @@ export default function VideoEditor({
         );
         for (const clip of activeClips) {
           const localT = t - clip.start;
-          const progress = Math.max(0, Math.min(1, localT / Math.max(0.05, clip.duration)));
+          const rawProgress = Math.max(0, Math.min(1, localT / Math.max(0.05, clip.duration)));
+          const useEasyEase = clip.easyEase !== false;
+          const progress = useEasyEase ? smoothStep(rawProgress) : rawProgress;
 
-          // Interpolate Start -> End Keyframe if enabled
+          // Interpolate Start -> End Keyframe (Auto Easy Ease smooth curve)
           const kf = clip.keyframeEnd?.enabled ? clip.keyframeEnd : null;
           let xPct = kf ? clip.x + (kf.x - clip.x) * progress : clip.x;
           let yPct = kf ? clip.y + (kf.y - clip.y) * progress : clip.y;
@@ -173,26 +214,93 @@ export default function VideoEditor({
           const rotation = kf ? clip.rotation + (kf.rotation - clip.rotation) * progress : clip.rotation;
           let opacity = kf ? clip.opacity + (kf.opacity - clip.opacity) * progress : clip.opacity;
 
-          // Transition In easing
-          if (clip.transitionIn !== "none" && clip.transitionDuration > 0 && localT < clip.transitionDuration) {
-            const tr = Math.max(0, Math.min(1, localT / clip.transitionDuration));
-            const ease = 1 - Math.pow(1 - tr, 3);
+          let wipeClipX: number | null = null;
+          let wipeClipY: number | null = null;
+          let blurPx = 0;
+
+          // Transition In easing (Auto Easy Ease smoothStep)
+          const inDur = Math.max(0, Math.min(clip.duration * 0.9, clip.transitionDuration || 0));
+          if (clip.transitionIn !== "none" && inDur > 0 && localT < inDur) {
+            const tr = Math.max(0, Math.min(1, localT / inDur));
+            const ease = useEasyEase ? smoothStep(tr) : 1 - Math.pow(1 - tr, 3);
             if (clip.transitionIn === "fade") opacity *= ease;
-            else if (clip.transitionIn === "slide-left") xPct += (1 - ease) * 35;
-            else if (clip.transitionIn === "slide-up") yPct += (1 - ease) * 20;
+            else if (clip.transitionIn === "slide-left") xPct += (1 - ease) * 40;
+            else if (clip.transitionIn === "slide-right") xPct -= (1 - ease) * 40;
+            else if (clip.transitionIn === "slide-up") yPct += (1 - ease) * 26;
+            else if (clip.transitionIn === "slide-down") yPct -= (1 - ease) * 26;
             else if (clip.transitionIn === "zoom") {
-              scale *= 0.72 + 0.28 * ease;
+              scale *= 0.7 + 0.3 * ease;
+              opacity *= ease;
+            } else if (clip.transitionIn === "zoom-out") {
+              scale *= 1.32 - 0.32 * ease;
+              opacity *= ease;
+            } else if (clip.transitionIn === "pop") {
+              const overshoot = 1 - Math.pow(1 - tr, 3) * Math.cos(tr * Math.PI * 1.4);
+              scale *= Math.max(0.25, 0.3 + 0.7 * overshoot);
+              opacity *= Math.min(1, tr * 2.2);
+            } else if (clip.transitionIn === "wipe-right") {
+              wipeClipX = ease;
+            } else if (clip.transitionIn === "wipe-up") {
+              wipeClipY = ease;
+            } else if (clip.transitionIn === "blur-dissolve") {
+              blurPx += (1 - ease) * 14;
               opacity *= ease;
             }
           }
 
+          // Transition Out easing (Auto Easy Ease smoothStep)
+          const outType = clip.transitionOut || "none";
+          const outDur = Math.max(0, Math.min(clip.duration * 0.9, clip.transitionOutDuration ?? 0));
+          const remainT = clip.duration - localT;
+          if (outType !== "none" && outDur > 0 && remainT < outDur) {
+            const trOut = Math.max(0, Math.min(1, remainT / outDur));
+            const easeOut = useEasyEase ? smoothStep(trOut) : 1 - Math.pow(1 - trOut, 3);
+            if (outType === "fade") opacity *= easeOut;
+            else if (outType === "slide-left") xPct -= (1 - easeOut) * 40;
+            else if (outType === "slide-right") xPct += (1 - easeOut) * 40;
+            else if (outType === "slide-up") yPct -= (1 - easeOut) * 26;
+            else if (outType === "slide-down") yPct += (1 - easeOut) * 26;
+            else if (outType === "zoom") {
+              scale *= 1.28 - 0.28 * easeOut;
+              opacity *= easeOut;
+            } else if (outType === "zoom-out") {
+              scale *= 0.7 + 0.3 * easeOut;
+              opacity *= easeOut;
+            } else if (outType === "pop") {
+              scale *= Math.max(0.2, easeOut);
+              opacity *= easeOut;
+            } else if (outType === "wipe-right") {
+              wipeClipX = wipeClipX === null ? easeOut : Math.min(wipeClipX, easeOut);
+            } else if (outType === "wipe-up") {
+              wipeClipY = wipeClipY === null ? easeOut : Math.min(wipeClipY, easeOut);
+            } else if (outType === "blur-dissolve") {
+              blurPx += (1 - easeOut) * 14;
+              opacity *= easeOut;
+            }
+          }
+
           ctx.save();
+          if (wipeClipX !== null || wipeClipY !== null) {
+            ctx.beginPath();
+            const rw = wipeClipX !== null ? cw * wipeClipX : cw;
+            const rh = wipeClipY !== null ? ch * wipeClipY : ch;
+            ctx.rect(0, wipeClipY !== null ? ch - rh : 0, rw, rh);
+            ctx.clip();
+          }
+
           ctx.globalAlpha = Math.max(0, Math.min(1, opacity));
           const bVal = 100 + (clip.brightness || 0);
           const cVal = 100 + (clip.contrast || 0);
           const sVal = 100 + (clip.saturation || 0);
+          const filters: string[] = [];
           if (bVal !== 100 || cVal !== 100 || sVal !== 100) {
-            ctx.filter = `brightness(${bVal}%) contrast(${cVal}%) saturate(${sVal}%)`;
+            filters.push(`brightness(${bVal}%) contrast(${cVal}%) saturate(${sVal}%)`);
+          }
+          if (blurPx > 0.2) {
+            filters.push(`blur(${blurPx.toFixed(1)}px)`);
+          }
+          if (filters.length > 0) {
+            ctx.filter = filters.join(" ");
           }
 
           ctx.translate((xPct / 100) * cw, (yPct / 100) * ch);
@@ -254,50 +362,153 @@ export default function VideoEditor({
     [data]
   );
 
+  const renderFrameAtRef = useRef(renderFrameAt);
+  renderFrameAtRef.current = renderFrameAt;
+
   useEffect(() => {
     renderFrameAt(currentTime);
-  }, [currentTime, renderFrameAt]);
+    if (playheadNeedleRef.current) {
+      playheadNeedleRef.current.style.left = `${currentTime * timelineZoom}px`;
+    }
+    if (timeDisplayRef.current) {
+      timeDisplayRef.current.textContent = fmtTime(currentTime);
+    }
+  }, [currentTime, timelineZoom, renderFrameAt]);
 
-  // Playback loop
+  // Zero-re-render 60fps playback loop: drives canvas, playhead needle & timecode directly via DOM refs
   useEffect(() => {
     if (!isPlaying) return;
     let last = performance.now();
+    let lastUiSync = last;
     let rafId = 0;
+
     const step = (now: number) => {
-      const dt = (now - last) / 1000;
+      const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      setCurrentTime((prev) => {
-        const next = prev + dt;
-        if (next >= data.duration) {
-          setIsPlaying(false);
-          return 0;
-        }
-        return next;
-      });
+      const next = currentTimeRef.current + dt;
+      if (next >= data.duration) {
+        currentTimeRef.current = 0;
+        renderFrameAtRef.current(0);
+        if (playheadNeedleRef.current) playheadNeedleRef.current.style.left = "0px";
+        if (timeDisplayRef.current) timeDisplayRef.current.textContent = fmtTime(0);
+        setCurrentTime(0);
+        setIsPlaying(false);
+        return;
+      }
+      currentTimeRef.current = next;
+      renderFrameAtRef.current(next);
+      if (playheadNeedleRef.current) {
+        playheadNeedleRef.current.style.left = `${next * timelineZoomRef.current}px`;
+      }
+      if (timeDisplayRef.current) {
+        timeDisplayRef.current.textContent = fmtTime(next);
+      }
+      // Low-frequency React sync (4Hz) keeps audio & UI controls synced without 60fps tree diffing
+      if (now - lastUiSync >= 250) {
+        lastUiSync = now;
+        setCurrentTime(next);
+      }
       rafId = requestAnimationFrame(step);
     };
+
     rafId = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      setCurrentTime(Number(currentTimeRef.current.toFixed(2)));
+    };
   }, [isPlaying, data.duration]);
 
-  // Drag clip / trim handles on timeline
+  // Drag clip (cross-track + magnetic snap), trim handles, or scrub playhead on timeline
   useEffect(() => {
-    const onMove = (e: PointerEvent) => {
+    const findSnap = (candidate: number, excludeClipId: string): number | null => {
+      if (!snapEnabled) return null;
+      const threshold = 10 / Math.max(24, timelineZoom);
+      const targets = [0, currentTime];
+      data.clips.forEach((oc) => {
+        if (oc.id === excludeClipId) return;
+        targets.push(oc.start, oc.start + oc.duration);
+      });
+      let best: number | null = null;
+      let bestDist = threshold;
+      for (const t of targets) {
+        const dist = Math.abs(candidate - t);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          best = t;
+        }
+      }
+      return best;
+    };
+
+    let lastMoveClientX = 0;
+    let lastMoveClientY = 0;
+
+    const processTimelineMove = () => {
+      timelineDragRafRef.current = 0;
       const d = dragRef.current;
       if (!d) return;
-      const dt = (e.clientX - d.startX) / timelineZoom;
+
+      if (d.mode === "scrub" && rulerRef.current) {
+        const rect = rulerRef.current.getBoundingClientRect();
+        const t = Math.max(0, Math.min(data.duration, (lastMoveClientX - rect.left) / timelineZoom));
+        setCurrentTime(Number(t.toFixed(2)));
+        return;
+      }
+
+      const dt = (lastMoveClientX - d.startX) / timelineZoom;
+      let activeSnap: number | null = null;
+      let nextHoverTrack: string | null = null;
+
       onChange({
         ...data,
         clips: data.clips.map((c) => {
           if (c.id !== d.clipId) return c;
           if (d.mode === "move") {
-            return { ...c, start: Math.max(0, Number((d.origStart + dt).toFixed(2))) };
+            let nextStart = Math.max(0, d.origStart + dt);
+            const snapStart = findSnap(nextStart, c.id);
+            const snapEnd = findSnap(nextStart + d.origDuration, c.id);
+            if (snapStart !== null && (snapEnd === null || Math.abs(snapStart - nextStart) <= Math.abs(snapEnd - (nextStart + d.origDuration)))) {
+              nextStart = Math.max(0, snapStart);
+              activeSnap = snapStart;
+            } else if (snapEnd !== null) {
+              nextStart = Math.max(0, snapEnd - d.origDuration);
+              activeSnap = snapEnd;
+            }
+
+            // Cross-track drag calculation
+            let nextTrackId = c.trackId;
+            if (typeof d.origTrackIdx === "number" && typeof d.startY === "number") {
+              const rowDelta = Math.round((lastMoveClientY - d.startY) / TRACK_ROW_HEIGHT);
+              const targetIdx = Math.max(0, Math.min(data.tracks.length - 1, d.origTrackIdx + rowDelta));
+              const targetTrack = data.tracks[targetIdx];
+              const compatible = targetTrack && (c.type === "audio" ? targetTrack.type === "audio" : targetTrack.type !== "audio");
+              if (compatible && targetTrack) {
+                nextTrackId = targetTrack.id;
+                nextHoverTrack = targetTrack.id;
+              }
+            }
+            return {
+              ...c,
+              trackId: nextTrackId,
+              start: Number(nextStart.toFixed(2)),
+            };
           }
           if (d.mode === "trim-right") {
-            return { ...c, duration: Math.max(0.4, Number((d.origDuration + dt).toFixed(2))) };
+            let nextDur = Math.max(0.4, d.origDuration + dt);
+            const snapEnd = findSnap((d.origStart ?? c.start) + nextDur, c.id);
+            if (snapEnd !== null) {
+              nextDur = Math.max(0.4, snapEnd - (d.origStart ?? c.start));
+              activeSnap = snapEnd;
+            }
+            return { ...c, duration: Number(nextDur.toFixed(2)) };
           }
           if (d.mode === "trim-left") {
-            const delta = Math.min(d.origDuration - 0.4, Math.max(-d.origStart, dt));
+            let delta = Math.min(d.origDuration - 0.4, Math.max(-d.origStart, dt));
+            const snapStart = findSnap(d.origStart + delta, c.id);
+            if (snapStart !== null) {
+              delta = Math.min(d.origDuration - 0.4, Math.max(-d.origStart, snapStart - d.origStart));
+              activeSnap = snapStart;
+            }
             return {
               ...c,
               start: Number((d.origStart + delta).toFixed(2)),
@@ -308,17 +519,38 @@ export default function VideoEditor({
           return c;
         }),
       });
+      setSnapLineTime(activeSnap);
+      setHoverTrackId(nextHoverTrack);
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!dragRef.current) return;
+      lastMoveClientX = e.clientX;
+      lastMoveClientY = e.clientY;
+      if (!timelineDragRafRef.current) {
+        timelineDragRafRef.current = requestAnimationFrame(processTimelineMove);
+      }
     };
     const onUp = () => {
+      if (timelineDragRafRef.current) {
+        cancelAnimationFrame(timelineDragRafRef.current);
+        timelineDragRafRef.current = 0;
+      }
       dragRef.current = null;
+      setSnapLineTime(null);
+      setHoverTrackId(null);
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      if (timelineDragRafRef.current) {
+        cancelAnimationFrame(timelineDragRafRef.current);
+        timelineDragRafRef.current = 0;
+      }
     };
-  }, [data, onChange, timelineZoom]);
+  }, [data, onChange, timelineZoom, snapEnabled, currentTime]);
 
   const updateSelectedClip = (patch: Partial<VideoClip>) => {
     if (!selectedClipId) return;
@@ -384,6 +616,7 @@ export default function VideoEditor({
       speed: 1,
       transitionIn: "fade",
       transitionDuration: 0.5,
+      easyEase: true,
       brightness: 0,
       contrast: 0,
       saturation: 0,
@@ -461,12 +694,13 @@ export default function VideoEditor({
       {/* TOP WORKSPACE: MEDIA LIBRARY + PREVIEW MONITOR + INSPECTOR */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* LEFT MEDIA & ELEMENT DRAWER */}
-        <aside className="flex w-64 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
-          <div className="grid grid-cols-3 border-b border-slate-200 p-1.5 gap-1 dark:border-slate-800">
+        <aside className="flex w-[304px] shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
+          <div className="grid grid-cols-4 border-b border-slate-200 p-2 gap-1 dark:border-slate-800">
             {[
               { id: "media", label: "Media", icon: Film },
               { id: "text", label: "Teks", icon: Type },
               { id: "scenes", label: "Scene", icon: Layers },
+              { id: "transitions", label: "Transisi", icon: Sparkles },
             ].map((tb) => {
               const Icon = tb.icon;
               return (
@@ -474,28 +708,28 @@ export default function VideoEditor({
                   key={tb.id}
                   type="button"
                   onClick={() => setLeftTab(tb.id as any)}
-                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-semibold cursor-pointer ${
+                  className={`flex h-9 items-center justify-center gap-1 rounded-xl text-[12px] font-semibold cursor-pointer ${
                     leftTab === tb.id
                       ? "bg-[#0F172A] text-white dark:bg-[#FF5364]"
-                      : "text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                      : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
                   }`}
                 >
-                  <Icon size={12} />
+                  <Icon size={13} />
                   <span>{tb.label}</span>
                 </button>
               );
             })}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+          <div className="flex-1 overflow-y-auto p-3.5 space-y-3.5 text-[13px]">
             {leftTab === "media" && (
               <>
                 <button
                   type="button"
                   onClick={() => mediaUploadRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#0F172A] py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-[#FF5364] cursor-pointer"
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[#0F172A] text-[13px] font-semibold text-white hover:bg-slate-800 dark:bg-[#FF5364] cursor-pointer"
                 >
-                  <Upload size={13} />
+                  <Upload size={15} />
                   <span>Unggah Video / Gambar / Audio</span>
                 </button>
                 <input
@@ -643,6 +877,164 @@ export default function VideoEditor({
                 ))}
               </div>
             )}
+
+            {leftTab === "transitions" && (
+              <div className="space-y-4">
+                {/* Phase: Masuk (In) vs Keluar (Out) */}
+                <div className="grid grid-cols-2 gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
+                  <button
+                    type="button"
+                    onClick={() => setTransitionPhase("in")}
+                    className={`h-8 rounded-lg text-xs font-bold cursor-pointer ${
+                      transitionPhase === "in"
+                        ? "bg-white text-slate-900 shadow-xs dark:bg-[#FF5364] dark:text-white"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    Transisi Masuk
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTransitionPhase("out")}
+                    className={`h-8 rounded-lg text-xs font-bold cursor-pointer ${
+                      transitionPhase === "out"
+                        ? "bg-white text-slate-900 shadow-xs dark:bg-[#FF5364] dark:text-white"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    Transisi Keluar
+                  </button>
+                </div>
+
+                {/* Target Scope: Selected Clip / All Backgrounds / All Texts */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Target Penerapan</p>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {[
+                      { id: "selected", label: "Klip Aktif" },
+                      { id: "backgrounds", label: "Background" },
+                      { id: "texts", label: "Semua Teks" },
+                    ].map((sc) => (
+                      <button
+                        key={sc.id}
+                        type="button"
+                        onClick={() => setTransitionTargetScope(sc.id as any)}
+                        className={`h-8 rounded-lg border px-1.5 text-[11px] font-semibold cursor-pointer ${
+                          transitionTargetScope === sc.id
+                            ? "border-[#FF5364] bg-[#FF5364]/10 text-[#FF5364]"
+                            : "border-slate-200 text-slate-600 dark:border-slate-700 dark:text-slate-300"
+                        }`}
+                      >
+                        {sc.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Custom Duration Slider + Input */}
+                <div className="space-y-2 rounded-xl border border-slate-200 p-3 dark:border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Durasi {transitionPhase === "in" ? "Masuk" : "Keluar"}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.1}
+                        max={5}
+                        value={customTransitionDur}
+                        onChange={(e) => setCustomTransitionDur(Math.max(0.1, Math.min(5, Number(e.target.value) || 0.5)))}
+                        className="h-7 w-14 rounded-md border border-slate-200 bg-slate-50 px-1.5 text-right font-mono text-xs font-bold dark:border-slate-700 dark:bg-slate-900"
+                      />
+                      <span className="text-[11px] text-slate-400">det</span>
+                    </div>
+                  </div>
+                  <input
+                    type="range"
+                    min={0.1}
+                    max={4.0}
+                    step={0.05}
+                    value={customTransitionDur}
+                    onChange={(e) => {
+                      const dur = Number(e.target.value);
+                      setCustomTransitionDur(dur);
+                      onChange({
+                        ...data,
+                        clips: data.clips.map((c) => {
+                          const match =
+                            transitionTargetScope === "selected"
+                              ? c.id === selectedClipId
+                              : transitionTargetScope === "backgrounds"
+                                ? c.type === "video" || c.type === "image" || c.type === "color"
+                                : c.type === "text";
+                          if (!match) return c;
+                          return transitionPhase === "in"
+                            ? { ...c, transitionDuration: dur }
+                            : { ...c, transitionOutDuration: dur };
+                        }),
+                      });
+                    }}
+                    className="h-2 w-full accent-[#FF5364]"
+                  />
+                </div>
+
+                {/* Preset Transition Grid */}
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">Pilih Gaya Transisi</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    {VIDEO_TRANSITIONS.map((tr) => {
+                      const activeType =
+                        transitionPhase === "in"
+                          ? selectedClip?.transitionIn === tr.id
+                          : (selectedClip?.transitionOut || "none") === tr.id;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          onClick={() => {
+                            const dur = tr.id === "none" ? 0 : customTransitionDur;
+                            let previewTargetTime: number | null = null;
+                            onChange({
+                              ...data,
+                              clips: data.clips.map((c) => {
+                                const match =
+                                  transitionTargetScope === "selected"
+                                    ? c.id === selectedClipId
+                                    : transitionTargetScope === "backgrounds"
+                                      ? c.type === "video" || c.type === "image" || c.type === "color"
+                                      : c.type === "text";
+                                if (!match) return c;
+                                if (previewTargetTime === null && tr.id !== "none") {
+                                  previewTargetTime =
+                                    transitionPhase === "in"
+                                      ? Number((c.start + Math.min(c.duration * 0.4, dur * 0.45)).toFixed(2))
+                                      : Number((c.start + c.duration - Math.min(c.duration * 0.4, dur * 0.45)).toFixed(2));
+                                }
+                                return transitionPhase === "in"
+                                  ? { ...c, transitionIn: tr.id, transitionDuration: dur }
+                                  : { ...c, transitionOut: tr.id, transitionOutDuration: dur };
+                              }),
+                            });
+                            if (previewTargetTime !== null) {
+                              setCurrentTime(previewTargetTime);
+                            }
+                          }}
+                          className={`flex flex-col items-start rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+                            activeType
+                              ? "border-[#FF5364] bg-[#FF5364]/10 text-[#FF5364]"
+                              : "border-slate-200 hover:border-[#FF5364]/60 dark:border-slate-800"
+                          }`}
+                        >
+                          <span className="font-mono text-[10px] font-bold opacity-75">{tr.badge}</span>
+                          <span className="mt-1 text-xs font-bold text-slate-800 dark:text-slate-100">{tr.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </aside>
 
@@ -683,7 +1075,8 @@ export default function VideoEditor({
               <SkipForward size={15} />
             </button>
             <span className="ml-2 font-mono text-xs tabular-nums text-slate-200">
-              {fmtTime(currentTime)} <span className="text-slate-500">/ {fmtTime(data.duration)}</span>
+              <span ref={timeDisplayRef}>{fmtTime(currentTime)}</span>{" "}
+              <span className="text-slate-500">/ {fmtTime(data.duration)}</span>
             </span>
             <span className="ml-2 font-mono text-[10px] text-slate-400">
               {data.width}×{data.height} · {data.fps}fps
@@ -692,24 +1085,24 @@ export default function VideoEditor({
         </div>
 
         {/* RIGHT CLIP PROPERTIES INSPECTOR */}
-        <aside className="flex w-72 shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
-          <div className="flex h-9 items-center justify-between border-b border-slate-200 px-3 dark:border-slate-800">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+        <aside className="flex w-[328px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
+          <div className="flex h-11 items-center justify-between border-b border-slate-200 px-4 dark:border-slate-800">
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
               {selectedClip ? `Inspektor · ${selectedClip.type}` : "Inspektor Klip"}
             </span>
             {selectedClip && (
               <button
                 type="button"
                 onClick={handleRippleDelete}
-                className="text-rose-500 hover:text-rose-600 cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30 cursor-pointer"
                 title="Ripple Delete Klip"
               >
-                <Trash2 size={13} />
+                <Trash2 size={15} />
               </button>
             )}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[13px]">
             {selectedClip ? (
               <>
                 <div className="space-y-1">
@@ -792,21 +1185,86 @@ export default function VideoEditor({
                     </label>
                   </div>
 
-                  <AppSelect
-                    value={selectedClip.transitionIn}
-                    onValueChange={(v) => updateSelectedClip({ transitionIn: v as any })}
-                    options={[
-                      { value: "none", label: "Transisi: Tidak Ada" },
-                      { value: "fade", label: "Transisi: Fade In" },
-                      { value: "slide-left", label: "Transisi: Slide Left" },
-                      { value: "slide-up", label: "Transisi: Slide Up" },
-                      { value: "zoom", label: "Transisi: Zoom Reveal" },
-                    ]}
-                    className="h-8 w-full text-xs"
-                  />
+                  <div className="space-y-2 rounded-xl border border-slate-200 p-2.5 dark:border-slate-800">
+                    <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Transisi Masuk (In)</p>
+                    <AppSelect
+                      value={selectedClip.transitionIn}
+                      onValueChange={(v) =>
+                        updateSelectedClip({
+                          transitionIn: v as VideoTransitionType,
+                          transitionDuration: v === "none" ? 0 : selectedClip.transitionDuration || 0.6,
+                        })
+                      }
+                      options={VIDEO_TRANSITIONS.map((tr) => ({ value: tr.id, label: tr.label }))}
+                      className="h-9 w-full text-xs"
+                    />
+                    {selectedClip.transitionIn !== "none" && (
+                      <div className="space-y-1 pt-1">
+                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                          <span>Durasi Masuk</span>
+                          <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                            {(selectedClip.transitionDuration || 0).toFixed(2)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={Math.max(0.5, Number((selectedClip.duration * 0.9).toFixed(2)))}
+                          step={0.05}
+                          value={selectedClip.transitionDuration || 0.5}
+                          onChange={(e) => updateSelectedClip({ transitionDuration: Number(e.target.value) })}
+                          className="h-2 w-full accent-[#FF5364]"
+                        />
+                      </div>
+                    )}
+                  </div>
 
-                  <label className="flex items-center justify-between rounded-lg border border-slate-200 px-2.5 py-1.5 dark:border-slate-700 cursor-pointer">
-                    <span className="font-semibold">Animasi Keyframe (Start→End)</span>
+                  <div className="space-y-2 rounded-xl border border-slate-200 p-2.5 dark:border-slate-800">
+                    <p className="text-[11px] font-bold text-slate-600 dark:text-slate-300">Transisi Keluar (Out)</p>
+                    <AppSelect
+                      value={selectedClip.transitionOut || "none"}
+                      onValueChange={(v) =>
+                        updateSelectedClip({
+                          transitionOut: v as VideoTransitionType,
+                          transitionOutDuration: v === "none" ? 0 : selectedClip.transitionOutDuration || 0.6,
+                        })
+                      }
+                      options={VIDEO_TRANSITIONS.map((tr) => ({ value: tr.id, label: tr.label }))}
+                      className="h-9 w-full text-xs"
+                    />
+                    {selectedClip.transitionOut && selectedClip.transitionOut !== "none" && (
+                      <div className="space-y-1 pt-1">
+                        <div className="flex items-center justify-between text-[11px] text-slate-500">
+                          <span>Durasi Keluar</span>
+                          <span className="font-mono font-bold text-slate-800 dark:text-slate-200">
+                            {(selectedClip.transitionOutDuration || 0).toFixed(2)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0.1}
+                          max={Math.max(0.5, Number((selectedClip.duration * 0.9).toFixed(2)))}
+                          step={0.05}
+                          value={selectedClip.transitionOutDuration || 0.5}
+                          onChange={(e) => updateSelectedClip({ transitionOutDuration: Number(e.target.value) })}
+                          className="h-2 w-full accent-[#FF5364]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <label className="flex h-10 items-center justify-between rounded-xl border border-slate-200 px-3 dark:border-slate-700 cursor-pointer">
+                    <span className="text-[13px] font-semibold">Auto Easy Ease (Gerak Halus)</span>
+                    <input
+                      type="checkbox"
+                      checked={selectedClip.easyEase !== false}
+                      onChange={(e) => updateSelectedClip({ easyEase: e.target.checked })}
+                      className="h-4 w-4 accent-[#FF5364]"
+                    />
+                  </label>
+
+                  <label className="flex h-10 items-center justify-between rounded-xl border border-slate-200 px-3 dark:border-slate-700 cursor-pointer">
+                    <span className="text-[13px] font-semibold">Animasi Keyframe (Start→End)</span>
                     <input
                       type="checkbox"
                       checked={Boolean(selectedClip.keyframeEnd?.enabled)}
@@ -822,7 +1280,7 @@ export default function VideoEditor({
                           },
                         })
                       }
-                      className="accent-[#FF5364]"
+                      className="h-4 w-4 accent-[#FF5364]"
                     />
                   </label>
                 </div>
@@ -874,17 +1332,17 @@ export default function VideoEditor({
       </div>
 
       {/* BOTTOM MULTITRACK TIMELINE */}
-      <div className="flex h-60 shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
+      <div className="flex h-64 shrink-0 flex-col border-t border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
         {/* Timeline Action Toolbar */}
-        <div className="flex h-9 shrink-0 items-center justify-between border-b border-slate-200 px-3 text-xs dark:border-slate-800">
-          <div className="flex items-center gap-1.5">
+        <div className="flex h-11 shrink-0 items-center justify-between border-b border-slate-200 px-4 text-[13px] dark:border-slate-800">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={handleSplitAtPlayhead}
               disabled={!selectedClip}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:border-[#FF5364] disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:border-[#FF5364] disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
             >
-              <Scissors size={12} /> Split di Playhead
+              <Scissors size={14} /> Split di Playhead
             </button>
             <button
               type="button"
@@ -899,28 +1357,40 @@ export default function VideoEditor({
                 onChange({ ...data, duration: Math.max(data.duration, Math.ceil(copy.start + copy.duration)), clips: [...data.clips, copy] });
                 setSelectedClipId(copy.id);
               }}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-[11px] font-semibold text-slate-700 hover:border-[#FF5364] disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 px-3 text-xs font-semibold text-slate-700 hover:border-[#FF5364] disabled:opacity-40 dark:border-slate-700 dark:text-slate-200 cursor-pointer"
             >
-              <Copy size={12} /> Duplikat
+              <Copy size={14} /> Duplikat
             </button>
             <button
               type="button"
               disabled={!selectedClip}
               onClick={handleRippleDelete}
-              className="inline-flex h-7 items-center gap-1 rounded-md border border-rose-200 px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-900/50 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-200 px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-40 dark:border-rose-900/50 cursor-pointer"
             >
-              <Trash2 size={12} /> Ripple Delete
+              <Trash2 size={14} /> Ripple Delete
+            </button>
+            <button
+              type="button"
+              onClick={() => setSnapEnabled((s) => !s)}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold cursor-pointer ${
+                snapEnabled
+                  ? "border-[#FF5364]/40 bg-[#FF5364]/10 text-[#FF5364]"
+                  : "border-slate-200 text-slate-500 dark:border-slate-700"
+              }`}
+              title="Snap Magnet ke Playhead & Tepi Klip"
+            >
+              <Magnet size={13} /> Snap: {snapEnabled ? "Aktif" : "Mati"}
             </button>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-400">Zoom Timeline</span>
+          <div className="flex items-center gap-3">
+            <span className="text-xs font-medium text-slate-500">Zoom Timeline</span>
             <input
               type="range"
               min={30}
               max={140}
               value={timelineZoom}
               onChange={(e) => setTimelineZoom(Number(e.target.value))}
-              className="w-28 accent-[#FF5364]"
+              className="h-2 w-32 accent-[#FF5364]"
             />
           </div>
         </div>
@@ -973,10 +1443,12 @@ export default function VideoEditor({
             <div style={{ width: Math.max(900, (data.duration + 4) * timelineZoom) }} className="relative min-h-full">
               {/* Time Ruler */}
               <div
+                ref={rulerRef}
                 onPointerDown={(e) => {
                   const rect = e.currentTarget.getBoundingClientRect();
                   const t = Math.max(0, Math.min(data.duration, (e.clientX - rect.left) / timelineZoom));
                   setCurrentTime(Number(t.toFixed(2)));
+                  dragRef.current = { mode: "scrub" };
                 }}
                 className="relative h-6 border-b border-slate-200 bg-white cursor-pointer dark:border-slate-800 dark:bg-[#151C2C]"
               >
@@ -992,10 +1464,12 @@ export default function VideoEditor({
               </div>
 
               {/* Track Rows & Clips */}
-              {data.tracks.map((trk) => (
+              {data.tracks.map((trk, trackIdx) => (
                 <div
                   key={trk.id}
-                  className="relative h-11 border-b border-slate-200/80 dark:border-slate-800/80"
+                  className={`relative h-11 border-b border-slate-200/80 transition-colors dark:border-slate-800/80 ${
+                    hoverTrackId === trk.id ? "bg-[#FF5364]/10" : ""
+                  }`}
                 >
                   {data.clips
                     .filter((c) => c.trackId === trk.id)
@@ -1017,7 +1491,11 @@ export default function VideoEditor({
                               mode: "move",
                               clipId: clip.id,
                               startX: e.clientX,
+                              startY: e.clientY,
                               origStart: clip.start,
+                              origDuration: clip.duration,
+                              origTrackIdx: trackIdx,
+                              clipType: clip.type,
                             };
                           }}
                           style={{
@@ -1028,6 +1506,26 @@ export default function VideoEditor({
                             isSel ? "ring-2 ring-amber-400" : ""
                           }`}
                         >
+                          {/* Visual Transition-In & Transition-Out Duration Bars */}
+                          {clip.transitionIn !== "none" && clip.transitionDuration > 0 && (
+                            <div
+                              style={{ width: Math.min(clip.duration * timelineZoom * 0.48, clip.transitionDuration * timelineZoom) }}
+                              className="pointer-events-none absolute bottom-0 left-0 top-0 rounded-l-md border-r border-white/40 bg-white/20"
+                              title={`Transisi Masuk: ${clip.transitionIn} (${clip.transitionDuration}s)`}
+                            />
+                          )}
+                          {clip.transitionOut && clip.transitionOut !== "none" && (clip.transitionOutDuration || 0) > 0 && (
+                            <div
+                              style={{
+                                width: Math.min(
+                                  clip.duration * timelineZoom * 0.48,
+                                  (clip.transitionOutDuration || 0) * timelineZoom
+                                ),
+                              }}
+                              className="pointer-events-none absolute bottom-0 right-0 top-0 rounded-r-md border-l border-amber-300/60 bg-amber-300/20"
+                              title={`Transisi Keluar: ${clip.transitionOut} (${clip.transitionOutDuration}s)`}
+                            />
+                          )}
                           {/* Left Trim Handle */}
                           <div
                             onPointerDown={(e) => {
@@ -1042,9 +1540,12 @@ export default function VideoEditor({
                                 origTrim: clip.trimStart,
                               };
                             }}
-                            className="absolute bottom-0 left-0 top-0 w-2 cursor-ew-resize rounded-l-md hover:bg-white/40"
+                            className="absolute bottom-0 left-0 top-0 w-2.5 cursor-ew-resize rounded-l-md hover:bg-white/40"
                           />
-                          <span className="truncate">{clip.name}</span>
+                          <span className="relative z-10 truncate">{clip.name}</span>
+                          {clip.easyEase !== false && (
+                            <span className="ml-1 shrink-0 rounded bg-white/20 px-1 text-[9px] font-bold">EE</span>
+                          )}
                           {/* Right Trim Handle */}
                           <div
                             onPointerDown={(e) => {
@@ -1054,10 +1555,11 @@ export default function VideoEditor({
                                 mode: "trim-right",
                                 clipId: clip.id,
                                 startX: e.clientX,
+                                origStart: clip.start,
                                 origDuration: clip.duration,
                               };
                             }}
-                            className="absolute bottom-0 right-0 top-0 w-2 cursor-ew-resize rounded-r-md hover:bg-white/40"
+                            className="absolute bottom-0 right-0 top-0 w-2.5 cursor-ew-resize rounded-r-md hover:bg-white/40"
                           />
                         </div>
                       );
@@ -1065,8 +1567,17 @@ export default function VideoEditor({
                 </div>
               ))}
 
+              {/* Magnetic Snap Guide Line */}
+              {snapLineTime !== null && (
+                <div
+                  style={{ left: snapLineTime * timelineZoom }}
+                  className="pointer-events-none absolute bottom-0 top-0 z-10 w-[2px] bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.75)]"
+                />
+              )}
+
               {/* Playhead Needle */}
               <div
+                ref={playheadNeedleRef}
                 style={{ left: currentTime * timelineZoom }}
                 className="pointer-events-none absolute bottom-0 top-0 z-20 w-0.5 bg-[#FF5364]"
               >

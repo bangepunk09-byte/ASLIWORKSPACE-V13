@@ -75,7 +75,7 @@ export function createSampleStudioPhotoDataUrl(variant: "editorial" | "product" 
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export function createBlankGraphicData(presetWidth = 1080, presetHeight = 1080, presetName = "Artboard 1"): GraphicProjectData {
+export function createBlankGraphicData(presetWidth = 1080, presetHeight = 1350, presetName = "Instagram Post"): GraphicProjectData {
   return {
     artboards: [
       {
@@ -115,7 +115,7 @@ export function createBlankGraphicData(presetWidth = 1080, presetHeight = 1080, 
         rotation: 0,
         opacity: 1,
         fill: { type: "solid", color: "#0F172A" },
-        text: "ASLISPACE\nCreative Studio",
+        text: "ASLISPACE\naslistudio",
         fontFamily: "DM Sans",
         fontSize: 64,
         fontWeight: 700,
@@ -594,28 +594,28 @@ export const BUILTIN_STUDIO_TEMPLATES: StudioTemplate[] = [
     name: "Multi-Artboard Campaign Pack",
     module: "graphic",
     category: "Social Media",
-    description: "3 artboard sekaligus: Instagram Post (1:1), Story (9:16), dan LinkedIn Banner dalam satu kanvas.",
+    description: "3 artboard sekaligus: Instagram Post (1080×1350), Story (9:16), dan LinkedIn Banner dalam satu kanvas.",
     accent: "#FF5364",
     dimensionsLabel: "3 Artboards",
     data: {
       artboards: [
-        { id: "ab_ig", name: "IG Post 1080×1080", x: 60, y: 100, width: 1080, height: 1080, background: { type: "solid", color: "#0F172A" } },
+        { id: "ab_ig", name: "IG Post 1080×1350", x: 60, y: 100, width: 1080, height: 1350, background: { type: "solid", color: "#0F172A" } },
         { id: "ab_story", name: "IG Story 1080×1920", x: 1260, y: 100, width: 1080, height: 1920, background: { type: "linear", color: "#0F172A", gradientFrom: "#0F172A", gradientTo: "#1E293B", gradientAngle: 145 } },
-        { id: "ab_li", name: "LinkedIn 1200×630", x: 60, y: 1320, width: 1200, height: 630, background: { type: "solid", color: "#FFFFFF" } },
+        { id: "ab_li", name: "LinkedIn 1200×630", x: 60, y: 1580, width: 1200, height: 630, background: { type: "solid", color: "#FFFFFF" } },
       ],
       nodes: [
         { id: "n1", artboardId: "ab_ig", type: "rect", name: "Coral Glow", x: 740, y: -90, width: 420, height: 420, rotation: 24, opacity: 0.18, fill: { type: "solid", color: "#FF5364" }, cornerRadius: 64 },
         { id: "n2", artboardId: "ab_ig", type: "rect", name: "Accent Bar", x: 96, y: 110, width: 96, height: 10, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, cornerRadius: 5 },
-        { id: "n3", artboardId: "ab_ig", type: "text", name: "Main Title", x: 96, y: 164, width: 880, height: 320, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "PELUNCURAN\nFITUR BARU\n2026", fontFamily: "DM Sans", fontSize: 96, fontWeight: 700, lineHeight: 1.02, letterSpacing: -2, textAlign: "left" },
-        { id: "n4", artboardId: "ab_ig", type: "text", name: "Body Copy", x: 96, y: 540, width: 780, height: 120, rotation: 0, opacity: 0.8, fill: { type: "solid", color: "#CBD5E1" }, text: "Workflow kreatif terpadu untuk seluruh tim desain, pemasaran, dan korporat.", fontFamily: "DM Sans", fontSize: 32, fontWeight: 400, lineHeight: 1.4, textAlign: "left" },
-        { id: "n5", artboardId: "ab_ig", type: "rect", name: "CTA Pill", x: 96, y: 860, width: 320, height: 84, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, cornerRadius: 16 },
-        { id: "n6", artboardId: "ab_ig", type: "text", name: "CTA Text", x: 96, y: 882, width: 320, height: 44, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "COBA SEKARANG", fontFamily: "DM Sans", fontSize: 26, fontWeight: 700, textAlign: "center", letterSpacing: 1.5 },
-        { id: "n7", artboardId: "ab_story", type: "text", name: "Story Eyebrow", x: 96, y: 240, width: 888, height: 48, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, text: "ASLISPACE CREATIVE STUDIO", fontFamily: "DM Sans", fontSize: 28, fontWeight: 700, letterSpacing: 4, textAlign: "center" },
+        { id: "n3", artboardId: "ab_ig", type: "text", name: "Main Title", x: 96, y: 164, width: 880, height: 340, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "PELUNCURAN\nFITUR BARU\n2026", fontFamily: "DM Sans", fontSize: 96, fontWeight: 700, lineHeight: 1.02, letterSpacing: -2, textAlign: "left" },
+        { id: "n4", artboardId: "ab_ig", type: "text", name: "Body Copy", x: 96, y: 580, width: 780, height: 140, rotation: 0, opacity: 0.8, fill: { type: "solid", color: "#CBD5E1" }, text: "Workflow kreatif terpadu untuk seluruh tim desain, pemasaran, dan korporat.", fontFamily: "DM Sans", fontSize: 32, fontWeight: 400, lineHeight: 1.4, textAlign: "left" },
+        { id: "n5", artboardId: "ab_ig", type: "rect", name: "CTA Pill", x: 96, y: 1120, width: 320, height: 84, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, cornerRadius: 16 },
+        { id: "n6", artboardId: "ab_ig", type: "text", name: "CTA Text", x: 96, y: 1142, width: 320, height: 44, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "COBA SEKARANG", fontFamily: "DM Sans", fontSize: 26, fontWeight: 700, textAlign: "center", letterSpacing: 1.5 },
+        { id: "n7", artboardId: "ab_story", type: "text", name: "Story Eyebrow", x: 96, y: 240, width: 888, height: 48, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, text: "ASLISPACE STUDIO", fontFamily: "DM Sans", fontSize: 28, fontWeight: 700, letterSpacing: 4, textAlign: "center" },
         { id: "n8", artboardId: "ab_story", type: "text", name: "Story Headline", x: 96, y: 340, width: 888, height: 360, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "Desain Tanpa Batas dalam Satu Ekosistem", fontFamily: "DM Sans", fontSize: 82, fontWeight: 700, lineHeight: 1.08, textAlign: "center" },
         { id: "n9", artboardId: "ab_story", type: "circle", name: "Visual Frame", x: 240, y: 820, width: 600, height: 600, rotation: 0, opacity: 0.14, fill: { type: "solid", color: "#FF5364" } },
         { id: "n10", artboardId: "ab_li", type: "rect", name: "Side Stripe", x: 0, y: 0, width: 22, height: 630, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" } },
         { id: "n11", artboardId: "ab_li", type: "text", name: "LI Headline", x: 90, y: 140, width: 960, height: 180, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "Transformasi Alur Kerja Kreatif Tim Modern", fontFamily: "DM Sans", fontSize: 58, fontWeight: 700, lineHeight: 1.12, textAlign: "left" },
-        { id: "n12", artboardId: "ab_li", type: "text", name: "LI Footer", x: 90, y: 490, width: 600, height: 44, rotation: 0, opacity: 0.7, fill: { type: "solid", color: "#475569" }, text: "aslispace.id  ·  Creative Studio", fontFamily: "DM Sans", fontSize: 24, fontWeight: 600, textAlign: "left" },
+        { id: "n12", artboardId: "ab_li", type: "text", name: "LI Footer", x: 90, y: 490, width: 600, height: 44, rotation: 0, opacity: 0.7, fill: { type: "solid", color: "#475569" }, text: "aslispace.id  ·  aslistudio", fontFamily: "DM Sans", fontSize: 24, fontWeight: 600, textAlign: "left" },
       ],
       guides: [],
       recentColors: ["#0F172A", "#FF5364", "#FFFFFF", "#1E293B", "#CBD5E1"],

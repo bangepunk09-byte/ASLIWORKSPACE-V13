@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Image as ImageIcon } from "lucide-react";
+import { Image as ImageIcon, MoveHorizontal } from "lucide-react";
 import type { GraphicNode } from "../studioTypes";
 import { clamp255, hasPhotoAdjustments, renderAdjustedPhotoCanvas } from "./photoPixelEngine";
 import type { RetouchToolId } from "./PhotoInspectorPanel";
@@ -10,43 +10,52 @@ export interface AdjustedImageNodeViewProps {
   retouchTool: RetouchToolId | null;
   brushSize: number;
   brushOpacity: number;
+  brushHardness: number;
   brushColor: string;
   cloneSource: { x: number; y: number } | null;
   onSetCloneSource: (pt: { x: number; y: number }) => void;
   onCommitRetouch: (retouchedDataUrl: string) => void;
   compareSplit: boolean;
   splitPct: number;
+  onSplitPctChange?: (v: number) => void;
   onHistogramUpdate?: (hist: { r: number[]; g: number[]; b: number[] }) => void;
   shadowCss?: string;
   borderCss?: string;
 }
 
-export default function AdjustedImageNodeView({
+const AdjustedImageNodeView = React.memo(function AdjustedImageNodeView({
   node,
   isSelected,
   retouchTool,
   brushSize,
   brushOpacity,
+  brushHardness,
   brushColor,
   cloneSource,
   onSetCloneSource,
   onCommitRetouch,
   compareSplit,
   splitPct,
+  onSplitPctChange,
   onHistogramUpdate,
   shadowCss,
   borderCss,
 }: AdjustedImageNodeViewProps) {
   const activeSrc = node.retouchedSrc || node.src || "";
   const originalSrc = node.originalSrc || node.src || "";
-  const needsCanvas = isSelected && (hasPhotoAdjustments(node) || Boolean(retouchTool) || compareSplit);
+  const adjusted = hasPhotoAdjustments(node);
 
-  const [processedUrl, setProcessedUrl] = useState<string>("");
+  const containerRef = useRef<HTMLDivElement>(null);
+  const previewCanvasRef = useRef<HTMLCanvasElement>(null);
+  const retouchCanvasRef = useRef<HTMLCanvasElement>(null);
+  const cursorRingRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const origImgRef = useRef<HTMLImageElement | null>(null);
-  const retouchCanvasRef = useRef<HTMLCanvasElement>(null);
   const bufferCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fastBufferRef = useRef<HTMLCanvasElement | null>(null);
   const strokeStateRef = useRef<{ startX: number; startY: number; lastX: number; lastY: number } | null>(null);
+  const onHistogramUpdateRef = useRef(onHistogramUpdate);
+  onHistogramUpdateRef.current = onHistogramUpdate;
   const [imgVersion, setImgVersion] = useState(0);
 
   const adjSignature = useMemo(
@@ -72,14 +81,24 @@ export default function AdjustedImageNodeView({
     img.onload = () => {
       if (cancelled) return;
       imgRef.current = img;
-      // Init retouch buffer canvas
+      const natW = img.naturalWidth || node.width;
+      const natH = img.naturalHeight || node.height;
+
       const buf = document.createElement("canvas");
-      const maxDim = 960;
-      const ratio = Math.min(1, maxDim / Math.max(1, img.naturalWidth, img.naturalHeight));
-      buf.width = Math.max(1, Math.round((img.naturalWidth || node.width) * ratio));
-      buf.height = Math.max(1, Math.round((img.naturalHeight || node.height) * ratio));
+      const ratio = Math.min(1, 960 / Math.max(1, natW, natH));
+      buf.width = Math.max(1, Math.round(natW * ratio));
+      buf.height = Math.max(1, Math.round(natH * ratio));
       buf.getContext("2d", { willReadFrequently: true })!.drawImage(img, 0, 0, buf.width, buf.height);
       bufferCanvasRef.current = buf;
+
+      // Lightweight proxy buffer (max 380px) for zero-lag interactive slider scrubbing
+      const fBuf = document.createElement("canvas");
+      const fRatio = Math.min(1, 380 / Math.max(1, natW, natH));
+      fBuf.width = Math.max(1, Math.round(natW * fRatio));
+      fBuf.height = Math.max(1, Math.round(natH * fRatio));
+      fBuf.getContext("2d", { willReadFrequently: true })!.drawImage(img, 0, 0, fBuf.width, fBuf.height);
+      fastBufferRef.current = fBuf;
+
       setImgVersion((v) => v + 1);
     };
     img.src = activeSrc;
@@ -100,28 +119,24 @@ export default function AdjustedImageNodeView({
     };
   }, [activeSrc, originalSrc, node.width, node.height]);
 
-  // Run pixel processing pipeline whenever adjustments or image update
+  // Dual-pass adaptive rendering: immediate fast proxy pass (380px) + idle settle full-clarity pass (920px) & histogram
   useEffect(() => {
     const img = imgRef.current;
     if (!img) return;
-    if (!hasPhotoAdjustments(node) && !isSelected) {
-      setProcessedUrl("");
-      return;
-    }
-    const raf = requestAnimationFrame(() => {
-      const srcTarget = bufferCanvasRef.current || img;
-      const res = renderAdjustedPhotoCanvas(srcTarget, {
-        basicEnabled: node.basicEnabled,
-        basic: node.basic,
-        color: node.color,
-        filters: node.filters,
-        straighten: node.straighten,
-        maxDim: 880,
-      });
-      if (isSelected && onHistogramUpdate) {
-        onHistogramUpdate(res.histogram);
+    if (!adjusted && !isSelected) return;
+
+    let refineTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const drawResultToTargets = (res: ReturnType<typeof renderAdjustedPhotoCanvas>, syncRetouch: boolean) => {
+      if (adjusted && previewCanvasRef.current) {
+        const pc = previewCanvasRef.current;
+        if (pc.width !== res.canvas.width || pc.height !== res.canvas.height) {
+          pc.width = res.canvas.width;
+          pc.height = res.canvas.height;
+        }
+        pc.getContext("2d")!.drawImage(res.canvas, 0, 0);
       }
-      if (retouchCanvasRef.current && retouchTool && isSelected) {
+      if (syncRetouch && retouchCanvasRef.current && retouchTool && isSelected) {
         const c = retouchCanvasRef.current;
         if (c.width !== res.canvas.width || c.height !== res.canvas.height) {
           c.width = res.canvas.width;
@@ -129,21 +144,50 @@ export default function AdjustedImageNodeView({
         }
         c.getContext("2d")!.drawImage(res.canvas, 0, 0);
       }
-      if (hasPhotoAdjustments(node)) {
-        setProcessedUrl(res.canvas.toDataURL("image/png"));
-      } else {
-        setProcessedUrl("");
-      }
+    };
+
+    const raf = requestAnimationFrame(() => {
+      const fastTarget = fastBufferRef.current || bufferCanvasRef.current || img;
+      const fastRes = renderAdjustedPhotoCanvas(fastTarget, {
+        basicEnabled: node.basicEnabled,
+        basic: node.basic,
+        color: node.color,
+        filters: node.filters,
+        straighten: node.straighten,
+        maxDim: 380,
+      });
+      drawResultToTargets(fastRes, true);
+
+      refineTimer = setTimeout(() => {
+        const hiTarget = bufferCanvasRef.current || img;
+        const hiRes = renderAdjustedPhotoCanvas(hiTarget, {
+          basicEnabled: node.basicEnabled,
+          basic: node.basic,
+          color: node.color,
+          filters: node.filters,
+          straighten: node.straighten,
+          maxDim: 920,
+        });
+        drawResultToTargets(hiRes, true);
+        if (isSelected && onHistogramUpdateRef.current) {
+          onHistogramUpdateRef.current(hiRes.histogram);
+        }
+      }, 150);
     });
-    return () => cancelAnimationFrame(raf);
-  }, [adjSignature, imgVersion, isSelected, retouchTool]);
+
+    return () => {
+      cancelAnimationFrame(raf);
+      if (refineTimer) clearTimeout(refineTimer);
+    };
+  }, [adjSignature, adjusted, imgVersion, isSelected, retouchTool]);
 
   const applyBrushAt = (x: number, y: number, prevX: number, prevY: number) => {
     const buf = bufferCanvasRef.current;
     if (!buf || !retouchTool) return;
     const bctx = buf.getContext("2d", { willReadFrequently: true })!;
     const r = Math.max(4, brushSize);
-    const alpha = (brushOpacity / 100) * 0.7;
+    const alpha = (brushOpacity / 100) * 0.72;
+    const hardnessRatio = Math.max(0.1, Math.min(1, brushHardness / 100));
 
     if (retouchTool === "brush") {
       bctx.save();
@@ -151,6 +195,10 @@ export default function AdjustedImageNodeView({
       bctx.strokeStyle = brushColor;
       bctx.lineWidth = r;
       bctx.lineCap = "round";
+      if (hardnessRatio < 0.85) {
+        bctx.shadowColor = brushColor;
+        bctx.shadowBlur = Math.round((1 - hardnessRatio) * r * 0.45);
+      }
       bctx.beginPath();
       bctx.moveTo(prevX, prevY);
       bctx.lineTo(x, y);
@@ -195,11 +243,17 @@ export default function AdjustedImageNodeView({
         ar /= cnt;
         ag /= cnt;
         ab /= cnt;
-        const blend = retouchTool === "heal" ? 0.35 : 0.22;
+        const blend = (retouchTool === "heal" ? 0.35 : 0.22) * (brushOpacity / 100);
         for (let i = 0; i < p.length; i += 4) {
-          p[i] = p[i] * (1 - blend) + ar * blend;
-          p[i + 1] = p[i + 1] * (1 - blend) + ag * blend;
-          p[i + 2] = p[i + 2] * (1 - blend) + ab * blend;
+          const pxX = (i / 4) % rw;
+          const pxY = Math.floor(i / 4 / rw);
+          const dist = Math.hypot(pxX - rw / 2, pxY - rh / 2) / Math.max(1, rw / 2);
+          if (dist <= 1) {
+            const w = dist <= hardnessRatio ? blend : blend * Math.max(0, (1 - dist) / Math.max(0.05, 1 - hardnessRatio));
+            p[i] = p[i] * (1 - w) + ar * w;
+            p[i + 1] = p[i + 1] * (1 - w) + ag * w;
+            p[i + 2] = p[i + 2] * (1 - w) + ab * w;
+          }
         }
         bctx.putImageData(patch, rx, ry);
       }
@@ -211,20 +265,27 @@ export default function AdjustedImageNodeView({
       if (rw > 2 && rh > 2) {
         const patch = bctx.getImageData(rx, ry, rw, rh);
         const p = patch.data;
+        const strength = (brushOpacity / 100) * 16;
         for (let i = 0; i < p.length; i += 4) {
+          const pxX = (i / 4) % rw;
+          const pxY = Math.floor(i / 4 / rw);
+          const dist = Math.hypot(pxX - rw / 2, pxY - rh / 2) / Math.max(1, rw / 2);
+          if (dist > 1) continue;
+          const falloff = dist <= hardnessRatio ? 1 : Math.max(0, (1 - dist) / Math.max(0.05, 1 - hardnessRatio));
           if (retouchTool === "dodge") {
-            p[i] = clamp255(p[i] + 14);
-            p[i + 1] = clamp255(p[i + 1] + 14);
-            p[i + 2] = clamp255(p[i + 2] + 14);
+            p[i] = clamp255(p[i] + strength * falloff);
+            p[i + 1] = clamp255(p[i + 1] + strength * falloff);
+            p[i + 2] = clamp255(p[i + 2] + strength * falloff);
           } else if (retouchTool === "burn") {
-            p[i] = clamp255(p[i] - 14);
-            p[i + 1] = clamp255(p[i + 1] - 14);
-            p[i + 2] = clamp255(p[i + 2] - 14);
+            p[i] = clamp255(p[i] - strength * falloff);
+            p[i + 1] = clamp255(p[i + 1] - strength * falloff);
+            p[i + 2] = clamp255(p[i + 2] - strength * falloff);
           } else if (retouchTool === "sponge") {
             const gr = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2];
-            p[i] = clamp255(gr + (p[i] - gr) * 1.18);
-            p[i + 1] = clamp255(gr + (p[i + 1] - gr) * 1.18);
-            p[i + 2] = clamp255(gr + (p[i + 2] - gr) * 1.18);
+            const amt = 1 + 0.2 * falloff;
+            p[i] = clamp255(gr + (p[i] - gr) * amt);
+            p[i + 1] = clamp255(gr + (p[i + 1] - gr) * amt);
+            p[i + 2] = clamp255(gr + (p[i + 2] - gr) * amt);
           } else if (retouchTool === "redeye") {
             if (p[i] > p[i + 1] * 1.35 && p[i] > p[i + 2] * 1.35) {
               p[i] = Math.round((p[i + 1] + p[i + 2]) / 2);
@@ -246,7 +307,6 @@ export default function AdjustedImageNodeView({
       }
     }
 
-    // Immediate preview refresh on overlay canvas
     if (retouchCanvasRef.current) {
       const rc = retouchCanvasRef.current;
       rc.width = buf.width;
@@ -264,87 +324,144 @@ export default function AdjustedImageNodeView({
     };
   };
 
+  const updateCursorOverlay = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const c = retouchCanvasRef.current;
+    const container = containerRef.current;
+    const ring = cursorRingRef.current;
+    if (!c || !container || !ring) return;
+    const rect = container.getBoundingClientRect();
+    const scaleX = rect.width / Math.max(1, c.width);
+    const sizePx = Math.max(8, brushSize * scaleX);
+    ring.style.display = "block";
+    ring.style.width = `${sizePx}px`;
+    ring.style.height = `${sizePx}px`;
+    ring.style.left = `${e.clientX - rect.left}px`;
+    ring.style.top = `${e.clientY - rect.top}px`;
+  };
+
+  const hideCursorOverlay = () => {
+    if (cursorRingRef.current) {
+      cursorRingRef.current.style.display = "none";
+    }
+  };
+
   const imgStyle: React.CSSProperties = {
     objectFit: node.imageFit || "cover",
     transform: `translate(${node.cropX || 0}px, ${node.cropY || 0}px) scale(${node.cropZoom || 1})`,
   };
 
+  const polygonClip =
+    node.clipPoints && node.clipPoints.length >= 3
+      ? `polygon(${node.clipPoints.map((p) => `${(p.x * 100).toFixed(2)}% ${(p.y * 100).toFixed(2)}%`).join(", ")})`
+      : undefined;
+
   return (
     <div
+      ref={containerRef}
       className="relative h-full w-full overflow-hidden"
       style={{
-        borderRadius: node.cornerRadius || 0,
+        borderRadius: polygonClip ? 0 : node.cornerRadius || 0,
         border: borderCss,
         boxShadow: shadowCss,
+        clipPath: polygonClip,
       }}
     >
       {activeSrc ? (
         <>
           <img
-            src={processedUrl || activeSrc}
+            src={activeSrc}
             alt={node.name}
             draggable={false}
-            className="h-full w-full pointer-events-none select-none"
+            className={`h-full w-full pointer-events-none select-none ${adjusted ? "opacity-0" : ""}`}
             style={imgStyle}
           />
 
-          {/* Interactive Retouching Canvas Overlay when a retouch brush is active on selected image */}
-          {isSelected && retouchTool && (
+          {adjusted && (
             <canvas
-              ref={retouchCanvasRef}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {}
-                const pt = getLocalPt(e);
-                if (retouchTool === "clone" && e.altKey) {
-                  onSetCloneSource(pt);
-                  return;
-                }
-                strokeStateRef.current = { startX: pt.x, startY: pt.y, lastX: pt.x, lastY: pt.y };
-                applyBrushAt(pt.x, pt.y, pt.x, pt.y);
-              }}
-              onPointerMove={(e) => {
-                const st = strokeStateRef.current;
-                if (!st) return;
-                e.stopPropagation();
-                const pt = getLocalPt(e);
-                applyBrushAt(pt.x, pt.y, st.lastX, st.lastY);
-                st.lastX = pt.x;
-                st.lastY = pt.y;
-              }}
-              onPointerUp={(e) => {
-                try {
-                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                } catch {}
-                if (!strokeStateRef.current) return;
-                e.stopPropagation();
-                strokeStateRef.current = null;
-                if (bufferCanvasRef.current) {
-                  onCommitRetouch(bufferCanvasRef.current.toDataURL("image/png"));
-                }
-              }}
-              onPointerCancel={(e) => {
-                try {
-                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                    e.currentTarget.releasePointerCapture(e.pointerId);
-                  }
-                } catch {}
-                if (!strokeStateRef.current) return;
-                strokeStateRef.current = null;
-                if (bufferCanvasRef.current) {
-                  onCommitRetouch(bufferCanvasRef.current.toDataURL("image/png"));
-                }
-              }}
-              className="absolute inset-0 h-full w-full cursor-crosshair"
-              style={{ objectFit: node.imageFit || "cover" }}
+              ref={previewCanvasRef}
+              className="pointer-events-none absolute inset-0 h-full w-full"
+              style={imgStyle}
             />
           )}
 
-          {/* Before / After Wipe Comparison Overlay */}
+          {/* Interactive Retouching Canvas Overlay + Live Cursor Brush Ring */}
+          {isSelected && retouchTool && (
+            <>
+              <canvas
+                ref={retouchCanvasRef}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {}
+                  updateCursorOverlay(e);
+                  const pt = getLocalPt(e);
+                  if (retouchTool === "clone" && e.altKey) {
+                    onSetCloneSource(pt);
+                    return;
+                  }
+                  strokeStateRef.current = { startX: pt.x, startY: pt.y, lastX: pt.x, lastY: pt.y };
+                  applyBrushAt(pt.x, pt.y, pt.x, pt.y);
+                }}
+                onPointerMove={(e) => {
+                  updateCursorOverlay(e);
+                  const st = strokeStateRef.current;
+                  if (!st) return;
+                  e.stopPropagation();
+                  const pt = getLocalPt(e);
+                  applyBrushAt(pt.x, pt.y, st.lastX, st.lastY);
+                  st.lastX = pt.x;
+                  st.lastY = pt.y;
+                }}
+                onPointerLeave={hideCursorOverlay}
+                onPointerUp={(e) => {
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {}
+                  if (!strokeStateRef.current) return;
+                  e.stopPropagation();
+                  strokeStateRef.current = null;
+                  if (bufferCanvasRef.current) {
+                    onCommitRetouch(bufferCanvasRef.current.toDataURL("image/png"));
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {}
+                  if (!strokeStateRef.current) return;
+                  strokeStateRef.current = null;
+                  if (bufferCanvasRef.current) {
+                    onCommitRetouch(bufferCanvasRef.current.toDataURL("image/png"));
+                  }
+                }}
+                className="absolute inset-0 h-full w-full cursor-none"
+                style={{ objectFit: node.imageFit || "cover" }}
+              />
+
+              {/* Live Brush Ring Follower (DOM-driven for 0 React re-renders on hover/stroke) */}
+              <div
+                ref={cursorRingRef}
+                style={{ display: "none" }}
+                className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white shadow-[0_0_0_1.5px_rgba(15,23,42,0.85)]"
+              >
+                <div
+                  className="absolute inset-0 m-auto rounded-full border border-dashed border-[#FF5364]/80"
+                  style={{
+                    width: `${Math.max(15, brushHardness)}%`,
+                    height: `${Math.max(15, brushHardness)}%`,
+                  }}
+                />
+                <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#FF5364]" />
+              </div>
+            </>
+          )}
+
+          {/* Interactive Draggable Before / After Wipe Overlay */}
           {isSelected && compareSplit && (
             <>
               <img
@@ -355,13 +472,47 @@ export default function AdjustedImageNodeView({
                 style={{ ...imgStyle, clipPath: `inset(0 ${100 - splitPct}% 0 0)` }}
               />
               <div
-                className="pointer-events-none absolute bottom-0 top-0 z-20 w-0.5 bg-[#FF5364]"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {}
+                  const updateSplit = (clientX: number) => {
+                    if (!containerRef.current || !onSplitPctChange) return;
+                    const rect = containerRef.current.getBoundingClientRect();
+                    const pct = Math.round(((clientX - rect.left) / Math.max(1, rect.width)) * 100);
+                    onSplitPctChange(Math.max(5, Math.min(95, pct)));
+                  };
+                  updateSplit(e.clientX);
+                }}
+                onPointerMove={(e) => {
+                  if (e.buttons !== 1) return;
+                  e.stopPropagation();
+                  if (!containerRef.current || !onSplitPctChange) return;
+                  const rect = containerRef.current.getBoundingClientRect();
+                  const pct = Math.round(((e.clientX - rect.left) / Math.max(1, rect.width)) * 100);
+                  onSplitPctChange(Math.max(5, Math.min(95, pct)));
+                }}
+                onPointerUp={(e) => {
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {}
+                }}
+                className="group absolute bottom-0 top-0 z-30 -ml-3 flex w-6 cursor-ew-resize items-center justify-center"
                 style={{ left: `${splitPct}%` }}
-              />
-              <span className="pointer-events-none absolute left-2 top-2 z-20 rounded bg-[#0F172A]/85 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                title="Geser garis untuk membandingkan Before & After"
+              >
+                <div className="h-full w-0.5 bg-[#FF5364] shadow-[0_0_8px_rgba(255,83,100,0.8)]" />
+                <div className="absolute flex h-8 w-8 items-center justify-center rounded-full border-2 border-white bg-[#FF5364] text-white shadow-lg transition-transform group-hover:scale-110">
+                  <MoveHorizontal size={14} />
+                </div>
+              </div>
+              <span className="pointer-events-none absolute left-2.5 top-2.5 z-20 rounded-md bg-[#0F172A]/85 px-2 py-0.5 text-[10px] font-bold tracking-wider text-white shadow-xs">
                 BEFORE
               </span>
-              <span className="pointer-events-none absolute right-2 top-2 z-20 rounded bg-[#FF5364] px-1.5 py-0.5 text-[10px] font-bold text-white">
+              <span className="pointer-events-none absolute right-2.5 top-2.5 z-20 rounded-md bg-[#FF5364] px-2 py-0.5 text-[10px] font-bold tracking-wider text-white shadow-xs">
                 AFTER
               </span>
             </>
@@ -374,4 +525,6 @@ export default function AdjustedImageNodeView({
       )}
     </div>
   );
-}
+});
+
+export default AdjustedImageNodeView;

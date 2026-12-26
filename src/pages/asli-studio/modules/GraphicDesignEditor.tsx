@@ -19,12 +19,15 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Check,
   Circle,
+  Columns2,
   Copy,
   Crop,
   Download,
   Droplet,
   Eraser,
+  Expand,
   Eye,
   EyeOff,
   FlipHorizontal2,
@@ -56,6 +59,7 @@ import {
   RotateCcw,
   Ruler,
   Save,
+  Scissors,
   Search,
   Settings,
   Shapes,
@@ -79,6 +83,8 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { toast } from "sonner";
+import { api } from "../../../lib/api";
 import { AppSelect } from "../../../components/ui/select";
 import {
   ARTBOARD_PRESETS,
@@ -101,6 +107,13 @@ import {
 } from "../studioTypes";
 import { exportGraphicArtboards, renderArtboardToCanvas } from "../studioExporters";
 import { BUILTIN_STUDIO_TEMPLATES, createSampleStudioPhotoDataUrl } from "../studioTemplatesData";
+import {
+  TYPOGRAPHY_PAIRINGS,
+  TYPOGRAPHY_PAIRING_CATEGORIES,
+  buildPairingNodes,
+  type TypographyPairingCategory,
+  type TypographyPairingTemplate,
+} from "../typographyPairings";
 import AdjustedImageNodeView from "./AdjustedImageNodeView";
 import {
   AdjustTabInspector,
@@ -108,6 +121,7 @@ import {
   RetouchTabInspector,
   type RetouchToolId,
 } from "./PhotoInspectorPanel";
+import { smartExpandImageCanvas, smartRemoveBackgroundCanvas } from "./photoPixelEngine";
 
 export type GraphicTool =
   | "select"
@@ -206,6 +220,9 @@ export default function GraphicDesignEditor({
   const [drawerSubTab, setDrawerSubTab] = useState<"elements" | "photo" | "video" | "audio">("elements");
   const [drawerSearch, setDrawerSearch] = useState("");
   const [expandedGroup, setExpandedGroup] = useState<string | null>(null);
+  const [pairingSearch, setPairingSearch] = useState("");
+  const [pairingCategory, setPairingCategory] = useState<"Semua" | TypographyPairingCategory>("Semua");
+  const [pairingLimit, setPairingLimit] = useState(48);
 
   const [rightTab, setRightTab] = useState<RightTab>(initialRightTab);
   const [adjustMode, setAdjustMode] = useState<"basic" | "professional" | "retouching">("basic");
@@ -230,6 +247,7 @@ export default function GraphicDesignEditor({
   const [clipboardNodes, setClipboardNodes] = useState<GraphicNode[]>([]);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; nodeId: string } | null>(null);
   const [penDraft, setPenDraft] = useState<{ artboardId: string; points: Array<{ x: number; y: number }> } | null>(null);
+  const [penMode, setPenMode] = useState<"crop" | "vector">("crop");
   const [drawDraft, setDrawDraft] = useState<{ artboardId: string; points: Array<{ x: number; y: number }> } | null>(null);
   const [colorModel, setColorModel] = useState<"HEX" | "RGB" | "HSL">("HEX");
 
@@ -253,6 +271,7 @@ export default function GraphicDesignEditor({
   const [brushHardness, setBrushHardness] = useState(75);
   const [brushColor, setBrushColor] = useState("#FF5364");
   const [cloneSource, setCloneSource] = useState<{ x: number; y: number } | null>(null);
+  const [aiBusy, setAiBusy] = useState<"remove_bg" | "expand" | null>(null);
 
   // Export modal state
   const [expFormat, setExpFormat] = useState<"png" | "jpg" | "svg" | "pdf">("png");
@@ -265,6 +284,9 @@ export default function GraphicDesignEditor({
   const viewportRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dragRef = useRef<any>(null);
+  const wheelRafRef = useRef<number>(0);
+  const pendingWheelRef = useRef<{ zoomFactor: number; panDx: number; panDy: number; clientX: number; clientY: number } | null>(null);
+  const dragMoveRafRef = useRef<number>(0);
   const zoomRef = useRef(zoom);
   const panRef = useRef(pan);
   zoomRef.current = zoom;
@@ -305,6 +327,20 @@ export default function GraphicDesignEditor({
     if (activeArtboardImages.length === 1) return activeArtboardImages[0];
     return null;
   }, [primaryNode, activeArtboardImages]);
+
+  const filteredTypographyPairings = useMemo(() => {
+    const q = pairingSearch.trim().toLowerCase();
+    return TYPOGRAPHY_PAIRINGS.filter((tp) => {
+      if (pairingCategory !== "Semua" && tp.category !== pairingCategory) return false;
+      if (!q) return true;
+      return (
+        tp.name.toLowerCase().includes(q) ||
+        tp.fontsLabel.toLowerCase().includes(q) ||
+        tp.category.toLowerCase().includes(q) ||
+        tp.layers.some((l) => (l.text || "").toLowerCase().includes(q))
+      );
+    });
+  }, [pairingSearch, pairingCategory]);
 
   const updateData = useCallback(
     (updater: (prev: GraphicProjectData) => GraphicProjectData) => {
@@ -615,36 +651,84 @@ export default function GraphicDesignEditor({
     [onZoomChange]
   );
 
-  // Non-passive Wheel listener on viewport: smooth Scroll Zoom (cursor-centered) or Shift+Scroll Pan
+  // Non-passive Wheel listener on viewport: RAF-coalesced Scroll Zoom (cursor-centered) or Pan
   useEffect(() => {
     const el = viewportRef.current;
     if (!el) return;
+    const flushWheel = () => {
+      wheelRafRef.current = 0;
+      const pw = pendingWheelRef.current;
+      pendingWheelRef.current = null;
+      if (!pw) return;
+      if (pw.zoomFactor !== 1) {
+        zoomAtClientPoint(zoomRef.current * pw.zoomFactor, pw.clientX, pw.clientY);
+      }
+      if (pw.panDx !== 0 || pw.panDy !== 0) {
+        setPan((p) => ({ x: Math.round(p.x + pw.panDx), y: Math.round(p.y + pw.panDy) }));
+      }
+    };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      // Trackpad pinch or explicit zoom scroll mode
       const shouldZoom = scrollBehavior === "zoom" ? !e.shiftKey && !e.altKey : e.ctrlKey || e.metaKey;
+      const cur = pendingWheelRef.current || { zoomFactor: 1, panDx: 0, panDy: 0, clientX: e.clientX, clientY: e.clientY };
       if (shouldZoom) {
-        const factor = e.deltaY > 0 ? 0.91 : 1.09;
-        zoomAtClientPoint(zoomRef.current * factor, e.clientX, e.clientY);
+        cur.zoomFactor *= e.deltaY > 0 ? 0.91 : 1.09;
+        cur.clientX = e.clientX;
+        cur.clientY = e.clientY;
       } else if (e.shiftKey) {
-        setPan((p) => ({ x: p.x - (e.deltaY || e.deltaX), y: p.y }));
+        cur.panDx -= e.deltaY || e.deltaX;
       } else {
-        setPan((p) => ({ x: p.x - e.deltaX, y: p.y - e.deltaY }));
+        cur.panDx -= e.deltaX;
+        cur.panDy -= e.deltaY;
+      }
+      pendingWheelRef.current = cur;
+      if (!wheelRafRef.current) {
+        wheelRafRef.current = requestAnimationFrame(flushWheel);
       }
     };
     el.addEventListener("wheel", onWheel, { passive: false });
-    return () => el.removeEventListener("wheel", onWheel);
+    return () => {
+      el.removeEventListener("wheel", onWheel);
+      if (wheelRafRef.current) {
+        cancelAnimationFrame(wheelRafRef.current);
+        wheelRafRef.current = 0;
+      }
+    };
   }, [scrollBehavior, zoomAtClientPoint]);
 
   const finalizePathDraft = useCallback(
-    (abId: string, pts: Array<{ x: number; y: number }>, closed: boolean) => {
+    (abId: string, pts: Array<{ x: number; y: number }>, closed: boolean, modeOverride?: "crop" | "vector") => {
       if (pts.length < 2) return;
+      const effectiveMode = modeOverride ?? penMode;
       const xs = pts.map((p) => p.x);
       const ys = pts.map((p) => p.y);
       const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
       const minY = Math.min(...ys);
-      const w = Math.max(24, Math.max(...xs) - minX);
-      const h = Math.max(24, Math.max(...ys) - minY);
+      const maxY = Math.max(...ys);
+
+      if (effectiveMode === "crop" && pts.length >= 3) {
+        const abImgs = data.nodes.filter((n) => n.artboardId === abId && n.type === "image" && !n.hidden);
+        const candidate =
+          (targetImageNode && targetImageNode.artboardId === abId ? targetImageNode : null) ||
+          abImgs.find((n) => maxX >= n.x && minX <= n.x + n.width && maxY >= n.y && minY <= n.y + n.height) ||
+          abImgs[0];
+
+        if (candidate) {
+          const clipPoints: PathPoint[] = pts.map((p) => ({
+            x: Math.max(0, Math.min(1, Number(((p.x - candidate.x) / Math.max(1, candidate.width)).toFixed(4)))),
+            y: Math.max(0, Math.min(1, Number(((p.y - candidate.y) / Math.max(1, candidate.height)).toFixed(4)))),
+          }));
+          updateNodeById(candidate.id, { clipPoints });
+          setSelectedNodeIds([candidate.id]);
+          setTool("select");
+          toast.success("Crop seleksi Pen diterapkan ke foto");
+          return;
+        }
+      }
+
+      const w = Math.max(24, maxX - minX);
+      const h = Math.max(24, maxY - minY);
       const normalized: PathPoint[] = pts.map((p) => ({
         x: (p.x - minX) / w,
         y: (p.y - minY) / h,
@@ -671,7 +755,121 @@ export default function GraphicDesignEditor({
       setSelectedNodeIds([newNode.id]);
       setTool("select");
     },
-    [updateData]
+    [penMode, data.nodes, targetImageNode, updateNodeById, updateData]
+  );
+
+  const loadHtmlImage = (src: string): Promise<HTMLImageElement> =>
+    new Promise((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Gagal memuat gambar"));
+      img.src = src;
+    });
+
+  const uploadProcessedDataUrl = async (dataUrl: string, filename: string): Promise<string> => {
+    try {
+      const resp = await fetch(dataUrl);
+      const blob = await resp.blob();
+      const file = new File([blob], filename, { type: "image/png" });
+      const fd = new FormData();
+      fd.append("file", file);
+      const { data: up } = await api.post("/upload", fd, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      if (up?.file?.url) return up.file.url;
+    } catch {
+      // fallback to local dataUrl if upload fails
+    }
+    return dataUrl;
+  };
+
+  const handleAiRemoveBg = useCallback(
+    async (sensitivity = 34) => {
+      if (!targetImageNode || aiBusy) return;
+      setAiBusy("remove_bg");
+      try {
+        const currentUrl = targetImageNode.retouchedSrc || targetImageNode.src;
+        if (!currentUrl) return;
+        const { data: aiRes } = await api.post("/asli-studio/ai-image", {
+          action: "remove_bg",
+          image_url: currentUrl,
+        });
+
+        let nextUrl = aiRes?.result_url as string | undefined;
+        if (!nextUrl) {
+          const img = await loadHtmlImage(currentUrl);
+          const cutout = smartRemoveBackgroundCanvas(img, sensitivity);
+          nextUrl = await uploadProcessedDataUrl(cutout.dataUrl, `cutout-${Date.now()}.png`);
+        }
+
+        updateNodeById(targetImageNode.id, {
+          retouchedSrc: nextUrl,
+          originalSrc: targetImageNode.originalSrc || targetImageNode.src,
+        });
+        toast.success("Background foto berhasil dihapus.");
+      } catch (err: any) {
+        toast.error(err?.message || "Gagal menghapus background foto.");
+      } finally {
+        setAiBusy(null);
+      }
+    },
+    [targetImageNode, aiBusy, updateNodeById]
+  );
+
+  const handleAiExpand = useCallback(
+    async (aspectRatio = "4:5", prompt = "") => {
+      if (!targetImageNode || aiBusy) return;
+      setAiBusy("expand");
+      try {
+        const currentUrl = targetImageNode.retouchedSrc || targetImageNode.src;
+        if (!currentUrl) return;
+        const { data: aiRes } = await api.post("/asli-studio/ai-image", {
+          action: "expand",
+          image_url: currentUrl,
+          aspect_ratio: aspectRatio,
+          prompt,
+        });
+
+        let nextUrl = aiRes?.result_url as string | undefined;
+        let outW = targetImageNode.width;
+        let outH = targetImageNode.height;
+        if (nextUrl) {
+          const img = await loadHtmlImage(nextUrl);
+          outW = img.naturalWidth || outW;
+          outH = img.naturalHeight || outH;
+        } else {
+          const img = await loadHtmlImage(currentUrl);
+          const expanded = smartExpandImageCanvas(img, aspectRatio, prompt);
+          nextUrl = await uploadProcessedDataUrl(expanded.dataUrl, `expanded-${Date.now()}.png`);
+          outW = expanded.width;
+          outH = expanded.height;
+        }
+
+        const curCx = targetImageNode.x + targetImageNode.width / 2;
+        const curCy = targetImageNode.y + targetImageNode.height / 2;
+        const scaleFit = Math.max(targetImageNode.width, targetImageNode.height) / Math.max(1, Math.max(outW, outH));
+        const nextW = Math.round(outW * Math.max(scaleFit, 1));
+        const nextH = Math.round(outH * Math.max(scaleFit, 1));
+
+        updateNodeById(targetImageNode.id, {
+          src: nextUrl,
+          originalSrc: nextUrl,
+          retouchedSrc: undefined,
+          clipPoints: undefined,
+          width: nextW,
+          height: nextH,
+          x: Math.round(curCx - nextW / 2),
+          y: Math.round(curCy - nextH / 2),
+        });
+        toast.success(`Kanvas foto diperluas ke rasio ${aspectRatio}.`);
+      } catch (err: any) {
+        toast.error(err?.message || "Gagal memperluas gambar.");
+      } finally {
+        setAiBusy(null);
+      }
+    },
+    [targetImageNode, aiBusy, updateNodeById]
   );
 
   // Full Keyboard Shortcuts (Space hold = Hand Pan, V/A/H/T/R/P/B/C/F/L/E/S/J/Z, 0 = Fit, Ctrl+C/V/D/G/A, Arrows)
@@ -780,7 +978,7 @@ export default function GraphicDesignEditor({
           fitToScreen();
         } else if (e.key === "Escape") {
           if (penDraft && penDraft.points.length >= 2) {
-            finalizePathDraft(penDraft.artboardId, penDraft.points, false);
+            finalizePathDraft(penDraft.artboardId, penDraft.points, penMode === "crop");
           }
           setPenDraft(null);
           setContextMenu(null);
@@ -788,7 +986,7 @@ export default function GraphicDesignEditor({
           setRetouchTool(null);
           setOpenMenu(null);
         } else if (e.key === "Enter" && penDraft && penDraft.points.length >= 2) {
-          finalizePathDraft(penDraft.artboardId, penDraft.points, false);
+          finalizePathDraft(penDraft.artboardId, penDraft.points, penMode === "crop");
           setPenDraft(null);
         } else if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key) && selectedNodeIds.length > 0) {
           e.preventDefault();
@@ -826,6 +1024,7 @@ export default function GraphicDesignEditor({
     fitToScreen,
     zoomAtClientPoint,
     penDraft,
+    penMode,
     finalizePathDraft,
     updateData,
     updateSelectedNodes,
@@ -833,17 +1032,22 @@ export default function GraphicDesignEditor({
     retouchTool,
   ]);
 
-  // Global Pointer Move & Up for Pan / Move / Resize / Rotate / Draw
+  // Global Pointer Move & Up for Pan / Move / Resize / Rotate / Draw (RAF-coalesced at 60fps)
   useEffect(() => {
-    const onMove = (e: PointerEvent) => {
+    let lastClientX = 0;
+    let lastClientY = 0;
+    let lastShiftKey = false;
+
+    const processMoveFrame = () => {
+      dragMoveRafRef.current = 0;
       const d = dragRef.current;
       if (!d) return;
       const curZoom = zoomRef.current;
-      const dx = (e.clientX - d.startX) / curZoom;
-      const dy = (e.clientY - d.startY) / curZoom;
+      const dx = (lastClientX - d.startX) / curZoom;
+      const dy = (lastClientY - d.startY) / curZoom;
 
       if (d.mode === "pan") {
-        setPan({ x: d.origPanX + (e.clientX - d.startX), y: d.origPanY + (e.clientY - d.startY) });
+        setPan({ x: Math.round(d.origPanX + (lastClientX - d.startX)), y: Math.round(d.origPanY + (lastClientY - d.startY)) });
       } else if (d.mode === "artboard-move") {
         updateData((prev) => ({
           ...prev,
@@ -914,21 +1118,35 @@ export default function GraphicDesignEditor({
           ),
         }));
       } else if (d.mode === "node-rotate") {
-        const angle = (Math.atan2(e.clientY - d.centerY, e.clientX - d.centerX) * 180) / Math.PI + 90;
-        const snapped = e.shiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
+        const angle = (Math.atan2(lastClientY - d.centerY, lastClientX - d.centerX) * 180) / Math.PI + 90;
+        const snapped = lastShiftKey ? Math.round(angle / 15) * 15 : Math.round(angle);
         updateData((prev) => ({
           ...prev,
           nodes: prev.nodes.map((n) => (n.id === d.nodeId ? { ...n, rotation: snapped } : n)),
         }));
       } else if (d.mode === "draw") {
         const rect = d.artboardEl.getBoundingClientRect();
-        const px = (e.clientX - rect.left) / curZoom;
-        const py = (e.clientY - rect.top) / curZoom;
+        const px = (lastClientX - rect.left) / curZoom;
+        const py = (lastClientY - rect.top) / curZoom;
         setDrawDraft((prev) => (prev ? { ...prev, points: [...prev.points, { x: px, y: py }] } : prev));
       }
     };
 
+    const onMove = (e: PointerEvent) => {
+      if (!dragRef.current) return;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      lastShiftKey = e.shiftKey;
+      if (!dragMoveRafRef.current) {
+        dragMoveRafRef.current = requestAnimationFrame(processMoveFrame);
+      }
+    };
+
     const onUp = () => {
+      if (dragMoveRafRef.current) {
+        cancelAnimationFrame(dragMoveRafRef.current);
+        dragMoveRafRef.current = 0;
+      }
       const d = dragRef.current;
       if (d?.mode === "draw") {
         setDrawDraft((curr) => {
@@ -948,6 +1166,10 @@ export default function GraphicDesignEditor({
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
+      if (dragMoveRafRef.current) {
+        cancelAnimationFrame(dragMoveRafRef.current);
+        dragMoveRafRef.current = 0;
+      }
     };
   }, [data.artboards, snapEnabled, updateData, finalizePathDraft]);
 
@@ -1047,6 +1269,24 @@ export default function GraphicDesignEditor({
       pushRecentColor(hex);
       setTool("select");
       return;
+    }
+    if (tool === "pen" || tool === "draw") {
+      const abEl = (e.currentTarget as HTMLElement).closest("[data-artboard-surface]") as HTMLElement | null;
+      if (abEl) {
+        const rect = abEl.getBoundingClientRect();
+        const localX = (e.clientX - rect.left) / zoom;
+        const localY = (e.clientY - rect.top) / zoom;
+        if (tool === "pen") {
+          setPenDraft((prev) => {
+            if (!prev || prev.artboardId !== node.artboardId) return { artboardId: node.artboardId, points: [{ x: localX, y: localY }] };
+            return { ...prev, points: [...prev.points, { x: localX, y: localY }] };
+          });
+        } else {
+          setDrawDraft({ artboardId: node.artboardId, points: [{ x: localX, y: localY }] });
+          dragRef.current = { mode: "draw", artboardId: node.artboardId, artboardEl: abEl };
+        }
+        return;
+      }
     }
     if (editingTextId === node.id) return;
 
@@ -1481,7 +1721,11 @@ export default function GraphicDesignEditor({
 
         {/* 2. EXPANDABLE ASSET / ELEMENT / PHOTO DRAWER */}
         {drawerOpen && (
-          <aside className="flex w-[264px] shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
+          <aside
+            className={`flex shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C] ${
+              railSection === "text" ? "w-[336px]" : "w-[280px]"
+            }`}
+          >
             {(railSection === "design" || railSection === "assets") && (
               <>
                 <div className="grid grid-cols-4 border-b border-slate-200 px-2 dark:border-slate-800">
@@ -1499,7 +1743,7 @@ export default function GraphicDesignEditor({
                         key={st.id}
                         type="button"
                         onClick={() => setDrawerSubTab(st.id)}
-                        className={`relative py-3 text-xs font-semibold transition-colors cursor-pointer ${
+                        className={`relative py-3 text-[13px] font-semibold transition-colors cursor-pointer ${
                           active ? "text-[#FF5364]" : "text-slate-500 hover:text-slate-900 dark:text-slate-400"
                         }`}
                       >
@@ -1510,45 +1754,56 @@ export default function GraphicDesignEditor({
                   })}
                 </div>
 
-                <div className="p-3 pb-2">
+                <div className="p-3.5 pb-2">
                   <div className="relative">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                     <input
                       value={drawerSearch}
                       onChange={(e) => setDrawerSearch(e.target.value)}
                       placeholder={drawerSubTab === "photo" ? "Cari foto..." : "Cari elemen..."}
-                      className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-xs text-slate-800 outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                      className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-3 text-[13px] text-slate-800 outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                     />
                   </div>
                 </div>
 
-                <div className="flex-1 overflow-y-auto px-3 pb-4 space-y-4 text-xs">
+                <div className="flex-1 overflow-y-auto px-3.5 pb-4 space-y-5 text-[13px]">
                   {drawerSubTab === "elements" && (() => {
                     const q = drawerSearch.trim().toLowerCase();
                     const shapesList = [
-                      { title: "Persegi", icon: Square, fn: () => addNodeToActiveArtboard("rect", { cornerRadius: 0 }) },
-                      { title: "Rounded Box", icon: Square, rounded: true, fn: () => addNodeToActiveArtboard("rect", { cornerRadius: 36, name: "Rounded Box" }) },
-                      { title: "Lingkaran", icon: Circle, fn: () => addNodeToActiveArtboard("circle") },
-                      { title: "Segitiga", icon: Triangle, fn: () => addNodeToActiveArtboard("polygon", { polygonSides: 3, name: "Segitiga" }) },
-                      { title: "Poligon Segienam", icon: Hexagon, extra: true, fn: () => addNodeToActiveArtboard("polygon", { polygonSides: 6 }) },
-                      { title: "Bintang", icon: Star, extra: true, fn: () => addNodeToActiveArtboard("star") },
-                      { title: "Pen Path", icon: PenTool, extra: true, fn: () => setTool("pen") },
-                      { title: "Gambar Bebas Draw", icon: Pencil, extra: true, fn: () => setTool("draw") },
+                      {
+                        title: "Pen Crop Foto",
+                        desc: "Seleksi & potong bebas",
+                        icon: Scissors,
+                        highlight: true,
+                        fn: () => {
+                          setPenMode("crop");
+                          setTool("pen");
+                          setRetouchTool(null);
+                        },
+                      },
+                      { title: "Persegi", desc: "Kotak solid", icon: Square, fn: () => addNodeToActiveArtboard("rect", { cornerRadius: 0 }) },
+                      { title: "Rounded Box", desc: "Sudut melengkung", icon: Square, rounded: true, fn: () => addNodeToActiveArtboard("rect", { cornerRadius: 36, name: "Rounded Box" }) },
+                      { title: "Lingkaran", desc: "Bentuk bulat", icon: Circle, fn: () => addNodeToActiveArtboard("circle") },
+                      { title: "Segitiga", desc: "3 sisi simetris", icon: Triangle, extra: true, fn: () => addNodeToActiveArtboard("polygon", { polygonSides: 3, name: "Segitiga" }) },
+                      { title: "Poligon Segienam", desc: "Hexagon 6 sisi", icon: Hexagon, extra: true, fn: () => addNodeToActiveArtboard("polygon", { polygonSides: 6 }) },
+                      { title: "Bintang", desc: "Ikon bintang", icon: Star, extra: true, fn: () => addNodeToActiveArtboard("star") },
+                      { title: "Pen Vektor", desc: "Gambar kurva/shape", icon: PenTool, extra: true, fn: () => { setPenMode("vector"); setTool("pen"); } },
+                      { title: "Gambar Bebas", desc: "Coretan tangan", icon: Pencil, extra: true, fn: () => setTool("draw") },
                     ].filter((s) => (q ? s.title.toLowerCase().includes(q) : expandedGroup === "shapes" || !s.extra));
 
                     const illusList = [
-                      { title: "Editorial Scene", fn: () => insertPhotoToArtboard(createSampleStudioPhotoDataUrl("editorial"), "Ilustrasi Editorial") },
-                      { title: "Highlight Tag", icon: Award, fn: () => addNodeToActiveArtboard("rect", { name: "Badge Kartu", width: 320, height: 110, cornerRadius: 18, fill: { type: "linear", color: "#0F172A", gradientFrom: "#0F172A", gradientTo: "#1E293B", gradientAngle: 135 } }) },
-                      { title: "Produk Stage", fn: () => insertPhotoToArtboard(createSampleStudioPhotoDataUrl("product"), "Ilustrasi Produk") },
+                      { title: "Editorial Scene", previewUrl: createSampleStudioPhotoDataUrl("editorial"), fn: () => insertPhotoToArtboard(createSampleStudioPhotoDataUrl("editorial"), "Ilustrasi Editorial") },
+                      { title: "Badge Gelap", icon: Award, fn: () => addNodeToActiveArtboard("rect", { name: "Badge Kartu", width: 320, height: 110, cornerRadius: 18, fill: { type: "linear", color: "#0F172A", gradientFrom: "#0F172A", gradientTo: "#1E293B", gradientAngle: 135 } }) },
+                      { title: "Produk Stage", previewUrl: createSampleStudioPhotoDataUrl("product"), fn: () => insertPhotoToArtboard(createSampleStudioPhotoDataUrl("product"), "Ilustrasi Produk") },
                       { title: "Bintang Aksen", icon: Star, fn: () => addNodeToActiveArtboard("star", { name: "Aksen Bintang", width: 220, height: 220 }) },
-                      { title: "Arsitektur Scene", extra: true, fn: () => insertPhotoToArtboard(createSampleStudioPhotoDataUrl("architecture"), "Ilustrasi Arsitektur") },
+                      { title: "Arsitektur Scene", extra: true, previewUrl: createSampleStudioPhotoDataUrl("architecture"), fn: () => insertPhotoToArtboard(createSampleStudioPhotoDataUrl("architecture"), "Ilustrasi Arsitektur") },
                     ].filter((il) => (q ? il.title.toLowerCase().includes(q) : expandedGroup === "illus" || !(il as any).extra));
 
                     const linesList = [
                       { title: "Garis Solid", kind: "solid" as const, fn: () => addNodeToActiveArtboard("line", { strokeStyle: "solid", strokeWidth: 6 }) },
                       { title: "Garis Putus", kind: "dashed" as const, fn: () => addNodeToActiveArtboard("line", { name: "Garis Putus", strokeStyle: "dashed", strokeWidth: 6 }) },
-                      { title: "Panah", kind: "arrow" as const, fn: () => addNodeToActiveArtboard("arrow", { strokeWidth: 6 }) },
-                      { title: "Garis Vektor Bebas", kind: "pen" as const, fn: () => setTool("pen") },
+                      { title: "Panah Arah", kind: "arrow" as const, fn: () => addNodeToActiveArtboard("arrow", { strokeWidth: 6 }) },
+                      { title: "Garis Pen Vektor", kind: "pen" as const, fn: () => { setPenMode("vector"); setTool("pen"); } },
                     ].filter((l) => !q || l.title.toLowerCase().includes(q));
 
                     const framesList = [
@@ -1560,9 +1815,9 @@ export default function GraphicDesignEditor({
 
                     const stickersList = [
                       { title: "Sparkle Badge", icon: Sparkles, fn: () => addNodeToActiveArtboard("star", { name: "Sparkle", width: 220, height: 220 }) },
-                      { title: "Accent Pill", icon: Heart, fn: () => addNodeToActiveArtboard("circle", { name: "Lencana Bulat", width: 220, height: 220 }) },
-                      { title: "CTA Pill", icon: ThumbsUp, fn: () => addNodeToActiveArtboard("rect", { name: "CTA Tombol", width: 380, height: 96, cornerRadius: 48 }) },
-                      { title: "Star Icon", icon: Star, fn: () => addNodeToActiveArtboard("star", { name: "Bintang Emas", fill: { type: "solid", color: "#F59E0B" }, width: 220, height: 220 }) },
+                      { title: "Lencana Bulat", icon: Heart, fn: () => addNodeToActiveArtboard("circle", { name: "Lencana Bulat", width: 220, height: 220 }) },
+                      { title: "Tombol CTA", icon: ThumbsUp, fn: () => addNodeToActiveArtboard("rect", { name: "CTA Tombol", width: 380, height: 96, cornerRadius: 48 }) },
+                      { title: "Bintang Emas", icon: Star, fn: () => addNodeToActiveArtboard("star", { name: "Bintang Emas", fill: { type: "solid", color: "#F59E0B" }, width: 220, height: 220 }) },
                     ].filter((st) => !q || st.title.toLowerCase().includes(q));
 
                     const hasAny = shapesList.length + illusList.length + linesList.length + framesList.length + stickersList.length > 0;
@@ -1577,28 +1832,35 @@ export default function GraphicDesignEditor({
                         {/* Bentuk & Vektor */}
                         {shapesList.length > 0 && (
                           <div>
-                            <div className="mb-2 flex items-center justify-between">
-                              <span className="font-bold text-slate-900 dark:text-white">Bentuk &amp; Vektor</span>
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <span className="font-bold text-slate-900 dark:text-white">Bentuk &amp; Seleksi</span>
                               <button
                                 type="button"
                                 onClick={() => setExpandedGroup((g) => (g === "shapes" ? null : "shapes"))}
-                                className="text-[11px] font-medium text-slate-400 hover:text-[#FF5364] cursor-pointer"
+                                className="text-xs font-semibold text-slate-400 hover:text-[#FF5364] cursor-pointer"
                               >
                                 {expandedGroup === "shapes" ? "Ringkas" : "Lihat Semua"}
                               </button>
                             </div>
-                            <div className="grid grid-cols-4 gap-2">
+                            <div className="grid grid-cols-2 gap-2.5">
                               {shapesList.map((s) => {
                                 const Icon = s.icon;
                                 return (
                                   <button
                                     key={s.title}
                                     type="button"
-                                    title={s.title}
+                                    title={s.desc}
                                     onClick={s.fn}
-                                    className="flex h-13 items-center justify-center rounded-xl bg-[#F4F6FA] text-slate-600 transition-all hover:bg-slate-200/70 hover:text-[#FF5364] dark:bg-slate-800/70 dark:text-slate-300 cursor-pointer"
+                                    className={`flex flex-col items-center gap-1.5 rounded-xl border p-2.5 text-center transition-all cursor-pointer ${
+                                      (s as any).highlight
+                                        ? "border-[#FF5364]/35 bg-[#FF5364]/6 text-[#FF5364] hover:bg-[#FF5364]/12"
+                                        : "border-slate-200/80 bg-[#F8FAFC] text-slate-700 hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200"
+                                    }`}
                                   >
-                                    <Icon size={20} strokeWidth={1.75} className={(s as any).rounded ? "rounded-sm" : ""} />
+                                    <div className="flex h-10 w-full items-center justify-center rounded-lg bg-white/80 dark:bg-slate-800/70">
+                                      <Icon size={20} strokeWidth={1.8} className={(s as any).rounded ? "rounded-sm" : ""} />
+                                    </div>
+                                    <span className="w-full truncate text-[12px] font-semibold">{s.title}</span>
                                   </button>
                                 );
                               })}
@@ -1609,28 +1871,34 @@ export default function GraphicDesignEditor({
                         {/* Ilustrasi */}
                         {illusList.length > 0 && (
                           <div>
-                            <div className="mb-2 flex items-center justify-between">
-                              <span className="font-bold text-slate-900 dark:text-white">Ilustrasi</span>
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <span className="font-bold text-slate-900 dark:text-white">Ilustrasi &amp; Scene</span>
                               <button
                                 type="button"
                                 onClick={() => setExpandedGroup((g) => (g === "illus" ? null : "illus"))}
-                                className="text-[11px] font-medium text-slate-400 hover:text-[#FF5364] cursor-pointer"
+                                className="text-xs font-semibold text-slate-400 hover:text-[#FF5364] cursor-pointer"
                               >
                                 {expandedGroup === "illus" ? "Ringkas" : "Lihat Semua"}
                               </button>
                             </div>
-                            <div className="grid grid-cols-4 gap-2">
+                            <div className="grid grid-cols-2 gap-2.5">
                               {illusList.map((il) => {
                                 const Icon = il.icon || ImageIcon;
                                 return (
                                   <button
                                     key={il.title}
                                     type="button"
-                                    title={il.title}
                                     onClick={il.fn}
-                                    className="flex h-13 items-center justify-center rounded-xl bg-[#F4F6FA] text-slate-600 transition-all hover:bg-slate-200/70 hover:text-[#FF5364] dark:bg-slate-800/70 dark:text-slate-300 cursor-pointer"
+                                    className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-2 text-center text-slate-700 transition-all hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 cursor-pointer"
                                   >
-                                    <Icon size={20} strokeWidth={1.75} />
+                                    {(il as any).previewUrl ? (
+                                      <img src={(il as any).previewUrl} alt={il.title} className="h-12 w-full rounded-lg object-cover" />
+                                    ) : (
+                                      <div className="flex h-12 w-full items-center justify-center rounded-lg bg-white/80 dark:bg-slate-800/70">
+                                        <Icon size={20} strokeWidth={1.8} />
+                                      </div>
+                                    )}
+                                    <span className="w-full truncate text-[12px] font-semibold">{il.title}</span>
                                   </button>
                                 );
                               })}
@@ -1641,23 +1909,25 @@ export default function GraphicDesignEditor({
                         {/* Garis & Panah */}
                         {linesList.length > 0 && (
                           <div>
-                            <div className="mb-2 flex items-center justify-between">
+                            <div className="mb-2.5 flex items-center justify-between">
                               <span className="font-bold text-slate-900 dark:text-white">Garis &amp; Panah</span>
-                              <span className="text-[10px] font-mono text-slate-400">{linesList.length} item</span>
+                              <span className="text-[11px] font-mono text-slate-400">{linesList.length} item</span>
                             </div>
-                            <div className="grid grid-cols-4 gap-2">
+                            <div className="grid grid-cols-2 gap-2.5">
                               {linesList.map((l) => (
                                 <button
                                   key={l.title}
                                   type="button"
-                                  title={l.title}
                                   onClick={l.fn}
-                                  className="flex h-13 items-center justify-center rounded-xl bg-[#F4F6FA] text-slate-600 hover:bg-slate-200/70 hover:text-[#FF5364] dark:bg-slate-800/70 dark:text-slate-300 cursor-pointer"
+                                  className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-2.5 text-center text-slate-700 hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 cursor-pointer"
                                 >
-                                  {l.kind === "solid" && <Minus size={22} />}
-                                  {l.kind === "dashed" && <span className="w-6 border-t-2 border-dashed border-current" />}
-                                  {l.kind === "arrow" && <ArrowRight size={20} />}
-                                  {l.kind === "pen" && <PenTool size={18} />}
+                                  <div className="flex h-9 w-full items-center justify-center rounded-lg bg-white/80 dark:bg-slate-800/70">
+                                    {l.kind === "solid" && <Minus size={22} />}
+                                    {l.kind === "dashed" && <span className="w-7 border-t-2 border-dashed border-current" />}
+                                    {l.kind === "arrow" && <ArrowRight size={20} />}
+                                    {l.kind === "pen" && <PenTool size={18} />}
+                                  </div>
+                                  <span className="w-full truncate text-[12px] font-semibold">{l.title}</span>
                                 </button>
                               ))}
                             </div>
@@ -1667,23 +1937,25 @@ export default function GraphicDesignEditor({
                         {/* Frame & Mask */}
                         {framesList.length > 0 && (
                           <div>
-                            <div className="mb-2 flex items-center justify-between">
-                              <span className="font-bold text-slate-900 dark:text-white">Frame &amp; Mask</span>
-                              <span className="text-[10px] font-mono text-slate-400">{framesList.length} frame</span>
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <span className="font-bold text-slate-900 dark:text-white">Frame Foto</span>
+                              <span className="text-[11px] font-mono text-slate-400">{framesList.length} frame</span>
                             </div>
-                            <div className="grid grid-cols-4 gap-2">
+                            <div className="grid grid-cols-2 gap-2.5">
                               {framesList.map((fr) => (
                                 <button
                                   key={fr.title}
                                   type="button"
-                                  title={fr.title}
                                   onClick={() => insertPhotoToArtboard(createSampleStudioPhotoDataUrl(fr.variant), fr.title, fr.radius)}
-                                  className="flex h-13 items-center justify-center rounded-xl bg-[#F4F6FA] p-2 hover:bg-slate-200/70 dark:bg-slate-800/70 cursor-pointer"
+                                  className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-2.5 text-center text-slate-700 hover:border-[#FF5364] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 cursor-pointer"
                                 >
-                                  <div
-                                    className="h-8 w-8 bg-gradient-to-br from-sky-200 via-sky-400 to-slate-600"
-                                    style={{ borderRadius: fr.radius === 999 ? "9999px" : 8 }}
-                                  />
+                                  <div className="flex h-11 w-full items-center justify-center rounded-lg bg-white/80 dark:bg-slate-800/70">
+                                    <div
+                                      className="h-9 w-12 bg-gradient-to-br from-sky-200 via-sky-400 to-slate-600"
+                                      style={{ borderRadius: fr.radius === 999 ? "9999px" : 8, width: fr.radius === 999 ? 36 : 48 }}
+                                    />
+                                  </div>
+                                  <span className="w-full truncate text-[12px] font-semibold">{fr.title}</span>
                                 </button>
                               ))}
                             </div>
@@ -1693,22 +1965,24 @@ export default function GraphicDesignEditor({
                         {/* Stiker & Ikon */}
                         {stickersList.length > 0 && (
                           <div>
-                            <div className="mb-2 flex items-center justify-between">
-                              <span className="font-bold text-slate-900 dark:text-white">Stiker &amp; Ikon</span>
-                              <span className="text-[10px] font-mono text-slate-400">{stickersList.length} ikon</span>
+                            <div className="mb-2.5 flex items-center justify-between">
+                              <span className="font-bold text-slate-900 dark:text-white">Stiker &amp; Lencana</span>
+                              <span className="text-[11px] font-mono text-slate-400">{stickersList.length} ikon</span>
                             </div>
-                            <div className="grid grid-cols-4 gap-2">
+                            <div className="grid grid-cols-2 gap-2.5">
                               {stickersList.map((st) => {
                                 const Icon = st.icon;
                                 return (
                                   <button
                                     key={st.title}
                                     type="button"
-                                    title={st.title}
                                     onClick={st.fn}
-                                    className="flex h-13 items-center justify-center rounded-xl bg-[#F4F6FA] text-slate-600 hover:bg-slate-200/70 hover:text-[#FF5364] dark:bg-slate-800/70 dark:text-slate-300 cursor-pointer"
+                                    className="flex flex-col items-center gap-1.5 rounded-xl border border-slate-200/80 bg-[#F8FAFC] p-2.5 text-center text-slate-700 hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 cursor-pointer"
                                   >
-                                    <Icon size={20} strokeWidth={1.75} />
+                                    <div className="flex h-9 w-full items-center justify-center rounded-lg bg-white/80 dark:bg-slate-800/70">
+                                      <Icon size={20} strokeWidth={1.8} />
+                                    </div>
+                                    <span className="w-full truncate text-[12px] font-semibold">{st.title}</span>
                                   </button>
                                 );
                               })}
@@ -1836,66 +2110,226 @@ export default function GraphicDesignEditor({
             )}
 
             {railSection === "text" && (
-              <div className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
-                <p className="font-bold text-slate-900 dark:text-white">Preset Tipografi Studio</p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    addNodeToActiveArtboard("text", { name: "Display Heading", text: "JUDUL UTAMA", fontSize: 84, fontWeight: 700, width: 680, height: 120 })
-                  }
-                  className="w-full rounded-xl border border-slate-200 p-3 text-left hover:border-[#FF5364] dark:border-slate-800 cursor-pointer"
-                >
-                  <div className="text-lg font-bold">Display Heading</div>
-                  <div className="text-[11px] text-slate-400">DM Sans · 84px Bold</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    addNodeToActiveArtboard("text", { name: "Subheading", text: "Subjudul Presentasi & Kampanye", fontSize: 44, fontWeight: 600, width: 600, height: 84 })
-                  }
-                  className="w-full rounded-xl border border-slate-200 p-3 text-left hover:border-[#FF5364] dark:border-slate-800 cursor-pointer"
-                >
-                  <div className="text-sm font-semibold">Subheading</div>
-                  <div className="text-[11px] text-slate-400">DM Sans · 44px SemiBold</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    addNodeToActiveArtboard("text", {
-                      name: "Body Copy",
-                      text: "Teks deskripsi ringkas dengan keterbacaan tinggi untuk konten sosial maupun cetak.",
-                      fontSize: 28,
-                      fontWeight: 400,
-                      lineHeight: 1.45,
-                      width: 600,
-                      height: 120,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 p-3 text-left hover:border-[#FF5364] dark:border-slate-800 cursor-pointer"
-                >
-                  <div className="text-xs">Body Copy Paragraph</div>
-                  <div className="text-[11px] text-slate-400">DM Sans · 28px Regular</div>
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    addNodeToActiveArtboard("text", {
-                      name: "Curved Badge Text",
-                      text: "ASLISPACE STUDIO EDITION",
-                      fontSize: 34,
-                      fontWeight: 700,
-                      letterSpacing: 3,
-                      textCurve: 44,
-                      textAlign: "center",
-                      width: 520,
-                      height: 170,
-                    })
-                  }
-                  className="w-full rounded-xl border border-slate-200 p-3 text-left hover:border-[#FF5364] dark:border-slate-800 cursor-pointer"
-                >
-                  <div className="text-xs font-bold tracking-widest text-[#FF5364]">TEKS MELENGKUNG (ARC)</div>
-                  <div className="text-[11px] text-slate-400">Text-on-Path · Dapat diatur radius</div>
-                </button>
+              <div className="flex flex-1 flex-col overflow-hidden">
+                {/* Quick Single-Layer Text & Search Header */}
+                <div className="shrink-0 space-y-3 border-b border-slate-200 p-3.5 dark:border-slate-800">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[13px] font-bold text-slate-900 dark:text-white">Teks &amp; Font Pairing</span>
+                    <span className="font-mono text-[11px] font-semibold text-[#FF5364] tabular-nums">
+                      {TYPOGRAPHY_PAIRINGS.length} Preset Gratis
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addNodeToActiveArtboard("text", { name: "Display Heading", text: "JUDUL UTAMA", fontSize: 84, fontWeight: 700, width: 680, height: 120 })
+                      }
+                      className="flex h-10 items-center justify-center rounded-xl bg-[#0F172A] px-2.5 text-xs font-bold text-white hover:bg-slate-800 dark:bg-[#FF5364] cursor-pointer"
+                    >
+                      + Tambah Judul
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addNodeToActiveArtboard("text", {
+                          name: "Subheading",
+                          text: "Subjudul Presentasi & Kampanye",
+                          fontSize: 44,
+                          fontWeight: 600,
+                          width: 600,
+                          height: 84,
+                        })
+                      }
+                      className="flex h-10 items-center justify-center rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-semibold text-slate-800 hover:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
+                    >
+                      + Subjudul
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addNodeToActiveArtboard("text", {
+                          name: "Body Copy",
+                          text: "Teks deskripsi ringkas dengan keterbacaan tinggi untuk konten sosial maupun cetak.",
+                          fontSize: 28,
+                          fontWeight: 400,
+                          lineHeight: 1.45,
+                          width: 600,
+                          height: 120,
+                        })
+                      }
+                      className="flex h-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 hover:border-[#FF5364] dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-200 cursor-pointer"
+                    >
+                      + Paragraf Teks
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        addNodeToActiveArtboard("text", {
+                          name: "Curved Badge Text",
+                          text: "ASLISPACE STUDIO EDITION",
+                          fontSize: 34,
+                          fontWeight: 700,
+                          letterSpacing: 3,
+                          textCurve: 44,
+                          textAlign: "center",
+                          width: 520,
+                          height: 170,
+                        })
+                      }
+                      className="flex h-9 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-semibold text-[#FF5364] hover:border-[#FF5364] dark:border-slate-800 dark:bg-slate-900/60 cursor-pointer"
+                    >
+                      + Teks Melengkung
+                    </button>
+                  </div>
+
+                  <div className="relative">
+                    <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      value={pairingSearch}
+                      onChange={(e) => {
+                        setPairingSearch(e.target.value);
+                        setPairingLimit(48);
+                      }}
+                      placeholder="Cari pairing atau font (mis. Playfair, Anton)..."
+                      className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-xs text-slate-800 outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {TYPOGRAPHY_PAIRING_CATEGORIES.map((cat) => {
+                      const active = pairingCategory === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setPairingCategory(cat);
+                            setPairingLimit(48);
+                          }}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? "bg-[#0F172A] text-white dark:bg-[#FF5364]"
+                              : "bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300"
+                          }`}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Scrollable 2-Column Visual Font Pairing Templates Grid */}
+                <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+                  <div className="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Klik template untuk pasang grup ke artboard</span>
+                    <span className="font-mono tabular-nums">{filteredTypographyPairings.length} hasil</span>
+                  </div>
+
+                  {filteredTypographyPairings.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400 dark:border-slate-800">
+                      Tidak ada template pairing yang cocok dengan pencarian Anda.
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {filteredTypographyPairings.slice(0, pairingLimit).map((tpl: TypographyPairingTemplate) => {
+                        const kicker = tpl.layers[0];
+                        const head = tpl.layers.find((l) => l.name.includes("Headline") || l.name.includes("Display") || l.name.includes("Title") || l.name.includes("Highlight") || l.name.includes("Accent")) || tpl.layers[1] || tpl.layers[0];
+                        const sub = tpl.layers[tpl.layers.length - 1];
+                        const hasHighlightBox = Boolean(head?.textBgColor && head.textBgColor !== "transparent");
+
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => {
+                              const ab = activeArtboard || data.artboards[0];
+                              if (!ab) return;
+                              const created = buildPairingNodes(tpl, ab);
+                              updateData((prev) => ({ ...prev, nodes: [...prev.nodes, ...created] }));
+                              setSelectedNodeIds(created.map((n) => n.id));
+                              setTool("select");
+                              setRightTab("properties");
+                              toast.success(`"${tpl.name}" ditambahkan (${tpl.fontsLabel})`);
+                            }}
+                            className="opt-scroll-card group flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white text-left transition-all hover:-translate-y-0.5 hover:border-[#FF5364] hover:shadow-md dark:border-slate-800 dark:bg-slate-900 cursor-pointer"
+                            title={`${tpl.name} — ${tpl.fontsLabel}`}
+                          >
+                            {/* Visual Mini Canvas Preview */}
+                            <div
+                              className="flex h-24 w-full flex-col items-center justify-center overflow-hidden px-2 py-2 text-center"
+                              style={{ backgroundColor: tpl.previewBg }}
+                            >
+                              {kicker && kicker !== head && kicker.kind === "text" && (
+                                <span
+                                  className="mb-0.5 max-w-full truncate text-[8px] font-bold uppercase tracking-widest"
+                                  style={{
+                                    color: kicker.color === "transparent" ? "#94A3B8" : kicker.color,
+                                    fontFamily: `"${kicker.fontFamily || "DM Sans"}", sans-serif`,
+                                  }}
+                                >
+                                  {kicker.text}
+                                </span>
+                              )}
+                              {head && (
+                                <span
+                                  className="max-w-full truncate px-1.5 py-0.5 leading-tight"
+                                  style={{
+                                    fontFamily: `"${head.fontFamily || tpl.headingFont}", sans-serif`,
+                                    fontSize: head.fontSize && head.fontSize >= 80 ? 15 : 13.5,
+                                    fontWeight: head.fontWeight || 700,
+                                    fontStyle: head.fontStyle || "normal",
+                                    color: head.color === "transparent" ? "#FFFFFF" : head.color,
+                                    backgroundColor: hasHighlightBox ? head.textBgColor : undefined,
+                                    borderRadius: hasHighlightBox ? 4 : undefined,
+                                    WebkitTextStroke:
+                                      head.textOutlineWidth && head.textOutlineColor ? `0.7px ${head.textOutlineColor}` : undefined,
+                                  }}
+                                >
+                                  {(head.text || tpl.name).split("\n")[0]}
+                                </span>
+                              )}
+                              {sub && sub !== head && sub.kind === "text" && (
+                                <span
+                                  className="mt-0.5 max-w-full truncate text-[9px] opacity-85"
+                                  style={{
+                                    fontFamily: `"${sub.fontFamily || tpl.bodyFont}", sans-serif`,
+                                    fontStyle: sub.fontStyle || "normal",
+                                    color: tpl.darkPreview ? "#CBD5E1" : "#475569",
+                                  }}
+                                >
+                                  {sub.text}
+                                </span>
+                              )}
+                            </div>
+
+                            {/* Template Name + Font Pair Label */}
+                            <div className="border-t border-slate-100 px-2.5 py-2 dark:border-slate-800">
+                              <div className="truncate text-[11.5px] font-bold text-slate-900 group-hover:text-[#FF5364] dark:text-white">
+                                {tpl.name}
+                              </div>
+                              <div className="truncate text-[10px] text-slate-500 dark:text-slate-400">
+                                {tpl.fontsLabel}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {filteredTypographyPairings.length > pairingLimit && (
+                    <button
+                      type="button"
+                      onClick={() => setPairingLimit((v) => v + 60)}
+                      className="flex h-10 w-full items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700 hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                    >
+                      Muat Lebih Banyak ({filteredTypographyPairings.length - pairingLimit} tersisa)
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -2161,28 +2595,71 @@ export default function GraphicDesignEditor({
                 <span>Snap: {snapEnabled ? "Aktif" : "Mati"}</span>
               </button>
 
-              {penDraft && (
-                <div className="ml-2 flex items-center gap-1.5 rounded-md bg-[#FF5364]/10 px-2 py-0.5 text-[11px] font-semibold text-[#FF5364]">
-                  <span>Pen ({penDraft.points.length} titik)</span>
+              {tool === "pen" && (
+                <div className="ml-2 flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-900">
                   <button
                     type="button"
-                    onClick={() => {
-                      finalizePathDraft(penDraft.artboardId, penDraft.points, false);
-                      setPenDraft(null);
-                    }}
-                    className="underline cursor-pointer"
+                    onClick={() => setPenMode("crop")}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                      penMode === "crop" ? "bg-[#FF5364] text-white" : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                    }`}
                   >
-                    Selesai
+                    Seleksi &amp; Crop Foto
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      finalizePathDraft(penDraft.artboardId, penDraft.points, true);
-                      setPenDraft(null);
-                    }}
-                    className="underline cursor-pointer"
+                    onClick={() => setPenMode("vector")}
+                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold cursor-pointer ${
+                      penMode === "vector" ? "bg-[#0F172A] text-white dark:bg-white dark:text-slate-900" : "text-slate-600 hover:text-slate-900 dark:text-slate-300"
+                    }`}
                   >
-                    Tutup
+                    Bentuk Vektor
+                  </button>
+                </div>
+              )}
+
+              {penDraft && (
+                <div className="ml-1 flex items-center gap-2 rounded-xl bg-[#FF5364]/12 px-3 py-1 text-[11px] font-semibold text-[#FF5364]">
+                  <span>{penDraft.points.length} titik</span>
+                  {penMode === "crop" ? (
+                    <button
+                      type="button"
+                      disabled={penDraft.points.length < 3}
+                      onClick={() => {
+                        finalizePathDraft(penDraft.artboardId, penDraft.points, true, "crop");
+                        setPenDraft(null);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md bg-[#FF5364] px-2 py-0.5 text-white disabled:opacity-40 cursor-pointer"
+                    >
+                      <Check size={11} />
+                      <span>Terapkan Crop</span>
+                    </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          finalizePathDraft(penDraft.artboardId, penDraft.points, false, "vector");
+                          setPenDraft(null);
+                        }}
+                        className="underline cursor-pointer"
+                      >
+                        Selesai
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          finalizePathDraft(penDraft.artboardId, penDraft.points, true, "vector");
+                          setPenDraft(null);
+                        }}
+                        className="underline cursor-pointer"
+                      >
+                        Tutup Shape
+                      </button>
+                    </>
+                  )}
+                  <button type="button" onClick={() => setPenDraft(null)} className="text-slate-500 hover:text-slate-900 cursor-pointer">
+                    Batal
                   </button>
                 </div>
               )}
@@ -2209,24 +2686,24 @@ export default function GraphicDesignEditor({
                 <button
                   type="button"
                   onClick={toggleGroupSelected}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[11px] font-semibold dark:border-slate-700 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold dark:border-slate-700 cursor-pointer"
                 >
-                  <Group size={12} /> Grup
+                  <Group size={13} /> Grup
                 </button>
               )}
               {primaryNode?.groupId && (
                 <button
                   type="button"
                   onClick={toggleGroupSelected}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-slate-200 px-2 text-[11px] font-semibold dark:border-slate-700 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-semibold dark:border-slate-700 cursor-pointer"
                 >
-                  <Ungroup size={12} /> Pisah Grup
+                  <Ungroup size={13} /> Pisah Grup
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => setScrollBehavior((s) => (s === "zoom" ? "pan" : "zoom"))}
-                className="hidden xl:inline-flex h-7 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-[10px] font-semibold text-slate-500 hover:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400 cursor-pointer"
+                className="hidden xl:inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 text-[11px] font-semibold text-slate-600 hover:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 cursor-pointer"
                 title="Klik untuk ganti perilaku scroll mouse"
               >
                 <span>Scroll: {scrollBehavior === "zoom" ? "Zoom (Spasi+Drag: Geser)" : "Geser (Ctrl+Scroll: Zoom)"}</span>
@@ -2239,7 +2716,7 @@ export default function GraphicDesignEditor({
             ref={viewportRef}
             onPointerDown={handleViewportPointerDown}
             className={`relative flex-1 overflow-hidden select-none bg-[#ECEFF5] dark:bg-[#0B0F19] ${
-              effectivePanMode ? "cursor-grab active:cursor-grabbing" : tool === "eyedropper" ? "cursor-crosshair" : "cursor-default"
+              effectivePanMode ? "cursor-grab active:cursor-grabbing" : tool === "eyedropper" || tool === "pen" ? "cursor-crosshair" : "cursor-default"
             }`}
             style={{
               backgroundImage: showGrid ? "radial-gradient(circle, rgba(100,116,139,0.28) 1px, transparent 1px)" : undefined,
@@ -2267,16 +2744,16 @@ export default function GraphicDesignEditor({
               </>
             )}
 
-            {/* Floating Vertical Tool Pill on Left (Matches image_41f8651f.png, generous comfortable buttons!) */}
+            {/* Floating Vertical Tool Pill on Left (Spacious 36x36 buttons) */}
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="absolute left-7 top-8 z-20 flex flex-col items-center gap-1 rounded-2xl border border-slate-200/90 bg-white p-1.5 shadow-lg dark:border-slate-700 dark:bg-[#151C2C]"
+              className="absolute left-7 top-8 z-20 flex flex-col items-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white p-2 shadow-lg dark:border-slate-700 dark:bg-[#151C2C]"
             >
               {[
                 { id: "select", title: "Selection (V)", icon: MousePointer2, active: tool === "select" && !retouchTool, fn: () => { setTool("select"); setRetouchTool(null); } },
                 { id: "crop", title: "Crop (C)", icon: Crop, active: tool === "crop", fn: () => { setTool("crop"); setRetouchTool(null); } },
                 { id: "frame", title: "Tambah Artboard (F)", icon: Grid, active: false, fn: () => handleAddArtboard() },
-                { id: "pen", title: "Pen Path (P)", icon: PenTool, active: tool === "pen", fn: () => { setTool("pen"); setRetouchTool(null); } },
+                { id: "pen", title: "Pen Seleksi Crop / Vektor (P)", icon: PenTool, active: tool === "pen", fn: () => { setTool("pen"); setRetouchTool(null); } },
                 { id: "eraser", title: "Eraser Restore (E)", icon: Eraser, active: retouchTool === "eraser", fn: () => activateRetouchFromRail("eraser") },
                 { id: "clone", title: "Clone Stamp (S)", icon: Stamp, active: retouchTool === "clone", fn: () => activateRetouchFromRail("clone") },
                 { id: "heal", title: "Spot Healing (J)", icon: Wand2, active: retouchTool === "heal", fn: () => activateRetouchFromRail("heal") },
@@ -2296,20 +2773,20 @@ export default function GraphicDesignEditor({
                     type="button"
                     title={bt.title}
                     onClick={bt.fn}
-                    className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors cursor-pointer ${
+                    className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors cursor-pointer ${
                       bt.active
                         ? "bg-[#FF5364]/12 text-[#FF5364]"
                         : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
                     }`}
                   >
-                    <Icon size={16} strokeWidth={1.85} />
+                    <Icon size={17} strokeWidth={1.85} />
                   </button>
                 );
               })}
             </div>
 
             {/* World Transform Container */}
-            <div data-canvas-bg="true" className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})` }}>
+            <div data-canvas-bg="true" className="absolute left-0 top-0 origin-top-left" style={{ transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})` }}>
               {data.artboards.map((ab) => {
                 const isActive = ab.id === activeArtboardId;
                 const abNodes = data.nodes.filter((n) => n.artboardId === ab.id && !n.hidden);
@@ -2352,6 +2829,7 @@ export default function GraphicDesignEditor({
 
                     {/* Artboard Canvas Surface */}
                     <div
+                      data-artboard-surface={ab.id}
                       onPointerDown={(e) => handleArtboardPointerDown(e, ab)}
                       className={`relative h-full w-full overflow-hidden shadow-sm transition-shadow ${
                         isActive ? "ring-2 ring-[#FF5364]" : "ring-1 ring-slate-300 dark:ring-slate-700"
@@ -2505,12 +2983,14 @@ export default function GraphicDesignEditor({
                                 retouchTool={retouchTool}
                                 brushSize={brushSize}
                                 brushOpacity={brushOpacity}
+                                brushHardness={brushHardness}
                                 brushColor={brushColor}
                                 cloneSource={cloneSource}
                                 onSetCloneSource={setCloneSource}
                                 onCommitRetouch={(url) => updateNodeById(node.id, { retouchedSrc: url, originalSrc: node.originalSrc || node.src })}
                                 compareSplit={compareSplit}
                                 splitPct={splitPct}
+                                onSplitPctChange={setSplitPct}
                                 onHistogramUpdate={setHistogram}
                                 shadowCss={shadowCss}
                                 borderCss={borderCss}
@@ -2683,6 +3163,66 @@ export default function GraphicDesignEditor({
                         </svg>
                       )}
                     </div>
+
+                    {/* Floating Photo Quick-AI & Mask Action Bar (Outside overflow-hidden surface) */}
+                    {targetImageNode && targetImageNode.artboardId === ab.id && !retouchTool && !penDraft && (
+                      <div
+                        onPointerDown={(e) => e.stopPropagation()}
+                        className="absolute z-30 flex items-center gap-1.5 rounded-2xl border border-slate-200/90 bg-white/95 p-1.5 shadow-xl backdrop-blur-xs dark:border-slate-700 dark:bg-[#151C2C]/95 whitespace-nowrap"
+                        style={{
+                          left: Math.max(8, targetImageNode.x + targetImageNode.width / 2),
+                          top: Math.max(12, targetImageNode.y + 12),
+                          transformOrigin: "top center",
+                          transform: `translate(-50%, 0) scale(${Math.min(1.85, Math.max(0.85, 1 / zoom))})`,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          disabled={Boolean(aiBusy)}
+                          onClick={() => handleAiRemoveBg(34)}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-xl bg-[#FF5364] px-3 text-xs font-bold text-white hover:bg-[#F04456] disabled:opacity-50 cursor-pointer"
+                        >
+                          <Scissors size={13} />
+                          <span>{aiBusy === "remove_bg" ? "Memproses..." : "Hapus Background"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(aiBusy)}
+                          onClick={() => {
+                            setRightTab("retouch");
+                            handleAiExpand("4:5");
+                          }}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:border-[#FF5364] hover:text-[#FF5364] disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
+                        >
+                          <Expand size={13} />
+                          <span>{aiBusy === "expand" ? "Memperluas..." : "Expand Gambar"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPenMode("crop");
+                            setTool("pen");
+                            setRetouchTool(null);
+                          }}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-800 hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-white cursor-pointer"
+                        >
+                          <PenTool size={13} />
+                          <span>Crop Pen</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompareSplit((v) => !v)}
+                          className={`inline-flex h-8 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold cursor-pointer ${
+                            compareSplit
+                              ? "border-[#FF5364] bg-[#FF5364]/10 text-[#FF5364]"
+                              : "border-slate-200 bg-white text-slate-700 hover:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          }`}
+                        >
+                          <Columns2 size={13} />
+                          <span>Before/After</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -2764,10 +3304,10 @@ export default function GraphicDesignEditor({
           </div>
         </div>
 
-        {/* 4. RIGHT UNIFIED PROPERTIES + PHOTO STUDIO INSPECTOR (Matches image_41f8651f.png) */}
-        <aside className="flex w-[320px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
+        {/* 4. RIGHT UNIFIED PROPERTIES + PHOTO STUDIO INSPECTOR (Spacious 352px Docked Panel) */}
+        <aside className="flex w-[352px] shrink-0 flex-col border-l border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
           {/* 5 Top Icon+Label Tabs */}
-          <div className="grid grid-cols-5 border-b border-slate-200 px-1.5 dark:border-slate-800">
+          <div className="grid grid-cols-5 border-b border-slate-200 px-2 dark:border-slate-800">
             {(
               [
                 { id: "properties", label: "Properti", icon: LayoutGrid },
@@ -2784,11 +3324,11 @@ export default function GraphicDesignEditor({
                   key={tab.id}
                   type="button"
                   onClick={() => setRightTab(tab.id)}
-                  className={`relative flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                  className={`relative flex flex-col items-center justify-center gap-1 py-3 text-xs font-semibold transition-colors cursor-pointer ${
                     active ? "text-[#FF5364]" : "text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white"
                   }`}
                 >
-                  <Icon size={15} />
+                  <Icon size={16} />
                   <span>{tab.label}</span>
                   {active && <span className="absolute bottom-0 left-2 right-2 h-0.5 rounded-full bg-[#FF5364]" />}
                 </button>
@@ -2796,7 +3336,7 @@ export default function GraphicDesignEditor({
             })}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-4 text-xs">
+          <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[13px]">
             {/* TAB: ADJUST (Basic | Professional | Retouching) */}
             {rightTab === "adjust" && (
               <AdjustTabInspector
@@ -2828,6 +3368,9 @@ export default function GraphicDesignEditor({
                 onBrushColorChange={setBrushColor}
                 cloneSource={cloneSource}
                 aiStatus={aiStatus}
+                onRunAiRemoveBg={handleAiRemoveBg}
+                onRunAiExpand={handleAiExpand}
+                aiBusy={aiBusy}
               />
             )}
 
@@ -2871,6 +3414,9 @@ export default function GraphicDesignEditor({
                 onBrushColorChange={setBrushColor}
                 cloneSource={cloneSource}
                 aiStatus={aiStatus}
+                onRunAiRemoveBg={handleAiRemoveBg}
+                onRunAiExpand={handleAiExpand}
+                aiBusy={aiBusy}
               />
             )}
 

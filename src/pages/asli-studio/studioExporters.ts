@@ -235,9 +235,19 @@ export async function renderArtboardToCanvas(
       const img = await loadImageSafe(node.retouchedSrc || node.src || "");
       if (img) {
         ctx.globalCompositeOperation = node.blendMode || "source-over";
-        const r = node.cornerRadius ?? 0;
         ctx.beginPath();
-        ctx.roundRect(0, 0, node.width, node.height, r);
+        if (node.clipPoints && node.clipPoints.length >= 3) {
+          node.clipPoints.forEach((pt, idx) => {
+            const px = pt.x * node.width;
+            const py = pt.y * node.height;
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.closePath();
+        } else {
+          const r = node.cornerRadius ?? 0;
+          ctx.roundRect(0, 0, node.width, node.height, r);
+        }
         ctx.clip();
         let drawSource: CanvasImageSource = img;
         let srcW = img.naturalWidth || 1;
@@ -400,7 +410,16 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
         return `<text ${common} font-family="${escapeXml(n.fontFamily || "DM Sans")}, sans-serif" font-size="${fSize}" font-weight="${n.fontWeight || 600}" fill="${fillVal}" text-anchor="${anchor}">${tspans}</text>`;
       }
       if (n.type === "image" && (n.retouchedSrc || n.src)) {
-        return `<image ${common} href="${escapeXml(n.retouchedSrc || n.src || "")}" width="${n.width}" height="${n.height}" preserveAspectRatio="xMidYMid slice" />`;
+        let clipAttr = "";
+        if (n.clipPoints && n.clipPoints.length >= 3) {
+          const cpid = `cp_${idx}`;
+          const pts = n.clipPoints
+            .map((p) => `${(p.x * n.width).toFixed(1)},${(p.y * n.height).toFixed(1)}`)
+            .join(" ");
+          defs.push(`<clipPath id="${cpid}"><polygon points="${pts}" /></clipPath>`);
+          clipAttr = ` clip-path="url(#${cpid})"`;
+        }
+        return `<image ${common}${clipAttr} href="${escapeXml(n.retouchedSrc || n.src || "")}" width="${n.width}" height="${n.height}" preserveAspectRatio="xMidYMid slice" />`;
       }
       return `<rect ${common} width="${n.width}" height="${n.height}" fill="${fillVal}"${strokeAttr} />`;
     })

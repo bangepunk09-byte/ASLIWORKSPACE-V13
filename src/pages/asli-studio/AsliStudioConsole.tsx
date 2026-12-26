@@ -7,10 +7,13 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Clock,
   Cloud,
   Copy,
   Download,
+  FileCheck2,
   FilePlus2,
   FileText,
   Film,
@@ -39,6 +42,8 @@ import {
   Search,
   Send,
   Share2,
+  ShieldCheck,
+  Sliders,
   SlidersHorizontal,
   Sparkles,
   Star,
@@ -52,12 +57,17 @@ import {
 import { toast } from "sonner";
 import { api } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
+import { Avatar, VerifiedBadge, getAvailabilityStatusMeta } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
+
+const UserAvatar = Avatar as React.ComponentType<{ user?: any; size?: number; showStatus?: boolean; className?: string }>;
+const UserVerifiedBadge = VerifiedBadge as React.ComponentType<{ user?: any; size?: number; className?: string }>;
 import {
   type AiStatusInfo,
   type BrandKit,
   type GraphicProjectData,
   type StudioAsset,
+  type StudioConsoleConfig,
   type StudioFolder,
   type StudioModuleId,
   type StudioProject,
@@ -71,6 +81,7 @@ import {
   createPhotoGraphicData,
   photoProjectToGraphicProject,
 } from "./studioTemplatesData";
+import { triggerDownload } from "./studioExporters";
 import GraphicDesignEditor from "./modules/GraphicDesignEditor";
 import VideoEditor from "./modules/VideoEditor";
 import PresentationBuilder from "./modules/PresentationBuilder";
@@ -172,8 +183,125 @@ function normalizeProjectForUnifiedEditor(proj: StudioProject): StudioProject {
   return proj;
 }
 
+function formatBytesShort(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function scanImageMetadataMarkers(bytes: Uint8Array, mime: string): string[] {
+  const found = new Set<string>();
+  const asciiSlice = (start: number, len: number) => {
+    let out = "";
+    const end = Math.min(bytes.length, start + len);
+    for (let i = start; i < end; i++) out += String.fromCharCode(bytes[i]);
+    return out;
+  };
+  if (mime.includes("jpeg") || mime.includes("jpg") || (bytes[0] === 0xff && bytes[1] === 0xd8)) {
+    let i = 2;
+    while (i + 4 < bytes.length) {
+      if (bytes[i] !== 0xff) break;
+      const marker = bytes[i + 1];
+      if (marker === 0xda || marker === 0xd9) break;
+      const segLen = (bytes[i + 2] << 8) | bytes[i + 3];
+      if (marker === 0xe1) {
+        const hdr = asciiSlice(i + 4, 30);
+        if (hdr.startsWith("Exif")) found.add("EXIF / Kamera");
+        if (hdr.includes("ns.adobe.com/xap")) found.add("Adobe XMP");
+      } else if (marker === 0xed) {
+        found.add("IPTC / Photoshop");
+      } else if (marker === 0xfe) {
+        found.add("Komentar JPEG");
+      }
+      i += 2 + Math.max(2, segLen);
+    }
+    const maxScan = Math.min(bytes.length, 65536);
+    for (let j = 0; j < maxScan - 4; j++) {
+      if (bytes[j] === 71 && bytes[j + 1] === 80 && bytes[j + 2] === 83 && bytes[j + 3] === 0) {
+        found.add("Koordinat GPS");
+        break;
+      }
+    }
+  } else if (mime.includes("png") || (bytes[0] === 0x89 && bytes[1] === 0x50)) {
+    let i = 8;
+    while (i + 8 < bytes.length) {
+      const len = (bytes[i] << 24) | (bytes[i + 1] << 16) | (bytes[i + 2] << 8) | bytes[i + 3];
+      const tag = asciiSlice(i + 4, 4);
+      if (tag === "eXIf") found.add("PNG EXIF");
+      if (tag === "tEXt" || tag === "iTXt" || tag === "zTXt") found.add("PNG Text / Author Metadata");
+      if (tag === "IEND" || len < 0) break;
+      i += 12 + len;
+    }
+  } else if (mime.includes("webp")) {
+    const hdr = asciiSlice(0, Math.min(bytes.length, 1024));
+    if (hdr.includes("EXIF")) found.add("WebP EXIF");
+    if (hdr.includes("XMP")) found.add("WebP XMP");
+  }
+  return Array.from(found);
+}
+
+interface MetadataStripResult {
+  originalName: string;
+  cleanFilename: string;
+  width: number;
+  height: number;
+  originalSize: number;
+  cleanSize: number;
+  removedTags: string[];
+  cleanBlob: Blob;
+}
+
+async function stripImageMetadataAndBuildBlob(file: File): Promise<MetadataStripResult> {
+  const buf = await file.arrayBuffer();
+  const removedTags = scanImageMetadataMarkers(new Uint8Array(buf), file.type || file.name.toLowerCase());
+  const objUrl = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("File gambar tidak dapat dibaca."));
+      el.src = objUrl;
+    });
+    const w = Math.max(1, img.naturalWidth || 1080);
+    const h = Math.max(1, img.naturalHeight || 1350);
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0, w, h);
+
+    const outMime =
+      file.type === "image/png"
+        ? "image/png"
+        : file.type === "image/webp"
+          ? "image/webp"
+          : "image/jpeg";
+    const ext = outMime === "image/png" ? "png" : outMime === "image/webp" ? "webp" : "jpg";
+    const cleanBlob = await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob(
+        (b) => (b ? resolve(b) : reject(new Error("Gagal menulis file gambar bersih."))),
+        outMime,
+        outMime === "image/png" ? undefined : 0.95
+      );
+    });
+    const baseName = file.name.replace(/\.[^/.]+$/, "") || "foto";
+    return {
+      originalName: file.name,
+      cleanFilename: `${baseName}-clean.${ext}`,
+      width: w,
+      height: h,
+      originalSize: file.size,
+      cleanSize: cleanBlob.size,
+      removedTags,
+      cleanBlob,
+    };
+  } finally {
+    URL.revokeObjectURL(objUrl);
+  }
+}
+
 function createMultiArtboardCampaignData(): GraphicProjectData {
-  const base = createBlankGraphicData(1080, 1080, "Feed 1080×1080");
+  const base = createBlankGraphicData(1080, 1350, "Instagram Post 1080×1350");
   base.artboards.push(
     {
       id: "ab_2",
@@ -252,7 +380,7 @@ export default function AsliStudioConsole() {
   });
 
   useEffect(() => {
-    document.title = "aslistudio — Creative Studio";
+    document.title = "aslistudio — ASLISPACE";
     const root = document.documentElement;
     const prevHadDark = root.classList.contains("dark");
     if (darkMode) root.classList.add("dark");
@@ -283,11 +411,18 @@ export default function AsliStudioConsole() {
     fonts: [{ id: "f1", role: "Heading", family: "DM Sans", weight: 700 }],
     logos: [{ id: "l1", name: "ASLISPACE Mark", url: "/assets/aistudio/Asset_1_2x_7df3eec2.png", variant: "dark" }],
   });
+  const [studioConfig, setStudioConfig] = useState<StudioConsoleConfig>({
+    hero_eyebrow: "Mulai Membuat",
+    hero_title: "Desain, Edit Foto, dalam Satu Editor",
+    hero_subtitle: "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.",
+    hero_banner_url: "",
+    studio_logo_url: "",
+  });
   const [exportsLog, setExportsLog] = useState<any[]>([]);
   const [aiStatus, setAiStatus] = useState<AiStatusInfo>({
     configured: false,
     provider: null,
-    message: "Fitur AI Photo Tools memerlukan konfigurasi layanan AI eksternal.",
+    message: "AI Photo Studio siap (Hapus Background & Expand Gambar).",
   });
 
   // Hub UI state
@@ -298,8 +433,20 @@ export default function AsliStudioConsole() {
   const [searchQuery, setSearchQuery] = useState("");
   const [sortBy, setSortBy] = useState<"updated" | "name">("updated");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [sidebarCompact, setSidebarCompact] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [creatingFolder, setCreatingFolder] = useState(false);
+  const [customizeModalOpen, setCustomizeModalOpen] = useState(false);
+  const [configDraft, setConfigDraft] = useState<StudioConsoleConfig>({
+    hero_eyebrow: "Mulai Membuat",
+    hero_title: "Desain, Edit Foto, dalam Satu Editor",
+    hero_subtitle: "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.",
+    hero_banner_url: "",
+    studio_logo_url: "",
+  });
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [strippingMeta, setStrippingMeta] = useState(false);
+  const [strippedMetaResult, setStrippedMetaResult] = useState<MetadataStripResult | null>(null);
 
   // Hub Popovers & Refs
   const [newDesignMenuOpen, setNewDesignMenuOpen] = useState(false);
@@ -327,11 +474,27 @@ export default function AsliStudioConsole() {
   const [newBrandColorName, setNewBrandColorName] = useState("");
 
   const autosaveTimerRef = useRef<any>(null);
+  const lastUndoAtRef = useRef<number>(0);
   const assetUploadRef = useRef<HTMLInputElement>(null);
   const brandLogoUploadRef = useRef<HTMLInputElement>(null);
   const deviceImportInputRef = useRef<HTMLInputElement>(null);
+  const metaStripInputRef = useRef<HTMLInputElement>(null);
+  const heroBannerUploadRef = useRef<HTMLInputElement>(null);
+  const studioLogoUploadRef = useRef<HTMLInputElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const presetStripRef = useRef<HTMLDivElement>(null);
+
+  // Lazy-load decorative aslistudio fonts when Console mounts (keeps main ASLISPACE boot fast)
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    if (document.getElementById("aslistudio-extended-fonts")) return;
+    const link = document.createElement("link");
+    link.id = "aslistudio-extended-fonts";
+    link.rel = "stylesheet";
+    link.href =
+      "https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Bebas+Neue&family=Big+Shoulders+Display:wght@700;800&family=Bodoni+Moda:ital,wght@0,500;0,700;1,500;1,700&family=Caveat:wght@600;700&family=Cinzel:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500;1,700&family=DM+Serif+Display:ital@0;1&family=Dancing+Script:wght@600;700&family=Fraunces:ital,wght@0,600;0,700;1,600;1,700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;600;700&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;0,700;1,400;1,600&family=Manrope:wght@500;600;700;800&family=Oswald:wght@500;600;700&family=Outfit:wght@500;600;700;800&family=Pacifico&family=Sacramento&family=Space+Grotesk:wght@500;600;700&family=Syne:wght@600;700;800&family=Unbounded:wght@500;700;800&display=swap";
+    document.head.appendChild(link);
+  }, []);
 
   // Close open popovers/dropdowns on outside pointerdown or Escape
   useEffect(() => {
@@ -374,6 +537,10 @@ export default function AsliStudioConsole() {
       setFolders(data.folders || []);
       setAssets(data.assets || []);
       if (data.brand_kit) setBrandKit(data.brand_kit);
+      if (data.studio_config) {
+        setStudioConfig(data.studio_config);
+        setConfigDraft(data.studio_config);
+      }
       setExportsLog(data.exports || []);
       if (data.ai_status) setAiStatus(data.ai_status);
     } catch (err: any) {
@@ -424,16 +591,22 @@ export default function AsliStudioConsole() {
 
   const handleProjectDataChange = useCallback(
     (nextData: any) => {
+      const now = Date.now();
+      const shouldPushUndo = now - lastUndoAtRef.current > 450;
+      lastUndoAtRef.current = now;
+
       setActiveProject((prev) => {
         if (!prev) return prev;
-        setUndoStack((u) => [...u.slice(-29), prev.data]);
-        setRedoStack([]);
+        if (shouldPushUndo) {
+          setUndoStack((u) => [...u.slice(-29), prev.data]);
+          setRedoStack([]);
+        }
         const updated = { ...prev, data: nextData, updated_at: new Date().toISOString() };
         setSaveState("unsaved");
         if (autosaveTimerRef.current) clearTimeout(autosaveTimerRef.current);
         autosaveTimerRef.current = setTimeout(() => {
           persistProjectNow(updated);
-        }, 1100);
+        }, 1400);
         return updated;
       });
     },
@@ -594,6 +767,40 @@ export default function AsliStudioConsole() {
     [handleUploadAsset, createAndOpenProject]
   );
 
+  const handleStripImageMetadataFile = useCallback(async (file: File) => {
+    if (!file.type.startsWith("image/")) {
+      toast.error("Pilih file gambar JPG, PNG, atau WebP.");
+      return;
+    }
+    setStrippingMeta(true);
+    try {
+      const res = await stripImageMetadataAndBuildBlob(file);
+      setStrippedMetaResult(res);
+      triggerDownload(res.cleanBlob, res.cleanFilename);
+      toast.success(`Metadata bersih! Mengunduh ${res.cleanFilename}`);
+    } catch (err: any) {
+      toast.error(err?.message || "Gagal membersihkan metadata gambar.");
+    } finally {
+      setStrippingMeta(false);
+    }
+  }, []);
+
+  const handleSaveStudioConfig = async () => {
+    if (savingConfig) return;
+    setSavingConfig(true);
+    try {
+      const { data } = await api.patch("/asli-studio/config", configDraft);
+      setStudioConfig(data);
+      setConfigDraft(data);
+      setCustomizeModalOpen(false);
+      toast.success("Tampilan beranda & logo aslistudio diperbarui.");
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || "Gagal menyimpan kustomisasi tampilan.");
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
   const handleLogExport = useCallback(
     async (format: string, detail: string) => {
       if (!activeProject) return;
@@ -720,25 +927,25 @@ export default function AsliStudioConsole() {
       {
         id: "preset_blank",
         label: "Buat dari Kosong",
-        dimLabel: "",
+        dimLabel: "1080 × 1350",
         category: "Semua",
         icon: Plus,
         bgTint: "#F8FAFC",
         iconBg: "transparent",
         iconColor: "#64748B",
         isBlank: true,
-        onLaunch: () => createAndOpenProject("graphic", "Desain Baru", createBlankGraphicData(1080, 1080, "Artboard 1"), "properties"),
+        onLaunch: () => createAndOpenProject("graphic", "Desain Baru", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
       },
       {
         id: "preset_ig_post",
         label: "Instagram Post",
-        dimLabel: "(1080 × 1080)",
+        dimLabel: "(1080 × 1350)",
         category: "Sosial Media",
         icon: ImageIcon,
         bgTint: "#FCE7F3",
         iconBg: "#EC4899",
         iconColor: "#FFFFFF",
-        onLaunch: () => createAndOpenProject("graphic", "Instagram Post", createBlankGraphicData(1080, 1080, "Instagram Post"), "properties"),
+        onLaunch: () => createAndOpenProject("graphic", "Instagram Post", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
       },
       {
         id: "preset_ig_story",
@@ -935,15 +1142,19 @@ export default function AsliStudioConsole() {
               <button
                 type="button"
                 onClick={closeActiveEditorToConsole}
-                className="flex items-center gap-2 rounded-lg pr-1.5 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
+                className="flex items-center gap-2.5 rounded-lg pr-2 hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer"
                 title="Kembali ke Beranda aslistudio"
               >
-                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-[#0F172A] text-[10px] font-extrabold text-white">
-                  AS
-                </span>
+                {studioConfig.studio_logo_url ? (
+                  <img src={studioConfig.studio_logo_url} alt="aslistudio" className="h-8 w-8 rounded-full object-cover border border-slate-200 dark:border-slate-700" />
+                ) : (
+                  <span className="flex h-8 w-8 items-center justify-center rounded-full bg-[#FF5364] text-[11px] font-extrabold text-white">
+                    AS
+                  </span>
+                )}
                 <div className="hidden sm:flex flex-col items-start leading-none">
-                  <span className="text-[13px] font-extrabold tracking-tight text-slate-900 dark:text-white">aslistudio</span>
-                  <span className="text-[10px] font-medium text-slate-400">Creative Studio</span>
+                  <span className="text-[14px] font-extrabold tracking-tight text-slate-900 dark:text-white">aslistudio</span>
+                  <span className="text-[11px] font-medium text-sub">@aslistudio</span>
                 </div>
               </button>
 
@@ -1337,25 +1548,66 @@ export default function AsliStudioConsole() {
         </>
       ) : (
         /* ====================================================== */
-        /* PLATFORM CONSOLE HUB MODE (Matched to image_3e984a21)  */
+        /* PLATFORM CONSOLE HUB MODE (Exact ASLISPACE Sidebar)    */
         /* ====================================================== */
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          {/* LEFT CONSOLE SIDEBAR (240px) */}
-          <aside className="flex w-60 shrink-0 flex-col border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-[#151C2C]">
+          {/* LEFT CONSOLE SIDEBAR — Matches Shell.jsx (248px / 76px, bg-sidebar, coral left indicator) */}
+          <aside
+            className={`flex shrink-0 flex-col border-r bg-sidebar transition-[width] duration-[220ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              sidebarCompact ? "w-[76px]" : "w-[248px]"
+            }`}
+          >
             {/* Brand Header */}
-            <div className="flex h-14 items-center gap-2.5 px-4">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#0F172A] text-xs font-extrabold text-white">
-                AS
-              </div>
-              <div>
-                <div className="text-[15px] font-extrabold leading-tight tracking-tight text-slate-900 dark:text-white">aslistudio</div>
-                <div className="text-[11px] font-medium text-slate-400">Creative Studio</div>
-              </div>
+            <div className={`flex items-center gap-2.5 p-4 ${sidebarCompact ? "justify-center" : ""}`}>
+              {studioConfig.studio_logo_url ? (
+                <img
+                  src={studioConfig.studio_logo_url}
+                  alt="aslistudio"
+                  className="h-9 w-9 shrink-0 rounded-full object-cover border border-slate-200/80 dark:border-slate-700"
+                />
+              ) : (
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-xs font-extrabold text-white shadow-xs">
+                  AS
+                </div>
+              )}
+              {!sidebarCompact && (
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[15px] font-extrabold tracking-tight text-ink">aslistudio</p>
+                  <p className="truncate text-xs text-sub">@aslistudio</p>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => setSidebarCompact((c) => !c)}
+                className="hidden lg:flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+                title={sidebarCompact ? "Perluas Sidebar" : "Perkecil Sidebar"}
+              >
+                {sidebarCompact ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
+              </button>
+            </div>
+
+            {/* Sidebar Search Pill (ASLISPACE style) */}
+            <div className="px-3 mb-1">
+              <button
+                type="button"
+                onClick={() => searchInputRef.current?.focus()}
+                className={`flex h-10 w-full items-center gap-2 rounded-xl border bg-surface2 px-3 text-sm text-sub hover:text-ink transition-colors cursor-pointer ${
+                  sidebarCompact ? "justify-center px-0" : ""
+                }`}
+              >
+                <Search size={16} />
+                {!sidebarCompact && (
+                  <>
+                    <span className="flex-1 text-left truncate">Cari...</span>
+                    <kbd className="rounded-md border bg-surface px-1.5 text-[10px]">Ctrl K</kbd>
+                  </>
+                )}
+              </button>
             </div>
 
             {/* Primary Navigation */}
-            <div className="flex-1 overflow-y-auto px-3 py-2 space-y-5 text-xs">
-              <div className="space-y-1">
+            <div className="flex-1 overflow-y-auto px-3 py-2 space-y-5">
+              <nav className="space-y-0.5">
                 {[
                   { id: "projects", label: "Proyek Saya", icon: LayoutGrid, count: projects.filter((p) => !p.trashed).length },
                   { id: "templates", label: "Template Center", icon: LayoutTemplate, count: allTemplates.length },
@@ -1370,157 +1622,191 @@ export default function AsliStudioConsole() {
                     <button
                       key={nav.id}
                       type="button"
+                      title={nav.label}
                       onClick={() => {
                         setHubSection(nav.id as HubSection);
                         if (nav.id === "projects") setActiveFolderId("all");
                       }}
-                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 font-semibold transition-colors cursor-pointer ${
-                        active
-                          ? "bg-[#0F172A] text-white dark:bg-[#FF5364]"
-                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                      }`}
+                      className={`group relative flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors cursor-pointer ${
+                        active ? "bg-surface2 text-ink font-semibold" : "text-sub hover:bg-surface2 hover:text-ink"
+                      } ${sidebarCompact ? "justify-center px-0" : ""}`}
                     >
-                      <span className="flex items-center gap-2.5">
-                        <Icon size={15} />
-                        <span>{nav.label}</span>
-                      </span>
-                      {nav.count !== undefined && nav.count > 0 && (
-                        <span className="font-mono text-[11px] opacity-75 tabular-nums">{nav.count}</span>
+                      {active && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+                      <Icon size={18} className={`shrink-0 transition-colors duration-150 ${active ? "text-brand" : ""}`} />
+                      {!sidebarCompact && <span className="flex-1 truncate text-left">{nav.label}</span>}
+                      {!sidebarCompact && nav.count !== undefined && nav.count > 0 && (
+                        <span className="font-mono text-xs text-sub tabular-nums">{nav.count}</span>
                       )}
                     </button>
                   );
                 })}
-              </div>
+              </nav>
 
               {/* Project Folders */}
-              <div className="space-y-1.5 border-t border-slate-100 pt-4 dark:border-slate-800">
-                <div className="flex items-center justify-between px-2">
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">FOLDER PROYEK</span>
-                  <button
-                    type="button"
-                    onClick={() => setCreatingFolder((v) => !v)}
-                    className="text-slate-400 hover:text-[#FF5364] cursor-pointer"
-                    title="Buat Folder"
-                  >
-                    <FolderPlus size={14} />
-                  </button>
-                </div>
-                {creatingFolder && (
-                  <div className="flex gap-1 px-1">
-                    <input
-                      value={newFolderName}
-                      onChange={(e) => setNewFolderName(e.target.value)}
-                      placeholder="Nama folder..."
-                      className="h-7 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs dark:border-slate-700 dark:bg-slate-900"
-                    />
+              {!sidebarCompact && (
+                <div className="space-y-1 border-t border-slate-200/70 dark:border-slate-800/70 pt-4">
+                  <div className="flex items-center justify-between px-3 pb-1">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-sub">FOLDER PROYEK</span>
                     <button
                       type="button"
-                      onClick={async () => {
-                        if (!newFolderName.trim()) return;
-                        const { data } = await api.post("/asli-studio/folders", {
-                          name: newFolderName.trim(),
-                          scope: "projects",
-                        });
-                        setFolders((prev) => [...prev, data]);
-                        setNewFolderName("");
-                        setCreatingFolder(false);
-                      }}
-                      className="h-7 rounded-lg bg-[#FF5364] px-2 text-[11px] font-bold text-white cursor-pointer"
+                      onClick={() => setCreatingFolder((v) => !v)}
+                      className="text-sub hover:text-brand cursor-pointer"
+                      title="Buat Folder"
                     >
-                      OK
+                      <FolderPlus size={15} />
                     </button>
                   </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHubSection("projects");
-                    setActiveFolderId("starred");
-                  }}
-                  className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2 font-medium cursor-pointer ${
-                    hubSection === "projects" && activeFolderId === "starred"
-                      ? "bg-[#FF5364]/12 text-[#FF5364] font-semibold"
-                      : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-                  }`}
-                >
-                  <Star size={14} />
-                  <span>Berbintang</span>
-                </button>
-                {folders
-                  .filter((f) => f.scope === "projects")
-                  .map((f) => (
-                    <div
-                      key={f.id}
-                      className={`group flex w-full items-center justify-between gap-1 rounded-xl px-3 py-2 font-medium ${
-                        hubSection === "projects" && activeFolderId === f.id
-                          ? "bg-[#FF5364]/12 text-[#FF5364] font-semibold"
-                          : "text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-                      }`}
-                    >
+                  {creatingFolder && (
+                    <div className="flex gap-1.5 px-1 pb-1">
+                      <input
+                        value={newFolderName}
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        placeholder="Nama folder..."
+                        className="h-9 flex-1 rounded-xl border bg-surface px-2.5 text-[13px] outline-none focus:border-brand"
+                      />
                       <button
                         type="button"
-                        onClick={() => {
-                          setHubSection("projects");
-                          setActiveFolderId(f.id);
+                        onClick={async () => {
+                          if (!newFolderName.trim()) return;
+                          const { data } = await api.post("/asli-studio/folders", {
+                            name: newFolderName.trim(),
+                            scope: "projects",
+                          });
+                          setFolders((prev) => [...prev, data]);
+                          setNewFolderName("");
+                          setCreatingFolder(false);
                         }}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
+                        className="h-9 rounded-xl bg-brand px-3 text-xs font-bold text-white cursor-pointer"
                       >
-                        <Folder size={14} className="shrink-0" />
-                        <span className="truncate">{f.name}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          await api.delete(`/asli-studio/folders/${f.id}`);
-                          setFolders((prev) => prev.filter((x) => x.id !== f.id));
-                          setProjects((prev) => prev.map((p) => (p.folder_id === f.id ? { ...p, folder_id: null } : p)));
-                          if (activeFolderId === f.id) setActiveFolderId("all");
-                          toast.success(`Folder "${f.name}" dihapus.`);
-                        }}
-                        className="hidden shrink-0 rounded p-0.5 text-slate-400 hover:text-rose-500 group-hover:block cursor-pointer"
-                        title="Hapus Folder"
-                      >
-                        <Trash2 size={12} />
+                        OK
                       </button>
                     </div>
-                  ))}
-              </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHubSection("projects");
+                      setActiveFolderId("starred");
+                    }}
+                    className={`group relative flex h-10 w-full items-center gap-3 rounded-xl px-3 text-sm font-medium transition-colors cursor-pointer ${
+                      hubSection === "projects" && activeFolderId === "starred"
+                        ? "bg-surface2 text-ink font-semibold"
+                        : "text-sub hover:bg-surface2 hover:text-ink"
+                    }`}
+                  >
+                    {hubSection === "projects" && activeFolderId === "starred" && (
+                      <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />
+                    )}
+                    <Star size={17} className={hubSection === "projects" && activeFolderId === "starred" ? "text-brand" : ""} />
+                    <span className="truncate">Berbintang</span>
+                  </button>
+                  {folders
+                    .filter((f) => f.scope === "projects")
+                    .map((f) => {
+                      const active = hubSection === "projects" && activeFolderId === f.id;
+                      return (
+                        <div
+                          key={f.id}
+                          className={`group relative flex h-10 w-full items-center justify-between gap-1 rounded-xl px-3 text-sm font-medium transition-colors ${
+                            active ? "bg-surface2 text-ink font-semibold" : "text-sub hover:bg-surface2 hover:text-ink"
+                          }`}
+                        >
+                          {active && <span className="nav-indicator-y absolute left-0 top-2 bottom-2 w-1 rounded-full bg-brand" />}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHubSection("projects");
+                              setActiveFolderId(f.id);
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+                          >
+                            <Folder size={17} className={`shrink-0 ${active ? "text-brand" : ""}`} />
+                            <span className="truncate">{f.name}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async (e) => {
+                              e.stopPropagation();
+                              await api.delete(`/asli-studio/folders/${f.id}`);
+                              setFolders((prev) => prev.filter((x) => x.id !== f.id));
+                              setProjects((prev) => prev.map((p) => (p.folder_id === f.id ? { ...p, folder_id: null } : p)));
+                              if (activeFolderId === f.id) setActiveFolderId("all");
+                              toast.success(`Folder "${f.name}" dihapus.`);
+                            }}
+                            className="hidden shrink-0 rounded p-1 text-sub hover:text-rose-500 group-hover:block cursor-pointer"
+                            title="Hapus Folder"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
             </div>
 
-            {/* Footer User Info */}
-            <div className="flex items-center justify-between border-t border-slate-100 px-4 py-3 text-xs dark:border-slate-800">
-              <div className="min-w-0">
-                <div className="truncate font-bold text-slate-900 dark:text-white">{me?.name || "Kreator"}</div>
-                <div className="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  {ws?.name || "ASLI GROUP"}
-                </div>
+            {/* Footer User Info — Matches ASLISPACE Profile Card */}
+            <div className="border-t border-slate-200/70 dark:border-slate-800/70 px-3 py-3 space-y-2">
+              <div className={`flex items-center ${sidebarCompact ? "justify-center" : "gap-2.5 px-1"}`}>
+                <UserAvatar user={me} size={36} />
+                {!sidebarCompact && (
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1 truncate text-[13px] font-bold text-ink leading-tight">
+                      <span className="truncate">{me?.name || "Kreator"}</span>
+                      <UserVerifiedBadge user={me} size={13} />
+                    </div>
+                    {(() => {
+                      const sm = getAvailabilityStatusMeta(me?.availability_status);
+                      return (
+                        <span className={`mt-1 inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold leading-none ${sm.badgeClass}`}>
+                          <span className={`h-1.5 w-1.5 rounded-full ${sm.dotClass}`} />
+                          <span>{sm.label}</span>
+                        </span>
+                      );
+                    })()}
+                  </div>
+                )}
               </div>
-              <a
-                href={
-                  currentRoomSlug && currentRoomSlug !== "asli-workspace"
-                    ? `/w/${currentRoomSlug}/mini-studio`
-                    : "/mini-studio"
-                }
-                className="rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300"
-              >
-                Mini Studio
-              </a>
+              {!sidebarCompact && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfigDraft(studioConfig);
+                      setCustomizeModalOpen(true);
+                    }}
+                    className="flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border bg-surface2 px-2.5 text-xs font-semibold text-ink hover:border-brand cursor-pointer"
+                  >
+                    <Sliders size={13} className="text-brand" />
+                    <span>Kustomisasi</span>
+                  </button>
+                  <a
+                    href={
+                      currentRoomSlug && currentRoomSlug !== "asli-workspace"
+                        ? `/w/${currentRoomSlug}/mini-studio`
+                        : "/mini-studio"
+                    }
+                    className="flex h-9 items-center justify-center rounded-xl border bg-surface px-2.5 text-xs font-semibold text-sub hover:text-ink"
+                  >
+                    Mini Studio
+                  </a>
+                </div>
+              )}
             </div>
           </aside>
 
           {/* MAIN CONSOLE VIEWPORT */}
           <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#F8FAFC] dark:bg-[#0D121D]">
             {/* Console Top Bar */}
-            <div className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6 dark:border-slate-800 dark:bg-[#151C2C]">
+            <div className="flex h-15 shrink-0 items-center justify-between gap-4 border-b border-slate-200/80 bg-white px-6 dark:border-slate-800 dark:bg-[#151C2C]">
               <div className="relative w-full max-w-md">
-                <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <Search size={15} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input
                   ref={searchInputRef}
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari proyek, template, aset, atau fitur..."
-                  className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-9 pr-14 text-xs outline-none focus:border-[#FF5364] focus:bg-white dark:border-slate-700 dark:bg-slate-900"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50/70 pl-10 pr-14 text-[13px] outline-none focus:border-[#FF5364] focus:bg-white dark:border-slate-700 dark:bg-slate-900"
                 />
                 <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md border border-slate-200 bg-white px-1.5 py-0.5 text-[10px] font-semibold text-slate-400 dark:border-slate-700 dark:bg-slate-800">
                   Ctrl K
@@ -1627,21 +1913,45 @@ export default function AsliStudioConsole() {
               {/* SECTION 1: HOMEPAGE HUB MATCHING image_3e984a21.png */}
               {hubSection === "projects" && (
                 <>
-                  {/* HERO BANNER */}
+                  {/* HERO BANNER (Customizable Text & Banner Photo + Logo) */}
                   <section className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-gradient-to-r from-[#FFFFFF] via-[#F2F5FE] to-[#DCE4FD] px-7 py-6 dark:border-slate-800 dark:from-[#151C2C] dark:via-[#192338] dark:to-[#1E2942]">
-                    <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
+                    {studioConfig.hero_banner_url && (
+                      <>
+                        <img
+                          src={studioConfig.hero_banner_url}
+                          alt="Banner Beranda"
+                          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-25 dark:opacity-30"
+                        />
+                        <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white/90 via-white/75 to-white/30 dark:from-[#151C2C]/92 dark:via-[#151C2C]/80 dark:to-[#151C2C]/35" />
+                      </>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfigDraft(studioConfig);
+                        setCustomizeModalOpen(true);
+                      }}
+                      className="absolute right-4 top-4 z-20 inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200/90 bg-white/90 px-3 text-xs font-semibold text-slate-700 shadow-xs backdrop-blur-xs hover:border-[#FF5364] hover:text-[#FF5364] dark:border-slate-700 dark:bg-slate-900/90 dark:text-slate-200 cursor-pointer"
+                    >
+                      <Sliders size={13} />
+                      <span>Kustomisasi Banner &amp; Logo</span>
+                    </button>
+
+                    <div className="relative z-10 grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
                       {/* Left Copy & CTA */}
-                      <div className="lg:col-span-6 space-y-3 z-10">
-                        <div className="text-xs font-bold text-[#FF5364]">Mulai Membuat</div>
+                      <div className="lg:col-span-6 space-y-3">
+                        <div className="text-[13px] font-bold text-[#FF5364]">{studioConfig.hero_eyebrow || "Mulai Membuat"}</div>
                         <h1 className="text-2xl sm:text-[28px] font-extrabold leading-[1.15] tracking-tight text-[#0F172A] dark:text-white">
-                          Desain, Edit Foto, dalam Satu Editor
+                          {studioConfig.hero_title || "Desain, Edit Foto, dalam Satu Editor"}
                         </h1>
-                        <p className="max-w-md text-xs leading-relaxed text-slate-500 dark:text-slate-300">
-                          Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace.
+                        <p className="max-w-md text-[13px] leading-relaxed text-slate-600 dark:text-slate-300">
+                          {studioConfig.hero_subtitle ||
+                            "Buat desain visual, edit dan retouch foto, atur compositing, hingga export—semua dalam satu workspace."}
                         </p>
 
-                        <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                          {/* Split Primary Button: + Buat Desain Baru | ⌄ */}
+                        <div className="flex flex-wrap items-center gap-3 pt-1">
+                          {/* Split Primary Button: + Buat Desain Baru | ⌄ (Default 1080×1350) */}
                           <div className="relative inline-flex" data-studio-popover="true">
                             <button
                               type="button"
@@ -1649,13 +1959,13 @@ export default function AsliStudioConsole() {
                                 createAndOpenProject(
                                   "graphic",
                                   "Graphic Design Baru",
-                                  createBlankGraphicData(1080, 1080, "Artboard 1"),
+                                  createBlankGraphicData(1080, 1350, "Instagram Post"),
                                   "properties"
                                 )
                               }
-                              className="inline-flex h-10 items-center gap-2 rounded-l-xl bg-[#0F172A] pl-4 pr-3 text-xs font-bold text-white hover:bg-slate-800 dark:bg-[#FF5364] dark:hover:bg-[#F04456] cursor-pointer"
+                              className="inline-flex h-10 items-center gap-2 rounded-l-xl bg-[#0F172A] pl-4 pr-3.5 text-[13px] font-bold text-white hover:bg-slate-800 dark:bg-[#FF5364] dark:hover:bg-[#F04456] cursor-pointer"
                             >
-                              <Plus size={14} />
+                              <Plus size={15} />
                               <span>Buat Desain Baru</span>
                             </button>
                             <button
@@ -1664,16 +1974,16 @@ export default function AsliStudioConsole() {
                               className="inline-flex h-10 items-center justify-center rounded-r-xl border-l border-white/15 bg-[#0F172A] px-2.5 text-white hover:bg-slate-800 dark:bg-[#FF5364] cursor-pointer"
                               title="Pilih ukuran atau modul"
                             >
-                              <ChevronDown size={14} />
+                              <ChevronDown size={15} />
                             </button>
 
                             {newDesignMenuOpen && (
-                              <div className="absolute left-0 top-11 z-40 w-60 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#151C2C]">
+                              <div className="absolute left-0 top-11 z-40 w-64 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl dark:border-slate-700 dark:bg-[#151C2C]">
                                 {[
                                   {
-                                    label: "Desain Kosong (1080×1080)",
+                                    label: "Desain Kosong (1080×1350)",
                                     icon: PenTool,
-                                    run: () => createAndOpenProject("graphic", "Desain Baru", createBlankGraphicData(1080, 1080), "properties"),
+                                    run: () => createAndOpenProject("graphic", "Desain Baru", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
                                   },
                                   {
                                     label: "Edit Foto & Retouching",
@@ -1707,9 +2017,9 @@ export default function AsliStudioConsole() {
                                       key={item.label}
                                       type="button"
                                       onClick={item.run}
-                                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
+                                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-[13px] font-semibold text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800 cursor-pointer"
                                     >
-                                      <Icon size={14} className="text-[#FF5364]" />
+                                      <Icon size={15} className="text-[#FF5364]" />
                                       <span>{item.label}</span>
                                     </button>
                                   );
@@ -1721,18 +2031,17 @@ export default function AsliStudioConsole() {
                           <button
                             type="button"
                             onClick={() => deviceImportInputRef.current?.click()}
-                            className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-xs font-semibold text-slate-700 shadow-2xs hover:border-[#FF5364]/60 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
+                            className="inline-flex h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 text-[13px] font-semibold text-slate-700 shadow-2xs hover:border-[#FF5364]/60 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 cursor-pointer"
                           >
-                            <FolderOpen size={14} />
+                            <FolderOpen size={15} />
                             <span>Buka dari Perangkat</span>
                           </button>
                         </div>
                       </div>
 
-                      {/* Right Decorative Stylized Studio Mockup (Matches image_3e984a21.png) */}
+                      {/* Right Decorative Stylized Studio Mockup */}
                       <div className="hidden lg:flex lg:col-span-6 justify-end pointer-events-none select-none">
                         <div className="relative h-48 w-full max-w-[460px]">
-                          {/* Background soft "Aa" & Image tiles */}
                           <div className="absolute right-0 top-1 flex h-16 w-16 items-center justify-center rounded-xl border border-indigo-200/80 bg-indigo-100/80 text-xl font-extrabold text-indigo-500 shadow-xs">
                             Aa
                           </div>
@@ -1740,7 +2049,6 @@ export default function AsliStudioConsole() {
                             <ImageIcon size={20} />
                           </div>
 
-                          {/* Center Editor Frame Window */}
                           <div className="absolute left-8 top-0 h-44 w-[310px] overflow-hidden rounded-xl border border-white/90 bg-white/90 shadow-lg backdrop-blur-xs">
                             <div className="flex h-6 items-center justify-end gap-1.5 border-b border-slate-100 bg-slate-50/90 px-2.5">
                               <span className="h-2 w-2 rounded-xs border border-slate-300" />
@@ -1748,13 +2056,11 @@ export default function AsliStudioConsole() {
                               <span className="h-2 w-2 rounded-xs border border-slate-300" />
                             </div>
                             <div className="relative h-[152px] w-full bg-gradient-to-br from-indigo-100 via-sky-50 to-violet-100 p-3">
-                              {/* Stylized Alpine Mountain Graphic */}
                               <svg viewBox="0 0 280 120" className="h-full w-full rounded-lg border border-sky-400/50 bg-gradient-to-b from-indigo-100 via-rose-100/50 to-sky-200">
                                 <polygon points="30,120 115,34 195,120" fill="#818CF8" opacity="0.7" />
                                 <polygon points="105,120 178,24 255,120" fill="#6366F1" opacity="0.75" />
                                 <polygon points="145,62 178,24 202,55 182,52 168,66" fill="#FFFFFF" opacity="0.92" />
                                 <polygon points="100,48 115,34 134,54 118,50" fill="#FFF1F2" opacity="0.88" />
-                                {/* Selection bounding box handles */}
                                 <rect x="44" y="20" width="186" height="84" fill="none" stroke="#60A5FA" strokeWidth="1.4" />
                                 <rect x="41" y="17" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" strokeWidth="1" />
                                 <rect x="227" y="17" width="6" height="6" fill="#FFFFFF" stroke="#3B82F6" strokeWidth="1" />
@@ -1764,7 +2070,6 @@ export default function AsliStudioConsole() {
                             </div>
                           </div>
 
-                          {/* Floating Left Dark Tool Strip */}
                           <div className="absolute left-0 top-3 flex w-11 flex-col items-center gap-2 rounded-xl bg-[#1E2538] py-2.5 text-slate-300 shadow-xl">
                             <span className="flex h-6 w-6 items-center justify-center rounded-md bg-white/15 text-white text-[10px]">➤</span>
                             <span className="text-[11px] opacity-80">⌗</span>
@@ -1773,7 +2078,6 @@ export default function AsliStudioConsole() {
                             <span className="text-[11px] font-bold opacity-80">T</span>
                           </div>
 
-                          {/* Floating Right Dark Adjustment Card */}
                           <div className="absolute bottom-0 right-14 w-38 rounded-xl bg-[#1A2033] p-2.5 text-[9px] text-slate-200 shadow-xl">
                             {[
                               { k: "Exposure", pct: 68 },
@@ -1801,16 +2105,16 @@ export default function AsliStudioConsole() {
                   </section>
 
                   {/* 6 QUICK-ACTION FEATURE CARDS */}
-                  <section className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+                  <section className="grid grid-cols-2 gap-3.5 md:grid-cols-3 xl:grid-cols-6">
                     {[
                       {
                         title: "Desain Kosong",
-                        desc: "Buat dari awal",
+                        desc: "Default 1080 × 1350",
                         icon: Plus,
                         iconBg: "#EDE9FE",
                         iconColor: "#7C3AED",
                         onClick: () =>
-                          createAndOpenProject("graphic", "Desain Kosong", createBlankGraphicData(1080, 1080), "properties"),
+                          createAndOpenProject("graphic", "Desain Kosong", createBlankGraphicData(1080, 1350, "Instagram Post"), "properties"),
                       },
                       {
                         title: "Edit Foto",
@@ -1831,7 +2135,7 @@ export default function AsliStudioConsole() {
                       },
                       {
                         title: "AI Tools",
-                        desc: "Hapus objek, background, dsb",
+                        desc: "Hapus background & expand",
                         icon: Wand2,
                         iconBg: "#FAE8FF",
                         iconColor: "#A855F7",
@@ -1839,7 +2143,7 @@ export default function AsliStudioConsole() {
                       },
                       {
                         title: "Template",
-                        desc: "Ribuan template siap pakai",
+                        desc: "Template siap pakai",
                         icon: Layers,
                         iconBg: "#FFE4E6",
                         iconColor: "#FF5364",
@@ -1860,25 +2164,93 @@ export default function AsliStudioConsole() {
                           key={card.title}
                           type="button"
                           onClick={card.onClick}
-                          className="group flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-3.5 text-left transition-all hover:border-[#FF5364]/60 hover:shadow-xs dark:border-slate-800 dark:bg-[#151C2C] cursor-pointer"
+                          className="group flex flex-col justify-between rounded-xl border border-slate-200/90 bg-white p-4 text-left transition-all hover:border-[#FF5364]/60 hover:shadow-xs dark:border-slate-800 dark:bg-[#151C2C] cursor-pointer"
                         >
                           <span
-                            className="flex h-8 w-8 items-center justify-center rounded-lg"
+                            className="flex h-9 w-9 items-center justify-center rounded-lg"
                             style={{ backgroundColor: card.iconBg, color: card.iconColor }}
                           >
-                            <Icon size={16} />
+                            <Icon size={17} />
                           </span>
                           <div className="mt-3">
-                            <div className="text-xs font-bold text-slate-900 group-hover:text-[#FF5364] dark:text-white">
+                            <div className="text-[13px] font-bold text-slate-900 group-hover:text-[#FF5364] dark:text-white">
                               {card.title}
                             </div>
-                            <p className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-400">
+                            <p className="mt-0.5 truncate text-xs text-slate-400">
                               {card.desc}
                             </p>
                           </div>
                         </button>
                       );
                     })}
+                  </section>
+
+                  {/* QUICK IMAGE METADATA STRIPPER CARD (Drop/Pick -> Auto Clean Download) */}
+                  <section
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={async (e) => {
+                      e.preventDefault();
+                      const f = e.dataTransfer.files?.[0];
+                      if (f) await handleStripImageMetadataFile(f);
+                    }}
+                    className="rounded-2xl border border-dashed border-slate-300 bg-white p-4.5 transition-colors hover:border-[#FF5364] dark:border-slate-700 dark:bg-[#151C2C]"
+                  >
+                    <input
+                      ref={metaStripInputRef}
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) await handleStripImageMetadataFile(f);
+                      }}
+                    />
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="flex items-start gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
+                          <ShieldCheck size={20} />
+                        </span>
+                        <div>
+                          <div className="text-sm font-bold text-slate-900 dark:text-white">
+                            Hapus Metadata Foto (EXIF, Lokasi GPS, Info Kamera)
+                          </div>
+                          <p className="mt-0.5 text-[13px] text-slate-500 dark:text-slate-400">
+                            Seret foto JPG / PNG / WebP ke sini atau pilih file untuk langsung unduh versi bersih tanpa metadata (resolusi tetap 100%).
+                          </p>
+                          {strippedMetaResult && (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+                              <FileCheck2 size={14} />
+                              <span className="font-semibold">
+                                {strippedMetaResult.cleanFilename} ({strippedMetaResult.width}×{strippedMetaResult.height} ·{" "}
+                                {formatBytesShort(strippedMetaResult.cleanSize)})
+                              </span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {strippedMetaResult.removedTags.length > 0
+                                  ? `· Dihapus: ${strippedMetaResult.removedTags.join(", ")}`
+                                  : "· Terverifikasi bersih tanpa tag EXIF/XMP/GPS"}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => triggerDownload(strippedMetaResult.cleanBlob, strippedMetaResult.cleanFilename)}
+                                className="font-bold text-[#FF5364] hover:underline cursor-pointer"
+                              >
+                                Unduh Ulang
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={strippingMeta}
+                        onClick={() => metaStripInputRef.current?.click()}
+                        className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0F172A] px-4 text-[13px] font-bold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-[#FF5364] cursor-pointer"
+                      >
+                        <Upload size={15} />
+                        <span>{strippingMeta ? "Membersihkan..." : "Pilih Foto & Auto Unduh"}</span>
+                      </button>
+                    </div>
                   </section>
 
                   {/* PILIH TEMPLATE SECTION (Category Pills + Horizontal Preset Cards) */}
@@ -2560,6 +2932,145 @@ export default function AsliStudioConsole() {
               )}
             </div>
           </main>
+
+          {/* CONSOLE BANNER & LOGO CUSTOMIZATION MODAL */}
+          {customizeModalOpen && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs">
+              <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-[#151C2C]">
+                <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+                  <h3 className="text-sm font-bold text-slate-900 dark:text-white">Kustomisasi Banner &amp; Logo aslistudio</h3>
+                  <button type="button" onClick={() => setCustomizeModalOpen(false)} className="text-slate-400 hover:text-slate-700 cursor-pointer">
+                    <X size={16} />
+                  </button>
+                </div>
+
+                <div className="mt-4 space-y-4 text-[13px]">
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Logo Profil Studio</label>
+                      <div className="flex items-center gap-2.5">
+                        {configDraft.studio_logo_url ? (
+                          <img src={configDraft.studio_logo_url} alt="Logo Studio" className="h-10 w-10 rounded-full object-cover border border-slate-200" />
+                        ) : (
+                          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand text-xs font-extrabold text-white">AS</span>
+                        )}
+                        <input
+                          ref={studioLogoUploadRef}
+                          type="file"
+                          accept="image/*,.svg"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            const saved = await handleUploadAsset(f);
+                            if (saved?.url) setConfigDraft((d) => ({ ...d, studio_logo_url: saved.url }));
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => studioLogoUploadRef.current?.click()}
+                          className="h-9 rounded-xl border border-slate-200 px-3 text-xs font-semibold hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
+                        >
+                          Unggah Logo
+                        </button>
+                        {configDraft.studio_logo_url && (
+                          <button
+                            type="button"
+                            onClick={() => setConfigDraft((d) => ({ ...d, studio_logo_url: "" }))}
+                            className="text-xs text-rose-500 hover:underline cursor-pointer"
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Gambar Banner Beranda</label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          ref={heroBannerUploadRef}
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            const saved = await handleUploadAsset(f);
+                            if (saved?.url) setConfigDraft((d) => ({ ...d, hero_banner_url: saved.url }));
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => heroBannerUploadRef.current?.click()}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-slate-200 px-3 text-xs font-semibold hover:border-[#FF5364] dark:border-slate-700 cursor-pointer"
+                        >
+                          <Upload size={13} />
+                          <span>Unggah Banner</span>
+                        </button>
+                        {configDraft.hero_banner_url && (
+                          <button
+                            type="button"
+                            onClick={() => setConfigDraft((d) => ({ ...d, hero_banner_url: "" }))}
+                            className="text-xs text-rose-500 hover:underline cursor-pointer"
+                          >
+                            Hapus Banner
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Label Kecil (Eyebrow)</label>
+                    <input
+                      value={configDraft.hero_eyebrow}
+                      onChange={(e) => setConfigDraft((d) => ({ ...d, hero_eyebrow: e.target.value }))}
+                      className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Judul Utama Banner</label>
+                    <input
+                      value={configDraft.hero_title}
+                      onChange={(e) => setConfigDraft((d) => ({ ...d, hero_title: e.target.value }))}
+                      className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 text-[13px] font-semibold outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">Deskripsi Subjudul</label>
+                    <textarea
+                      rows={2}
+                      value={configDraft.hero_subtitle}
+                      onChange={(e) => setConfigDraft((d) => ({ ...d, hero_subtitle: e.target.value }))}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-[13px] outline-none focus:border-[#FF5364] dark:border-slate-700 dark:bg-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="mt-5 flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCustomizeModalOpen(false)}
+                    className="h-9 rounded-xl border border-slate-200 px-4 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingConfig}
+                    onClick={handleSaveStudioConfig}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#FF5364] px-4 text-xs font-bold text-white hover:bg-[#F04456] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Save size={14} />
+                    <span>{savingConfig ? "Menyimpan..." : "Simpan Tampilan"}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
