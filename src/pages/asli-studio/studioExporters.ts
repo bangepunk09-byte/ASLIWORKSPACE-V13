@@ -8,6 +8,7 @@ import type {
   GraphicNode,
   PresentationSlide,
 } from "./studioTypes";
+import { hasPhotoAdjustments, renderAdjustedPhotoCanvas } from "./modules/photoPixelEngine";
 
 export function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
@@ -230,15 +231,32 @@ export async function renderArtboardToCanvas(
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.stroke();
-    } else if (node.type === "image" && node.src) {
-      const img = await loadImageSafe(node.src);
+    } else if (node.type === "image" && (node.retouchedSrc || node.src)) {
+      const img = await loadImageSafe(node.retouchedSrc || node.src || "");
       if (img) {
+        ctx.globalCompositeOperation = node.blendMode || "source-over";
         const r = node.cornerRadius ?? 0;
         ctx.beginPath();
         ctx.roundRect(0, 0, node.width, node.height, r);
         ctx.clip();
+        let drawSource: CanvasImageSource = img;
+        let srcW = img.naturalWidth || 1;
+        let srcH = img.naturalHeight || 1;
+        if (hasPhotoAdjustments(node)) {
+          const processed = renderAdjustedPhotoCanvas(img, {
+            basicEnabled: node.basicEnabled,
+            basic: node.basic,
+            color: node.color,
+            filters: node.filters,
+            straighten: node.straighten,
+            maxDim: Math.max(node.width, node.height, 1400),
+          });
+          drawSource = processed.canvas;
+          srcW = processed.canvas.width;
+          srcH = processed.canvas.height;
+        }
         const zoom = node.cropZoom ?? 1;
-        const imgAspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        const imgAspect = srcW / Math.max(1, srcH);
         const boxAspect = node.width / Math.max(1, node.height);
         let dw = node.width * zoom;
         let dh = node.height * zoom;
@@ -251,7 +269,7 @@ export async function renderArtboardToCanvas(
         }
         const ox = (node.width - dw) / 2 + (node.cropX ?? 0);
         const oy = (node.height - dh) / 2 + (node.cropY ?? 0);
-        ctx.drawImage(img, ox, oy, dw, dh);
+        ctx.drawImage(drawSource, ox, oy, dw, dh);
       }
     } else if (node.type === "text") {
       if (node.textBgColor && node.textBgColor !== "transparent") {
@@ -304,9 +322,22 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
       : escapeXml(artboard.background.color || "#FFFFFF");
 
   const body = artNodes
-    .map((n) => {
+    .map((n, idx) => {
       const transform = `translate(${n.x + n.width / 2}, ${n.y + n.height / 2}) rotate(${n.rotation || 0}) scale(${n.flipX ? -1 : 1}, ${n.flipY ? -1 : 1}) translate(${-n.width / 2}, ${-n.height / 2})`;
-      const fillVal = escapeXml(n.fill?.color || "#0F172A");
+      let fillVal = escapeXml(n.fill?.color || "#0F172A");
+      if (n.fill?.type === "linear") {
+        const gid = `ng_${idx}`;
+        defs.push(
+          `<linearGradient id="${gid}" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="${escapeXml(n.fill.gradientFrom || n.fill.color || "#0F172A")}"/><stop offset="100%" stop-color="${escapeXml(n.fill.gradientTo || "#FF5364")}"/></linearGradient>`
+        );
+        fillVal = `url(#${gid})`;
+      } else if (n.fill?.type === "radial") {
+        const gid = `ng_${idx}`;
+        defs.push(
+          `<radialGradient id="${gid}" cx="50%" cy="50%" r="65%"><stop offset="0%" stop-color="${escapeXml(n.fill.gradientFrom || n.fill.color || "#FF5364")}"/><stop offset="100%" stop-color="${escapeXml(n.fill.gradientTo || "#0F172A")}"/></radialGradient>`
+        );
+        fillVal = `url(#${gid})`;
+      }
       const strokeAttr = n.strokeWidth && n.strokeColor ? ` stroke="${escapeXml(n.strokeColor)}" stroke-width="${n.strokeWidth}"` : "";
       const common = `opacity="${n.opacity ?? 1}" transform="${transform}"`;
 
@@ -316,8 +347,47 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
       if (n.type === "circle") {
         return `<ellipse ${common} cx="${n.width / 2}" cy="${n.height / 2}" rx="${n.width / 2}" ry="${n.height / 2}" fill="${fillVal}"${strokeAttr} />`;
       }
+      if (n.type === "polygon") {
+        const sides = n.polygonSides || 6;
+        const pts = Array.from({ length: sides })
+          .map((_, i) => {
+            const a = (i * 2 * Math.PI) / sides - Math.PI / 2;
+            return `${(n.width / 2 + (n.width / 2) * Math.cos(a)).toFixed(1)},${(n.height / 2 + (n.height / 2) * Math.sin(a)).toFixed(1)}`;
+          })
+          .join(" ");
+        return `<polygon ${common} points="${pts}" fill="${fillVal}"${strokeAttr} />`;
+      }
+      if (n.type === "star") {
+        const outerR = Math.min(n.width, n.height) / 2;
+        const innerR = outerR * 0.44;
+        const pts = Array.from({ length: 10 })
+          .map((_, i) => {
+            const r = i % 2 === 0 ? outerR : innerR;
+            const a = (i * Math.PI) / 5 - Math.PI / 2;
+            return `${(n.width / 2 + r * Math.cos(a)).toFixed(1)},${(n.height / 2 + r * Math.sin(a)).toFixed(1)}`;
+          })
+          .join(" ");
+        return `<polygon ${common} points="${pts}" fill="${fillVal}"${strokeAttr} />`;
+      }
       if (n.type === "line" || n.type === "arrow") {
-        return `<line ${common} x1="0" y1="${n.height / 2}" x2="${n.width}" y2="${n.height / 2}" stroke="${escapeXml(n.strokeColor || fillVal)}" stroke-width="${Math.max(2, n.strokeWidth || 4)}" stroke-linecap="round" />`;
+        const sc = escapeXml(n.strokeColor || n.fill?.color || "#0F172A");
+        const sw = Math.max(2, n.strokeWidth || 4);
+        const head = Math.max(14, sw * 3.2);
+        const lineSvg = `<line x1="0" y1="${n.height / 2}" x2="${n.width}" y2="${n.height / 2}" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" />`;
+        const arrowHead =
+          n.type === "arrow"
+            ? `<polyline points="${n.width - head},${n.height / 2 - head * 0.55} ${n.width},${n.height / 2} ${n.width - head},${n.height / 2 + head * 0.55}" fill="none" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`
+            : "";
+        return `<g ${common}>${lineSvg}${arrowHead}</g>`;
+      }
+      if (n.type === "path" && n.points && n.points.length >= 2) {
+        const d =
+          n.points
+            .map((pt, i) => `${i === 0 ? "M" : "L"} ${(pt.x * n.width).toFixed(1)} ${(pt.y * n.height).toFixed(1)}`)
+            .join(" ") + (n.closedPath ? " Z" : "");
+        const sc = escapeXml(n.strokeColor || n.fill?.color || "#0F172A");
+        const sw = Math.max(2, n.strokeWidth || 4);
+        return `<path ${common} d="${d}" fill="${n.closedPath ? fillVal : "none"}" stroke="${sc}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" />`;
       }
       if (n.type === "text") {
         const lines = transformText(n.text || "", n.textTransform).split("\n");
@@ -329,8 +399,8 @@ export function serializeArtboardToSvg(artboard: Artboard, nodes: GraphicNode[])
           .join("");
         return `<text ${common} font-family="${escapeXml(n.fontFamily || "DM Sans")}, sans-serif" font-size="${fSize}" font-weight="${n.fontWeight || 600}" fill="${fillVal}" text-anchor="${anchor}">${tspans}</text>`;
       }
-      if (n.type === "image" && n.src) {
-        return `<image ${common} href="${escapeXml(n.src)}" width="${n.width}" height="${n.height}" preserveAspectRatio="xMidYMid slice" />`;
+      if (n.type === "image" && (n.retouchedSrc || n.src)) {
+        return `<image ${common} href="${escapeXml(n.retouchedSrc || n.src || "")}" width="${n.width}" height="${n.height}" preserveAspectRatio="xMidYMid slice" />`;
       }
       return `<rect ${common} width="${n.width}" height="${n.height}" fill="${fillVal}"${strokeAttr} />`;
     })

@@ -3,6 +3,7 @@ import {
   DEFAULT_PHOTO_COLOR,
   DEFAULT_PHOTO_FILTERS,
   type DocumentProjectData,
+  type GraphicNode,
   type GraphicProjectData,
   type PhotoProjectData,
   type PresentationProjectData,
@@ -176,6 +177,69 @@ export function createBlankPhotoData(variant: "editorial" | "product" | "archite
   };
 }
 
+export function photoProjectToGraphicProject(
+  photo: PhotoProjectData,
+  artboardName = "Photo Studio"
+): GraphicProjectData {
+  const w = Math.max(400, photo.imageWidth || 1200);
+  const h = Math.max(300, photo.imageHeight || 800);
+  const imgNode: GraphicNode = {
+    id: "nd_photo_main",
+    artboardId: "ab_1",
+    type: "image",
+    name: "Foto Utama",
+    x: 0,
+    y: 0,
+    width: w,
+    height: h,
+    rotation: photo.rotation || 0,
+    opacity: 1,
+    flipX: Boolean(photo.flipH),
+    flipY: Boolean(photo.flipV),
+    fill: { type: "solid", color: "#0F172A" },
+    src: photo.imageSrc,
+    originalSrc: photo.imageSrc,
+    imageFit: "cover",
+    straighten: photo.straighten || 0,
+    basicEnabled: photo.basicEnabled ?? true,
+    basic: photo.basic ? { ...photo.basic } : { ...DEFAULT_PHOTO_BASIC },
+    color: photo.color ? JSON.parse(JSON.stringify(photo.color)) : JSON.parse(JSON.stringify(DEFAULT_PHOTO_COLOR)),
+    filters: photo.filters ? { ...photo.filters } : { ...DEFAULT_PHOTO_FILTERS },
+    blendMode: "source-over",
+  };
+  return {
+    artboards: [
+      {
+        id: "ab_1",
+        name: artboardName,
+        x: 100,
+        y: 80,
+        width: w,
+        height: h,
+        background: { type: "solid", color: "#FFFFFF" },
+      },
+    ],
+    nodes: [imgNode],
+    guides: [],
+    recentColors: ["#0F172A", "#FF5364", "#334155", "#FFFFFF", "#2563EB"],
+  };
+}
+
+export function createPhotoGraphicData(
+  imageUrl?: string,
+  width = 1200,
+  height = 800,
+  variant: "editorial" | "product" | "architecture" = "editorial"
+): GraphicProjectData {
+  const base = createBlankPhotoData(variant);
+  if (imageUrl) {
+    base.imageSrc = imageUrl;
+    base.imageWidth = width;
+    base.imageHeight = height;
+  }
+  return photoProjectToGraphicProject(base, "Edit Foto");
+}
+
 export function createBlankVideoData(width = 1920, height = 1080): VideoProjectData {
   return {
     width,
@@ -248,7 +312,7 @@ export function createBlankVideoData(width = 1920, height = 1080): VideoProjectD
         start: 0.4,
         duration: 4.8,
         trimStart: 0,
-        text: "ASLISPACE CREATIVE SUITE",
+        text: "ASLISPACE CREATIVE STUDIO",
         fontFamily: "DM Sans",
         fontSize: 72,
         textColor: "#FFFFFF",
@@ -546,12 +610,12 @@ export const BUILTIN_STUDIO_TEMPLATES: StudioTemplate[] = [
         { id: "n4", artboardId: "ab_ig", type: "text", name: "Body Copy", x: 96, y: 540, width: 780, height: 120, rotation: 0, opacity: 0.8, fill: { type: "solid", color: "#CBD5E1" }, text: "Workflow kreatif terpadu untuk seluruh tim desain, pemasaran, dan korporat.", fontFamily: "DM Sans", fontSize: 32, fontWeight: 400, lineHeight: 1.4, textAlign: "left" },
         { id: "n5", artboardId: "ab_ig", type: "rect", name: "CTA Pill", x: 96, y: 860, width: 320, height: 84, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, cornerRadius: 16 },
         { id: "n6", artboardId: "ab_ig", type: "text", name: "CTA Text", x: 96, y: 882, width: 320, height: 44, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "COBA SEKARANG", fontFamily: "DM Sans", fontSize: 26, fontWeight: 700, textAlign: "center", letterSpacing: 1.5 },
-        { id: "n7", artboardId: "ab_story", type: "text", name: "Story Eyebrow", x: 96, y: 240, width: 888, height: 48, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, text: "ASLISPACE CREATIVE SUITE", fontFamily: "DM Sans", fontSize: 28, fontWeight: 700, letterSpacing: 4, textAlign: "center" },
+        { id: "n7", artboardId: "ab_story", type: "text", name: "Story Eyebrow", x: 96, y: 240, width: 888, height: 48, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" }, text: "ASLISPACE CREATIVE STUDIO", fontFamily: "DM Sans", fontSize: 28, fontWeight: 700, letterSpacing: 4, textAlign: "center" },
         { id: "n8", artboardId: "ab_story", type: "text", name: "Story Headline", x: 96, y: 340, width: 888, height: 360, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FFFFFF" }, text: "Desain Tanpa Batas dalam Satu Ekosistem", fontFamily: "DM Sans", fontSize: 82, fontWeight: 700, lineHeight: 1.08, textAlign: "center" },
         { id: "n9", artboardId: "ab_story", type: "circle", name: "Visual Frame", x: 240, y: 820, width: 600, height: 600, rotation: 0, opacity: 0.14, fill: { type: "solid", color: "#FF5364" } },
         { id: "n10", artboardId: "ab_li", type: "rect", name: "Side Stripe", x: 0, y: 0, width: 22, height: 630, rotation: 0, opacity: 1, fill: { type: "solid", color: "#FF5364" } },
         { id: "n11", artboardId: "ab_li", type: "text", name: "LI Headline", x: 90, y: 140, width: 960, height: 180, rotation: 0, opacity: 1, fill: { type: "solid", color: "#0F172A" }, text: "Transformasi Alur Kerja Kreatif Tim Modern", fontFamily: "DM Sans", fontSize: 58, fontWeight: 700, lineHeight: 1.12, textAlign: "left" },
-        { id: "n12", artboardId: "ab_li", type: "text", name: "LI Footer", x: 90, y: 490, width: 600, height: 44, rotation: 0, opacity: 0.7, fill: { type: "solid", color: "#475569" }, text: "aslispace.id  ·  Creative Suite", fontFamily: "DM Sans", fontSize: 24, fontWeight: 600, textAlign: "left" },
+        { id: "n12", artboardId: "ab_li", type: "text", name: "LI Footer", x: 90, y: 490, width: 600, height: 44, rotation: 0, opacity: 0.7, fill: { type: "solid", color: "#475569" }, text: "aslispace.id  ·  Creative Studio", fontFamily: "DM Sans", fontSize: 24, fontWeight: 600, textAlign: "left" },
       ],
       guides: [],
       recentColors: ["#0F172A", "#FF5364", "#FFFFFF", "#1E293B", "#CBD5E1"],

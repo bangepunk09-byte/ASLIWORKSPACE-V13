@@ -200,12 +200,20 @@ export interface GraphicNode {
   // Path specific
   points?: PathPoint[];
   closedPath?: boolean;
-  // Image specific
+  // Image & Unified Photo Studio specific
   src?: string;
+  originalSrc?: string;
+  retouchedSrc?: string;
   imageFit?: "cover" | "contain";
   cropX?: number;
   cropY?: number;
   cropZoom?: number;
+  blendMode?: BlendModeId;
+  straighten?: number;
+  basicEnabled?: boolean;
+  basic?: PhotoBasicAdjustments;
+  color?: PhotoColorCorrection;
+  filters?: PhotoFilterSettings;
 }
 
 export interface Artboard {

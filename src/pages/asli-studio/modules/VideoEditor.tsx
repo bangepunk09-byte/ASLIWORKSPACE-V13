@@ -69,6 +69,7 @@ export default function VideoEditor({
   const mediaUploadRef = useRef<HTMLInputElement>(null);
   const imageCacheRef = useRef<Map<string, HTMLImageElement>>(new Map());
   const videoCacheRef = useRef<Map<string, HTMLVideoElement>>(new Map());
+  const audioCacheRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const dragRef = useRef<any>(null);
 
   const selectedClip = useMemo(
@@ -94,8 +95,52 @@ export default function VideoEditor({
         vid.src = clip.src;
         videoCacheRef.current.set(clip.src, vid);
       }
+      if (clip.type === "audio" && !audioCacheRef.current.has(clip.src)) {
+        const aud = document.createElement("audio");
+        aud.crossOrigin = "anonymous";
+        aud.src = clip.src;
+        audioCacheRef.current.set(clip.src, aud);
+      }
     });
   }, [data.clips]);
+
+  // Synchronize audio playback with playhead, mute state, and clip volume
+  useEffect(() => {
+    const activeAudioSrcs = new Set<string>();
+    data.clips.forEach((clip) => {
+      if (clip.type !== "audio" || !clip.src) return;
+      const aud = audioCacheRef.current.get(clip.src);
+      if (!aud) return;
+      const track = data.tracks.find((t) => t.id === clip.trackId);
+      const isActive = isPlaying && !track?.muted && currentTime >= clip.start && currentTime <= clip.start + clip.duration;
+      if (isActive) {
+        activeAudioSrcs.add(clip.src);
+        aud.volume = Math.max(0, Math.min(1, clip.volume ?? 1));
+        aud.playbackRate = Math.max(0.25, Math.min(4, clip.speed || 1));
+        const targetT = Math.max(0, clip.trimStart + (currentTime - clip.start) * (clip.speed || 1));
+        if (Math.abs(aud.currentTime - targetT) > 0.35) {
+          try {
+            aud.currentTime = targetT;
+          } catch {}
+        }
+        if (aud.paused) {
+          aud.play().catch(() => {});
+        }
+      }
+    });
+    audioCacheRef.current.forEach((aud, src) => {
+      if (!activeAudioSrcs.has(src) && !aud.paused) {
+        aud.pause();
+      }
+    });
+  }, [isPlaying, currentTime, data.clips, data.tracks]);
+
+  useEffect(() => {
+    const map = audioCacheRef.current;
+    return () => {
+      map.forEach((aud) => aud.pause());
+    };
+  }, []);
 
   // Render composite frame at any given time `t`
   const renderFrameAt = useCallback(
