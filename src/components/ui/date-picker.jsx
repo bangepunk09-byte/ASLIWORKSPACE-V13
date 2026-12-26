@@ -168,7 +168,7 @@ export function KVCalendarGrid({
             })}
           </div>
           <div className="flex items-center justify-between gap-1 pt-1">
-            {[-5, -1, 0, 1].map((offset) => {
+            {[-10, -5, -1, 0, 1].map((offset) => {
               const yr = offset === 0 ? today.getFullYear() : yearCursor + offset;
               return (
                 <button
@@ -176,13 +176,13 @@ export function KVCalendarGrid({
                   type="button"
                   onClick={() => setYearCursor(yr)}
                   className={cn(
-                    "flex-1 rounded-full border px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
+                    "flex-1 rounded-full border px-1.5 py-1 text-[11px] font-semibold transition-colors cursor-pointer",
                     yearCursor === yr
                       ? "border-[var(--c-accent)] bg-[var(--s-red)] text-[var(--c-accent)]"
                       : "border-[var(--c-border)] bg-[var(--c-surface2)] text-[var(--c-muted)] hover:text-[var(--c-text)]"
                   )}
                 >
-                  {offset === 0 ? `Skrg (${yr})` : yr}
+                  {offset === 0 ? "Skrg" : offset < 0 ? `${offset}th` : "+1th"}
                 </button>
               );
             })}

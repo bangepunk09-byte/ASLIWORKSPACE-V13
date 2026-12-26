@@ -50,7 +50,6 @@ import {
   formatShortDateId,
   computeContractDaysRemaining,
   formatContractCountdown,
-  exportEmployeesToCsv,
   exportEmployeesToExcel,
 } from "../../lib/hrUtils";
 import { ROLE_OPTIONS } from "../../components/common";
@@ -1185,19 +1184,7 @@ export default function HRHub() {
         </div>
 
         {activeTab === "employees" && (
-          <div className="grid grid-cols-2 lg:flex w-full lg:w-auto items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                exportEmployeesToCsv(filteredEmployees, activeYear);
-                toast.success(t("hr_toast_export_csv", "Data karyawan diekspor ke CSV."));
-              }}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 cursor-pointer whitespace-nowrap"
-              data-testid="hr-export-csv-btn"
-            >
-              <Download size={13} className="text-sub" />
-              <span>{t("hr_btn_export_csv", "Export CSV")}</span>
-            </button>
+          <div className="flex w-full lg:w-auto items-center gap-2">
             <button
               type="button"
               onClick={async () => {
@@ -1208,7 +1195,7 @@ export default function HRHub() {
                   toast.error(t("hr_err_export_xlsx", "Gagal mengekspor data ke Excel."));
                 }
               }}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 cursor-pointer whitespace-nowrap"
+              className="inline-flex h-9 w-full lg:w-auto items-center justify-center gap-1.5 rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs hover:bg-surface2 cursor-pointer whitespace-nowrap"
               data-testid="hr-export-xlsx-btn"
             >
               <FileSpreadsheet size={13} className="text-emerald-600" />

@@ -35,6 +35,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet";
 import { isSoundEnabled, setSoundEnabled, playSound } from "../lib/sound";
 import TopNotificationPopup from "./TopNotificationPopup";
 import GpsAutoActivatePrompt from "./GpsAutoActivatePrompt";
+import ProfileCompletionReminderModal from "./ProfileCompletionReminderModal";
 import { PWAInstallButton, OfflineIndicator } from "./PWAInstallButton";
 import { usePWAInstall } from "../hooks/usePWAInstall";
 import { preloadRoute, prefetchRouteData } from "../lib/routePreload";
@@ -158,7 +159,7 @@ const NavItem = memo(function NavItem({ item, toPath, labelOverride, compact, un
 
 
 const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
-  const { me, ws, savePrefs, logout, unread, unreadMessages, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
+  const { me, ws, savePrefs, logout, unread, unreadMessages, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [statusMenuOpen, setStatusMenuOpen] = useState(false);
   const [orderDialogOpen, setOrderDialogOpen] = useState(false);
@@ -177,9 +178,10 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
           (!n.requiresHrAccess || canAccessHr) &&
           (!n.requiresSalesAccess || canAccessSales) &&
           (!n.requiresMarketingAccess || canAccessMarketing) &&
+          (!n.requiresMiniStudioAccess || canAccessMiniStudio) &&
           (!n.requiresSuperAdmin || isSuperAdmin)
       ),
-    [orderedNav, ws?.marketplace_enabled, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, isSuperAdmin]
+    [orderedNav, ws?.marketplace_enabled, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, isSuperAdmin]
   );
   const currentStatusMeta = getAvailabilityStatusMeta(me?.availability_status);
   const roomPrefix = `/w/${currentRoomSlug || "asli-workspace"}`;
@@ -515,7 +517,7 @@ const Sidebar = memo(function Sidebar({ compact, setCompact, openSearch }) {
               navigate(withRoom(`/people/${me.user_id}`));
             }
           }}
-          className={`flex w-full items-center rounded-xl bg-surface2/60 transition-colors hover:bg-surface2 ${
+          className={`flex w-full items-center rounded-xl transition-colors ${
             compact ? "flex-col justify-center p-1.5 gap-1.5" : "cursor-pointer gap-2.5 px-2.5 py-2"
           }`}
         >
@@ -657,7 +659,7 @@ function MobileNav({ openSearch, scrolled = false }) {
   const [more, setMore] = useState(false);
   const [mobileSalesOpen, setMobileSalesOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
-  const { unread, unreadMessages, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
+  const { unread, unreadMessages, me, logout, ws, savePrefs, isDemo, t, updateAvailabilityStatus, canAccessArchives, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, accessibleSalesPipelines = [], currentRoomSlug } = useApp();
   const loc = useLocation();
   const navigate = useNavigate();
   const dark = document.documentElement.classList.contains("dark");
@@ -705,11 +707,12 @@ function MobileNav({ openSearch, scrolled = false }) {
   const hasMultiSalesDropdown = canAccessSales && accessibleSalesPipelines.length >= 2;
   const orgItems = orderedNav.filter(
     (n) =>
-      ["hr", "sales", "marketing", "org", "projects"].includes(n.id) &&
+      ["hr", "sales", "marketing", "mini_studio", "org", "projects"].includes(n.id) &&
       (!hasMultiSalesDropdown || n.id !== "sales") &&
       (!n.requiresHrAccess || canAccessHr) &&
       (!n.requiresSalesAccess || canAccessSales) &&
       (!n.requiresMarketingAccess || canAccessMarketing) &&
+      (!n.requiresMiniStudioAccess || canAccessMiniStudio) &&
       (!n.requiresSuperAdmin || isSuperAdmin)
   );
   const salesNavMeta = orderedNav.find((n) => n.id === "sales");
@@ -1480,6 +1483,7 @@ export default function Shell() {
     <>
       <TopNotificationPopup notif={topNotif} onClose={closeTopNotif} />
       <GpsAutoActivatePrompt />
+      <ProfileCompletionReminderModal />
       <OfflineIndicator />
       <div aria-hidden="true" className="md:hidden fixed inset-x-0 top-0 z-50 h-[env(safe-area-inset-top,0px)] bg-surface pointer-events-none" />
       <div

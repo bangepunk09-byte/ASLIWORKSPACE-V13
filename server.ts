@@ -57,6 +57,11 @@ import {
   registerMarketingHubRoutes,
   evaluateDailySocialAccountSync,
 } from './src/server/marketingHub.js';
+import {
+  registerMiniStudioRoutes,
+  evaluateBirthdayReminders,
+} from './src/server/miniStudio.js';
+import { registerAsliStudioRoutes } from './src/server/asliStudio.js';
 import { registerQuarterlyWrappedRoutes } from './src/server/quarterlyWrapped.js';
 import { registerLiveQuizRoutes } from './src/server/liveQuiz.js';
 import {
@@ -2078,19 +2083,24 @@ async function startServer() {
     const isAdminRole = ["super_admin", "workspace_admin"].includes(u.role);
     const isCustomMode = u.work_mode === "Custom" || u.work_mode === "Kustom";
     const hasSkills = Array.isArray(u.skills) && u.skills.filter((s: any) => String(s || "").trim()).length > 0;
+    const isIsoDate = (raw: any) => {
+      const s = String(raw || "").trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+      const [y, m, d] = s.split("-").map(Number);
+      if (y < 1920 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+    };
     const checks = [
       Boolean(String(u.name || "").trim()),
       Boolean(String(u.phone || "").trim()),
       Boolean(String(u.employee_id || "").trim()),
       Boolean(String(u.employment_status || "").trim()),
-      Boolean(String(u.join_date || "").trim()),
-      ...(isAdminRole
-        ? [
-            Boolean(String(u.job_title || "").trim()),
-            Boolean(String(u.department || "").trim()),
-            Boolean(String(u.team || "").trim()),
-          ]
-        : []),
+      isIsoDate(u.birth_date),
+      isIsoDate(u.join_date),
+      Boolean(String(u.job_title || "").trim()),
+      Boolean(String(u.department || u.division || "").trim()),
+      ...(isAdminRole ? [Boolean(String(u.team || "").trim())] : []),
       Boolean(String(u.work_mode || "").trim()),
       ...(isCustomMode ? [Boolean(String(u.custom_location || "").trim())] : []),
       Boolean(String(u.city || "").trim()),
@@ -4594,8 +4604,12 @@ async function startServer() {
     "can_access_hr",
     "can_access_sales",
     "can_access_marketing",
+    "can_access_mini_studio",
     "sales_team_role",
     "can_access_archives",
+    "birth_date",
+    "portrait_photo_url",
+    "portrait_photo_id",
     "personal_setup_pending",
   ];
 
@@ -9377,8 +9391,57 @@ async function startServer() {
       status: _ignoreStatus,
       is_verified: _ignoreVerified,
       verified_at: _ignoreVerifiedAt,
+      is_admin: _ignoreIsAdmin,
+      is_demo: _ignoreIsDemo,
+      is_bot: _ignoreIsBot,
+      can_access_hr: _ignoreHr,
+      can_access_sales: _ignoreSales,
+      can_access_marketing: _ignoreMarketing,
+      can_access_mini_studio: _ignoreStudio,
+      can_access_archives: _ignoreArchives,
+      sales_team_role: _ignoreSalesRole,
+      manager_id: _ignoreMgr,
+      org_unit_id: _ignoreOrgUnit,
       ...safeBody
     } = req.body || {};
+    const validateIsoDateStr = (raw: any, { allowFuture = false } = {}) => {
+      const clean = String(raw || "").trim().slice(0, 10);
+      if (!clean) return { ok: true, value: "" };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return { ok: false, value: "" };
+      const [y, m, d] = clean.split("-").map(Number);
+      if (y < 1920 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return { ok: false, value: "" };
+      const dt = new Date(Date.UTC(y, m - 1, d));
+      if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+        return { ok: false, value: "" };
+      }
+      if (!allowFuture && dt.getTime() > Date.now() + 24 * 60 * 60 * 1000) {
+        return { ok: false, value: "" };
+      }
+      return { ok: true, value: clean };
+    };
+    if (safeBody.birth_date !== undefined) {
+      const chk = validateIsoDateStr(safeBody.birth_date, { allowFuture: false });
+      if (!chk.ok) {
+        return res.status(400).json({ detail: "Format Tanggal Lahir tidak valid (gunakan YYYY-MM-DD dan tidak di masa depan)." });
+      }
+      safeBody.birth_date = chk.value;
+    }
+    if (safeBody.join_date !== undefined) {
+      const chk = validateIsoDateStr(safeBody.join_date, { allowFuture: true });
+      if (!chk.ok) {
+        return res.status(400).json({ detail: "Format Tanggal Masuk tidak valid (gunakan YYYY-MM-DD)." });
+      }
+      safeBody.join_date = chk.value;
+    }
+    if (safeBody.job_title !== undefined) {
+      safeBody.job_title = String(safeBody.job_title || "").trim().slice(0, 120);
+    }
+    if (safeBody.department !== undefined) {
+      safeBody.department = String(safeBody.department || "").trim().slice(0, 120);
+    }
+    if (safeBody.division !== undefined) {
+      safeBody.division = String(safeBody.division || "").trim().slice(0, 120);
+    }
     if (safeBody.org_level !== undefined) {
       const cleanLvl = normalizeEmployeeOrgLevel(safeBody.org_level);
       safeBody.org_level = cleanLvl || null;
@@ -9408,8 +9471,8 @@ async function startServer() {
     if (safeBody.picture && !safeBody.avatar) safeBody.avatar = safeBody.picture;
     if (safeBody.custom && !safeBody.custom_fields) safeBody.custom_fields = safeBody.custom;
     if (safeBody.custom_fields && !safeBody.custom) safeBody.custom = safeBody.custom_fields;
-    if (safeBody.department && !safeBody.division) safeBody.division = safeBody.department;
-    if (safeBody.division && !safeBody.department) safeBody.department = safeBody.division;
+    if (safeBody.department !== undefined && safeBody.division === undefined) safeBody.division = safeBody.department;
+    if (safeBody.division !== undefined && safeBody.department === undefined) safeBody.department = safeBody.division;
     const wasVerifiedBefore = computeProfileCompletion(user).isVerified;
     Object.assign(user, safeBody);
     user.updated_at = new Date().toISOString();
@@ -9472,6 +9535,7 @@ async function startServer() {
       "can_access_hr",
       "can_access_sales",
       "can_access_marketing",
+      "can_access_mini_studio",
       "sales_team_role",
       "can_access_archives",
     ]);
@@ -9518,12 +9582,12 @@ async function startServer() {
     if (
       reqUser.role !== "super_admin" &&
       reqUser.role !== "workspace_admin" &&
-      ["can_access_hr", "can_access_sales", "can_access_marketing", "sales_team_role", "can_access_archives"].some(
+      ["can_access_hr", "can_access_sales", "can_access_marketing", "can_access_mini_studio", "sales_team_role", "can_access_archives"].some(
         (f) => safeBody[f] !== undefined
       )
     ) {
       return res.status(403).json({
-        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengatur akses fitur khusus (HR, Sales Pipeline & Marketing Hub).",
+        detail: "Hanya Super Admin atau Workspace Admin yang dapat mengatur akses fitur khusus (HR, Sales Pipeline, Marketing Hub & Mini Studio).",
       });
     }
     if (safeBody.status !== undefined && user.role === "super_admin" && reqUser.role !== "super_admin") {
@@ -9800,6 +9864,7 @@ async function startServer() {
       can_access_hr: _igHr,
       can_access_sales: _igSales,
       can_access_marketing: _igMarketing,
+      can_access_mini_studio: _igMiniStudio,
       sales_team_role: _igSalesRole,
       can_access_archives: _igArch,
       can_approve: _igAppr,
@@ -23444,6 +23509,7 @@ async function startServer() {
       req.body?.hr_enabled !== undefined ||
       req.body?.sales_enabled !== undefined ||
       req.body?.marketing_enabled !== undefined ||
+      req.body?.studio_enabled !== undefined ||
       req.body?.notification_sound_config !== undefined ||
       req.body?.sidebar_order !== undefined;
     if (touchesSuperAdminOnly && reqUser.role !== "super_admin") {
@@ -23504,6 +23570,7 @@ async function startServer() {
     const oldHrEnabled = db.workspace?.hr_enabled !== false;
     const oldSalesEnabled = db.workspace?.sales_enabled !== false;
     const oldMarketingEnabled = db.workspace?.marketing_enabled !== false;
+    const oldStudioEnabled = db.workspace?.studio_enabled !== false;
     const oldDivisions = Array.isArray(db.workspace.divisions) ? [...db.workspace.divisions] : [];
     const nextPayload = { ...req.body };
     delete nextPayload.platform_handle;
@@ -23546,6 +23613,9 @@ async function startServer() {
     }
     if (nextPayload.marketing_enabled !== undefined) {
       nextPayload.marketing_enabled = Boolean(nextPayload.marketing_enabled);
+    }
+    if (nextPayload.studio_enabled !== undefined) {
+      nextPayload.studio_enabled = Boolean(nextPayload.studio_enabled);
     }
     if (nextPayload.onboarding_setup_completed !== undefined) {
       nextPayload.onboarding_setup_completed = Boolean(nextPayload.onboarding_setup_completed);
@@ -23639,6 +23709,18 @@ async function startServer() {
         action: nextPayload.marketing_enabled
           ? "mengaktifkan modul Marketing Hub"
           : "menonaktifkan modul Marketing Hub",
+        created_at: new Date().toISOString(),
+      });
+    }
+    if (nextPayload.studio_enabled !== undefined && nextPayload.studio_enabled !== oldStudioEnabled && reqUser) {
+      db.audit_logs = db.audit_logs || [];
+      db.audit_logs.unshift({
+        id: `log_studio_mod_${Date.now()}`,
+        actor_id: reqUser.user_id,
+        actor_name: reqUser.name || "Super Admin",
+        action: nextPayload.studio_enabled
+          ? "mengaktifkan modul Mini Studio"
+          : "menonaktifkan modul Mini Studio",
         created_at: new Date().toISOString(),
       });
     }
@@ -24250,6 +24332,8 @@ async function startServer() {
   registerDocumentVaultRoutes(app, salesPipelineDepsRef);
   registerSalesDailyTaskRoutes(app, salesPipelineDepsRef);
   registerMarketingHubRoutes(app, salesPipelineDepsRef);
+  registerMiniStudioRoutes(app, salesPipelineDepsRef);
+  registerAsliStudioRoutes(app, salesPipelineDepsRef);
   registerQuarterlyWrappedRoutes(app, {
     db,
     getReqUser,
@@ -24386,6 +24470,9 @@ async function startServer() {
     try {
       evaluateSalesPipelineReminders({ db, createNotification, saveDbToFile, broadcast } as any);
     } catch {}
+    try {
+      evaluateBirthdayReminders({ db, createNotification, saveDbToFile, isHumanWorkspaceUser } as any);
+    } catch {}
   }, 15000);
   setInterval(() => {
     try {
@@ -24393,6 +24480,9 @@ async function startServer() {
     } catch {}
     try {
       evaluateSalesPipelineReminders({ db, createNotification, saveDbToFile, broadcast } as any);
+    } catch {}
+    try {
+      evaluateBirthdayReminders({ db, createNotification, saveDbToFile, isHumanWorkspaceUser } as any);
     } catch {}
   }, 6 * 60 * 60 * 1000);
 
@@ -27033,6 +27123,7 @@ async function startServer() {
           can_access_hr: isRoomOwner || isDefaultSuperAdmin,
           can_access_sales: isRoomOwner || isDefaultSuperAdmin,
           can_access_marketing: isRoomOwner || isDefaultSuperAdmin,
+          can_access_mini_studio: isRoomOwner || isDefaultSuperAdmin,
           avatar: resolvedPic,
           picture: resolvedPic,
           last_login_at: nowIso,
@@ -27991,6 +28082,10 @@ async function startServer() {
       if (typeof modules.marketing_enabled === "boolean") {
         roomDb.workspace.marketing_enabled = modules.marketing_enabled;
         changes.push(`marketing=${modules.marketing_enabled}`);
+      }
+      if (typeof modules.studio_enabled === "boolean") {
+        roomDb.workspace.studio_enabled = modules.studio_enabled;
+        changes.push(`studio=${modules.studio_enabled}`);
       }
       if (typeof modules.hr_enabled === "boolean") {
         roomDb.workspace.hr_enabled = modules.hr_enabled;

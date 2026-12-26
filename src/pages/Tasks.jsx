@@ -1320,13 +1320,6 @@ export function TaskWorkspace({ projectId, compactHeader, expandContainerRef, ex
                           <FileSpreadsheet size={13} className="mr-2 text-emerald-600 dark:text-emerald-400" /> {t("tasks_export_selected_prefix", "Ekspor")} {selected.length} {t("tasks_selected_suffix", "terpilih (.xlsx)")}
                         </DropdownMenuItem>
                       )}
-                      <div className="my-1 border-t opacity-50" />
-                      <DropdownMenuItem onClick={() => exp("csv")} data-testid="export-csv-btn">
-                        <Download size={13} className="mr-2" /> {t("tasks_export_csv", "Ekspor CSV")}
-                      </DropdownMenuItem>
-                      <DropdownMenuItem onClick={() => exp("json")} data-testid="export-json-btn">
-                        <Download size={13} className="mr-2" /> {t("tasks_export_json", "Ekspor JSON")}
-                      </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
                 )}

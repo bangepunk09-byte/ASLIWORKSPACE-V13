@@ -5,6 +5,7 @@ import {
   writeCachedSalesOverview,
   getInitialSalesOverview,
 } from "./salesCache";
+import { EXCEL_COLORS, exportStyledExcelWorkbook } from "./styledExcelExport";
 export {
   SALES_OVERVIEW_CACHE_KEY,
   clearCachedSalesOverview,
@@ -1068,13 +1069,132 @@ export function exportSalesDealsToCsv(deals = [], filename = "sales-pipeline-dea
 }
 
 export async function exportSalesDealsToExcel(deals = [], filename = "sales-pipeline-deals.xlsx", t = null) {
-  const rows = buildSalesExportRows(deals, t);
-  if (!rows.length) return;
-  const XLSX = await import("xlsx");
-  const ws = XLSX.utils.json_to_sheet(rows);
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Sales Pipeline");
-  XLSX.writeFile(wb, filename);
+  if (!Array.isArray(deals) || !deals.length) return;
+  const tr = typeof t === "function" ? t : (_k, fb) => fb;
+  const legalStatusOpts = getLocalizedLegalStatusOptions(t);
+  const legalPosOpts = getLocalizedLegalPositionOptions(t);
+  const invStatusOpts = getLocalizedInvoiceStatusOptions(t);
+  const findLabel = (arr, key, map) => arr.find((x) => x.key === key)?.label || map[key]?.label || key || "";
+
+  const totalDealValue = deals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+  const wonDeals = deals.filter((d) => ["closed_won", "existing_client", "won"].includes(String(d.stage || "").toLowerCase()));
+  const wonValue = wonDeals.reduce((acc, d) => acc + Number(d.deal_value || 0), 0);
+  const activeCount = deals.filter((d) => !["lost", "closed_lost", "closed_won", "existing_client"].includes(String(d.stage || "").toLowerCase())).length;
+
+  const invPills = {
+    Lunas: { bg: "FFD1FAE5", fg: "FF065F46" },
+    Paid: { bg: "FFD1FAE5", fg: "FF065F46" },
+    "Jatuh Tempo": { bg: "FFFFE4E6", fg: "FF9F1239" },
+    Overdue: { bg: "FFFFE4E6", fg: "FF9F1239" },
+    Terkirim: { bg: "FFFEF3C7", fg: "FF92400E" },
+    Sebagian: { bg: "FFFEF3C7", fg: "FF92400E" },
+    Draft: { bg: "FFF1F5F9", fg: "FF334155" },
+  };
+
+  const rows = deals.map((d) => ({
+    company_name: d.company_name || "",
+    client_pic_name: d.client_pic_name || "",
+    client_pic_phone: d.client_pic_phone || "",
+    client_pic_email: d.client_pic_email || "",
+    sales_owner_name: d.sales_owner_name || "",
+    product_interest: d.product_interest || "",
+    deal_value: Number(d.deal_value || 0),
+    stage_label: getLocalizedStageLabel(d.stage, t, d.stage_label || d.stage || ""),
+    days_in_stage: Number(d.days_in_stage || 0),
+    next_action: d.next_action || "",
+    next_action_date: d.next_action_date || "",
+    bottleneck:
+      d.bottleneck_type && d.bottleneck_type !== "none"
+        ? getLocalizedBottleneckLabel(d.bottleneck_type, [], t)
+        : BOTTLENECK_MAP[d.bottleneck_type]?.label || d.bottleneck_type || "",
+    bottleneck_note: d.bottleneck_note || "",
+    nda_status: findLabel(legalStatusOpts, d.nda_status, LEGAL_STATUS_MAP),
+    nda_ver_pos: `${d.nda_draft_version || "-"} (${findLabel(legalPosOpts, d.nda_position, LEGAL_POSITION_MAP) || "-"})`,
+    pks_status: findLabel(legalStatusOpts, d.pks_status, LEGAL_STATUS_MAP),
+    pks_ver_pos: `${d.pks_draft_version || "-"} (${findLabel(legalPosOpts, d.pks_position, LEGAL_POSITION_MAP) || "-"})`,
+    invoice_number: d.invoice_number || "",
+    invoice_status: findLabel(invStatusOpts, d.invoice_status, INVOICE_STATUS_MAP),
+    invoice_due_date: d.invoice_due_date || "",
+    board_tasks:
+      Array.isArray(d.linked_task_list) && d.linked_task_list.length > 0
+        ? d.linked_task_list
+            .map((lt) => `${lt.board_name || lt.kind || "Board"}: ${lt.key} (${lt.status_label || lt.status || "-"})`)
+            .join(" · ")
+        : d.board_task_statuses_summary || "",
+    last_note: d.last_note || "",
+  }));
+
+  await exportStyledExcelWorkbook({
+    fileName: filename.endsWith(".xlsx") ? filename : filename.replace(/\.csv$/i, "") + ".xlsx",
+    sheets: [
+      {
+        name: "Sales Pipeline",
+        title: "Laporan Deals — Sales Pipeline",
+        metaParts: ["Sumber: Sales Pipeline (ASLISPACE)"],
+        showIndex: true,
+        totalLabel: `Total (${deals.length} deal)`,
+        kpis: [
+          {
+            label: "Total Deal",
+            value: deals.length,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiSlateBg,
+            accent: EXCEL_COLORS.navy,
+            fg: EXCEL_COLORS.navy,
+          },
+          {
+            label: "Deal Aktif",
+            value: activeCount,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiIndigoBg,
+            accent: EXCEL_COLORS.indigo,
+            fg: EXCEL_COLORS.indigo,
+          },
+          {
+            label: "Total Nilai Pipeline",
+            value: totalDealValue,
+            fmt: '"Rp "#,##0',
+            bg: EXCEL_COLORS.kpiRoseBg,
+            accent: EXCEL_COLORS.brandRose,
+            fg: EXCEL_COLORS.brandRose,
+          },
+          {
+            label: "Nilai Closed Won",
+            value: wonValue,
+            fmt: '"Rp "#,##0',
+            bg: EXCEL_COLORS.kpiEmeraldBg,
+            accent: EXCEL_COLORS.emerald,
+            fg: EXCEL_COLORS.emerald,
+          },
+        ],
+        columns: [
+          { header: tr("sales_exp_company", "Perusahaan"), key: "company_name", width: 26, bold: true, wrap: true },
+          { header: tr("sales_exp_client_pic", "PIC Klien"), key: "client_pic_name", width: 18 },
+          { header: tr("sales_exp_client_wa", "WhatsApp PIC"), key: "client_pic_phone", width: 16 },
+          { header: tr("sales_exp_client_email", "Email PIC"), key: "client_pic_email", width: 24 },
+          { header: tr("sales_exp_sales_pic", "PIC Sales"), key: "sales_owner_name", width: 18 },
+          { header: tr("sales_exp_product", "Produk Diminati"), key: "product_interest", width: 20, wrap: true },
+          { header: tr("sales_exp_deal_value", "Nilai Deal"), key: "deal_value", width: 20, type: "currency", sum: true },
+          { header: tr("sales_exp_stage", "Proses Pipeline"), key: "stage_label", width: 18 },
+          { header: tr("sales_exp_days_in_stage", "Hari di Stage"), key: "days_in_stage", width: 12, type: "number", align: "center", avg: true },
+          { header: tr("sales_exp_next_action", "Rencana Follow-Up"), key: "next_action", width: 26, wrap: true },
+          { header: tr("sales_exp_next_action_date", "Tgl Follow-Up"), key: "next_action_date", width: 14, type: "date" },
+          { header: tr("sales_exp_bottleneck", "Hambatan"), key: "bottleneck", width: 18 },
+          { header: tr("sales_exp_bottleneck_note", "Catatan Hambatan"), key: "bottleneck_note", width: 24, wrap: true },
+          { header: tr("sales_exp_nda_status", "Status NDA"), key: "nda_status", width: 16 },
+          { header: tr("sales_exp_nda_ver_pos", "Versi & Posisi NDA"), key: "nda_ver_pos", width: 20 },
+          { header: tr("sales_exp_pks_status", "Status PKS"), key: "pks_status", width: 16 },
+          { header: tr("sales_exp_pks_ver_pos", "Versi & Posisi PKS"), key: "pks_ver_pos", width: 20 },
+          { header: tr("sales_exp_inv_number", "No. Invoice"), key: "invoice_number", width: 16 },
+          { header: tr("sales_exp_inv_status", "Status Invoice"), key: "invoice_status", width: 15, align: "center", pillMap: invPills },
+          { header: tr("sales_exp_inv_due", "Jatuh Tempo"), key: "invoice_due_date", width: 14, type: "date" },
+          { header: tr("sales_exp_board_tasks", "Status Tugas Board"), key: "board_tasks", width: 28, wrap: true },
+          { header: tr("sales_exp_last_note", "Catatan Terakhir"), key: "last_note", width: 30, wrap: true },
+        ],
+        rows,
+      },
+    ],
+  });
 }
 
 function normalizeImportHeaderKey(raw) {

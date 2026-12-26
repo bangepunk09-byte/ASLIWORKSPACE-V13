@@ -1290,7 +1290,7 @@ export const DEFAULT_COPYWRITING = {
   org_subtitle: "Struktur organisasi yang selaras otomatis dengan seluruh divisi aktif di workspace. Tambah, edit, geser urutan, atau atur penempatan anggota.",
   org_add_btn: "Tambah Unit / Divisi",
   org_sync_btn: "Selaraskan Divisi",
-  org_export_btn: "Ekspor CSV",
+  org_export_btn: "Ekspor Excel",
   org_import_btn: "Impor CSV",
   org_stat_units: "Total Unit & Divisi",
   org_stat_divisions: "Divisi Terdaftar",
@@ -1935,7 +1935,7 @@ export const DEFAULT_COPYWRITING = {
   // Arsip Dokumen Karyawan
   doc_archive_page_title: "Arsip Dokumen",
   doc_archive_page_subtitle: "Arsip terpusat surat izin, request barang, reimburse & administrasi karyawan per divisi.",
-  doc_archive_btn_export: "Export CSV",
+  doc_archive_btn_export: "Export Excel",
   doc_archive_btn_create: "Arsipkan Dokumen",
   doc_archive_kpi_total: "Total Terarsip",
   doc_archive_kpi_leave: "Surat Izin & Cuti",

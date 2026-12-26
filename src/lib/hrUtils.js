@@ -1,3 +1,5 @@
+import { EXCEL_COLORS, exportStyledExcelWorkbook } from "./styledExcelExport";
+
 export const EMPLOYMENT_OPTIONS = [
   ["Full-time", "Penuh Waktu"],
   ["Part-time", "Paruh Waktu"],
@@ -265,17 +267,145 @@ export function exportEmployeesToCsv(employees = [], filenamePrefix = "daftar-ka
 }
 
 export async function exportEmployeesToExcel(employees = [], filenamePrefix = "daftar-karyawan") {
-  const rows = buildEmployeeExportRows(employees);
-  if (rows.length === 0) return false;
-  const XLSX = await import("xlsx");
-  const ws = XLSX.utils.json_to_sheet(rows);
-  const headers = Object.keys(rows[0]);
-  ws["!cols"] = headers.map((h) => ({
-    wch: Math.min(36, Math.max(h.length + 2, 14)),
-  }));
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, "Karyawan");
-  XLSX.writeFile(wb, `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  if (!Array.isArray(employees) || employees.length === 0) return false;
+  const fullTimeCount = employees.filter((e) => e.employment_status === "Full-time").length;
+  const contractCount = employees.filter((e) =>
+    ["Contract", "Probation"].includes(e.employment_status)
+  ).length;
+  const totalLeaveUsed = employees.reduce(
+    (acc, e) => acc + Number(e.leave_stats?.annual_leave_used ?? 0),
+    0
+  );
+
+  const empStatusPills = {
+    "Penuh Waktu": { bg: "FFD1FAE5", fg: "FF065F46" },
+    "Kontrak": { bg: "FFFEF3C7", fg: "FF92400E" },
+    "Probation": { bg: "FFEEF2FF", fg: "FF3730A3" },
+    "Paruh Waktu": { bg: "FFE0F2FE", fg: "FF075985" },
+    "Magang": { bg: "FFF3E8FF", fg: "FF6B21A8" },
+  };
+
+  const rows = employees.map((emp) => {
+    const leave = emp.leave_stats || {};
+    const breakdown = leave.breakdown || {};
+    const loc =
+      emp.live_location?.label ||
+      [emp.office, emp.city, emp.work_mode].filter(Boolean).join(" · ") ||
+      "-";
+    return {
+      employee_id: sanitizeSpreadsheetCell(emp.employee_id || "-"),
+      name: sanitizeSpreadsheetCell(emp.name || ""),
+      email: sanitizeSpreadsheetCell(emp.email || ""),
+      phone: sanitizeSpreadsheetCell(emp.phone || "-"),
+      role: sanitizeSpreadsheetCell(getHrRoleLabel(emp.role)),
+      department: sanitizeSpreadsheetCell(emp.department || emp.division || "-"),
+      team: sanitizeSpreadsheetCell(emp.team || "-"),
+      job_title: sanitizeSpreadsheetCell(emp.job_title || "-"),
+      org_level: sanitizeSpreadsheetCell(emp.org_level || "Staff"),
+      employment_status: sanitizeSpreadsheetCell(
+        EMPLOYMENT_LABELS[emp.employment_status] || emp.employment_status || "-"
+      ),
+      contract_start: emp.contract_start || "",
+      contract_end: emp.contract_end || "",
+      contract_days_remaining:
+        emp.contract_days_remaining === null ||
+        emp.contract_days_remaining === undefined ||
+        emp.contract_days_remaining === ""
+          ? ""
+          : Number(emp.contract_days_remaining),
+      join_date: emp.join_date || "",
+      work_mode: sanitizeSpreadsheetCell(emp.work_mode || "-"),
+      office: sanitizeSpreadsheetCell(emp.office || "-"),
+      city: sanitizeSpreadsheetCell(emp.city || "-"),
+      location: sanitizeSpreadsheetCell(loc),
+      annual_leave_quota: Number(leave.annual_leave_quota ?? 12),
+      annual_leave_used: Number(leave.annual_leave_used ?? 0),
+      annual_leave_remaining: Number(leave.annual_leave_remaining ?? 12),
+      yearly_permission_count: Number(leave.yearly_permission_count ?? 0),
+      yearly_permission_days: Number(leave.yearly_permission_days ?? 0),
+      sick_count: Number(breakdown.sick_count ?? 0),
+      urgent_count: Number(breakdown.urgent_count ?? 0),
+      special_leave_count: Number(breakdown.special_leave_count ?? 0),
+      wfh_count: Number(breakdown.wfh_count ?? 0),
+    };
+  });
+
+  await exportStyledExcelWorkbook({
+    fileName: `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.xlsx`,
+    sheets: [
+      {
+        name: "Data Karyawan",
+        title: "Laporan Data Karyawan & Cuti — HR Hub",
+        metaParts: ["Sumber: HR Hub (ASLISPACE)"],
+        showIndex: true,
+        totalLabel: `Total (${employees.length} karyawan)`,
+        kpis: [
+          {
+            label: "Total Karyawan",
+            value: employees.length,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiSlateBg,
+            accent: EXCEL_COLORS.navy,
+            fg: EXCEL_COLORS.navy,
+          },
+          {
+            label: "Penuh Waktu",
+            value: fullTimeCount,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiEmeraldBg,
+            accent: EXCEL_COLORS.emerald,
+            fg: EXCEL_COLORS.emerald,
+          },
+          {
+            label: "Kontrak / Probation",
+            value: contractCount,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiAmberBg,
+            accent: EXCEL_COLORS.amber,
+            fg: EXCEL_COLORS.amber,
+          },
+          {
+            label: "Total Cuti Terpakai",
+            value: totalLeaveUsed,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiIndigoBg,
+            accent: EXCEL_COLORS.indigo,
+            fg: EXCEL_COLORS.indigo,
+          },
+        ],
+        columns: [
+          { header: "ID Karyawan", key: "employee_id", width: 14, align: "center" },
+          { header: "Nama Lengkap", key: "name", width: 24, bold: true },
+          { header: "Email", key: "email", width: 26 },
+          { header: "Telepon", key: "phone", width: 16 },
+          { header: "Role Akun", key: "role", width: 18 },
+          { header: "Divisi", key: "department", width: 18 },
+          { header: "Tim", key: "team", width: 16 },
+          { header: "Jabatan", key: "job_title", width: 20 },
+          { header: "Level", key: "org_level", width: 13, align: "center" },
+          { header: "Status", key: "employment_status", width: 15, align: "center", pillMap: empStatusPills },
+          { header: "Mulai Kontrak", key: "contract_start", width: 14, type: "date" },
+          { header: "Akhir Kontrak", key: "contract_end", width: 14, type: "date" },
+          { header: "Sisa Hari", key: "contract_days_remaining", width: 10, type: "number", align: "center" },
+          { header: "Tgl Bergabung", key: "join_date", width: 14, type: "date" },
+          { header: "Mode Kerja", key: "work_mode", width: 12, align: "center" },
+          { header: "Kantor", key: "office", width: 16 },
+          { header: "Kota", key: "city", width: 15 },
+          { header: "Lokasi Ringkas", key: "location", width: 24, wrap: true },
+          { header: "Jatah Cuti", key: "annual_leave_quota", width: 11, type: "number", align: "center", sum: true },
+          { header: "Cuti Terpakai", key: "annual_leave_used", width: 12, type: "number", align: "center", sum: true },
+          { header: "Sisa Cuti", key: "annual_leave_remaining", width: 11, type: "number", align: "center", sum: true },
+          { header: "Izin (Kali)", key: "yearly_permission_count", width: 11, type: "number", align: "center", sum: true },
+          { header: "Izin (Hari)", key: "yearly_permission_days", width: 11, type: "number", align: "center", sum: true },
+          { header: "Sakit", key: "sick_count", width: 9, type: "number", align: "center", sum: true },
+          { header: "Mendesak", key: "urgent_count", width: 10, type: "number", align: "center", sum: true },
+          { header: "Cuti Khusus", key: "special_leave_count", width: 12, type: "number", align: "center", sum: true },
+          { header: "WFH / Dinas", key: "wfh_count", width: 12, type: "number", align: "center", sum: true },
+        ],
+        rows,
+      },
+    ],
+  });
   return true;
 }
 

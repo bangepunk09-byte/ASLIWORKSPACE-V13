@@ -362,8 +362,10 @@ export function QuizCurvedStageBackdrop({
   );
 }
 
-// Distribute ALL participants inside the concentric radar rings using polar math.
-// Avatar pixel size shrinks automatically as participant count increases so everyone stays inside the radar.
+// Distribute participants inside concentric radar rings using polar math.
+// Caps visible individual dots at 48 (4 well-spaced rings) so 100+ players stay crisp & 60fps smooth.
+const MAX_RADAR_AVATARS = 48;
+
 function computeRadarPositions(count, compact) {
   if (count <= 0) return { positions: [], pixelSize: compact ? 48 : 54, showLabels: true };
 
@@ -373,24 +375,40 @@ function computeRadarPositions(count, compact) {
   else if (count <= 14) pixelSize = compact ? 34 : 40;
   else if (count <= 22) pixelSize = compact ? 28 : 34;
   else if (count <= 32) pixelSize = compact ? 24 : 28;
-  else pixelSize = compact ? 20 : 24;
+  else pixelSize = compact ? 18 : 22;
 
   const showLabels = count <= 12;
 
   // Ring capacities & radii (% from center 50,50 — stays strictly inside 50% outer circle border)
-  const rings =
-    count <= 6
-      ? [{ radius: 33, cap: count, offset: -90 }]
-      : count <= 14
-      ? [
-          { radius: 26, cap: Math.min(5, Math.ceil(count * 0.4)), offset: -90 },
-          { radius: 41, cap: count - Math.min(5, Math.ceil(count * 0.4)), offset: -54 },
-        ]
-      : [
-          { radius: 23, cap: Math.ceil(count * 0.2), offset: -90 },
-          { radius: 34, cap: Math.ceil(count * 0.35), offset: -65 },
-          { radius: 44, cap: count - Math.ceil(count * 0.2) - Math.ceil(count * 0.35), offset: -80 },
-        ];
+  let rings;
+  if (count <= 6) {
+    rings = [{ radius: 33, cap: count, offset: -90 }];
+  } else if (count <= 14) {
+    const inner = Math.min(5, Math.ceil(count * 0.4));
+    rings = [
+      { radius: 26, cap: inner, offset: -90 },
+      { radius: 41, cap: count - inner, offset: -54 },
+    ];
+  } else if (count <= 30) {
+    const r1 = Math.ceil(count * 0.22);
+    const r2 = Math.ceil(count * 0.34);
+    rings = [
+      { radius: 22, cap: r1, offset: -90 },
+      { radius: 33, cap: r2, offset: -65 },
+      { radius: 44, cap: count - r1 - r2, offset: -80 },
+    ];
+  } else {
+    const r1 = Math.round(count * 0.14);
+    const r2 = Math.round(count * 0.22);
+    const r3 = Math.round(count * 0.29);
+    const r4 = count - r1 - r2 - r3;
+    rings = [
+      { radius: 20, cap: r1, offset: -90 },
+      { radius: 28.5, cap: r2, offset: -72 },
+      { radius: 37, cap: r3, offset: -84 },
+      { radius: 45, cap: r4, offset: -68 },
+    ];
+  }
 
   const positions = [];
   for (const ring of rings) {
@@ -435,9 +453,16 @@ export function RadarWaitingStage({
     return list;
   }, [participants, selfId]);
 
+  const visibleOrdered = useMemo(
+    () => ordered.slice(0, MAX_RADAR_AVATARS),
+    [ordered]
+  );
+  const hiddenCount = Math.max(0, Math.max(totalCount || 0, ordered.length) - visibleOrdered.length);
+  const disableFloatAnim = visibleOrdered.length > 30;
+
   const { positions, pixelSize, showLabels } = useMemo(
-    () => computeRadarPositions(ordered.length, compact && !frameless),
-    [ordered.length, compact, frameless]
+    () => computeRadarPositions(visibleOrdered.length, compact && !frameless),
+    [visibleOrdered.length, compact, frameless]
   );
 
   // Generously scale up radar circle when fullscreen so the cosmic stage feels balanced & dramatic
@@ -535,8 +560,8 @@ export function RadarWaitingStage({
           </div>
         </div>
 
-        {/* ALL Joined Participants Auto-Scaled Strictly INSIDE the Radar Circle */}
-        {ordered.map((p, idx) => {
+        {/* Joined Participants Auto-Scaled Strictly INSIDE the Radar Circle (capped cleanly for 100+ players) */}
+        {visibleOrdered.map((p, idx) => {
           const slot = positions[idx];
           if (!slot) return null;
           const isMe = selfId && p.id === selfId;
@@ -550,7 +575,10 @@ export function RadarWaitingStage({
               className="absolute z-30 -translate-x-1/2 -translate-y-1/2 transition-all duration-300"
             >
               <div className={`flex flex-col items-center gap-0.5 ${isNew ? "lq-pop-in" : ""}`}>
-                <div className="lq-avatar-float relative" style={{ animationDelay: slot.delay }}>
+                <div
+                  className={disableFloatAnim ? "relative" : "lq-avatar-float relative"}
+                  style={disableFloatAnim ? undefined : { animationDelay: slot.delay }}
+                >
                   <QuizPlayerAvatar
                     name={p.display_name}
                     avatarId={p.avatar_id}
@@ -583,6 +611,12 @@ export function RadarWaitingStage({
             </div>
           );
         })}
+
+        {hiddenCount > 0 && (
+          <div className="pointer-events-none absolute -bottom-3 left-1/2 z-30 -translate-x-1/2 whitespace-nowrap rounded-full border border-sky-300/30 bg-[#0B1538]/90 px-3 py-1 text-[11px] font-bold text-sky-100 shadow-lg backdrop-blur-xs tabular-nums">
+            +{hiddenCount} peserta lainnya di lobi
+          </div>
+        )}
       </div>
 
       {/* Footer Status & Emerald CTA */}

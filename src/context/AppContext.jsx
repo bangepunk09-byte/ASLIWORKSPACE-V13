@@ -30,7 +30,7 @@ import {
 import { setDraftActiveUserId, flushAllDrafts } from "../lib/draftStorage";
 import { clearFailedImages, prewarmImages } from "../lib/imagePreloader";
 import { preloadAllRoutes, preloadRoute, prefetchRouteData } from "../lib/routePreload";
-import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, canAccessMarketingHub, getUserSalesPersona, getWorkspaceSalesPipelines, getAccessibleSalesPipelines } from "../lib/orgLevels";
+import { canAccessEmployeeArchives, canAccessHrHub, isHrRole, canAccessSalesPipeline, canAccessMarketingHub, canAccessMiniStudio as canAccessMiniStudioRole, getUserSalesPersona, getWorkspaceSalesPipelines, getAccessibleSalesPipelines } from "../lib/orgLevels";
 import { writeCachedSalesOverview, clearCachedSalesOverview } from "../lib/salesCache";
 import { clearArchivesCache } from "../lib/archivesCache";
 import { normalizeTaskStatusList, getDivisionTaskStatuses, getAllKnownTaskStatuses } from "../lib/taskStatuses";
@@ -2373,6 +2373,7 @@ export function AppProvider({ children }) {
   const hrModuleEnabled = ws?.hr_enabled !== false;
   const salesModuleEnabled = ws?.sales_enabled !== false;
   const marketingModuleEnabled = ws?.marketing_enabled !== false;
+  const studioModuleEnabled = ws?.studio_enabled !== false;
   const canAccessHr = useMemo(() => hrModuleEnabled && canAccessHrHub(me), [hrModuleEnabled, me]);
   const isHr = useMemo(() => isHrRole(me), [me]);
   const salesPipelines = useMemo(() => getWorkspaceSalesPipelines(ws), [ws]);
@@ -2387,6 +2388,10 @@ export function AppProvider({ children }) {
   const canAccessMarketing = useMemo(
     () => marketingModuleEnabled && canAccessMarketingHub(me),
     [marketingModuleEnabled, me]
+  );
+  const canAccessMiniStudio = useMemo(
+    () => studioModuleEnabled && canAccessMiniStudioRole(me),
+    [studioModuleEnabled, me]
   );
 
   // Prewarm Marketing Hub chunk & dashboard data during idle so first click opens instantly with 0ms delay
@@ -2535,6 +2540,7 @@ export function AppProvider({ children }) {
       canAccessHr,
       canAccessSales,
       canAccessMarketing,
+      canAccessMiniStudio,
       salesPipelines,
       accessibleSalesPipelines,
       salesPersona,
@@ -2562,7 +2568,7 @@ export function AppProvider({ children }) {
       dismissedAnnouncementIds,
       dismissPlatformAnnouncement,
     };
-  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, unreadMessages, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
+  }, [session, setSession, currentRoomSlug, enterRoomSession, me, ws, prefs, users, deletedUsers, userMap, labels, labelMap, statuses, allStatuses, getStatusesForDivision, effectiveCopywriting, t, online, unread, unreadMessages, topNotif, themeDraft, tasks, boards, orgUnits, userDeadlinesToday, userDeadlineReasons, hasDeadlineToday, reloadTasks, handleSetTopNotif, closeTopNotif, canAccessArchives, isHr, canAccessHr, canAccessSales, canAccessMarketing, canAccessMiniStudio, salesPipelines, accessibleSalesPipelines, salesPersona, reloadUsers, reloadLabels, reloadWs, savePrefs, subscribe, send, updateAvailabilityStatus, logout, checkAuth, loadAll, gpsStatus, gpsActivating, activateLiveGpsNow, platformNotices, dismissedAnnouncementIds, dismissPlatformAnnouncement]);
 
   return <AppCtx.Provider value={value}>{children}</AppCtx.Provider>;
 }

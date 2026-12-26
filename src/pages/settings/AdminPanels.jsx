@@ -33,6 +33,7 @@ import {
   canAccessHrHub,
   canAccessSalesPipeline,
   canAccessMarketingHub,
+  canAccessMiniStudio,
   getUserSalesPersona,
   getUserSalesTeamBucket,
   getWorkspaceSalesPipelines,
@@ -1529,6 +1530,7 @@ export function FeatureAccessAdmin() {
   const hrUsersCount = useMemo(() => humanUsers.filter((u) => canAccessHrHub(u)).length, [humanUsers]);
   const salesUsersCount = useMemo(() => humanUsers.filter((u) => canAccessSalesPipeline(u, ws)).length, [humanUsers, ws]);
   const marketingUsersCount = useMemo(() => humanUsers.filter((u) => canAccessMarketingHub(u)).length, [humanUsers]);
+  const miniStudioUsersCount = useMemo(() => humanUsers.filter((u) => canAccessMiniStudio(u)).length, [humanUsers]);
 
   const qNorm = deferredFeatureSearch.trim().toLowerCase();
   const filteredFeatureUsers = useMemo(
@@ -1537,6 +1539,7 @@ export function FeatureAccessAdmin() {
         if (featureAccessFilter === "hr" && !canAccessHrHub(u)) return false;
         if (featureAccessFilter === "sales" && !canAccessSalesPipeline(u, ws)) return false;
         if (featureAccessFilter === "marketing" && !canAccessMarketingHub(u)) return false;
+        if (featureAccessFilter === "mini_studio" && !canAccessMiniStudio(u)) return false;
         if (!qNorm) return true;
         return (
           String(u.name || "").toLowerCase().includes(qNorm) ||
@@ -1625,6 +1628,7 @@ export function FeatureAccessAdmin() {
   const hrModuleOn = ws?.hr_enabled !== false;
   const salesModuleOn = ws?.sales_enabled !== false;
   const marketingModuleOn = ws?.marketing_enabled !== false;
+  const studioModuleOn = ws?.studio_enabled !== false;
 
   const toggleWorkspaceModule = async (field, nextVal, label) => {
     if (me?.role !== "super_admin") {
@@ -1664,7 +1668,7 @@ export function FeatureAccessAdmin() {
               )}
             </p>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/40 px-4 py-3 cursor-pointer">
               <div className="min-w-0">
                 <p className="text-sm font-bold text-ink">{tr("admin_feat_mod_hr", "HR Hub & Karyawan")}</p>
@@ -1702,6 +1706,19 @@ export function FeatureAccessAdmin() {
                 checked={marketingModuleOn}
                 onCheckedChange={(v) => toggleWorkspaceModule("marketing_enabled", v, "Marketing Hub")}
                 data-testid="toggle-workspace-marketing-module"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface2/40 px-4 py-3 cursor-pointer">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-ink">{tr("admin_feat_mod_mini_studio", "Mini Studio")}</p>
+                <p className="text-[11px] text-sub">
+                  {studioModuleOn ? tr("common_active", "Aktif") : tr("common_disabled", "Nonaktif")}
+                </p>
+              </div>
+              <Switch
+                checked={studioModuleOn}
+                onCheckedChange={(v) => toggleWorkspaceModule("studio_enabled", v, "Mini Studio")}
+                data-testid="toggle-workspace-studio-module"
               />
             </label>
           </div>
@@ -1765,6 +1782,7 @@ export function FeatureAccessAdmin() {
               { key: "hr", label: "HR & Karyawan", count: hrUsersCount },
               { key: "sales", label: "Sales Pipeline", count: salesUsersCount },
               { key: "marketing", label: "Marketing Hub", count: marketingUsersCount },
+              { key: "mini_studio", label: "Mini Studio", count: miniStudioUsersCount },
             ].map((f) => {
               const active = featureAccessFilter === f.key;
               return (
@@ -1818,6 +1836,7 @@ export function FeatureAccessAdmin() {
               const hasHr = canAccessHrHub(u);
               const hasSales = canAccessSalesPipeline(u, ws);
               const hasMarketing = canAccessMarketingHub(u);
+              const hasMiniStudio = canAccessMiniStudio(u);
               const salesPersona = getUserSalesPersona(u);
               const salesTeamBucket = getUserSalesTeamBucket(u);
               const lvl = inferUserOrgLevel(u, DEFAULT_ORG_LEVELS);
@@ -2006,6 +2025,36 @@ export function FeatureAccessAdmin() {
                           )
                         }
                         data-testid={`toggle-marketing-access-${u.user_id}`}
+                      />
+                    </div>
+
+                    {/* Akses Mini Studio */}
+                    <div className="flex items-center gap-2.5 rounded-xl border border-border bg-surface2/40 px-3 py-2 min-w-[148px] justify-between">
+                      <div className="min-w-0">
+                        <span className="block text-[11px] font-bold text-ink leading-tight whitespace-nowrap">
+                          {tr("admin_feat_studio_label", "Mini Studio")}
+                        </span>
+                        <span className="block text-[10px] text-sub leading-tight mt-0.5 whitespace-nowrap">
+                          {isSuper
+                            ? tr("admin_role_super_admin", "Super Admin")
+                            : hasMiniStudio
+                            ? tr("admin_feat_assigned", "Aktif")
+                            : tr("admin_feat_unassigned", "Nonaktif")}
+                        </span>
+                      </div>
+                      <Switch
+                        checked={hasMiniStudio}
+                        disabled={!canManageTarget || isSuper}
+                        onCheckedChange={(checked) =>
+                          upd(
+                            u.user_id,
+                            { can_access_mini_studio: checked },
+                            checked
+                              ? `Akses Mini Studio untuk ${u.name} diaktifkan`
+                              : `Akses Mini Studio untuk ${u.name} dinonaktifkan`
+                          )
+                        }
+                        data-testid={`toggle-mini-studio-access-${u.user_id}`}
                       />
                     </div>
                   </div>

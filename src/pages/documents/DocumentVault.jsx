@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   ArrowUpRight,
+  BadgeCheck,
   Briefcase,
   Building2,
   Calendar,
@@ -20,12 +21,13 @@ import {
   List,
   Lock,
   Plus,
-  Receipt,
   RefreshCw,
   Scale,
   Search,
   Trash2,
+  TrendingUp,
   Upload,
+  Users,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -45,10 +47,12 @@ import {
   openDocumentPreview,
 } from "../../lib/docPreview";
 import { formatIdrCurrency, STAGE_MAP } from "../../lib/salesUtils";
+import { EXCEL_COLORS, exportStyledExcelWorkbook } from "../../lib/styledExcelExport";
 import { readCachedLibraryOverview, writeCachedLibraryOverview } from "../../lib/libraryCache";
 import { useSmoothExpandWidth } from "../../lib/useSmoothExpandWidth";
 import { Avatar, ExpandWidthButton, PageHeader } from "../../components/common";
 import { AppSelect } from "../../components/ui/select";
+import { RupiahReceiptIcon } from "../marketplace/catalogAssets";
 
 const DIVISION_TABS = [
   {
@@ -67,7 +71,7 @@ const DIVISION_TABS = [
     key: "finance",
     label: "Finance",
     subtitle: "Library Invoice, PO & Dokumen Keuangan",
-    icon: Receipt,
+    icon: RupiahReceiptIcon,
   },
 ];
 
@@ -160,59 +164,611 @@ function getClientStatusMeta(group) {
   };
 }
 
-function exportClientsToCsv(clients) {
-  const headers = [
-    "Nama Klien",
-    "Status",
-    "Stage Terakhir",
-    "PIC Sales",
-    "Tanggal Pertama Deal",
-    "Lama Kerja Sama",
-    "Total Nilai Deal (IDR)",
-    "Nilai Closed Won (IDR)",
-    "Jumlah Deal",
-    "Dokumen Legal",
-    "Dokumen Finance",
-    "Kontak",
-    "Email",
-    "Telepon",
-    "Pipeline",
-  ];
-  const escapeCsv = (val) => {
-    const str = String(val ?? "");
-    if (/[",\n\r]/.test(str)) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-  const rows = clients.map((c) => [
-    c.company_name,
-    getClientStatusMeta(c.status_group).label,
-    c.latest_stage_label,
-    c.owner_name,
-    c.first_deal_date || "",
-    c.tenure_label,
-    c.total_deal_value || 0,
-    c.won_deal_value || 0,
-    c.deal_count || 0,
-    c.legal_doc_count || 0,
-    c.finance_doc_count || 0,
-    c.contact_name || "",
-    c.contact_email || "",
-    c.contact_phone || "",
-    (c.pipeline_names || []).join(" / "),
-  ]);
-  const csv = [headers, ...rows].map((r) => r.map(escapeCsv).join(",")).join("\n");
-  const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `client-list-sales-${new Date().toISOString().slice(0, 10)}.csv`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+const CLIENT_STATUS_PILLS = {
+  "Klien Aktif": { bg: "FFD1FAE5", fg: "FF065F46" },
+  "Dalam Proses": { bg: "FFFEF3C7", fg: "FF92400E" },
+  "Tidak Lanjut": { bg: "FFFFE4E6", fg: "FF9F1239" },
+};
+
+async function exportClientsToExcel(clients) {
+  const totalValue = clients.reduce((acc, c) => acc + Number(c.total_deal_value || 0), 0);
+  const wonValue = clients.reduce((acc, c) => acc + Number(c.won_deal_value || 0), 0);
+  const activeCount = clients.filter((c) => c.status_group === "existing").length;
+
+  const rows = clients.map((c) => ({
+    company_name: c.company_name || "",
+    status_label: getClientStatusMeta(c.status_group).label,
+    latest_stage_label: c.latest_stage_label || "",
+    owner_name: c.owner_name || "",
+    first_deal_date: c.first_deal_date || "",
+    tenure_label: c.tenure_label || "",
+    total_deal_value: Number(c.total_deal_value || 0),
+    won_deal_value: Number(c.won_deal_value || 0),
+    deal_count: Number(c.deal_count || 0),
+    legal_doc_count: Number(c.legal_doc_count || 0),
+    finance_doc_count: Number(c.finance_doc_count || 0),
+    contact_name: c.contact_name || "",
+    contact_email: c.contact_email || "",
+    contact_phone: c.contact_phone || "",
+    pipeline_names: (c.pipeline_names || []).join(" / "),
+  }));
+
+  await exportStyledExcelWorkbook({
+    fileName: `client-list-sales-${new Date().toISOString().slice(0, 10)}.xlsx`,
+    sheets: [
+      {
+        name: "Daftar Klien Sales",
+        title: "Laporan Daftar Klien — Library Sales",
+        metaParts: ["Sumber: Sales Pipeline (ASLISPACE Library)"],
+        showIndex: true,
+        totalLabel: `Total (${clients.length} klien)`,
+        kpis: [
+          {
+            label: "Total Klien",
+            value: clients.length,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiSlateBg,
+            accent: EXCEL_COLORS.navy,
+            fg: EXCEL_COLORS.navy,
+          },
+          {
+            label: "Klien Aktif",
+            value: activeCount,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiEmeraldBg,
+            accent: EXCEL_COLORS.emerald,
+            fg: EXCEL_COLORS.emerald,
+          },
+          {
+            label: "Total Nilai Deal",
+            value: totalValue,
+            fmt: '"Rp "#,##0',
+            bg: EXCEL_COLORS.kpiIndigoBg,
+            accent: EXCEL_COLORS.indigo,
+            fg: EXCEL_COLORS.indigo,
+          },
+          {
+            label: "Nilai Closed Won",
+            value: wonValue,
+            fmt: '"Rp "#,##0',
+            bg: EXCEL_COLORS.kpiRoseBg,
+            accent: EXCEL_COLORS.brandRose,
+            fg: EXCEL_COLORS.brandRose,
+          },
+        ],
+        columns: [
+          { header: "Nama Klien", key: "company_name", width: 28, bold: true, wrap: true },
+          { header: "Status", key: "status_label", width: 15, align: "center", pillMap: CLIENT_STATUS_PILLS },
+          { header: "Stage Terakhir", key: "latest_stage_label", width: 18 },
+          { header: "PIC Sales", key: "owner_name", width: 20 },
+          { header: "Tgl Pertama Deal", key: "first_deal_date", width: 15, type: "date" },
+          { header: "Lama Kerja Sama", key: "tenure_label", width: 16, align: "center" },
+          { header: "Total Nilai Deal", key: "total_deal_value", width: 20, type: "currency", sum: true },
+          { header: "Nilai Closed Won", key: "won_deal_value", width: 20, type: "currency", sum: true },
+          { header: "Jml Deal", key: "deal_count", width: 10, type: "number", align: "center", sum: true },
+          { header: "Dok. Legal", key: "legal_doc_count", width: 11, type: "number", align: "center", sum: true },
+          { header: "Dok. Finance", key: "finance_doc_count", width: 12, type: "number", align: "center", sum: true },
+          { header: "Kontak", key: "contact_name", width: 20 },
+          { header: "Email", key: "contact_email", width: 26 },
+          { header: "Telepon", key: "contact_phone", width: 18 },
+          { header: "Pipeline", key: "pipeline_names", width: 22, wrap: true },
+        ],
+        rows,
+      },
+    ],
+  });
 }
+
+const INITIAL_VISIBLE_ROWS = 40;
+const LOAD_MORE_STEP = 50;
+
+const ClientTableRow = memo(function ClientTableRow({
+  client,
+  isExpanded,
+  onToggleExpand,
+  onNavigate,
+  onOpenTabQuery,
+  withRoom,
+}) {
+  const statusMeta = getClientStatusMeta(client.status_group);
+  return (
+    <Fragment>
+      <tr
+        onClick={() => onToggleExpand(client.id)}
+        className="group hover:bg-surface2/45 cursor-pointer"
+      >
+        <td className="py-3.5 pl-5 pr-3">
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 text-sub shrink-0">
+              {isExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            </span>
+            <div className="min-w-0">
+              <p className="font-bold text-ink text-sm leading-snug truncate max-w-[260px]">
+                {client.company_name}
+              </p>
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-sub">
+                {client.contact_name && <span>{client.contact_name}</span>}
+                {client.contact_name && client.industry && (
+                  <span aria-hidden="true">·</span>
+                )}
+                {client.industry && <span>{client.industry}</span>}
+                {!client.contact_name && !client.industry && (
+                  <span>{(client.pipeline_names || []).join(", ")}</span>
+                )}
+                {client.deal_count > 1 && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-medium text-ink tabular-nums">
+                      {client.deal_count} deal
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </td>
+
+        <td className="px-3 py-3.5 align-top">
+          <div className={`font-semibold ${statusMeta.tone}`}>
+            {statusMeta.label}
+          </div>
+          <div className="mt-0.5 text-[11px] text-sub">
+            {client.latest_stage_label}
+          </div>
+        </td>
+
+        <td className="px-3 py-3.5 align-top tabular-nums">
+          <div className="font-semibold text-ink">
+            {formatDateId(client.first_deal_date)}
+          </div>
+          <div className="mt-0.5 text-[11px] text-sub">
+            {client.first_deal_date_source === "won"
+              ? "Sejak deal disepakati"
+              : "Masuk pipeline"}
+          </div>
+        </td>
+
+        <td className="px-3 py-3.5 align-top tabular-nums">
+          <div className="inline-flex items-center gap-1.5 font-semibold text-ink">
+            <Clock size={12} className="text-sub shrink-0" />
+            <span>{client.tenure_label}</span>
+          </div>
+          {client.contract_end_date && (
+            <div className="mt-0.5 text-[11px] text-sub">
+              Kontrak s.d. {formatDateId(client.contract_end_date)}
+            </div>
+          )}
+        </td>
+
+        <td className="px-3 py-3.5 align-top text-right tabular-nums">
+          <div className="font-bold text-ink">
+            {formatIdrCurrency(client.total_deal_value)}
+          </div>
+          {client.won_deal_value > 0 &&
+            client.won_deal_value !== client.total_deal_value && (
+              <div className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
+                Won {formatCompactIdr(client.won_deal_value)}
+              </div>
+            )}
+        </td>
+
+        <td className="px-3 py-3.5 align-top">
+          <div className="flex items-center gap-2 min-w-0">
+            <Avatar
+              user={{
+                name: client.owner_name,
+                avatar: client.owner_avatar,
+              }}
+              size={22}
+              showStatus={false}
+            />
+            <span className="truncate max-w-[120px] font-medium text-ink">
+              {client.owner_name}
+            </span>
+          </div>
+        </td>
+
+        <td className="px-3 py-3.5 align-top text-right tabular-nums">
+          <div className="text-[11px] text-sub">
+            <span className="font-semibold text-ink">
+              {client.legal_doc_count}
+            </span>{" "}
+            Legal{" "}
+            <span aria-hidden="true">·</span>{" "}
+            <span className="font-semibold text-ink">
+              {client.finance_doc_count}
+            </span>{" "}
+            Finance
+          </div>
+        </td>
+
+        <td
+          className="py-3.5 pl-3 pr-5 align-top text-right"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => onNavigate(withRoom(client.sales_link))}
+            className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-ink hover:bg-surface2 whitespace-nowrap cursor-pointer"
+          >
+            Pipeline
+            <ArrowUpRight size={12} />
+          </button>
+        </td>
+      </tr>
+
+      {isExpanded && (
+        <tr className="bg-surface2/30">
+          <td colSpan={8} className="px-5 py-3.5">
+            <div className="pl-6 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-sub">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  <span className="font-semibold text-ink">
+                    Rincian Deal ({client.deals.length})
+                  </span>
+                  {client.contact_email && (
+                    <span>Email: {client.contact_email}</span>
+                  )}
+                  {client.contact_phone && (
+                    <span>Telp: {client.contact_phone}</span>
+                  )}
+                </div>
+                <div className="flex items-center gap-3">
+                  {client.legal_doc_count > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTabQuery("legal", client.company_name)}
+                      className="font-semibold text-brand hover:underline cursor-pointer"
+                    >
+                      Lihat {client.legal_doc_count} dokumen Legal →
+                    </button>
+                  )}
+                  {client.finance_doc_count > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenTabQuery("finance", client.company_name)}
+                      className="font-semibold text-brand hover:underline cursor-pointer"
+                    >
+                      Lihat {client.finance_doc_count} dokumen Finance →
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="divide-y divide-border/70 border-t border-border/70">
+                {client.deals.map((d) => {
+                  const stMeta = STAGE_MAP[d.stage];
+                  return (
+                    <div
+                      key={d.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="font-semibold text-ink">
+                          {d.title || d.company_name}
+                        </span>
+                        <span className="mx-1.5 text-sub">·</span>
+                        <span className="text-sub">{d.pipeline_name}</span>
+                        <span className="mx-1.5 text-sub">·</span>
+                        <span className="text-sub">
+                          {stMeta?.shortLabel || d.stage_label}
+                        </span>
+                        {d.contract_start_date && (
+                          <>
+                            <span className="mx-1.5 text-sub">·</span>
+                            <span className="text-sub tabular-nums">
+                              Kontrak {formatDateId(d.contract_start_date)}
+                              {d.contract_end_date
+                                ? ` – ${formatDateId(d.contract_end_date)}`
+                                : ""}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0 tabular-nums">
+                        <span className="font-bold text-ink">
+                          {formatIdrCurrency(d.deal_value)}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onNavigate(withRoom(d.sales_link))}
+                          className="text-brand font-semibold hover:underline cursor-pointer"
+                        >
+                          Buka Deal
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </td>
+        </tr>
+      )}
+    </Fragment>
+  );
+});
+
+const DocTableRow = memo(function DocTableRow({
+  doc,
+  activeTab,
+  deletingId,
+  onOpenDoc,
+  onDownloadDoc,
+  onDeleteDoc,
+  onNavigate,
+  withRoom,
+}) {
+  const badge = getDocBadgeMeta(doc);
+  const statusTone = getStatusToneClass(doc.status, activeTab);
+  return (
+    <tr className="group hover:bg-surface2/45">
+      <td className="py-3.5 pl-5 pr-3">
+        <div className="flex items-start gap-3">
+          <button
+            type="button"
+            onClick={() => onOpenDoc(doc)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface2 text-[10px] font-bold text-ink hover:border-brand/50 cursor-pointer"
+            title="Buka dokumen"
+          >
+            {doc.is_link_only ? (
+              <Link2 size={15} className="text-brand" />
+            ) : (
+              <span className={badge.iconColor}>{badge.label}</span>
+            )}
+          </button>
+          <div className="min-w-0">
+            <button
+              type="button"
+              onClick={() => onOpenDoc(doc)}
+              className="block max-w-[280px] truncate text-left text-sm font-semibold text-ink hover:text-brand cursor-pointer"
+            >
+              {doc.name}
+            </button>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-sub">
+              <span>
+                {doc.source === "sales_pipeline" ? "Sales Pipeline" : "Arsip Manual"}
+              </span>
+              {doc.size > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">{formatDocSize(doc.size)}</span>
+                </>
+              )}
+              {doc.invoice_number && activeTab === "finance" && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-ink">#{doc.invoice_number}</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      </td>
+
+      <td className="px-3 py-3.5 align-top">
+        <div className="font-semibold text-ink">{doc.doc_category}</div>
+        <div className="mt-0.5 text-[11px] text-sub font-mono">
+          {doc.version || "v1.0"}
+        </div>
+      </td>
+
+      <td className="px-3 py-3.5 align-top">
+        <div className="font-semibold text-ink truncate max-w-[200px]">
+          {doc.company_name}
+        </div>
+        <div className="mt-0.5 text-[11px] text-sub">
+          {doc.pipeline_name}
+          {activeTab === "legal" && doc.deal_value > 0
+            ? ` · ${formatCompactIdr(doc.deal_value)}`
+            : ""}
+        </div>
+      </td>
+
+      {activeTab === "finance" && (
+        <td className="px-3 py-3.5 align-top text-right tabular-nums">
+          <div className="font-bold text-ink">
+            {formatIdrCurrency(doc.invoice_amount || doc.deal_value || 0)}
+          </div>
+          {doc.invoice_paid_date ? (
+            <div className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
+              Lunas {formatDateId(doc.invoice_paid_date)}
+            </div>
+          ) : doc.invoice_due_date ? (
+            <div className="mt-0.5 text-[11px] text-sub">
+              Jatuh tempo {formatDateId(doc.invoice_due_date)}
+            </div>
+          ) : null}
+        </td>
+      )}
+
+      <td className="px-3 py-3.5 align-top">
+        <div className={`font-semibold ${statusTone}`}>{doc.status_label}</div>
+        {doc.review_approved && doc.source === "sales_pipeline" && (
+          <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+            <FileCheck2 size={11} /> Disetujui
+          </div>
+        )}
+      </td>
+
+      <td className="px-3 py-3.5 align-top tabular-nums">
+        <div className="font-medium text-ink truncate max-w-[140px]">
+          {doc.uploaded_by_name}
+        </div>
+        <div className="mt-0.5 text-[11px] text-sub">
+          {formatDateId(doc.uploaded_at)}
+        </div>
+      </td>
+
+      <td className="py-3.5 pl-3 pr-5 align-top text-right">
+        <div className="inline-flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => onOpenDoc(doc)}
+            className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer"
+          >
+            {doc.is_link_only ? (
+              <>
+                <ExternalLink size={12} /> Buka
+              </>
+            ) : (
+              <>
+                <Eye size={12} /> Preview
+              </>
+            )}
+          </button>
+
+          {!doc.is_link_only && (
+            <button
+              type="button"
+              onClick={() => onDownloadDoc(doc)}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+              title="Unduh berkas"
+              aria-label="Unduh berkas"
+            >
+              <Download size={13} />
+            </button>
+          )}
+
+          {doc.sales_link && (
+            <button
+              type="button"
+              onClick={() => onNavigate(withRoom(doc.sales_link))}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-brand cursor-pointer"
+              title="Buka deal di Sales Pipeline"
+              aria-label="Buka deal di Sales Pipeline"
+            >
+              <ArrowUpRight size={13} />
+            </button>
+          )}
+
+          {doc.can_delete && (
+            <button
+              type="button"
+              disabled={deletingId === doc.id}
+              onClick={() => onDeleteDoc(doc)}
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-sub hover:border-rose-300 hover:text-rose-600 cursor-pointer disabled:opacity-50"
+              title="Hapus arsip manual"
+              aria-label="Hapus arsip manual"
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
+        </div>
+      </td>
+    </tr>
+  );
+});
+
+const DocGridCard = memo(function DocGridCard({
+  doc,
+  activeTab,
+  deletingId,
+  onOpenDoc,
+  onDownloadDoc,
+  onDeleteDoc,
+  onNavigate,
+  withRoom,
+}) {
+  const badge = getDocBadgeMeta(doc);
+  const statusTone = getStatusToneClass(doc.status, activeTab);
+  return (
+    <div className="flex flex-col justify-between rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-surface2/35 [content-visibility:auto] [contain-intrinsic-size:auto_190px]">
+      <div>
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface2 text-[11px] font-bold">
+            {doc.is_link_only ? (
+              <Link2 size={16} className="text-brand" />
+            ) : (
+              <span className={badge.iconColor}>{badge.label}</span>
+            )}
+          </div>
+          <div className="text-right text-[11px]">
+            <div className={`font-semibold ${statusTone}`}>{doc.status_label}</div>
+            <div className="text-sub font-mono">{doc.version || "v1.0"}</div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onOpenDoc(doc)}
+          className="mt-3 block w-full truncate text-left text-sm font-bold text-ink hover:text-brand cursor-pointer"
+        >
+          {doc.name}
+        </button>
+
+        <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-sub">
+          <span className="font-medium text-ink">{doc.doc_category}</span>
+          <span aria-hidden="true">·</span>
+          <span className="truncate">{doc.company_name}</span>
+        </div>
+
+        {activeTab === "finance" && (doc.invoice_amount || doc.deal_value) > 0 && (
+          <p className="mt-2 text-sm font-bold text-ink tabular-nums">
+            {formatIdrCurrency(doc.invoice_amount || doc.deal_value)}
+            {doc.invoice_number && (
+              <span className="ml-2 text-xs font-normal text-sub font-mono">
+                #{doc.invoice_number}
+              </span>
+            )}
+          </p>
+        )}
+
+        {doc.note && (
+          <p className="mt-2 line-clamp-2 text-xs text-sub leading-relaxed">
+            {doc.note}
+          </p>
+        )}
+      </div>
+
+      <div className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-sub">
+        <div className="min-w-0 truncate tabular-nums">
+          {doc.uploaded_by_name} · {formatDateId(doc.uploaded_at)}
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => onOpenDoc(doc)}
+            className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer"
+          >
+            <Eye size={11} /> Lihat
+          </button>
+          {!doc.is_link_only && (
+            <button
+              type="button"
+              onClick={() => onDownloadDoc(doc)}
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
+              title="Unduh"
+            >
+              <Download size={12} />
+            </button>
+          )}
+          {doc.sales_link && (
+            <button
+              type="button"
+              onClick={() => onNavigate(withRoom(doc.sales_link))}
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-brand cursor-pointer"
+              title="Buka di Sales Pipeline"
+            >
+              <ArrowUpRight size={12} />
+            </button>
+          )}
+          {doc.can_delete && (
+            <button
+              type="button"
+              disabled={deletingId === doc.id}
+              onClick={() => onDeleteDoc(doc)}
+              className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-rose-600 cursor-pointer disabled:opacity-50"
+              title="Hapus"
+            >
+              <Trash2 size={12} />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+});
 
 function UploadVaultModal({ open, onClose, defaultDivision, dealsOptions, onSaved }) {
   const [division, setDivision] = useState(defaultDivision || "legal");
@@ -577,6 +1133,7 @@ export default function DocumentVault() {
 
   // Shared & per-tab filter states
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const [pipelineFilter, setPipelineFilter] = useState("all");
   const [clientStatusFilter, setClientStatusFilter] = useState("all");
   const [clientSort, setClientSort] = useState("value_desc");
@@ -584,11 +1141,18 @@ export default function DocumentVault() {
   const [docStatusFilter, setDocStatusFilter] = useState("all");
   const [docViewMode, setDocViewMode] = useState("table"); // "table" | "grid"
   const [expandedClientId, setExpandedClientId] = useState(null);
+  const [visibleCount, setVisibleCount] = useState(INITIAL_VISIBLE_ROWS);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [deletingId, setDeletingId] = useState("");
+  const [exportingExcel, setExportingExcel] = useState(false);
+
+  // Reset progressive render window whenever active tab/filters/sort change
+  useEffect(() => {
+    setVisibleCount(INITIAL_VISIBLE_ROWS);
+  }, [activeTab, pipelineFilter, clientStatusFilter, clientSort, docCategoryFilter, docStatusFilter, deferredQuery]);
 
   // Sync URL query param when tab changes
-  const handleTabChange = (nextTab) => {
+  const handleTabChange = useCallback((nextTab) => {
     setActiveTab(nextTab);
     setQuery("");
     setDocCategoryFilter("all");
@@ -596,7 +1160,16 @@ export default function DocumentVault() {
     const next = new URLSearchParams(searchParams);
     next.set("tab", nextTab);
     setSearchParams(next, { replace: true });
-  };
+  }, [searchParams, setSearchParams]);
+
+  const handleToggleExpandClient = useCallback((clientId) => {
+    setExpandedClientId((prev) => (prev === clientId ? null : clientId));
+  }, []);
+
+  const handleOpenTabQuery = useCallback((tab, q) => {
+    handleTabChange(tab);
+    setQuery(q);
+  }, [handleTabChange]);
 
   const fetchOverview = useCallback(
     async (silent = false, { bypassCache = false } = {}) => {
@@ -619,7 +1192,12 @@ export default function DocumentVault() {
         setOverview(data);
       } catch (err) {
         if (reqId !== requestSeqRef.current) return;
-        const msg = errMsg(err, "Gagal memuat data Library.");
+        const status = err?.response?.status;
+        const hasServerDetail = typeof err?.response?.data?.detail === "string";
+        const msg =
+          status === 404 && !hasServerDetail
+            ? "Endpoint Library belum aktif di server (404). Pastikan backend Node.js sudah di-rebuild dan restart ke versi terbaru."
+            : errMsg(err, "Gagal memuat data Library.");
         setLoadError(msg);
         if (!silent && !hasExistingData) toast.error(msg);
       } finally {
@@ -689,7 +1267,7 @@ export default function DocumentVault() {
 
   // Filtered Sales clients
   const filteredClients = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     let list = salesClients.filter((c) => {
       if (pipelineFilter !== "all" && !(c.pipeline_ids || []).includes(pipelineFilter)) {
         return false;
@@ -725,7 +1303,12 @@ export default function DocumentVault() {
       }
     });
     return list;
-  }, [salesClients, pipelineFilter, clientStatusFilter, query, clientSort]);
+  }, [salesClients, pipelineFilter, clientStatusFilter, deferredQuery, clientSort]);
+
+  const visibleClients = useMemo(
+    () => filteredClients.slice(0, visibleCount),
+    [filteredClients, visibleCount]
+  );
 
   // Active document list for Legal / Finance tabs
   const activeRawDocs = activeTab === "legal" ? legalDocuments : financeDocuments;
@@ -747,7 +1330,7 @@ export default function DocumentVault() {
   }, [activeRawDocs]);
 
   const filteredDocs = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = deferredQuery.trim().toLowerCase();
     return activeRawDocs.filter((d) => {
       if (pipelineFilter !== "all" && d.pipeline_id && d.pipeline_id !== pipelineFilter) {
         return false;
@@ -768,7 +1351,12 @@ export default function DocumentVault() {
         (d.note || "").toLowerCase().includes(q)
       );
     });
-  }, [activeRawDocs, pipelineFilter, docCategoryFilter, docStatusFilter, query]);
+  }, [activeRawDocs, pipelineFilter, docCategoryFilter, docStatusFilter, deferredQuery]);
+
+  const visibleDocs = useMemo(
+    () => filteredDocs.slice(0, visibleCount),
+    [filteredDocs, visibleCount]
+  );
 
   const openSafeExternalLink = (href) => {
     const a = document.createElement("a");
@@ -780,7 +1368,7 @@ export default function DocumentVault() {
     document.body.removeChild(a);
   };
 
-  const handleOpenDoc = (doc) => {
+  const handleOpenDoc = useCallback((doc) => {
     const targetUrl = doc.file_id ? fileUrl(doc.file_id) : doc.url;
     if (!targetUrl || !isSafeExternalHref(targetUrl)) {
       toast.error("Tautan berkas tidak tersedia.");
@@ -802,9 +1390,9 @@ export default function DocumentVault() {
     } else {
       downloadAttachment(previewObj);
     }
-  };
+  }, []);
 
-  const handleDownloadDoc = (doc) => {
+  const handleDownloadDoc = useCallback((doc) => {
     const targetUrl = doc.file_id ? fileUrl(doc.file_id) : doc.url;
     if (!targetUrl || !isSafeExternalHref(targetUrl)) {
       toast.error("Tautan unduhan tidak tersedia.");
@@ -820,9 +1408,9 @@ export default function DocumentVault() {
       url: targetUrl,
       content_type: doc.content_type,
     });
-  };
+  }, []);
 
-  const handleDeleteManualDoc = async (doc) => {
+  const handleDeleteManualDoc = useCallback(async (doc) => {
     if (!doc?.can_delete || deletingId) return;
     setDeletingId(doc.id);
     try {
@@ -834,7 +1422,20 @@ export default function DocumentVault() {
     } finally {
       setDeletingId("");
     }
-  };
+  }, [deletingId, fetchOverview]);
+
+  const handleExportClientsExcel = useCallback(async () => {
+    if (!filteredClients.length || exportingExcel) return;
+    setExportingExcel(true);
+    try {
+      await exportClientsToExcel(filteredClients);
+      toast.success(`${filteredClients.length} data klien diekspor ke Excel (.xlsx).`);
+    } catch {
+      toast.error("Gagal mengekspor data klien ke Excel.");
+    } finally {
+      setExportingExcel(false);
+    }
+  }, [filteredClients, exportingExcel]);
 
   // Strict access-control screen for users without Sales Pipeline access
   if (!canAccessSales) {
@@ -885,11 +1486,12 @@ export default function DocumentVault() {
             {activeTab === "sales" && filteredClients.length > 0 && (
               <button
                 type="button"
-                onClick={() => exportClientsToCsv(filteredClients)}
-                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface hover:bg-surface2 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                disabled={exportingExcel}
+                onClick={handleExportClientsExcel}
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-full border border-border bg-surface hover:bg-surface2 px-3.5 text-xs sm:text-sm font-semibold text-ink shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-60"
               >
-                <FileSpreadsheet size={15} className="text-sub" />
-                <span>Ekspor CSV</span>
+                <FileSpreadsheet size={15} className="text-emerald-600" />
+                <span>{exportingExcel ? "Menyiapkan..." : "Ekspor Excel"}</span>
               </button>
             )}
 
@@ -932,7 +1534,7 @@ export default function DocumentVault() {
               className={`group flex items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-left transition-colors cursor-pointer ${
                 isActive
                   ? "border-brand bg-brand/[0.06] dark:bg-brand/[0.12]"
-                  : "border-border bg-surface hover:bg-surface2/60"
+                  : "border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700 hover:bg-surface2/60"
               }`}
             >
               <div className="flex min-w-0 items-center gap-3">
@@ -973,67 +1575,78 @@ export default function DocumentVault() {
         })}
       </div>
 
-      {/* Contextual KPI Summary Strip (Flat single-elevation strip with hairline dividers) */}
-      <div className="grid grid-cols-2 divide-y divide-border sm:grid-cols-4 sm:divide-x sm:divide-y-0 rounded-2xl border border-border bg-surface overflow-hidden">
+      {/* 4 KPI Cards — Unified with SalesPipeline.jsx */}
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         {activeTab === "sales" && (
           <>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Total Klien Tercatat</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.total_clients ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub tabular-nums min-h-[16px]">
-                {isColdLoading ? (
-                  <span className="inline-block h-3 w-32 rounded bg-surface2 animate-pulse align-middle" />
-                ) : (
-                  `${summary.existing_clients ?? 0} klien aktif · ${summary.active_prospects ?? 0} dalam proses`
-                )}
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Total Klien Tercatat</span>
+                <Users size={15} className="text-brand shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-20 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.total_clients ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
+                {isColdLoading
+                  ? "Memuat..."
+                  : `${summary.existing_clients ?? 0} klien aktif · ${summary.active_prospects ?? 0} dalam proses`}
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Total Nilai Deal</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-24 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  formatCompactIdr(summary.total_deal_value)
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub tabular-nums min-h-[16px]">
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Total Nilai Deal</span>
+                <TrendingUp size={15} className="text-brand shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-24 sm:w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {formatCompactIdr(summary.total_deal_value)}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
                 Akumulasi seluruh pipeline aktif
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Nilai Closed Won</p>
-              <p className="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-24 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  formatCompactIdr(summary.won_deal_value)
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub tabular-nums min-h-[16px]">
-                {isColdLoading ? (
-                  <span className="inline-block h-3 w-24 rounded bg-surface2 animate-pulse align-middle" />
-                ) : (
-                  `Dari ${summary.existing_clients ?? 0} klien existing`
-                )}
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Nilai Closed Won</span>
+                <BadgeCheck size={15} className="text-emerald-600 shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-24 sm:w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums truncate">
+                  {formatCompactIdr(summary.won_deal_value)}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub tabular-nums leading-snug">
+                {isColdLoading
+                  ? "Memuat..."
+                  : `Dari ${summary.existing_clients ?? 0} klien existing`}
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Rata-rata Lama Kerja Sama</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-20 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.avg_tenure_label || "—"
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Rata-rata Lama Kerja Sama</span>
+                <Clock size={15} className="text-emerald-600 shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-20 sm:w-24 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.avg_tenure_label || "—"}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
                 Dihitung sejak deal pertama tercatat
               </p>
             </div>
@@ -1042,56 +1655,71 @@ export default function DocumentVault() {
 
         {activeTab === "legal" && (
           <>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Total Dokumen Legal</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.legal_total ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Total Dokumen Legal</span>
+                <Scale size={15} className="text-brand shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.legal_total ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
                 Tersinkronisasi dari Sales Pipeline
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Dokumen NDA</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.legal_nda_count ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
-                Draft & versi final NDA klien
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Dokumen NDA</span>
+                <FileText size={15} className="text-sky-600 shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.legal_nda_count ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
+                Draft &amp; versi final NDA klien
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Dokumen PKS</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.legal_pks_count ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Dokumen PKS</span>
+                <FileCheck2 size={15} className="text-emerald-600 shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.legal_pks_count ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
                 Perjanjian Kerja Sama klien
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Dokumen Legal Lainnya</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.legal_other_count ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
-                Addendum, kontrak kustom & arsip manual
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Dokumen Legal Lainnya</span>
+                <FolderArchive size={15} className="text-amber-600 shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.legal_other_count ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
+                Addendum, kontrak kustom &amp; arsip manual
               </p>
             </div>
           </>
@@ -1099,55 +1727,70 @@ export default function DocumentVault() {
 
         {activeTab === "finance" && (
           <>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Total Dokumen Finance</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.finance_total ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Total Dokumen Finance</span>
+                <RupiahReceiptIcon size={15} className="text-brand shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.finance_total ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
                 Tersinkronisasi dari Sales Pipeline
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Berkas Invoice & PO</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.finance_invoice_count ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
-                Tagihan & dokumen penagihan klien
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Berkas Invoice &amp; PO</span>
+                <FileSpreadsheet size={15} className="text-sky-600 shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {summary.finance_invoice_count ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
+                Tagihan &amp; dokumen penagihan klien
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Status Lunas</p>
-              <p className="mt-1 text-xl font-bold text-emerald-700 dark:text-emerald-400 tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-12 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  summary.finance_paid_count ?? 0
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Status Lunas</span>
+                <BadgeCheck size={15} className="text-emerald-600 shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-16 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-emerald-600 dark:text-emerald-400 tabular-nums truncate">
+                  {summary.finance_paid_count ?? 0}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
                 Berkas dengan status pembayaran lunas
               </p>
             </div>
-            <div className="px-4 py-3.5">
-              <p className="text-xs text-sub">Nilai Dokumen Terkait</p>
-              <p className="mt-1 text-xl font-bold text-ink tabular-nums min-h-[28px] flex items-center">
-                {isColdLoading ? (
-                  <span className="inline-block h-6 w-24 rounded-md bg-surface2 animate-pulse" />
-                ) : (
-                  formatCompactIdr(summary.finance_total_value)
-                )}
-              </p>
-              <p className="mt-0.5 text-[11px] text-sub min-h-[16px]">
+
+            <div className="asli-kpi-card text-left rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-3.5 sm:p-5 hover:border-slate-300 dark:hover:border-slate-700 min-w-0">
+              <div className="flex items-center justify-between gap-1.5 text-[11px] sm:text-xs font-semibold text-sub">
+                <span className="truncate">Nilai Dokumen Terkait</span>
+                <TrendingUp size={15} className="text-brand shrink-0" />
+              </div>
+              {isColdLoading ? (
+                <div className="mt-3 h-7 sm:h-8 w-24 sm:w-28 animate-pulse rounded-lg bg-slate-200 dark:bg-slate-800" />
+              ) : (
+                <p className="mt-2 sm:mt-2.5 text-lg sm:text-3xl font-extrabold tracking-tight text-ink tabular-nums truncate">
+                  {formatCompactIdr(summary.finance_total_value)}
+                </p>
+              )}
+              <p className="mt-1 sm:mt-1.5 text-[11px] sm:text-xs text-sub leading-snug">
                 Total nilai invoice/deal pada arsip
               </p>
             </div>
@@ -1310,7 +1953,7 @@ export default function DocumentVault() {
 
       {/* Main Content Area */}
       {isColdLoading ? (
-        <div className="rounded-2xl border border-border bg-surface divide-y divide-border overflow-hidden">
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-border overflow-hidden">
           {[1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="flex items-center justify-between gap-4 px-5 py-4 animate-pulse">
               <div className="space-y-2 flex-1">
@@ -1325,7 +1968,7 @@ export default function DocumentVault() {
       ) : activeTab === "sales" ? (
         /* ================= SALES TAB: CLIENT LIST ================= */
         <div className="space-y-6">
-          <div className="rounded-2xl border border-border bg-surface overflow-hidden">
+          <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
             {filteredClients.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
                 <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-surface2 text-sub">
@@ -1379,240 +2022,53 @@ export default function DocumentVault() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border text-xs">
-                    {filteredClients.map((client) => {
-                      const isExpanded = expandedClientId === client.id;
-                      const statusMeta = getClientStatusMeta(client.status_group);
-                      return (
-                        <Fragment key={client.id}>
-                          <tr
-                            onClick={() =>
-                              setExpandedClientId(isExpanded ? null : client.id)
-                            }
-                            className="group transition-colors hover:bg-surface2/45 cursor-pointer"
-                          >
-                            <td className="py-3.5 pl-5 pr-3">
-                              <div className="flex items-start gap-2.5">
-                                <span className="mt-0.5 text-sub shrink-0">
-                                  {isExpanded ? (
-                                    <ChevronDown size={15} />
-                                  ) : (
-                                    <ChevronRight size={15} />
-                                  )}
-                                </span>
-                                <div className="min-w-0">
-                                  <p className="font-bold text-ink text-sm leading-snug truncate max-w-[260px]">
-                                    {client.company_name}
-                                  </p>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-sub">
-                                    {client.contact_name && <span>{client.contact_name}</span>}
-                                    {client.contact_name && client.industry && (
-                                      <span aria-hidden="true">·</span>
-                                    )}
-                                    {client.industry && <span>{client.industry}</span>}
-                                    {!client.contact_name && !client.industry && (
-                                      <span>{(client.pipeline_names || []).join(", ")}</span>
-                                    )}
-                                    {client.deal_count > 1 && (
-                                      <>
-                                        <span aria-hidden="true">·</span>
-                                        <span className="font-medium text-ink tabular-nums">
-                                          {client.deal_count} deal
-                                        </span>
-                                      </>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="px-3 py-3.5 align-top">
-                              <div className={`font-semibold ${statusMeta.tone}`}>
-                                {statusMeta.label}
-                              </div>
-                              <div className="mt-0.5 text-[11px] text-sub">
-                                {client.latest_stage_label}
-                              </div>
-                            </td>
-
-                            <td className="px-3 py-3.5 align-top tabular-nums">
-                              <div className="font-semibold text-ink">
-                                {formatDateId(client.first_deal_date)}
-                              </div>
-                              <div className="mt-0.5 text-[11px] text-sub">
-                                {client.first_deal_date_source === "won"
-                                  ? "Sejak deal disepakati"
-                                  : "Masuk pipeline"}
-                              </div>
-                            </td>
-
-                            <td className="px-3 py-3.5 align-top tabular-nums">
-                              <div className="inline-flex items-center gap-1.5 font-semibold text-ink">
-                                <Clock size={12} className="text-sub shrink-0" />
-                                <span>{client.tenure_label}</span>
-                              </div>
-                              {client.contract_end_date && (
-                                <div className="mt-0.5 text-[11px] text-sub">
-                                  Kontrak s.d. {formatDateId(client.contract_end_date)}
-                                </div>
-                              )}
-                            </td>
-
-                            <td className="px-3 py-3.5 align-top text-right tabular-nums">
-                              <div className="font-bold text-ink">
-                                {formatIdrCurrency(client.total_deal_value)}
-                              </div>
-                              {client.won_deal_value > 0 &&
-                                client.won_deal_value !== client.total_deal_value && (
-                                  <div className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
-                                    Won {formatCompactIdr(client.won_deal_value)}
-                                  </div>
-                                )}
-                            </td>
-
-                            <td className="px-3 py-3.5 align-top">
-                              <div className="flex items-center gap-2 min-w-0">
-                                <Avatar
-                                  user={{
-                                    name: client.owner_name,
-                                    avatar: client.owner_avatar,
-                                  }}
-                                  size={22}
-                                  showStatus={false}
-                                />
-                                <span className="truncate max-w-[120px] font-medium text-ink">
-                                  {client.owner_name}
-                                </span>
-                              </div>
-                            </td>
-
-                            <td className="px-3 py-3.5 align-top text-right tabular-nums">
-                              <div className="text-[11px] text-sub">
-                                <span className="font-semibold text-ink">
-                                  {client.legal_doc_count}
-                                </span>{" "}
-                                Legal{" "}
-                                <span aria-hidden="true">·</span>{" "}
-                                <span className="font-semibold text-ink">
-                                  {client.finance_doc_count}
-                                </span>{" "}
-                                Finance
-                              </div>
-                            </td>
-
-                            <td
-                              className="py-3.5 pl-3 pr-5 align-top text-right"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                onClick={() => navigate(withRoom(client.sales_link))}
-                                className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-ink hover:bg-surface2 transition-colors whitespace-nowrap cursor-pointer"
-                              >
-                                Pipeline
-                                <ArrowUpRight size={12} />
-                              </button>
-                            </td>
-                          </tr>
-
-                          {isExpanded && (
-                            <tr className="bg-surface2/30">
-                              <td colSpan={8} className="px-5 py-3.5">
-                                <div className="pl-6 space-y-2.5">
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-sub">
-                                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                                      <span className="font-semibold text-ink">
-                                        Rincian Deal ({client.deals.length})
-                                      </span>
-                                      {client.contact_email && (
-                                        <span>Email: {client.contact_email}</span>
-                                      )}
-                                      {client.contact_phone && (
-                                        <span>Telp: {client.contact_phone}</span>
-                                      )}
-                                    </div>
-                                    <div className="flex items-center gap-3">
-                                      {client.legal_doc_count > 0 && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            handleTabChange("legal");
-                                            setQuery(client.company_name);
-                                          }}
-                                          className="font-semibold text-brand hover:underline cursor-pointer"
-                                        >
-                                          Lihat {client.legal_doc_count} dokumen Legal →
-                                        </button>
-                                      )}
-                                      {client.finance_doc_count > 0 && (
-                                        <button
-                                          type="button"
-                                          onClick={() => {
-                                            handleTabChange("finance");
-                                            setQuery(client.company_name);
-                                          }}
-                                          className="font-semibold text-brand hover:underline cursor-pointer"
-                                        >
-                                          Lihat {client.finance_doc_count} dokumen Finance →
-                                        </button>
-                                      )}
-                                    </div>
-                                  </div>
-
-                                  <div className="divide-y divide-border/70 border-t border-border/70">
-                                    {client.deals.map((d) => {
-                                      const stMeta = STAGE_MAP[d.stage];
-                                      return (
-                                        <div
-                                          key={d.id}
-                                          className="flex flex-wrap items-center justify-between gap-3 py-2 text-xs"
-                                        >
-                                          <div className="min-w-0 flex-1">
-                                            <span className="font-semibold text-ink">
-                                              {d.title || d.company_name}
-                                            </span>
-                                            <span className="mx-1.5 text-sub">·</span>
-                                            <span className="text-sub">{d.pipeline_name}</span>
-                                            <span className="mx-1.5 text-sub">·</span>
-                                            <span className="text-sub">
-                                              {stMeta?.shortLabel || d.stage_label}
-                                            </span>
-                                            {d.contract_start_date && (
-                                              <>
-                                                <span className="mx-1.5 text-sub">·</span>
-                                                <span className="text-sub tabular-nums">
-                                                  Kontrak {formatDateId(d.contract_start_date)}
-                                                  {d.contract_end_date
-                                                    ? ` – ${formatDateId(d.contract_end_date)}`
-                                                    : ""}
-                                                </span>
-                                              </>
-                                            )}
-                                          </div>
-                                          <div className="flex items-center gap-3 shrink-0 tabular-nums">
-                                            <span className="font-bold text-ink">
-                                              {formatIdrCurrency(d.deal_value)}
-                                            </span>
-                                            <button
-                                              type="button"
-                                              onClick={() => navigate(withRoom(d.sales_link))}
-                                              className="text-brand font-semibold hover:underline cursor-pointer"
-                                            >
-                                              Buka Deal
-                                            </button>
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
-                        </Fragment>
-                      );
-                    })}
+                    {visibleClients.map((client) => (
+                      <ClientTableRow
+                        key={client.id}
+                        client={client}
+                        isExpanded={expandedClientId === client.id}
+                        onToggleExpand={handleToggleExpandClient}
+                        onNavigate={navigate}
+                        onOpenTabQuery={handleOpenTabQuery}
+                        withRoom={withRoom}
+                      />
+                    ))}
                   </tbody>
                 </table>
+                {filteredClients.length > INITIAL_VISIBLE_ROWS && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface2/30 px-5 py-3 text-xs">
+                    <span className="text-sub tabular-nums">
+                      Menampilkan <strong className="text-ink">{visibleClients.length}</strong> dari{" "}
+                      <strong className="text-ink">{filteredClients.length}</strong> klien
+                    </span>
+                    {visibleClients.length < filteredClients.length ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount((n) => n + LOAD_MORE_STEP)}
+                          className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                        >
+                          Tampilkan {Math.min(LOAD_MORE_STEP, filteredClients.length - visibleClients.length)} lagi
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVisibleCount(filteredClients.length)}
+                          className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                        >
+                          Tampilkan Semua
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount(INITIAL_VISIBLE_ROWS)}
+                        className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                      >
+                        Ringkas ke {INITIAL_VISIBLE_ROWS}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1625,13 +2081,13 @@ export default function DocumentVault() {
                   Arsip Berkas Tambahan Sales ({salesDocuments.length})
                 </h2>
               </div>
-              <div className="rounded-2xl border border-border bg-surface divide-y divide-border overflow-hidden">
+              <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-border overflow-hidden">
                 {salesDocuments.map((doc) => {
                   const badge = getDocBadgeMeta(doc);
                   return (
                     <div
                       key={doc.id}
-                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-surface2/45 transition-colors"
+                      className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 hover:bg-surface2/45 [content-visibility:auto] [contain-intrinsic-size:auto_60px]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface2 text-xs font-bold text-ink">
@@ -1684,11 +2140,11 @@ export default function DocumentVault() {
         </div>
       ) : (
         /* ================= LEGAL & FINANCE TABS: DOCUMENT LIBRARY ================= */
-        <div className="rounded-2xl border border-border bg-surface overflow-hidden">
+        <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
           {filteredDocs.length === 0 ? (
             <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-surface2 text-sub">
-                {activeTab === "legal" ? <Scale size={20} /> : <Receipt size={20} />}
+                {activeTab === "legal" ? <Scale size={20} /> : <RupiahReceiptIcon size={20} />}
               </div>
               <p className="mt-3 text-sm font-bold text-ink">
                 {activeRawDocs.length === 0
@@ -1753,288 +2209,109 @@ export default function DocumentVault() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border text-xs">
-                  {filteredDocs.map((doc) => {
-                    const badge = getDocBadgeMeta(doc);
-                    const statusTone = getStatusToneClass(doc.status, activeTab);
-                    return (
-                      <tr
-                        key={doc.id}
-                        className="group transition-colors hover:bg-surface2/45"
-                      >
-                        <td className="py-3.5 pl-5 pr-3">
-                          <div className="flex items-start gap-3">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDoc(doc)}
-                              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border bg-surface2 text-[10px] font-bold text-ink hover:border-brand/50 cursor-pointer"
-                              title="Buka dokumen"
-                            >
-                              {doc.is_link_only ? (
-                                <Link2 size={15} className="text-brand" />
-                              ) : (
-                                <span className={badge.iconColor}>{badge.label}</span>
-                              )}
-                            </button>
-                            <div className="min-w-0">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenDoc(doc)}
-                                className="block max-w-[280px] truncate text-left text-sm font-semibold text-ink hover:text-brand transition-colors cursor-pointer"
-                              >
-                                {doc.name}
-                              </button>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[11px] text-sub">
-                                <span>
-                                  {doc.source === "sales_pipeline"
-                                    ? "Sales Pipeline"
-                                    : "Arsip Manual"}
-                                </span>
-                                {doc.size > 0 && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="tabular-nums">{formatDocSize(doc.size)}</span>
-                                  </>
-                                )}
-                                {doc.invoice_number && activeTab === "finance" && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    <span className="font-mono text-ink">
-                                      #{doc.invoice_number}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-3.5 align-top">
-                          <div className="font-semibold text-ink">{doc.doc_category}</div>
-                          <div className="mt-0.5 text-[11px] text-sub font-mono">
-                            {doc.version || "v1.0"}
-                          </div>
-                        </td>
-
-                        <td className="px-3 py-3.5 align-top">
-                          <div className="font-semibold text-ink truncate max-w-[200px]">
-                            {doc.company_name}
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-sub">
-                            {doc.pipeline_name}
-                            {activeTab === "legal" && doc.deal_value > 0
-                              ? ` · ${formatCompactIdr(doc.deal_value)}`
-                              : ""}
-                          </div>
-                        </td>
-
-                        {activeTab === "finance" && (
-                          <td className="px-3 py-3.5 align-top text-right tabular-nums">
-                            <div className="font-bold text-ink">
-                              {formatIdrCurrency(doc.invoice_amount || doc.deal_value || 0)}
-                            </div>
-                            {doc.invoice_paid_date ? (
-                              <div className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
-                                Lunas {formatDateId(doc.invoice_paid_date)}
-                              </div>
-                            ) : doc.invoice_due_date ? (
-                              <div className="mt-0.5 text-[11px] text-sub">
-                                Jatuh tempo {formatDateId(doc.invoice_due_date)}
-                              </div>
-                            ) : null}
-                          </td>
-                        )}
-
-                        <td className="px-3 py-3.5 align-top">
-                          <div className={`font-semibold ${statusTone}`}>
-                            {doc.status_label}
-                          </div>
-                          {doc.review_approved && doc.source === "sales_pipeline" && (
-                            <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
-                              <FileCheck2 size={11} /> Disetujui
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="px-3 py-3.5 align-top tabular-nums">
-                          <div className="font-medium text-ink truncate max-w-[140px]">
-                            {doc.uploaded_by_name}
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-sub">
-                            {formatDateId(doc.uploaded_at)}
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 pl-3 pr-5 align-top text-right">
-                          <div className="inline-flex items-center justify-end gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenDoc(doc)}
-                              className="inline-flex h-8 items-center gap-1 rounded-full border border-border bg-surface px-3 text-[11px] font-semibold text-ink hover:bg-surface2 transition-colors cursor-pointer"
-                            >
-                              {doc.is_link_only ? (
-                                <>
-                                  <ExternalLink size={12} /> Buka
-                                </>
-                              ) : (
-                                <>
-                                  <Eye size={12} /> Preview
-                                </>
-                              )}
-                            </button>
-
-                            {!doc.is_link_only && (
-                              <button
-                                type="button"
-                                onClick={() => handleDownloadDoc(doc)}
-                                className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink transition-colors cursor-pointer"
-                                title="Unduh berkas"
-                                aria-label="Unduh berkas"
-                              >
-                                <Download size={13} />
-                              </button>
-                            )}
-
-                            {doc.sales_link && (
-                              <button
-                                type="button"
-                                onClick={() => navigate(withRoom(doc.sales_link))}
-                                className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-brand transition-colors cursor-pointer"
-                                title="Buka deal di Sales Pipeline"
-                                aria-label="Buka deal di Sales Pipeline"
-                              >
-                                <ArrowUpRight size={13} />
-                              </button>
-                            )}
-
-                            {doc.can_delete && (
-                              <button
-                                type="button"
-                                disabled={deletingId === doc.id}
-                                onClick={() => handleDeleteManualDoc(doc)}
-                                className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface text-sub hover:border-rose-300 hover:text-rose-600 transition-colors cursor-pointer disabled:opacity-50"
-                                title="Hapus arsip manual"
-                                aria-label="Hapus arsip manual"
-                              >
-                                <Trash2 size={13} />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
+                  {visibleDocs.map((doc) => (
+                    <DocTableRow
+                      key={doc.id}
+                      doc={doc}
+                      activeTab={activeTab}
+                      deletingId={deletingId}
+                      onOpenDoc={handleOpenDoc}
+                      onDownloadDoc={handleDownloadDoc}
+                      onDeleteDoc={handleDeleteManualDoc}
+                      onNavigate={navigate}
+                      withRoom={withRoom}
+                    />
+                  ))}
                 </tbody>
               </table>
+              {filteredDocs.length > INITIAL_VISIBLE_ROWS && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface2/30 px-5 py-3 text-xs">
+                  <span className="text-sub tabular-nums">
+                    Menampilkan <strong className="text-ink">{visibleDocs.length}</strong> dari{" "}
+                    <strong className="text-ink">{filteredDocs.length}</strong> berkas
+                  </span>
+                  {visibleDocs.length < filteredDocs.length ? (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount((n) => n + LOAD_MORE_STEP)}
+                        className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
+                      >
+                        Tampilkan {Math.min(LOAD_MORE_STEP, filteredDocs.length - visibleDocs.length)} lagi
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount(filteredDocs.length)}
+                        className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                      >
+                        Tampilkan Semua
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount(INITIAL_VISIBLE_ROWS)}
+                      className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                    >
+                      Ringkas ke {INITIAL_VISIBLE_ROWS}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             /* Grid view for Legal & Finance documents */
-            <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredDocs.map((doc) => {
-                const badge = getDocBadgeMeta(doc);
-                const statusTone = getStatusToneClass(doc.status, activeTab);
-                return (
-                  <div
+            <>
+              <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-2 lg:grid-cols-3">
+                {visibleDocs.map((doc) => (
+                  <DocGridCard
                     key={doc.id}
-                    className="flex flex-col justify-between rounded-2xl border border-border bg-surface p-4 transition-colors hover:bg-surface2/35"
-                  >
-                    <div>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface2 text-[11px] font-bold">
-                          {doc.is_link_only ? (
-                            <Link2 size={16} className="text-brand" />
-                          ) : (
-                            <span className={badge.iconColor}>{badge.label}</span>
-                          )}
-                        </div>
-                        <div className="text-right text-[11px]">
-                          <div className={`font-semibold ${statusTone}`}>
-                            {doc.status_label}
-                          </div>
-                          <div className="text-sub font-mono">{doc.version || "v1.0"}</div>
-                        </div>
-                      </div>
-
+                    doc={doc}
+                    activeTab={activeTab}
+                    deletingId={deletingId}
+                    onOpenDoc={handleOpenDoc}
+                    onDownloadDoc={handleDownloadDoc}
+                    onDeleteDoc={handleDeleteManualDoc}
+                    onNavigate={navigate}
+                    withRoom={withRoom}
+                  />
+                ))}
+              </div>
+              {filteredDocs.length > INITIAL_VISIBLE_ROWS && (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-surface2/30 px-5 py-3 text-xs">
+                  <span className="text-sub tabular-nums">
+                    Menampilkan <strong className="text-ink">{visibleDocs.length}</strong> dari{" "}
+                    <strong className="text-ink">{filteredDocs.length}</strong> berkas
+                  </span>
+                  {visibleDocs.length < filteredDocs.length ? (
+                    <div className="flex items-center gap-2">
                       <button
                         type="button"
-                        onClick={() => handleOpenDoc(doc)}
-                        className="mt-3 block w-full truncate text-left text-sm font-bold text-ink hover:text-brand transition-colors cursor-pointer"
+                        onClick={() => setVisibleCount((n) => n + LOAD_MORE_STEP)}
+                        className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink hover:bg-surface2 cursor-pointer"
                       >
-                        {doc.name}
+                        Tampilkan {Math.min(LOAD_MORE_STEP, filteredDocs.length - visibleDocs.length)} lagi
                       </button>
-
-                      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-sub">
-                        <span className="font-medium text-ink">{doc.doc_category}</span>
-                        <span aria-hidden="true">·</span>
-                        <span className="truncate">{doc.company_name}</span>
-                      </div>
-
-                      {activeTab === "finance" && (doc.invoice_amount || doc.deal_value) > 0 && (
-                        <p className="mt-2 text-sm font-bold text-ink tabular-nums">
-                          {formatIdrCurrency(doc.invoice_amount || doc.deal_value)}
-                          {doc.invoice_number && (
-                            <span className="ml-2 text-xs font-normal text-sub font-mono">
-                              #{doc.invoice_number}
-                            </span>
-                          )}
-                        </p>
-                      )}
-
-                      {doc.note && (
-                        <p className="mt-2 line-clamp-2 text-xs text-sub leading-relaxed">
-                          {doc.note}
-                        </p>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => setVisibleCount(filteredDocs.length)}
+                        className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                      >
+                        Tampilkan Semua
+                      </button>
                     </div>
-
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-border pt-3 text-[11px] text-sub">
-                      <div className="min-w-0 truncate tabular-nums">
-                        {doc.uploaded_by_name} · {formatDateId(doc.uploaded_at)}
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleOpenDoc(doc)}
-                          className="inline-flex h-7 items-center gap-1 rounded-full border border-border bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer"
-                        >
-                          <Eye size={11} /> Lihat
-                        </button>
-                        {!doc.is_link_only && (
-                          <button
-                            type="button"
-                            onClick={() => handleDownloadDoc(doc)}
-                            className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
-                            title="Unduh"
-                          >
-                            <Download size={12} />
-                          </button>
-                        )}
-                        {doc.sales_link && (
-                          <button
-                            type="button"
-                            onClick={() => navigate(withRoom(doc.sales_link))}
-                            className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:bg-surface2 hover:text-brand cursor-pointer"
-                            title="Buka di Sales Pipeline"
-                          >
-                            <ArrowUpRight size={12} />
-                          </button>
-                        )}
-                        {doc.can_delete && (
-                          <button
-                            type="button"
-                            disabled={deletingId === doc.id}
-                            onClick={() => handleDeleteManualDoc(doc)}
-                            className="flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-sub hover:text-rose-600 cursor-pointer disabled:opacity-50"
-                            title="Hapus"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setVisibleCount(INITIAL_VISIBLE_ROWS)}
+                      className="inline-flex h-8 items-center rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-sub hover:text-ink hover:bg-surface2 cursor-pointer"
+                    >
+                      Ringkas ke {INITIAL_VISIBLE_ROWS}
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}

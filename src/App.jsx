@@ -32,6 +32,8 @@ const HRHub = lazyWithRetry(routeLoaders["/hr"], "hr");
 const SalesPipeline = lazyWithRetry(routeLoaders["/sales"], "sales");
 const DocumentVault = lazyWithRetry(routeLoaders["/doc-vault"], "doc_vault");
 const MarketingHub = lazyWithRetry(routeLoaders["/marketing"], "marketing");
+const MiniStudioPage = lazyWithRetry(routeLoaders["/mini-studio"], "mini_studio");
+const AsliStudioConsole = lazyWithRetry(routeLoaders["/aslistudio"], "asli_studio");
 
 function BookingsLegacyRedirect() {
   const loc = useLocation();
@@ -320,6 +322,7 @@ const workspaceChildRoutes = (
     <Route path="doc-vault" element={<LazyPage><DocumentVault /></LazyPage>} />
     <Route path="bookings" element={<BookingsLegacyRedirect />} />
     <Route path="marketing" element={<LazyPage><MarketingHub /></LazyPage>} />
+    <Route path="mini-studio" element={<LazyPage><MiniStudioPage /></LazyPage>} />
     <Route path="people" element={<Navigate to="../org?view=employee" replace />} />
     <Route path="people/:uid" element={<LazyPage><Profile /></LazyPage>} />
     <Route path="org" element={<LazyPage><Org /></LazyPage>} />
@@ -541,6 +544,86 @@ function Router() {
               <LiveQuizHost />
             </Suspense>
           </Protected>
+        }
+      />
+      <Route
+        path="/aslistudio"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/aslistudio/*"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/asli-studio"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/asli-studio/*"
+        element={
+          <Protected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </Protected>
+        }
+      />
+      <Route
+        path="/w/:slug/aslistudio"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/aslistudio/*"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/asli-studio"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
+        }
+      />
+      <Route
+        path="/w/:slug/asli-studio/*"
+        element={
+          <RoomProtected>
+            <Suspense fallback={<Spinner label="Memuat aslistudio" fullScreen />}>
+              <AsliStudioConsole />
+            </Suspense>
+          </RoomProtected>
         }
       />
       <Route

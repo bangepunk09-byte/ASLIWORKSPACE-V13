@@ -32,10 +32,14 @@ const LiveQuizJoin = lazyWithRetry(loadLiveQuizJoin, "games_join");
 class StageErrorBoundary extends Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, isChunk: false };
+    this.state = { hasError: false, isChunk: false, errorMessage: "" };
   }
   static getDerivedStateFromError(error) {
-    return { hasError: true, isChunk: isChunkLoadError(error) };
+    return {
+      hasError: true,
+      isChunk: isChunkLoadError(error),
+      errorMessage: String(error?.message || error || "").trim().slice(0, 260),
+    };
   }
   componentDidCatch(error, info) {
     console.error("GamesHub StageErrorBoundary caught error:", error, info);
@@ -45,7 +49,7 @@ class StageErrorBoundary extends Component {
   }
   componentDidUpdate(prevProps) {
     if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
-      this.setState({ hasError: false, isChunk: false });
+      this.setState({ hasError: false, isChunk: false, errorMessage: "" });
     }
   }
   render() {
@@ -61,6 +65,11 @@ class StageErrorBoundary extends Component {
           <p className="max-w-sm text-xs text-sub">
             Klik muat ulang untuk membuka ulang panggung game tanpa keluar dari workspace.
           </p>
+          {!this.state.isChunk && this.state.errorMessage && (
+            <p className="max-w-md rounded-xl border border-border bg-surface2/70 px-3 py-1.5 font-mono text-[11px] text-sub break-words">
+              {this.state.errorMessage}
+            </p>
+          )}
           <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
             <button
               type="button"
@@ -68,7 +77,7 @@ class StageErrorBoundary extends Component {
                 if (this.state.isChunk) {
                   window.location.reload();
                 } else {
-                  this.setState({ hasError: false, isChunk: false });
+                  this.setState({ hasError: false, isChunk: false, errorMessage: "" });
                 }
               }}
               className="inline-flex h-10 items-center gap-2 rounded-full bg-brand px-5 text-xs font-bold text-white hover:bg-brand-hover cursor-pointer"
@@ -80,7 +89,7 @@ class StageErrorBoundary extends Component {
               <button
                 type="button"
                 onClick={() => {
-                  this.setState({ hasError: false, isChunk: false });
+                  this.setState({ hasError: false, isChunk: false, errorMessage: "" });
                   this.props.onResetCover();
                 }}
                 className="inline-flex h-10 items-center rounded-full border border-border bg-surface px-4 text-xs font-semibold text-sub hover:bg-surface2 hover:text-ink cursor-pointer"
@@ -108,19 +117,24 @@ function StageLoader({ label = "Menyiapkan panggung kuis..." }) {
 const gamesOverviewCache = new Map();
 const GAMES_OVERVIEW_STORAGE_PREFIX = "asli_games_overview_v1:";
 
+function isValidGamesOverview(obj) {
+  return Boolean(
+    obj &&
+      typeof obj === "object" &&
+      (obj.active_sessions === undefined || Array.isArray(obj.active_sessions))
+  );
+}
+
 function readCachedGamesOverview(roomKey) {
   if (!roomKey) return null;
   const mem = gamesOverviewCache.get(roomKey);
-  if (mem) return mem;
+  if (isValidGamesOverview(mem)) return mem;
+  if (mem) gamesOverviewCache.delete(roomKey);
   try {
     const raw = sessionStorage.getItem(`${GAMES_OVERVIEW_STORAGE_PREFIX}${roomKey}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (
-      parsed &&
-      typeof parsed === "object" &&
-      (parsed.active_sessions === undefined || Array.isArray(parsed.active_sessions))
-    ) {
+    if (isValidGamesOverview(parsed)) {
       gamesOverviewCache.set(roomKey, parsed);
       return parsed;
     }

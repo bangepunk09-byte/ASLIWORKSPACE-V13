@@ -200,6 +200,13 @@ export function canAccessMarketingHub(user) {
   return user.can_access_marketing === true;
 }
 
+export function canAccessMiniStudio(user) {
+  if (!user || user.is_bot || user.role === "assistant" || user.status === "deleted") return false;
+  const role = String(user.role || "").toLowerCase();
+  if (role === "super_admin") return true;
+  return user.can_access_mini_studio === true;
+}
+
 export function canViewAllArchiveDivisions(user) {
   if (!user || user.is_bot || user.role === "assistant") return false;
   const role = String(user.role || "").toLowerCase();

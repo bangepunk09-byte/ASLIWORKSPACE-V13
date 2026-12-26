@@ -16,6 +16,7 @@ import {
   Megaphone,
   FolderArchive,
   Gamepad2,
+  Palette,
 } from "lucide-react";
 
 export const DEFAULT_SIDEBAR_NAV = [
@@ -31,6 +32,7 @@ export const DEFAULT_SIDEBAR_NAV = [
   { to: "/sales", icon: TrendingUp, label: "Sales Pipeline", id: "sales", group: "org", requiresSalesAccess: true },
   { to: "/doc-vault", icon: FolderArchive, label: "Library", id: "doc_vault", group: "org", requiresSalesAccess: true },
   { to: "/marketing", icon: Megaphone, label: "Marketing Hub", id: "marketing", group: "org", requiresMarketingAccess: true },
+  { to: "/mini-studio", icon: Palette, label: "Mini Studio", id: "mini_studio", group: "org", requiresMiniStudioAccess: true },
   { to: "/org", icon: Network, label: "Struktur Organisasi", id: "org", group: "org" },
   { to: "/tasks", icon: CheckSquare, label: "Tugas", id: "tasks", group: "main" },
   { to: "/projects", icon: FolderKanban, label: "Proyek", id: "projects", group: "org" },

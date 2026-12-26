@@ -85,7 +85,6 @@ import {
   buildSalesFollowUpIndex,
   resolveDealFollowUpTarget,
   buildSalesLegalFollowUpMessage,
-  exportSalesDealsToCsv,
   exportSalesDealsToExcel,
   parseSalesImportFile,
   readCachedSalesOverview,
@@ -1438,7 +1437,7 @@ export default function SalesPipeline() {
     [activePipelineId, effectivePipelines, currentUserId, searchParams, setSearchParams]
   );
 
-  const handleExportDeals = (format) => {
+  const handleExportDeals = async () => {
     if (!filteredDeals.length) {
       toast.info(t("sales_export_empty", "Tidak ada data deal yang sesuai filter untuk diexport."));
       return;
@@ -1450,10 +1449,13 @@ export default function SalesPipeline() {
             .replace(/[^a-z0-9]+/g, "-")
             .replace(/^-|-$/g, "")}`
         : "";
-    if (format === "xlsx") {
-      exportSalesDealsToExcel(filteredDeals, `sales-pipeline${pipeSlug}-deals.xlsx`, t);
-    } else {
-      exportSalesDealsToCsv(filteredDeals, `sales-pipeline${pipeSlug}-deals.csv`, t);
+    try {
+      await exportSalesDealsToExcel(filteredDeals, `sales-pipeline${pipeSlug}-deals.xlsx`, t);
+      toast.success(
+        t("sales_toast_export_excel", `${filteredDeals.length} deal berhasil diekspor ke Excel (.xlsx).`)
+      );
+    } catch {
+      toast.error(t("sales_err_export_excel", "Gagal mengekspor data deal ke Excel."));
     }
   };
 
@@ -2151,38 +2153,16 @@ export default function SalesPipeline() {
             </SlidingTabsTrack>
           )}
           <div className="flex items-center gap-2 shrink-0">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  data-testid="sales-export-dropdown-btn"
-                  className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5 shrink-0 text-sub" />
-                  <span>{t("sales_btn_export", "Export")}</span>
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-sub" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuLabel>
-                  {t("sales_export_menu_label", "Format File Export")}
-                </DropdownMenuLabel>
-                <DropdownMenuItem
-                  onClick={() => handleExportDeals("csv")}
-                  data-testid="sales-export-csv-item"
-                >
-                  <Download className="h-4 w-4 text-sub" />
-                  <span>{t("sales_btn_export_csv_full", "Export CSV (.csv)")}</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => handleExportDeals("xlsx")}
-                  data-testid="sales-export-excel-item"
-                >
-                  <FileSpreadsheet className="h-4 w-4 text-emerald-600" />
-                  <span>{t("sales_btn_export_excel_full", "Export Excel (.xlsx)")}</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <button
+              type="button"
+              onClick={handleExportDeals}
+              data-testid="sales-export-excel-btn"
+              title={t("sales_btn_export_excel_full", "Export Excel (.xlsx)")}
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface px-3.5 text-xs font-semibold text-ink shadow-xs transition hover:bg-surface2 cursor-pointer"
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+              <span>{t("sales_btn_export_excel", "Export Excel")}</span>
+            </button>
 
             <button
               type="button"

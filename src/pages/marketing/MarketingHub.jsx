@@ -8,6 +8,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileSpreadsheet,
   Megaphone,
   RefreshCw,
   RotateCcw,
@@ -39,7 +40,7 @@ import {
   buildDatePresets,
   buildTrendBuckets,
   enrichPost,
-  exportPostsToCsv,
+  exportPostsToExcel,
   fmtDec,
   fmtInt,
   fmtJakartaTimestamp,
@@ -572,7 +573,7 @@ export default function MarketingHub() {
     }
   };
 
-  const handleExportCsv = () => {
+  const handleExportExcel = async () => {
     if (!rankedPosts.length) {
       toast.error("Tidak ada data pada filter aktif untuk diunduh");
       return;
@@ -583,11 +584,15 @@ export default function MarketingHub() {
         : (brandById.get(selectedBrandId)?.name || "brand")
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, "-");
-    exportPostsToCsv(
-      rankedPosts,
-      `instagram-social-performance-${brandSlug}-${effectiveStart}-sd-${effectiveEnd}.csv`
-    );
-    toast.success(`${rankedPosts.length} baris laporan berhasil diunduh`);
+    try {
+      await exportPostsToExcel(
+        rankedPosts,
+        `instagram-social-performance-${brandSlug}-${effectiveStart}-sd-${effectiveEnd}.xlsx`
+      );
+      toast.success(`${rankedPosts.length} baris laporan Excel berhasil diunduh`);
+    } catch {
+      toast.error("Gagal mengekspor laporan ke Excel");
+    }
   };
 
   // Permission Gate (preserved from existing Marketing Hub)
@@ -700,13 +705,13 @@ export default function MarketingHub() {
             </button>
             <button
               type="button"
-              onClick={handleExportCsv}
-              title="Unduh CSV"
-              aria-label="Unduh CSV"
-              data-testid="marketing-export-csv-btn"
-              className="btn-ghost h-10 w-10 rounded-full border border-border bg-surface shadow-xs text-ink inline-flex items-center justify-center shrink-0 cursor-pointer hover:border-brand/40 hover:text-brand transition-colors"
+              onClick={handleExportExcel}
+              title="Unduh Excel (.xlsx)"
+              aria-label="Unduh Excel (.xlsx)"
+              data-testid="marketing-export-excel-btn"
+              className="btn-ghost h-10 w-10 rounded-full border border-border bg-surface shadow-xs text-emerald-600 inline-flex items-center justify-center shrink-0 cursor-pointer hover:border-emerald-500/40 hover:bg-surface2 transition-colors"
             >
-              <Download size={16} />
+              <FileSpreadsheet size={16} />
             </button>
             <ExpandWidthButton
               wideLayout={wideLayout}

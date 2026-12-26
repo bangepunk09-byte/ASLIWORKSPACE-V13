@@ -6,6 +6,7 @@ import { writeCachedSalesOverview } from "./salesCache";
 import { writeCachedBookingOverview } from "./bookingCache";
 import { writeCachedMarketingSocial } from "./marketingCache";
 import { writeCachedLibraryOverview } from "./libraryCache";
+import { writeCachedMiniStudioOverview } from "./miniStudioCache";
 
 // Shared dynamic import loaders so React.lazy routes and hover-prefetching share identical chunks.
 export const routeLoaders = {
@@ -32,6 +33,9 @@ export const routeLoaders = {
   "/doc-vault": () => import("../pages/documents/DocumentVault"),
   "/bookings": () => import("../pages/booking/BookingHub"),
   "/marketing": () => import("../pages/marketing/MarketingHub"),
+  "/mini-studio": () => import("../pages/studio/MiniStudioPage"),
+  "/aslistudio": () => import("../pages/asli-studio/AsliStudioConsole"),
+  "/asli-studio": () => import("../pages/asli-studio/AsliStudioConsole"),
   "/settings": () => import("../pages/Settings"),
   "/onboarding": () => import("../pages/Onboarding"),
   "/setup": () => import("../pages/RoomSetupWizard"),
@@ -193,6 +197,17 @@ export function prefetchRouteData(path) {
         })
         .catch(() => {});
       break;
+    case "/mini-studio": {
+      const now = new Date();
+      const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+      api
+        .get("/mini-studio/overview", { params: { month: monthKey } })
+        .then((r) => {
+          if (r?.data) writeCachedMiniStudioOverview(r.data, null, monthKey);
+        })
+        .catch(() => {});
+      break;
+    }
     case "/bookings":
       api
         .get("/bookings/overview")

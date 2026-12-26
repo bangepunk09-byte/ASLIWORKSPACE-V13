@@ -557,20 +557,25 @@ function SessionResultsModal({ sessionId, onClose, onExport }) {
 const liveQuizStudioCache = new Map();
 const STUDIO_CACHE_STORAGE_PREFIX = "asli_live_quiz_studio_v1:";
 
+function sanitizeStudioCache(rawObj) {
+  if (!rawObj || typeof rawObj !== "object") return null;
+  return {
+    ...rawObj,
+    quizzes: Array.isArray(rawObj.quizzes) ? rawObj.quizzes.filter(Boolean) : undefined,
+    sessions: Array.isArray(rawObj.sessions) ? rawObj.sessions.filter(Boolean) : undefined,
+  };
+}
+
 function readStudioCache(roomSlug) {
   if (!roomSlug) return null;
   const mem = liveQuizStudioCache.get(roomSlug);
-  if (mem) return mem;
+  if (mem) return sanitizeStudioCache(mem);
   try {
     const raw = sessionStorage.getItem(`${STUDIO_CACHE_STORAGE_PREFIX}${roomSlug}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === "object") {
-      const sanitized = {
-        ...parsed,
-        quizzes: Array.isArray(parsed.quizzes) ? parsed.quizzes : undefined,
-        sessions: Array.isArray(parsed.sessions) ? parsed.sessions : undefined,
-      };
+    const sanitized = sanitizeStudioCache(parsed);
+    if (sanitized) {
       liveQuizStudioCache.set(roomSlug, sanitized);
       return sanitized;
     }
@@ -697,17 +702,19 @@ export default function LiveQuizApp({
         api.get("/live-quiz/sessions", { noCache: true }),
         api.get("/live-quiz/analytics", { noCache: true }),
       ]);
-      const nextQuizzes = qRes.data?.quizzes || [];
-      const nextSessions = sRes.data?.sessions || [];
-      setOverview(ovRes.data);
+      const nextQuizzes = Array.isArray(qRes.data?.quizzes) ? qRes.data.quizzes.filter(Boolean) : [];
+      const nextSessions = Array.isArray(sRes.data?.sessions) ? sRes.data.sessions.filter(Boolean) : [];
+      const nextOverview = ovRes.data && typeof ovRes.data === "object" ? ovRes.data : null;
+      const nextAnalytics = anRes.data && typeof anRes.data === "object" ? anRes.data : null;
+      setOverview(nextOverview);
       setQuizzes(nextQuizzes);
       setSessions(nextSessions);
-      setAnalytics(anRes.data);
+      setAnalytics(nextAnalytics);
       writeStudioCache(roomSlug, {
-        overview: ovRes.data,
+        overview: nextOverview,
         quizzes: nextQuizzes,
         sessions: nextSessions,
-        analytics: anRes.data,
+        analytics: nextAnalytics,
       });
     } catch (err) {
       toast.error(errMsg(err, "Gagal memuat data ASLISPACE LIVE QUIZ."));
@@ -810,7 +817,7 @@ export default function LiveQuizApp({
   };
 
   const filteredQuizzes = useMemo(() => {
-    let list = [...quizzes];
+    let list = Array.isArray(quizzes) ? quizzes.filter(Boolean) : [];
     if (quizScope === "mine") {
       list = list.filter((q) => q.created_by === me?.user_id);
     } else if (quizScope === "shared") {
@@ -834,19 +841,25 @@ export default function LiveQuizApp({
       );
     }
     list.sort((a, b) => {
-      if (sortBy === "oldest") return String(a.created_at).localeCompare(String(b.created_at));
-      if (sortBy === "newest") return String(b.created_at).localeCompare(String(a.created_at));
-      return String(b.updated_at).localeCompare(String(a.updated_at));
+      if (sortBy === "oldest") return String(a.created_at || "").localeCompare(String(b.created_at || ""));
+      if (sortBy === "newest") return String(b.created_at || "").localeCompare(String(a.created_at || ""));
+      return String(b.updated_at || "").localeCompare(String(a.updated_at || ""));
     });
     return list;
   }, [quizzes, quizScope, me?.user_id, categoryFilter, statusFilter, searchQ, sortBy]);
 
   const activeSessions = useMemo(
-    () => sessions.filter((s) => s.session_status !== "finished" && s.session_status !== "scheduled"),
+    () =>
+      (Array.isArray(sessions) ? sessions : []).filter(
+        (s) => s && s.session_status !== "finished" && s.session_status !== "scheduled"
+      ),
     [sessions]
   );
   const scheduledSessions = useMemo(
-    () => sessions.filter((s) => s.session_status === "scheduled"),
+    () =>
+      (Array.isArray(sessions) ? sessions : []).filter(
+        (s) => s && s.session_status === "scheduled"
+      ),
     [sessions]
   );
 
@@ -1761,15 +1774,14 @@ export default function LiveQuizApp({
                 <div className="w-48">
                   <AppSelect
                     value={monthlyMonth}
-                    onChange={(e) => setMonthlyMonth(e.target.value)}
+                    onValueChange={setMonthlyMonth}
                     aria-label="Pilih bulan klasemen"
-                  >
-                    {(monthlyData?.available_months || [monthlyMonth]).map((ym) => (
-                      <option key={ym} value={ym}>
-                        {formatMonthLabel(ym)}
-                      </option>
-                    ))}
-                  </AppSelect>
+                    className="w-48 h-10"
+                    options={(Array.isArray(monthlyData?.available_months) && monthlyData.available_months.length > 0
+                      ? monthlyData.available_months
+                      : [monthlyMonth]
+                    ).map((ym) => ({ value: ym, label: formatMonthLabel(ym) }))}
+                  />
                 </div>
                 <button
                   type="button"

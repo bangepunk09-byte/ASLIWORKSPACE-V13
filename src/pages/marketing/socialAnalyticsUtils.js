@@ -1,4 +1,5 @@
 import * as XLSX from "xlsx";
+import { EXCEL_COLORS, exportStyledExcelWorkbook } from "../../lib/styledExcelExport";
 
 export const FORMAT_NAMES = ["Carousel", "Reel", "Foto"];
 
@@ -406,6 +407,105 @@ export function exportPostsToCsv(posts, filename = "social-performance-instagram
   link.click();
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+}
+
+export async function exportPostsToExcel(posts = [], filename = "social-performance-instagram.xlsx") {
+  if (!Array.isArray(posts) || !posts.length) return;
+  const totalViews = posts.reduce((acc, p) => acc + Number(p.views || 0), 0);
+  const totalReach = posts.reduce((acc, p) => acc + Number(p.reach || 0), 0);
+  const erList = posts.filter((p) => p.er !== null && p.er !== undefined && Number.isFinite(Number(p.er)));
+  const avgEr = erList.length ? erList.reduce((acc, p) => acc + Number(p.er), 0) / erList.length : 0;
+
+  const formatPills = {
+    Reel: { bg: "FFFFE4E6", fg: "FF9F1239" },
+    Carousel: { bg: "FFEEF2FF", fg: "FF3730A3" },
+    Foto: { bg: "FFE0F2FE", fg: "FF075985" },
+  };
+
+  const rows = posts.map((p) => ({
+    date: p.date || "",
+    brand: p.brand || "",
+    account: p.account ? `@${p.account}` : "",
+    format: p.format || "",
+    caption: p.caption || "",
+    views: Number(p.views ?? 0),
+    reach: p.reach === null || p.reach === undefined || p.reach === "" ? "" : Number(p.reach),
+    likes: Number(p.likes ?? 0),
+    comments: Number(p.comments ?? 0),
+    shares: Number(p.shares ?? 0),
+    saves: Number(p.saves ?? 0),
+    follows: p.follows === null || p.follows === undefined || p.follows === "" ? "" : Number(p.follows),
+    engagement: Number(p.engagement ?? 0),
+    er: p.er !== null && p.er !== undefined ? Number(p.er) : "",
+    url: p.url || "",
+    source: sourceLabel(p.source),
+  }));
+
+  await exportStyledExcelWorkbook({
+    fileName: filename.endsWith(".xlsx") ? filename : filename.replace(/\.csv$/i, "") + ".xlsx",
+    sheets: [
+      {
+        name: "Social Performance",
+        title: "Laporan Social Performance Instagram",
+        metaParts: ["Sumber: Marketing Hub (ASLISPACE)"],
+        showIndex: true,
+        totalLabel: `Total (${posts.length} konten)`,
+        kpis: [
+          {
+            label: "Total Konten",
+            value: posts.length,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiSlateBg,
+            accent: EXCEL_COLORS.navy,
+            fg: EXCEL_COLORS.navy,
+          },
+          {
+            label: "Total Views",
+            value: totalViews,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiIndigoBg,
+            accent: EXCEL_COLORS.indigo,
+            fg: EXCEL_COLORS.indigo,
+          },
+          {
+            label: "Total Reach",
+            value: totalReach,
+            fmt: "#,##0",
+            bg: EXCEL_COLORS.kpiEmeraldBg,
+            accent: EXCEL_COLORS.emerald,
+            fg: EXCEL_COLORS.emerald,
+          },
+          {
+            label: "Rata-rata ER",
+            value: avgEr > 1 ? avgEr / 100 : avgEr,
+            fmt: "0.00%",
+            bg: EXCEL_COLORS.kpiRoseBg,
+            accent: EXCEL_COLORS.brandRose,
+            fg: EXCEL_COLORS.brandRose,
+          },
+        ],
+        columns: [
+          { header: "Tanggal", key: "date", width: 14, type: "date" },
+          { header: "Brand", key: "brand", width: 18, bold: true },
+          { header: "Akun", key: "account", width: 18 },
+          { header: "Format", key: "format", width: 12, align: "center", pillMap: formatPills },
+          { header: "Caption", key: "caption", width: 38, wrap: true },
+          { header: "Views", key: "views", width: 12, type: "number", sum: true },
+          { header: "Reach", key: "reach", width: 12, type: "number", sum: true },
+          { header: "Likes", key: "likes", width: 10, type: "number", sum: true },
+          { header: "Comments", key: "comments", width: 11, type: "number", sum: true },
+          { header: "Shares", key: "shares", width: 10, type: "number", sum: true },
+          { header: "Saves", key: "saves", width: 10, type: "number", sum: true },
+          { header: "Follows", key: "follows", width: 10, type: "number", sum: true },
+          { header: "Total Interaksi", key: "engagement", width: 14, type: "number", sum: true },
+          { header: "ER (%)", key: "er", width: 10, type: "percent", avg: true },
+          { header: "URL", key: "url", width: 28 },
+          { header: "Sumber", key: "source", width: 16, align: "center" },
+        ],
+        rows,
+      },
+    ],
+  });
 }
 
 // Parse Meta Business Suite / Instagram CSV or Excel file client-side cleanly

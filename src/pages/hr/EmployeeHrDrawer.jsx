@@ -8,11 +8,14 @@ import {
   ExternalLink,
   Loader2,
   Link2,
+  Camera,
+  ImagePlus,
 } from "lucide-react";
 import { toast } from "sonner";
-import { api, errMsg } from "../../lib/api";
+import { api, errMsg, fileUrl } from "../../lib/api";
 import { useApp } from "../../context/AppContext";
 import { ROLE_OPTIONS } from "../../components/common";
+import PortraitCropperModal from "../../components/PortraitCropperModal";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "../../components/ui/sheet";
 import { AppSelect } from "../../components/ui/select";
 import { DatePicker, MultiDatePicker } from "../../components/ui/date-picker";
@@ -71,6 +74,9 @@ export default function EmployeeHrDrawer({
         contract_start: employee.contract_start || "",
         contract_end: employee.contract_end || "",
         join_date: employee.join_date || "",
+        birth_date: employee.birth_date || "",
+        portrait_photo_url: employee.portrait_photo_url || "",
+        portrait_photo_id: employee.portrait_photo_id || "",
         work_mode: employee.work_mode || "",
         city: employee.city || "",
         office: employee.office || "",
@@ -95,6 +101,9 @@ export default function EmployeeHrDrawer({
       contract_start: new Date().toISOString().slice(0, 10),
       contract_end: "",
       join_date: new Date().toISOString().slice(0, 10),
+      birth_date: "",
+      portrait_photo_url: "",
+      portrait_photo_id: "",
       work_mode: "On-site",
       city: "",
       office: "",
@@ -120,6 +129,8 @@ export default function EmployeeHrDrawer({
   const [leaveForm, setLeaveForm] = useState(() => defaultLeaveForm);
   const [addingLeave, setAddingLeave] = useState(false);
   const [deletingLeaveId, setDeletingLeaveId] = useState(null);
+  const [cropperOpen, setCropperOpen] = useState(false);
+  const [pendingCropFile, setPendingCropFile] = useState(null);
 
   const empScopeKey = open
     ? mode === "add"
@@ -273,6 +284,7 @@ export default function EmployeeHrDrawer({
   );
 
   return (
+    <>
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         side="right"
@@ -510,6 +522,19 @@ export default function EmployeeHrDrawer({
                       className={inp}
                     />
                   </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-sub">
+                      {t("hr_emp_field_birth_date", "Tanggal Lahir")}
+                    </label>
+                    <DatePicker
+                      showQuickPresets={false}
+                      value={form.birth_date}
+                      onChange={(val) => setForm((p) => ({ ...p, birth_date: val }))}
+                      placeholder={t("hr_emp_field_birth_date_ph", "Pilih tanggal lahir (untuk Birthday)")}
+                      className={inp}
+                      data-testid="hr-emp-birth-date"
+                    />
+                  </div>
                   {needsContractPeriod && (
                     <>
                       <div>
@@ -542,6 +567,68 @@ export default function EmployeeHrDrawer({
                       </div>
                     </>
                   )}
+                </div>
+
+                {/* Foto Potret 3:4 Vertikal untuk Mini Studio (Birthday & Work Anniversary) */}
+                <div className="rounded-2xl border border-border bg-surface2/35 p-3.5">
+                  <div className="flex items-start gap-3.5">
+                    <div className="relative h-[108px] w-[81px] shrink-0 overflow-hidden rounded-xl border border-border bg-surface2 flex items-center justify-center">
+                      {form.portrait_photo_url ? (
+                        <img
+                          src={fileUrl(form.portrait_photo_url)}
+                          alt={form.name || "Foto Potret 3:4"}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center justify-center text-center px-1.5 text-sub">
+                          <Camera size={18} className="opacity-70" />
+                          <span className="mt-1 text-[9.5px] font-semibold leading-tight">3:4</span>
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-ink">
+                          Foto Potret 3:4 Vertikal
+                        </p>
+                        <span className="text-[10.5px] font-semibold text-sub tabular-nums">900×1200 px</span>
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-sub">
+                        Dipakai otomatis oleh Mini Studio untuk kartu Birthday & kolase Work Anniversary. Anda bisa menggeser & zoom area 3:4 sebelum menyimpan.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <label className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 text-[11px] font-semibold text-ink hover:bg-surface2 cursor-pointer">
+                          <ImagePlus size={13} className="text-brand" />
+                          <span>{form.portrait_photo_url ? "Ganti & Potong 3:4" : "Unggah Foto 3:4"}</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              if (f) {
+                                setPendingCropFile(f);
+                                setCropperOpen(true);
+                              }
+                              e.target.value = "";
+                            }}
+                          />
+                        </label>
+                        {form.portrait_photo_url && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setForm((p) => ({ ...p, portrait_photo_url: "", portrait_photo_id: "" }))
+                            }
+                            className="inline-flex h-8 items-center gap-1 rounded-lg border border-border px-2.5 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/30 cursor-pointer"
+                          >
+                            <Trash2 size={12} />
+                            <span>Hapus</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
 
@@ -832,5 +919,23 @@ export default function EmployeeHrDrawer({
         )}
       </SheetContent>
     </Sheet>
+    <PortraitCropperModal
+      open={cropperOpen}
+      onOpenChange={(v) => {
+        setCropperOpen(v);
+        if (!v) setPendingCropFile(null);
+      }}
+      initialFile={pendingCropFile}
+      employeeName={form.name || employee?.name || ""}
+      onCropped={({ url, id }) => {
+        setForm((p) => ({
+          ...p,
+          portrait_photo_url: url,
+          portrait_photo_id: id || "",
+        }));
+        toast.success("Foto potret 3:4 siap disimpan. Klik Simpan Perubahan untuk menyimpan ke profil karyawan.");
+      }}
+    />
+    </>
   );
 }

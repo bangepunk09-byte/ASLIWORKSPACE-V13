@@ -1128,6 +1128,9 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         contract_start: contractCheck.contract_start,
         contract_end: contractCheck.contract_end,
         join_date: String(body.join_date || existingSameRoom.join_date || nowIso.slice(0, 10)).slice(0, 10),
+        birth_date: body.birth_date !== undefined ? String(body.birth_date || "").slice(0, 10) : (existingSameRoom.birth_date || ""),
+        portrait_photo_url: body.portrait_photo_url !== undefined ? String(body.portrait_photo_url || "").trim() : (existingSameRoom.portrait_photo_url || ""),
+        portrait_photo_id: body.portrait_photo_id !== undefined ? String(body.portrait_photo_id || "").trim() : (existingSameRoom.portrait_photo_id || ""),
         phone: String(body.phone || existingSameRoom.phone || "").trim(),
         work_mode: String(body.work_mode || existingSameRoom.work_mode || "On-site").trim(),
         office: String(body.office || "").trim(),
@@ -1168,6 +1171,9 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         contract_start: contractCheck.contract_start,
         contract_end: contractCheck.contract_end,
         join_date: String(body.join_date || nowIso.slice(0, 10)).slice(0, 10),
+        birth_date: body.birth_date ? String(body.birth_date).slice(0, 10) : "",
+        portrait_photo_url: body.portrait_photo_url ? String(body.portrait_photo_url).trim() : "",
+        portrait_photo_id: body.portrait_photo_id ? String(body.portrait_photo_id).trim() : "",
         phone: String(body.phone || "").trim(),
         work_mode: String(body.work_mode || "On-site").trim(),
         office: String(body.office || "").trim(),
@@ -1191,6 +1197,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
         can_access_hr: assignedRole === "super_admin" || assignedRole === "hr",
         can_access_sales: assignedRole === "super_admin",
         can_access_marketing: assignedRole === "super_admin",
+        can_access_mini_studio: assignedRole === "super_admin",
       };
       db.users.push(targetUser);
     }
@@ -1342,6 +1349,23 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     }
     if (body.employee_id !== undefined) target.employee_id = String(body.employee_id || "").trim();
     if (body.join_date !== undefined) target.join_date = String(body.join_date || "").slice(0, 10);
+    if (body.birth_date !== undefined) {
+      const rawDob = String(body.birth_date || "").trim().slice(0, 10);
+      if (rawDob && !/^\d{4}-\d{2}-\d{2}$/.test(rawDob)) {
+        return res.status(400).json({ detail: "Format tanggal lahir harus YYYY-MM-DD." });
+      }
+      target.birth_date = rawDob;
+    }
+    if (body.portrait_photo_url !== undefined) {
+      const rawPortrait = String(body.portrait_photo_url || "").trim();
+      if (rawPortrait && !/^\/api\/files\/[a-zA-Z0-9_-]{3,120}(\?room=[a-z0-9-]+)?$/i.test(rawPortrait)) {
+        return res.status(400).json({ detail: "URL foto potret 3:4 tidak valid." });
+      }
+      target.portrait_photo_url = rawPortrait;
+      target.portrait_photo_id = rawPortrait
+        ? String(body.portrait_photo_id || rawPortrait.split("/").pop()?.split("?")[0] || "").trim()
+        : "";
+    }
     if (body.job_title !== undefined) target.job_title = String(body.job_title || "").trim();
     const nextDeptRaw = body.department !== undefined ? body.department : body.division;
     if (nextDeptRaw !== undefined && String(nextDeptRaw).trim()) {
@@ -1385,6 +1409,7 @@ export function registerHrHubRoutes(app: Express, deps: HrHubDeps) {
     broadcast({ type: "groups:changed" });
     broadcast({ type: "conversations:changed" });
     broadcast({ type: "hr:changed", user_id: target.user_id });
+    broadcast({ type: "mini_studio:changed" });
 
     const daysRemaining = isContractOrProbationStatus(target.employment_status)
       ? computeDaysRemaining(target.contract_end)

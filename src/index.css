@@ -291,6 +291,41 @@ html[data-shape="sharp"] .rounded-md {
 .btn-ghost:hover { background: var(--c-surface2); }
 .btn-ghost:active { transform: scale(.98); transition-duration: 90ms; }
 
+@keyframes asli-studio-coral-glow {
+  0%, 100% {
+    box-shadow:
+      0 0 10px rgba(255, 83, 100, 0.38),
+      0 0 20px rgba(255, 83, 100, 0.22);
+  }
+  50% {
+    box-shadow:
+      0 0 16px rgba(255, 83, 100, 0.68),
+      0 0 30px rgba(255, 83, 100, 0.42);
+  }
+}
+
+.asli-studio-glow-btn {
+  position: relative;
+  border-radius: 9999px !important;
+  background: var(--c-accent);
+  color: #ffffff;
+  animation: asli-studio-coral-glow 2.4s ease-in-out infinite;
+  transition: background-color 150ms ease, transform 140ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms ease;
+}
+
+.asli-studio-glow-btn:hover {
+  background: var(--c-accent-hover);
+  transform: translate3d(0, -1px, 0);
+  box-shadow:
+    0 0 18px rgba(255, 83, 100, 0.72),
+    0 0 34px rgba(255, 83, 100, 0.46);
+}
+
+.asli-studio-glow-btn:active {
+  transform: translate3d(0, 0, 0) scale(0.98);
+  transition-duration: 90ms;
+}
+
 /* 1. MAIN NAVIGATION & WORKSPACE PAGES — SILK-SMOOTH GPU FADE + LIFT */
 @keyframes route-enter {
   0% {

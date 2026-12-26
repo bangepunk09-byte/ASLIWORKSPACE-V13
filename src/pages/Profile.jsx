@@ -124,6 +124,22 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       toast.error(contractErr);
       return;
     }
+    if (!String(f.job_title || "").trim()) {
+      toast.error("Jabatan wajib diisi.");
+      return;
+    }
+    if (!String(f.department || f.division || "").trim()) {
+      toast.error("Divisi wajib diisi.");
+      return;
+    }
+    if (!String(f.birth_date || "").trim()) {
+      toast.error("Tanggal Lahir wajib diisi.");
+      return;
+    }
+    if (!String(f.join_date || "").trim()) {
+      toast.error("Tanggal Masuk wajib diisi.");
+      return;
+    }
     const keys = [
       "name",
       "picture",
@@ -136,7 +152,11 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       "employment_status",
       "contract_start",
       "contract_end",
+      "birth_date",
       "join_date",
+      "job_title",
+      "department",
+      "division",
       "bio",
       "work_mode",
       "city",
@@ -144,9 +164,11 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
       "custom_location",
       "share_location",
       "custom",
-      ...(isAdmin ? ["job_title", "org_level", "department", "division", "team", "manager_id"] : []),
+      ...(isAdmin ? ["org_level", "team", "manager_id"] : []),
     ];
     const body = Object.fromEntries(keys.filter((k) => f[k] !== undefined).map((k) => [k, f[k]]));
+    if (body.department !== undefined && body.division === undefined) body.division = body.department;
+    if (body.division !== undefined && body.department === undefined) body.department = body.division;
     if (!isContractOrProbation(body.employment_status)) {
       body.contract_start = null;
       body.contract_end = null;
@@ -254,26 +276,27 @@ function EditProfile({ open, onOpenChange, p, onSaved }) {
               </Field>
             </>
           )}
-          <Field label={tr("profile_field_join", "Tanggal Bergabung")}><DatePicker showQuickPresets={false} value={f.join_date || ""} onChange={(val) => setF({ ...f, join_date: val })} placeholder="Pilih tanggal bergabung" className={inp} data-testid="profile-join-date-input" /></Field>
+          <Field label={`${tr("profile_field_birth", "Tanggal Lahir")} *`}><DatePicker showQuickPresets={false} value={f.birth_date || ""} onChange={(val) => setF({ ...f, birth_date: val })} placeholder="Pilih tanggal lahir" className={inp} data-testid="profile-birth-date-input" /></Field>
+          <Field label={`${tr("profile_field_join", "Tanggal Masuk")} *`}><DatePicker showQuickPresets={false} value={f.join_date || ""} onChange={(val) => setF({ ...f, join_date: val })} placeholder="Pilih tanggal masuk" className={inp} data-testid="profile-join-date-input" /></Field>
+          <Field label={`${tr("profile_field_job", "Jabatan")} *`}><input value={f.job_title || ""} onChange={set("job_title")} placeholder="mis. Product Designer" className={inp} data-testid="profile-title-input" /></Field>
+          <Field label={`${tr("profile_field_division", "Divisi")} *`}>
+            {Array.isArray(ws?.divisions) && ws.divisions.length > 0 ? (
+              <AppSelect value={f.department || ""} onChange={set("department")} placeholder="Pilih divisi" className={inp} data-testid="profile-division-select">
+                {Array.from(new Set([...ws.divisions.map((d) => String(d || "").trim()), String(f.department || "").trim()].filter(Boolean))).map((d) => (
+                  <option key={d} value={d}>{d}</option>
+                ))}
+              </AppSelect>
+            ) : (
+              <input value={f.department || ""} onChange={set("department")} placeholder="mis. Product & Design" className={inp} data-testid="profile-division-input" />
+            )}
+          </Field>
           {isAdmin && <>
-            <Field label={tr("profile_field_job", "Jabatan")}><input value={f.job_title || ""} onChange={set("job_title")} className={inp} data-testid="profile-title-input" /></Field>
             <Field label={tr("profile_field_level", "Level")}>
               <AppSelect value={f.org_level || inferUserOrgLevel(f, orgLevels)} onChange={set("org_level")} placeholder="Pilih level" className={inp} data-testid="profile-org-level-select">
                 {orgLevels.map((lvl) => (
                   <option key={lvl} value={lvl}>{lvl}</option>
                 ))}
               </AppSelect>
-            </Field>
-            <Field label={tr("profile_field_division", "Divisi")}>
-              {Array.isArray(ws?.divisions) && ws.divisions.length > 0 ? (
-                <AppSelect value={f.department || ""} onChange={set("department")} placeholder="Pilih divisi" className={inp}>
-                  {Array.from(new Set([...ws.divisions.map((d) => String(d || "").trim()), String(f.department || "").trim()].filter(Boolean))).map((d) => (
-                    <option key={d} value={d}>{d}</option>
-                  ))}
-                </AppSelect>
-              ) : (
-                <input value={f.department || ""} onChange={set("department")} className={inp} />
-              )}
             </Field>
             <Field label={tr("profile_field_team", "Tim")}><input value={f.team || ""} onChange={set("team")} className={inp} /></Field>
             <Field label={tr("profile_field_manager", "Reporting Line")}><AppSelect value={f.manager_id || ""} onChange={set("manager_id")} placeholder={tr("profile_field_no_manager", "Tidak ada")} className={inp}><option value="">{tr("profile_field_no_manager", "Tidak ada")}</option>{users.filter((u) => u.user_id !== p.user_id).map((u) => <option key={u.user_id} value={u.user_id}>{u.name}</option>)}</AppSelect></Field>
@@ -958,7 +981,8 @@ export default function Profile() {
     ...(isContractOrProbation(p.employment_status) && (p.contract_start || p.contract_end)
       ? [[Calendar, `Periode ${getContractPeriodLabel(p.employment_status)}`, `${formatShortDateId(p.contract_start)} – ${formatShortDateId(p.contract_end)}`, "employment_status"]]
       : []),
-    [Calendar, tr("profile_info_join", "Bergabung"), safeScalar(p.join_date), "join_date"],
+    [Calendar, tr("profile_info_birth", "Tanggal Lahir"), p.birth_date ? formatShortDateId(p.birth_date) : "", "birth_date"],
+    [Calendar, tr("profile_info_join", "Tanggal Masuk"), p.join_date ? formatShortDateId(p.join_date) : "", "join_date"],
     [MapPin, tr("profile_info_location", "Lokasi"), [safeScalar(p.office), safeScalar(p.city), safeScalar((p.work_mode === "Custom" || p.work_mode === "Kustom") ? p.custom_location : p.work_mode)].filter(Boolean).join(" · ")],
     [Users2, tr("profile_info_division", "Divisi / Tim"), [safeScalar(p.division), safeScalar(p.team)].filter(Boolean).join(" / ")],
   ].filter((x) => x[2] && canSeeField(x[3] ? fv[x[3]] : "everyone"));
